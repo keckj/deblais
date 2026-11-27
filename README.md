@@ -1,4 +1,9 @@
-# deblais
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img alt="deblais" src="docs/logo.svg" width="520">
+  </picture>
+</h1>
 
 deblais computes **exact optimal transport** between point clouds: the
 optimal plan, its cost (the squared Wasserstein-2 distance) and the
