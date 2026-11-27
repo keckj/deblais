@@ -2,7 +2,7 @@
 //
 // Timing of a solve between two random clouds of the unit cube.
 //
-//   deblais_bench [--dim=2] [--n=100000] [--m=n] [--masses=uniform|random]
+//   deblais_bench [--dim=2] [--n=100000] [--m=n] [--masses=uniform|random|integer]
 //                 [--method=auto|line|simplex|multiscale|decomposition]
 //                 [--threads=0] [--seed=1] [--runs=1] [--flows=auto|real|integer] [--auction=1]
 //
@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
   int chosen = -1;
   for (int k = 0; k < 5; ++k)
     if (method == names[k]) chosen = k;
-  if (chosen < 0 || (masses != "uniform" && masses != "random")) {
+  if (chosen < 0 || (masses != "uniform" && masses != "random" && masses != "integer")) {
     std::fprintf(stderr, "unknown method or masses\n");
     return 2;
   }
@@ -65,7 +65,22 @@ int main(int argc, char** argv) {
     std::vector<double> x(n * dim), y(m * dim), a, b;
     for (double& v : x) v = uniform(rng);
     for (double& v : y) v = uniform(rng);
-    if (masses == "random") {
+    if (masses == "integer") {
+      // integers in 1..10 with the same total on both sides, so that integer
+      // and real flows solve the very same problem
+      std::uniform_int_distribution<int> draw(1, 10);
+      a.resize(n);
+      b.resize(m);
+      long long ta = 0, tb = 0;
+      for (double& v : a) ta += (long long)(v = draw(rng));
+      for (double& v : b) tb += (long long)(v = draw(rng));
+      std::uniform_int_distribution<std::size_t> pick(0, m - 1);
+      while (ta != tb) {
+        double& v = b[pick(rng)];
+        if (ta > tb && v < 10) ++v, ++tb;
+        else if (ta < tb && v > 1) --v, --tb;
+      }
+    } else if (masses == "random") {
       a.resize(n);
       b.resize(m);
       double ta = 0, tb = 0;
