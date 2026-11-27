@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+/**
+ * @file plan.hpp
+ * @brief Input and output types of solve(): Cloud and Plan.
+ */
+#ifndef DEBLAIS_PLAN_HPP
+#define DEBLAIS_PLAN_HPP
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "options.hpp"
+
+namespace deblais {
+
+  /**
+   * @brief A weighted point cloud: a non-owning view of the data of the caller.
+   *
+   * The coordinates are stored point after point (`x0 y0 x1 y1 ...` in
+   * dimension 2). The dimension is not part of the view: it is given to
+   * solve(). The arrays must stay alive during the call that uses the view.
+   */
+  struct Cloud {
+    /** @brief `size * D` coordinates, point after point. */
+    const double* points = nullptr;
+    /** @brief Number of points. */
+    std::size_t size = 0;
+    /**
+     * @brief `size` non negative masses, or `nullptr` for the uniform
+     *        probability measure (mass `1 / size` per point).
+     */
+    const double* masses = nullptr;
+
+    /** @brief An empty cloud. */
+    Cloud() = default;
+
+    /**
+     * @brief Views `size_` points and, optionally, their masses.
+     * @param points_ `size_ * D` coordinates, point after point.
+     * @param size_   Number of points.
+     * @param masses_ `size_` masses, or `nullptr` for the uniform probability measure.
+     */
+    Cloud(const double* points_, std::size_t size_, const double* masses_ = nullptr)
+        : points(points_), size(size_), masses(masses_) {}
+  };
+
+  /**
+   * @brief An optimal transport plan and its dual certificate.
+   *
+   * The plan is sparse: it is a vertex of the transport polytope, with at
+   * most `n1 + n2 - 1` arcs for `n1` sources and `n2` targets. Arc `k` ships
+   * `mass[k]` from the source point `source[k]` to the target point
+   * `target[k]`. The arcs are sorted by source, then by target.
+   *
+   * The potentials @f$f@f$ (sources) and @f$g@f$ (targets) solve the dual
+   * problem:
+   * @f[
+   *   f_i + g_j \le |x_i - y_j|^2 \ \text{for every pair,} \qquad
+   *   \text{cost} = \sum_i a_i f_i + \sum_j b_j g_j ,
+   * @f]
+   * with equality in the constraint on the arcs of the plan. They are what
+   * certify() checks.
+   */
+  struct Plan {
+    /** @brief Outcome of the solve. */
+    Status status = Status::optimal;
+    /** @brief Method that ran, never Method::automatic. */
+    Method method = Method::simplex;
+    /**
+     * @brief Transport cost @f$\sum_k \text{mass}_k\,|x_{\text{source}_k} - y_{\text{target}_k}|^2@f$.
+     *
+     * For probability measures, this is the squared Wasserstein-2 distance.
+     */
+    double cost = 0;
+
+    /** @brief Index of the source point of every arc. */
+    std::vector<std::int32_t> source;
+    /** @brief Index of the target point of every arc. */
+    std::vector<std::int32_t> target;
+    /** @brief Mass shipped along every arc, in the units of the source masses. */
+    std::vector<double> mass;
+
+    /** @brief Kantorovich potential @f$f@f$ of every source point. Empty when Options::potentials is false. */
+    std::vector<double> potential_source;
+    /** @brief Kantorovich potential @f$g@f$ of every target point. Empty when Options::potentials is false. */
+    std::vector<double> potential_target;
+
+    /** @brief Counters and timings of the solve. */
+    Stats stats;
+
+    /**
+     * @brief Number of arcs of the plan.
+     * @return The size of Plan::mass.
+     */
+    std::size_t size() const { return mass.size(); }
+  };
+
+}  // namespace deblais
+
+#endif

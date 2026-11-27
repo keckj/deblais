@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""MkDocs hooks for the deblais site.
+
+- The home page (docs/index.md) is README.md, with its links rewritten:
+  ``docs/x.md`` becomes ``x.md`` and ``docs/images/`` becomes ``images/``.
+- Links to files outside docs/ (licenses, sources) point to GitHub.
+"""
+
+import re
+from pathlib import Path
+
+BLOB = "https://github.com/keckj/deblais/blob/main/"
+TREE = "https://github.com/keckj/deblais/tree/main/"
+_ROOT_FILES = ("LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY.md", "CHANGELOG.md")
+_ROOT_DIRS = ("include", "examples", "python", "tests", "tools")
+
+
+def on_page_markdown(markdown, page, config, **kwargs):
+    prefix = ""
+    if page.file.src_uri == "index.md":
+        markdown = (Path(config.config_file_path).parent / "README.md").read_text()
+        markdown = re.sub(r"\((?:\./)?docs/", "(", markdown).replace('src="docs/', 'src="')
+    else:
+        prefix = r"\.\./"
+    for name in _ROOT_FILES:
+        markdown = re.sub(rf"\({prefix}{re.escape(name)}\)", f"({BLOB}{name})", markdown)
+    dirs = "|".join(_ROOT_DIRS)
+    markdown = re.sub(rf"\({prefix}((?:{dirs})/[^)]*/)\)", lambda m: f"({TREE}{m.group(1)})", markdown)
+    markdown = re.sub(rf"\({prefix}((?:{dirs})/[^)]*)\)", lambda m: f"({BLOB}{m.group(1)})", markdown)
+    return markdown

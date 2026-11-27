@@ -1,0 +1,267 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Python interface of deblais: conversions and the Plan class."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from . import _core, _openmp
+
+__all__ = ["Plan", "solve", "wasserstein2", "recipe", "openmp_info"]
+
+
+def _is_torch(v: Any) -> bool:
+    return type(v).__module__.partition(".")[0] == "torch" and hasattr(v, "detach")
+
+
+def _points(v: Any, name: str) -> np.ndarray:
+    """Points as a C-contiguous float64 array of shape (n, d)."""
+    p = v.detach().cpu().numpy() if _is_torch(v) else np.asarray(v)
+    if p.ndim == 1:
+        p = p[:, None]
+    if p.ndim != 2:
+        raise ValueError(f"deblais: {name} must have shape (n, d) or (n,), got {tuple(p.shape)}")
+    return np.ascontiguousarray(p, dtype=np.float64)
+
+
+def _masses(v: Any, n: int, name: str) -> np.ndarray | None:
+    if v is None:
+        return None
+    m = v.detach().cpu().numpy() if _is_torch(v) else np.asarray(v)
+    if m.shape != (n,):
+        raise ValueError(f"deblais: {name} must have shape ({n},), one mass per point, got {tuple(m.shape)}")
+    return np.ascontiguousarray(m, dtype=np.float64)
+
+
+class Plan:
+    """An optimal transport plan and its dual certificate.
+
+    The plan is sparse: at most ``n + m - 1`` arcs for ``n`` sources and ``m``
+    targets. The arc ``k`` ships ``mass[k]`` from the point ``source[k]`` of
+    ``x`` to the point ``target[k]`` of ``y``; the arcs are sorted by source,
+    then by target.
+
+    The arrays have the type of the inputs of :func:`solve`: NumPy arrays, or
+    PyTorch tensors on the device of ``x``.
+
+    :ivar cost: transport cost, the sum of ``mass[k] * |x[source[k]] - y[target[k]]|**2``.
+        With PyTorch inputs it is a tensor that can be differentiated with
+        respect to ``x``, ``y``, ``a`` and ``b``.
+    :ivar source: indices of the source points of the arcs (int64).
+    :ivar target: indices of the target points of the arcs (int64).
+    :ivar mass: masses shipped by the arcs.
+    :ivar potential_source: Kantorovich potential ``f`` of the sources, or None.
+    :ivar potential_target: Kantorovich potential ``g`` of the targets, or None.
+        ``f[i] + g[j] <= |x[i] - y[j]|**2`` for every pair, with equality on
+        the arcs, and ``cost = sum(a * f) + sum(b * g)``.
+    :ivar status: ``"optimal"``, or ``"stalled"`` when optimality is only
+        certified up to ``stats["max_violation"]`` (rounding).
+    :ivar method: the method that ran: ``"line"``, ``"simplex"``,
+        ``"multiscale"`` or ``"decomposition"``.
+    :ivar shape: ``(n, m)``, the numbers of source and target points.
+    :ivar stats: counters of the solve (``seconds``, ``pivots``, ``passes``,
+        ``levels``, ``local_problems``, ``auction_bids``, ``threads``,
+        ``integer_flows``, ``max_violation``).
+    """
+
+    __slots__ = ("cost", "source", "target", "mass", "potential_source", "potential_target", "status", "method",
+                 "shape", "stats", "_y")
+
+    def __init__(self, **fields: Any) -> None:
+        for name, value in fields.items():
+            setattr(self, name, value)
+
+    def __len__(self) -> int:
+        return int(self.mass.shape[0])
+
+    def __repr__(self) -> str:
+        return (f"Plan(cost={float(self.cost):.12g}, arcs={len(self)}, shape={self.shape}, "
+                f"method='{self.method}', status='{self.status}')")
+
+    @property
+    def f(self):
+        """Alias of ``potential_source``."""
+        return self.potential_source
+
+    @property
+    def g(self):
+        """Alias of ``potential_target``."""
+        return self.potential_target
+
+    def sparse(self):
+        """The plan as a sparse matrix of shape ``(n, m)``.
+
+        :returns: a ``scipy.sparse.coo_array`` for NumPy inputs (SciPy is
+            needed), a sparse COO tensor for PyTorch inputs.
+        """
+        if _is_torch(self.mass):
+            import torch
+
+            # the arcs are sorted and distinct: the tensor is already coalesced
+            return torch.sparse_coo_tensor(torch.stack([self.source, self.target]), self.mass, self.shape,
+                                           check_invariants=False, is_coalesced=True)
+        from scipy.sparse import coo_array
+
+        return coo_array((self.mass, (self.source, self.target)), shape=self.shape)
+
+    def dense(self):
+        """The plan as a dense matrix of shape ``(n, m)``: small problems only."""
+        if _is_torch(self.mass):
+            return self.sparse().to_dense()
+        p = np.zeros(self.shape, dtype=self.mass.dtype)
+        p[self.source, self.target] = self.mass
+        return p
+
+    def map(self, y=None):
+        """Barycentric projection of the plan: where the mass of each source goes on average.
+
+        ``T[i] = sum_j P[i, j] * y[j] / sum_j P[i, j]``. For an assignment (as
+        many targets as sources, uniform masses) it is the optimal map itself.
+
+        :param y: values carried by the targets, of shape ``(m,)`` or
+            ``(m, ...)``. By default the target points given to :func:`solve`.
+        :returns: an array of shape ``(n, ...)``; the rows of the sources of
+            zero mass are NaN.
+        """
+        y = self._y if y is None else y
+        if _is_torch(self.mass):
+            import torch
+
+            y = torch.as_tensor(y, device=self.mass.device)
+            flat = y.reshape(y.shape[0], -1).to(self.mass.dtype)
+            out = torch.zeros((self.shape[0], flat.shape[1]), dtype=flat.dtype, device=flat.device)
+            out.index_add_(0, self.source, self.mass[:, None] * flat[self.target])
+            row = torch.zeros(self.shape[0], dtype=flat.dtype, device=flat.device).index_add_(0, self.source, self.mass)
+            return (out / row[:, None]).reshape((self.shape[0],) + tuple(y.shape[1:]))
+        y = np.asarray(y)
+        flat = y.reshape(y.shape[0], -1).astype(np.float64, copy=False)
+        out = np.zeros((self.shape[0], flat.shape[1]))
+        np.add.at(out, self.source, self.mass[:, None] * flat[self.target])
+        row = np.bincount(self.source, weights=self.mass, minlength=self.shape[0])
+        with np.errstate(invalid="ignore", divide="ignore"):
+            out = out / row[:, None]
+        return out.reshape((self.shape[0],) + y.shape[1:])
+
+    def assignment(self):
+        """The target of every source, when the plan is a one-to-one matching.
+
+        :returns: ``sigma`` of shape ``(n,)`` with ``x[i]`` matched to ``y[sigma[i]]``.
+        :raises ValueError: if a source ships to several targets (the plan
+            splits mass: unequal sizes or non uniform masses).
+        """
+        n, m = self.shape
+        if n != m or len(self) != n:
+            raise ValueError("deblais: the plan is not an assignment (it splits mass)")
+        return self.target  # sorted by source: one arc per source
+
+
+def solve(x, y, a=None, b=None, *, method: str = "auto", threads: int = 0, potentials: bool = True,
+          flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
+          pool: int = 0, helpers: int = -1) -> Plan:
+    """Exact optimal transport between two weighted point clouds, squared Euclidean cost.
+
+    Minimizes ``sum_ij P[i, j] * |x[i] - y[j]|**2`` over the plans ``P >= 0``
+    with marginals ``a`` and ``b``. The result is an optimal vertex of the
+    transport polytope, not an approximation: there is no regularization and
+    no tolerance to tune. The cost matrix is never stored, so the memory is
+    linear in the number of points.
+
+    :param x: source points, shape ``(n, d)`` or ``(n,)``: a NumPy array (or
+        anything ``numpy.asarray`` accepts) or a PyTorch tensor, on any device.
+        The solve itself runs on the CPU in double precision.
+    :param y: target points, shape ``(m, d)`` or ``(m,)``.
+    :param a: masses of the sources, shape ``(n,)``, non negative. By default
+        the uniform probability measure.
+    :param b: masses of the targets, shape ``(m,)``. The totals of ``a`` and
+        ``b`` must agree up to ``mass_tolerance``; ``b`` is rescaled to the
+        total of ``a``.
+    :param method: ``"auto"`` chooses from the dimension and the sizes (see
+        :func:`recipe`): ``"line"`` (closed form, d = 1), ``"simplex"``,
+        ``"multiscale"`` or ``"decomposition"``. All of them are exact.
+    :param threads: number of threads, 0 for the OpenMP default.
+    :param potentials: also return the Kantorovich potentials.
+    :param flows: ``"auto"`` uses integer flows when the masses are uniform or
+        integers and real flows otherwise; ``"real"`` or ``"integer"`` force one.
+    :param mass_tolerance: largest relative difference between the totals of ``a`` and ``b``.
+    :param sweeps: sweeps of the domain decomposition per level, < 0: automatic (2).
+    :param cell: sources per basic cell of the domain decomposition, 0: automatic (512).
+    :param auction: solve the levels of assignment problems by an auction.
+    :param pool: arcs kept per source by the simplex, 0: automatic (48).
+    :param helpers: pricing helper threads of the simplex, < 0: automatic.
+    :returns: the optimal :class:`Plan`.
+    :raises ValueError: on invalid shapes, masses or options.
+    """
+    px, py = _points(x, "x"), _points(y, "y")
+    if px.shape[1] != py.shape[1]:
+        raise ValueError(f"deblais: x and y must have the same dimension, got {px.shape[1]} and {py.shape[1]}")
+    if not 1 <= px.shape[1] <= _core.max_dim:
+        raise ValueError(f"deblais: the dimension must be between 1 and {_core.max_dim}, got {px.shape[1]}")
+    ma, mb = _masses(a, px.shape[0], "a"), _masses(b, py.shape[0], "b")
+    r = _core.solve(px, py, ma, mb, method, flows, int(threads), bool(potentials), float(mass_tolerance),
+                    int(sweeps), int(cell), bool(auction), int(pool), int(helpers))
+    fields = dict(status=r["status"], method=r["method"], shape=(px.shape[0], py.shape[0]), stats=r["stats"])
+    source, target = r["source"].astype(np.int64), r["target"].astype(np.int64)
+
+    like = next((v for v in (x, y, a, b) if _is_torch(v)), None)
+    if like is None:
+        return Plan(cost=r["cost"], source=source, target=target, mass=r["mass"],
+                    potential_source=r["potential_source"], potential_target=r["potential_target"], _y=py, **fields)
+
+    import torch
+
+    ref = x if _is_torch(x) else like
+    dtype = ref.dtype if ref.dtype.is_floating_point else torch.get_default_dtype()
+    to = dict(device=ref.device, dtype=dtype)
+    src = torch.as_tensor(source, device=ref.device)
+    tgt = torch.as_tensor(target, device=ref.device)
+    mass = torch.as_tensor(r["mass"], **to)
+    f = None if r["potential_source"] is None else torch.as_tensor(r["potential_source"], **to)
+    g = None if r["potential_target"] is None else torch.as_tensor(r["potential_target"], **to)
+
+    # Envelope theorem: the plan and the potentials are constants of the
+    # derivative. The cost is differentiated through the points on the arcs,
+    # and through the masses with the potentials as gradients.
+    cost = torch.as_tensor(r["cost"], **to)
+    grads = [v for v in (x, y, a, b) if _is_torch(v) and v.requires_grad]
+    if grads:
+        tx = torch.as_tensor(x, **to).reshape(px.shape)
+        ty = torch.as_tensor(y, **to).reshape(py.shape)
+        cost = (mass * ((tx[src] - ty[tgt]) ** 2).sum(-1)).sum()
+        for m, pot, name in ((a, f, "a"), (b, g, "b")):
+            if _is_torch(m) and m.requires_grad:
+                if pot is None:
+                    raise ValueError(f"deblais: the gradient with respect to {name} needs potentials=True")
+                mm = m.to(**to)
+                cost = cost + ((mm - mm.detach()) * pot).sum()
+    return Plan(cost=cost, source=src, target=tgt, mass=mass, potential_source=f, potential_target=g,
+                _y=torch.as_tensor(y, **to).reshape(py.shape).detach(), **fields)
+
+
+def wasserstein2(x, y, a=None, b=None, **options):
+    """Squared Wasserstein-2 distance between two weighted point clouds.
+
+    Shorthand for ``solve(x, y, a, b, **options).cost``: a float for NumPy
+    inputs, a differentiable scalar tensor for PyTorch inputs. With masses
+    that sum to one, its square root is the Wasserstein-2 distance.
+    """
+    return solve(x, y, a, b, **options).cost
+
+
+def recipe(dim: int, n: int, m: int) -> dict:
+    """What ``method="auto"`` chooses for ``n`` sources and ``m`` targets of dimension ``dim``.
+
+    :returns: ``{"method": ..., "sweeps": ..., "cell": ...}``.
+    """
+    return _core.recipe(int(dim), int(n), int(m))
+
+
+def openmp_info() -> dict:
+    """The parallel runtime of the compiled core.
+
+    :returns: ``enabled`` (built with OpenMP), ``threads`` (default number of
+        threads) and ``runtime`` (path of the OpenMP library in use: the one of
+        PyTorch when it is installed, see the installation guide).
+    """
+    return {"enabled": bool(_core.openmp), "threads": int(_core.max_threads()), "runtime": _openmp.runtime()}

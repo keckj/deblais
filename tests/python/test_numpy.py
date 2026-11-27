@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""NumPy interface, checked against the solvers of SciPy."""
+
+import numpy as np
+import pytest
+
+import deblais
+
+scipy_optimize = pytest.importorskip("scipy.optimize")
+
+
+def costs(x, y):
+    x, y = np.atleast_2d(x.T).T, np.atleast_2d(y.T).T
+    return ((x[:, None, :] - y[None, :, :]) ** 2).sum(-1)
+
+
+def reference(x, y, a, b):
+    """Optimal cost by the linear programming solver of SciPy."""
+    n, m = len(a), len(b)
+    C = costs(x, y)
+    rows = np.kron(np.eye(n), np.ones((1, m)))
+    cols = np.kron(np.ones((1, n)), np.eye(m))
+    r = scipy_optimize.linprog(C.ravel(), A_eq=np.vstack([rows, cols])[:-1], b_eq=np.concatenate([a, b])[:-1],
+                               bounds=(0, None), method="highs")
+    assert r.status == 0
+    return r.fun
+
+
+def check(plan, x, y, a, b, tol=1e-9):
+    """Optimality certificate: marginals, duality gap and dual feasibility."""
+    C = costs(x, y)
+    P = plan.dense()
+    assert np.abs(P.sum(1) - a).max() <= tol * a.sum()
+    assert np.abs(P.sum(0) - b).max() <= tol * a.sum()
+    assert (plan.mass > 0).all()
+    assert plan.cost == pytest.approx((P * C).sum(), rel=1e-12, abs=1e-15)
+    assert plan.cost == pytest.approx(a @ plan.f + b @ plan.g, rel=1e-9, abs=1e-12)
+    assert (plan.f[:, None] + plan.g[None, :] - C).max() <= tol * max(C.max(), 1e-300)
+
+
+@pytest.mark.parametrize("dim", range(1, deblais.max_dim + 1))
+@pytest.mark.parametrize("method", ["auto", "simplex", "multiscale", "decomposition"])
+def test_matches_linear_programming(dim, method):
+    rng = np.random.default_rng(dim)
+    n, m = 60, 45
+    x, y = rng.random((n, dim)), rng.random((m, dim)) + 0.3
+    a, b = rng.random(n) + 0.1, rng.random(m) + 0.1
+    a, b = a / a.sum(), b / b.sum()
+    plan = deblais.solve(x, y, a, b, method=method)
+    assert plan.status == "optimal" and plan.shape == (n, m) and len(plan) <= n + m - 1
+    assert plan.method == ({1: "line"}.get(dim, "simplex") if method == "auto" else method)
+    check(plan, x, y, a, b)
+    assert plan.cost == pytest.approx(reference(x, y, a, b), rel=1e-8)
+
+
+@pytest.mark.parametrize("dim", [1, 2, 3, 5])
+@pytest.mark.parametrize("n", [1, 2, 300, 2600])
+def test_assignment(dim, n):
+    rng = np.random.default_rng(10 * dim + n)
+    x, y = rng.random((n, dim)), rng.random((n, dim))
+    plan = deblais.solve(x, y)
+    rows, cols = scipy_optimize.linear_sum_assignment(costs(x, y))
+    assert plan.cost == pytest.approx(costs(x, y)[rows, cols].mean(), rel=1e-11)
+    assert plan.stats["integer_flows"]
+    sigma = plan.assignment()
+    assert sorted(sigma) == list(range(n))
+    np.testing.assert_allclose(plan.map(), y[sigma], atol=1e-13)
+    np.testing.assert_allclose(plan.mass, 1 / n, rtol=1e-13)
+
+
+@pytest.mark.parametrize("dim,n,m", [(2, 2500, 2300), (3, 2100, 2600), (6, 2200, 2200)])
+def test_large_certified(dim, n, m):
+    rng = np.random.default_rng(n)
+    x, y = rng.normal(size=(n, dim)), rng.normal(size=(m, dim)) * 0.5 + 1
+    a, b = rng.random(n) + 0.01, rng.random(m) + 0.01
+    a, b = a / a.sum(), b / b.sum()
+    plan = deblais.solve(x, y, a, b)
+    assert plan.method == "decomposition"
+    check(plan, x, y, a, b)
+    assert deblais.solve(x, y, a, b, method="simplex", threads=1).cost == pytest.approx(plan.cost, rel=1e-10)
+
+
+def test_integer_masses_give_integer_flows():
+    rng = np.random.default_rng(0)
+    x, y = rng.random((80, 2)), rng.random((50, 2))
+    a = rng.integers(1, 6, 80).astype(float)
+    b = rng.integers(1, 6, 50).astype(float)
+    b[0] += a.sum() - b.sum() if a.sum() > b.sum() else 0
+    a[0] += b.sum() - a.sum()
+    plan = deblais.solve(x, y, a, b)
+    assert plan.stats["integer_flows"]
+    assert (plan.mass == np.round(plan.mass)).all()
+    check(plan, x, y, a, b)
+    real = deblais.solve(x, y, a, b, flows="real")
+    assert not real.stats["integer_flows"] and real.cost == pytest.approx(plan.cost, rel=1e-11)
+
+
+def test_input_forms():
+    rng = np.random.default_rng(1)
+    x, y = rng.random((40, 3)), rng.random((30, 3))
+    cost = deblais.solve(x, y).cost
+    assert deblais.wasserstein2(x, y) == cost
+    assert deblais.solve(x.tolist(), y.tolist()).cost == cost
+    assert deblais.solve(np.asfortranarray(x), y[::-1][::-1]).cost == cost
+    big = np.zeros((80, 6))
+    big[::2, ::2] = x
+    assert deblais.solve(big[::2, ::2], y).cost == cost  # strided view
+    assert deblais.solve(x.astype(np.float32), y.astype(np.float32)).cost == pytest.approx(cost, rel=1e-5)
+    # one dimension: (n,) and (n, 1) are the same problem, sorted or not
+    u, v = rng.random(50), rng.random(70)
+    line = deblais.solve(u, v)
+    assert line.method == "line" and line.cost == deblais.solve(u[:, None], v[:, None]).cost
+    assert line.cost == pytest.approx(reference(u, v, np.full(50, 1 / 50), np.full(70, 1 / 70)), rel=1e-9)
+    assert deblais.solve(u, v, potentials=False).f is None
+
+
+def test_zero_masses_and_rescaling():
+    rng = np.random.default_rng(2)
+    x, y = rng.random((50, 2)), rng.random((40, 2))
+    a, b = rng.random(50), rng.random(40)
+    a[::5] = 0
+    b[1::7] = 0
+    b *= a.sum() / b.sum()
+    plan = deblais.solve(x, y, a, b)
+    check(plan, x, y, a, b)
+    assert (a[plan.source] > 0).all() and (b[plan.target] > 0).all()
+    assert np.isnan(plan.map()[::5]).all() and np.isfinite(plan.map()[1::5]).all()
+    # other units: the cost is linear in the total mass
+    assert deblais.solve(x, y, 3 * a, 3 * b).cost == pytest.approx(3 * plan.cost, rel=1e-11)
+
+
+def test_plan_views():
+    rng = np.random.default_rng(3)
+    x, y = rng.random((30, 2)), rng.random((20, 2))
+    plan = deblais.solve(x, y)
+    P = plan.dense()
+    assert P.shape == (30, 20) and P.sum() == pytest.approx(1)
+    np.testing.assert_array_equal(plan.sparse().toarray(), P)
+    np.testing.assert_allclose(plan.map(), 30 * P @ y, atol=1e-13)
+    labels = rng.random(20)
+    np.testing.assert_allclose(plan.map(labels), 30 * P @ labels, atol=1e-13)
+    assert plan.source.dtype == np.int64 and (np.diff(plan.source) >= 0).all()
+    assert "Plan(cost=" in repr(plan)
+    with pytest.raises(ValueError, match="not an assignment"):
+        plan.assignment()
+
+
+def test_automatic_mode():
+    assert deblais.recipe(1, 10**7, 10**7)["method"] == "line"
+    assert deblais.recipe(2, 1000, 1000)["method"] == "simplex"
+    assert deblais.recipe(3, 10**6, 10**6) == {"method": "decomposition", "sweeps": 2, "cell": 512}
+
+
+def test_threads():
+    rng = np.random.default_rng(4)
+    x, y = rng.random((3000, 2)), rng.random((3000, 2))
+    one = deblais.solve(x, y, threads=1)
+    assert one.stats["threads"] == 1
+    assert deblais.solve(x, y, threads=2).cost == pytest.approx(one.cost, rel=1e-12)
+    info = deblais.openmp_info()
+    assert info["threads"] >= 1 and set(info) == {"enabled", "threads", "runtime"}
+
+
+@pytest.mark.parametrize("call", [
+    lambda x, y: deblais.solve(x, y[:, :2]),
+    lambda x, y: deblais.solve(x[:0], y),
+    lambda x, y: deblais.solve(x[None], y),
+    lambda x, y: deblais.solve(np.zeros((4, deblais.max_dim + 1)), np.zeros((4, deblais.max_dim + 1))),
+    lambda x, y: deblais.solve(x, y, np.ones(3)),
+    lambda x, y: deblais.solve(x, y, -np.ones(len(x))),
+    lambda x, y: deblais.solve(x, y, np.zeros(len(x))),
+    lambda x, y: deblais.solve(x, y, np.ones(len(x)), 2 * np.ones(len(y)) * len(x) / len(y)),
+    lambda x, y: deblais.solve(np.where(x > 0.5, np.nan, x), y),
+    lambda x, y: deblais.solve(x, y, method="sinkhorn"),
+    lambda x, y: deblais.solve(x, y, method="line"),
+    lambda x, y: deblais.solve(x, y, flows="exact"),
+    lambda x, y: deblais.solve(x, y, np.linspace(0.3, 1.7, len(x)), np.full(len(y), len(x) / len(y)), flows="integer"),
+])
+def test_invalid_inputs(call):
+    rng = np.random.default_rng(5)
+    with pytest.raises(ValueError, match="deblais"):
+        call(rng.random((10, 3)), rng.random((8, 3)))

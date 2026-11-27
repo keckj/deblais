@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Exact optimal transport on the line, in closed form.
+//
+// For a cost c(x, y) = h(x - y) with h convex (squared distance, |x - y|^p
+// with p >= 1, ...), the monotone rearrangement is optimal: both clouds are
+// sorted and the mass is shipped in order (north-west corner rule). The cost
+// of the run is two sorts, everything else is linear:
+//   - parallel sample sort of the two clouds;
+//   - cumulative masses A (sources) and B (targets) in sorted order;
+//   - source i ships to the targets lo[i] .. hi[i], the flow of the arc (i, j)
+//     being min(A[i], B[j]) - max(A[i-1], B[j-1]);
+//   - the staircase of these arcs is a spanning tree, optimal for any cost
+//     with the Monge property, which gives the potentials by a prefix sum.
+// The result does not depend on the number of threads (sums by fixed blocks).
+//
+// Same conventions as PoolSimplex: supplies >= 0 at the sources and <= 0 at
+// the targets, reduced cost c(i, j) + u[i] - v[j] >= 0, zero on the plan.
+// The problem must be balanced (equal total masses, up to rounding).
+#ifndef DEBLAIS_DETAIL_LINE_HPP
+#define DEBLAIS_DETAIL_LINE_HPP
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
+#include <vector>
+#include "parallel.hpp"
+
+namespace deblais::detail {
+
+  struct SqDist1D {
+    double operator()(double x, double y) const {
+      const double d = x - y;
+      return d * d;
+    }
+  };
+
+  template <typename Flow = double>
+  class LineTransport {
+    // cumulative masses: exact for integer flows
+    using Sum = typename std::conditional<std::is_integral<Flow>::value, int64_t, double>::type;
+    struct Key {
+      double k;
+      int i;
+      bool operator<(const Key &o) const { return k < o.k || (k == o.k && i < o.i); }
+    };
+    static const int BLOCK = 1 << 15;
+
+   public:
+    LineTransport(const double *x, int n1, const double *y, int n2) : _x(x), _y(y), _n1(n1), _n2(n2), _cost(0), _has_pot(false) {}
+
+    /// Supplies of the n1 sources (>= 0) and of the n2 targets (<= 0), same total mass.
+    /// With an integer Flow, the supplies must be integers.
+    void supply(const double *s1, const double *s2) { _s1 = s1, _s2 = s2; }
+
+    /// Solves for the cost c(x, y), which must be a convex function of x - y.
+    template <typename Cost>
+    void run(Cost c, bool potentials = true) {
+      sortKeys(_x, _n1, _sx);
+      sortKeys(_y, _n2, _sy);
+      cumulate(_s1, _sx, 1.0, _A);
+      cumulate(_s2, _sy, -1.0, _B);
+      staircase();
+      const int nb = (_n1 + BLOCK - 1) / BLOCK;
+      std::vector<double> part(nb, 0);
+#pragma omp parallel for schedule(dynamic, 1)
+      for (int b = 0; b < nb; ++b) {
+        double s = 0;
+        for (int i = b * BLOCK, e = std::min(_n1, i + BLOCK); i < e; ++i)
+          for (int j = _lo[i]; j <= _hi[i]; ++j) {
+            const Sum f = flow(i, j);
+            if (f > 0) s += (double)f * c(_sx[i].k, _sy[j].k);
+          }
+        part[b] = s;
+      }
+      _cost = 0;
+      for (int b = 0; b < nb; ++b) _cost += part[b];
+      _has_pot = potentials;
+      if (potentials) dual(c);
+    }
+    void run() { run(SqDist1D()); }
+
+    double totalCost() const { return _cost; }
+
+    /// Number of arcs of the plan (at most n1 + n2 - 1).
+    size_t arcs() const {
+      size_t m = 0;
+#pragma omp parallel for schedule(static) reduction(+ : m)
+      for (int i = 0; i < _n1; ++i)
+        for (int j = _lo[i]; j <= _hi[i]; ++j) m += flow(i, j) > 0;
+      return m;
+    }
+
+    /// f(i, j, flow) for every arc of the plan, in increasing position on the line.
+    template <typename F>
+    void forEachFlow(F f) const {
+      for (int i = 0; i < _n1; ++i)
+        for (int j = _lo[i]; j <= _hi[i]; ++j) {
+          const Sum fl = flow(i, j);
+          if (fl > 0) f(_sx[i].i, _sy[j].i, (Flow)fl);
+        }
+    }
+
+    /// For an assignment (n1 == n2, unit masses): the target of every source.
+    void assignment(std::vector<int> &target) const {
+      target.assign(_n1, -1);
+#pragma omp parallel for schedule(static)
+      for (int i = 0; i < _n1; ++i)
+        for (int j = _lo[i]; j <= _hi[i]; ++j)
+          if (flow(i, j) > 0) target[_sx[i].i] = _sy[j].i;
+    }
+
+    /// Potentials (run with potentials = true): c(i, j) + lo[i] - v[j] >= 0, zero on the plan.
+    void sourcePotentials(std::vector<double> &lo) const {
+      lo.assign(_n1, 0);
+      if (!_has_pot) return;
+#pragma omp parallel for schedule(static)
+      for (int i = 0; i < _n1; ++i) lo[_sx[i].i] = _u[i];
+    }
+    void targetPotentials(std::vector<double> &v) const {
+      v.assign(_n2, 0);
+      if (!_has_pot) return;
+#pragma omp parallel for schedule(static)
+      for (int j = 0; j < _n2; ++j) v[_sy[j].i] = _v[j];
+    }
+
+   private:
+    static Sum toSum(double m) { return std::is_integral<Flow>::value ? (Sum)std::llround(m) : (Sum)m; }
+
+    Sum flow(int i, int j) const {
+      const Sum a0 = i ? _A[i - 1] : Sum(0), b0 = j ? _B[j - 1] : Sum(0);
+      return std::min(_A[i], _B[j]) - std::max(a0, b0);
+    }
+
+    // Parallel sample sort of the points by coordinate (ties by index).
+    static void sortKeys(const double *x, int n, std::vector<Key> &s) {
+      s.resize(n);
+#pragma omp parallel for schedule(static)
+      for (int i = 0; i < n; ++i) s[i].k = x[i], s[i].i = i;
+      int T = 1;
+#ifdef _OPENMP
+      T = omp_get_max_threads();
+#endif
+      if (T == 1 || n < (1 << 16)) {
+        std::sort(s.begin(), s.end());
+        return;
+      }
+      const int nbuck = std::min(4 * T, n / 4096), over = 32;
+      std::vector<Key> sample((size_t)nbuck * over);
+      for (size_t q = 0; q < sample.size(); ++q) sample[q] = s[(size_t)((double)q * n / sample.size())];
+      std::sort(sample.begin(), sample.end());
+      std::vector<Key> split(nbuck - 1);
+      for (int b = 1; b < nbuck; ++b) split[b - 1] = sample[(size_t)b * over];
+      std::vector<std::vector<size_t>> cnt(T, std::vector<size_t>(nbuck + 1, 0));
+      std::vector<int> buck(n);
+      std::vector<Key> out(n);
+      std::vector<size_t> start(nbuck + 1, 0);
+#pragma omp parallel num_threads(T)
+      {
+        const int t = omp_get_thread_num();
+        std::vector<size_t> &c = cnt[t];
+#pragma omp for schedule(static)
+        for (int i = 0; i < n; ++i) {
+          buck[i] = (int)(std::upper_bound(split.begin(), split.end(), s[i]) - split.begin());
+          ++c[buck[i]];
+        }
+#pragma omp single
+        {
+          size_t pos = 0;
+          for (int b = 0; b < nbuck; ++b) {
+            start[b] = pos;
+            for (int q = 0; q < T; ++q) {
+              const size_t k = cnt[q][b];
+              cnt[q][b] = pos;
+              pos += k;
+            }
+          }
+          start[nbuck] = pos;
+        }
+#pragma omp for schedule(static)
+        for (int i = 0; i < n; ++i) out[c[buck[i]]++] = s[i];
+#pragma omp for schedule(dynamic, 1)
+        for (int b = 0; b < nbuck; ++b) std::sort(out.begin() + start[b], out.begin() + start[b + 1]);
+      }
+      s.swap(out);
+    }
+
+    // Cumulative masses in sorted order, by fixed blocks.
+    void cumulate(const double *m, const std::vector<Key> &s, double sign, std::vector<Sum> &C) const {
+      const int n = (int)s.size(), nb = (n + BLOCK - 1) / BLOCK;
+      C.resize(n);
+      std::vector<Sum> tot(nb + 1, 0);
+#pragma omp parallel for schedule(static)
+      for (int b = 0; b < nb; ++b) {
+        Sum acc = 0;
+        for (int i = b * BLOCK, e = std::min(n, i + BLOCK); i < e; ++i) C[i] = acc += toSum(sign * m[s[i].i]);
+        tot[b + 1] = acc;
+      }
+      for (int b = 0; b < nb; ++b) tot[b + 1] += tot[b];
+#pragma omp parallel for schedule(static)
+      for (int b = 1; b < nb; ++b)
+        for (int i = b * BLOCK, e = std::min(n, i + BLOCK); i < e; ++i) C[i] += tot[b];
+    }
+
+    // hi[i]: first target whose cumulative mass reaches the one of source i;
+    // lo[i]: hi[i-1], or the next one when target hi[i-1] is full. The
+    // intervals lo..hi cover the targets and consecutive ones overlap by at
+    // most one target: a monotone staircase.
+    void staircase() {
+      _lo.resize(_n1), _hi.resize(_n1);
+      const int nb = (_n1 + BLOCK - 1) / BLOCK;
+#pragma omp parallel for schedule(dynamic, 1)
+      for (int b = 0; b < nb; ++b) {
+        const int i0 = b * BLOCK, e = std::min(_n1, i0 + BLOCK);
+        int j = (int)(std::lower_bound(_B.begin(), _B.end(), _A[i0]) - _B.begin());
+        for (int i = i0; i < e; ++i) {
+          while (j < _n2 - 1 && _B[j] < _A[i]) ++j;
+          _hi[i] = std::min(j, _n2 - 1);
+        }
+      }
+      _hi[_n1 - 1] = _n2 - 1;
+#pragma omp parallel for schedule(static)
+      for (int i = 0; i < _n1; ++i) {
+        if (i == 0) {
+          _lo[i] = 0;
+          continue;
+        }
+        const int p = _hi[i - 1];
+        _lo[i] = std::min(_hi[i], p + (_B[p] <= _A[i - 1] ? 1 : 0));
+      }
+    }
+
+    // Potentials along the staircase: sources i and i + 1 are linked through
+    // the target hi[i] (by an arc of the plan or by a free arc with no flow).
+    template <typename Cost>
+    void dual(Cost c) {
+      _u.resize(_n1), _v.resize(_n2);
+      const int nb = (_n1 + BLOCK - 1) / BLOCK;
+      std::vector<double> tot(nb + 1, 0);
+#pragma omp parallel for schedule(static)
+      for (int b = 0; b < nb; ++b) {
+        double acc = 0;
+        for (int i = b * BLOCK, e = std::min(_n1, i + BLOCK); i < e; ++i) {
+          _u[i] = acc;  // potential of i relative to the first source of the block
+          if (i + 1 < _n1) acc += c(_sx[i].k, _sy[_hi[i]].k) - c(_sx[i + 1].k, _sy[_hi[i]].k);
+        }
+        tot[b + 1] = acc;
+      }
+      for (int b = 0; b < nb; ++b) tot[b + 1] += tot[b];
+#pragma omp parallel for schedule(static)
+      for (int b = 0; b < nb; ++b)
+        for (int i = b * BLOCK, e = std::min(_n1, i + BLOCK); i < e; ++i) {
+          _u[i] += tot[b];
+          // the target shared with the previous source is written by that one
+          for (int j = _lo[i] + (i > 0 && _lo[i] == _hi[i - 1] ? 1 : 0); j <= _hi[i]; ++j) _v[j] = c(_sx[i].k, _sy[j].k) + _u[i];
+        }
+    }
+
+    const double *_x, *_y, *_s1 = nullptr, *_s2 = nullptr;
+    int _n1, _n2;
+    double _cost;
+    bool _has_pot;
+    std::vector<Key> _sx, _sy;
+    std::vector<Sum> _A, _B;
+    std::vector<int> _lo, _hi;
+    std::vector<double> _u, _v;
+  };
+
+
+}  // namespace deblais::detail
+
+#endif

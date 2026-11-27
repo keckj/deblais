@@ -1,0 +1,59 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpp:
+    name: C++ (${{ matrix.compiler }}, OpenMP ${{ matrix.openmp }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++-13, g++-14]
+        openmp: ["ON", "OFF"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: >
+          cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+          -DDEBLAIS_OPENMP=${{ matrix.openmp }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+      - run: cmake --build build -j 4
+      - run: ctest --test-dir build --output-on-failure
+      - name: Installed package (find_package)
+        run: |
+          cmake --install build --prefix "$RUNNER_TEMP/prefix"
+          mkdir "$RUNNER_TEMP/consumer" && cd "$RUNNER_TEMP/consumer"
+          cp "$GITHUB_WORKSPACE/examples/certify.cpp" main.cpp
+          printf 'cmake_minimum_required(VERSION 3.18)\nproject(consumer CXX)\nfind_package(deblais REQUIRED)\nadd_executable(main main.cpp)\ntarget_link_libraries(main PRIVATE deblais::deblais)\n' > CMakeLists.txt
+          cmake -S . -B build -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/prefix" -DCMAKE_BUILD_TYPE=Release
+          cmake --build build && ./build/main
+
+  python:
+    name: Python ${{ matrix.python }}${{ matrix.torch && ', PyTorch' || '' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: "3.10", torch: true}
+          - {python: "3.13", torch: true}
+          - {python: "3.12", torch: false}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - if: matrix.torch
+        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install ".[test]"
+      - run: pytest -q

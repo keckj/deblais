@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Tests of the C++ library, without a test framework: every solve is checked
+// by its dual certificate (marginals, duality gap, dual feasibility over all
+// the pairs), which proves optimality without a reference solver.
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <deblais/deblais.hpp>
+
+using deblais::Certificate;
+using deblais::Cloud;
+using deblais::Method;
+using deblais::Options;
+using deblais::Plan;
+
+namespace {
+
+  int failures = 0, checks = 0;
+
+#define CHECK(cond)                                                    \
+  do {                                                                 \
+    ++checks;                                                          \
+    if (!(cond)) {                                                     \
+      ++failures;                                                      \
+      std::printf("  FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond);  \
+    }                                                                  \
+  } while (0)
+
+#define CHECK_NEAR(a, b, tol)                                                                     \
+  do {                                                                                            \
+    ++checks;                                                                                     \
+    const double a_ = (a), b_ = (b);                                                              \
+    if (!(std::abs(a_ - b_) <= (tol) * (1 + std::abs(b_)))) {                                     \
+      ++failures;                                                                                 \
+      std::printf("  FAILED %s:%d: %s = %.17g, expected %.17g\n", __FILE__, __LINE__, #a, a_, b_); \
+    }                                                                                             \
+  } while (0)
+
+  template <typename E, typename F>
+  bool throws(F f) {
+    try {
+      f();
+    } catch (const E&) {
+      return true;
+    } catch (...) {
+    }
+    return false;
+  }
+
+  struct Problem {
+    int dim = 2;
+    std::vector<double> x, y, a, b;
+    Cloud source() const { return Cloud(x.data(), x.size() / dim, a.empty() ? nullptr : a.data()); }
+    Cloud target() const { return Cloud(y.data(), y.size() / dim, b.empty() ? nullptr : b.data()); }
+  };
+
+  enum Masses { uniform, real, integer };
+
+  Problem random(int dim, std::size_t n1, std::size_t n2, Masses masses, unsigned seed) {
+    Problem p;
+    p.dim = dim;
+    std::mt19937_64 rng(seed);
+    std::uniform_real_distribution<double> U(0, 1);
+    p.x.resize(n1 * dim);
+    p.y.resize(n2 * dim);
+    for (double& v : p.x) v = U(rng);
+    for (double& v : p.y) v = 0.3 + 0.8 * U(rng);
+    if (masses == uniform) return p;
+    p.a.resize(n1);
+    p.b.resize(n2);
+    double sa = 0, sb = 0;
+    for (double& v : p.a) sa += v = masses == integer ? 1 + std::floor(4 * U(rng)) : 0.05 + U(rng);
+    for (double& v : p.b) sb += v = masses == integer ? 1 + std::floor(4 * U(rng)) : 0.05 + U(rng);
+    if (masses == integer) {
+      (sa > sb ? p.b[0] : p.a[0]) += std::abs(sa - sb);
+    } else {
+      for (double& v : p.a) v /= sa;
+      for (double& v : p.b) v /= sb;
+    }
+    return p;
+  }
+
+  Certificate certify(const Problem& p, const Plan& plan) {
+    switch (p.dim) {
+      case 1: return deblais::certify<1>(p.source(), p.target(), plan);
+      case 2: return deblais::certify<2>(p.source(), p.target(), plan);
+      case 3: return deblais::certify<3>(p.source(), p.target(), plan);
+      default: return deblais::certify<4>(p.source(), p.target(), plan);
+    }
+  }
+
+  Plan solveChecked(const Problem& p, const Options& o = Options()) {
+    const Plan plan = deblais::solve(p.dim, p.source(), p.target(), o);
+    const Certificate c = certify(p, plan);
+    CHECK(c.optimal(1e-9));
+    if (!c.optimal(1e-9))
+      std::printf("    dimension %d: gap %.2e, marginals %.2e, dual violation %.2e\n", p.dim, c.gap, c.marginal_error,
+                  c.dual_violation);
+    CHECK_NEAR(plan.cost, c.primal, 1e-12);
+    CHECK(plan.size() <= p.x.size() / p.dim + p.y.size() / p.dim - 1);
+    CHECK(plan.method != Method::automatic);
+    for (std::size_t k = 1; k < plan.size(); ++k)
+      CHECK(plan.source[k - 1] < plan.source[k] ||
+            (plan.source[k - 1] == plan.source[k] && plan.target[k - 1] < plan.target[k]));
+    return plan;
+  }
+
+  // ---- tests
+
+  void certificates() {
+    for (int dim = 1; dim <= 4; ++dim)
+      for (Masses m : {uniform, real, integer})
+        for (auto [n1, n2] : {std::pair<int, int>{1, 1}, {1, 17}, {23, 1}, {64, 64}, {300, 211}, {2500, 2500}, {4000, 3100}}) {
+          if (dim == 4 && n1 > 3000) continue;
+          const Plan plan = solveChecked(random(dim, n1, n2, m, 100 * dim + n1));
+          // a single point on each side is a uniform problem, whatever its mass
+          CHECK(plan.stats.integer_flows == (m != real || (n1 == 1 && n2 == 1)));
+        }
+  }
+
+  void methodsAgree() {
+    for (int dim : {2, 3})
+      for (Masses m : {uniform, real, integer}) {
+        const Problem p = random(dim, 3500, m == uniform ? 3500 : 2900, m, 7);
+        double ref = 0;
+        for (Method method : {Method::simplex, Method::multiscale, Method::decomposition}) {
+          Options o;
+          o.method = method;
+          const Plan plan = solveChecked(p, o);
+          CHECK(plan.method == method);
+          if (method == Method::simplex) ref = plan.cost;
+          CHECK_NEAR(plan.cost, ref, 1e-11);
+        }
+      }
+    // real flows on integer masses: same optimum
+    const Problem p = random(2, 3000, 2600, integer, 11);
+    Options o;
+    o.flows = deblais::Flows::real;
+    const Plan real_plan = solveChecked(p, o);
+    CHECK(!real_plan.stats.integer_flows);
+    CHECK_NEAR(real_plan.cost, solveChecked(p).cost, 1e-11);
+    // assignment without the auction
+    const Problem q = random(2, 6000, 6000, uniform, 3);
+    Options no_auction;
+    no_auction.auction = false;
+    const Plan with = solveChecked(q), without = solveChecked(q, no_auction);
+    CHECK(with.stats.auction_bids > 0 && without.stats.auction_bids == 0);
+    CHECK_NEAR(with.cost, without.cost, 1e-11);
+  }
+
+  void automaticMode() {
+    CHECK(deblais::recipe(1, 10, 10).method == Method::line);
+    CHECK(deblais::recipe(1, 10000000, 10000000).method == Method::line);
+    CHECK(deblais::recipe(2, 1999, 500).method == Method::simplex);
+    CHECK(deblais::recipe(2, 500, 2000).method == Method::decomposition);
+    CHECK(deblais::recipe(3, 1000000, 1000000).sweeps == 2);
+    Options o;
+    o.method = Method::multiscale;
+    CHECK(deblais::recipe(2, 10, 10, o).method == Method::multiscale);
+    o.method = Method::decomposition;
+    o.sweeps = 0;
+    CHECK(deblais::recipe(2, 5000, 5000, o).method == Method::multiscale);
+    CHECK(solveChecked(random(1, 500, 400, real, 1)).method == Method::line);
+    CHECK(solveChecked(random(2, 500, 400, real, 1)).method == Method::simplex);
+    CHECK(solveChecked(random(2, 2500, 2400, real, 1)).method == Method::decomposition);
+    // the simplex also solves problems of dimension 1
+    const Problem p = random(1, 800, 700, real, 5);
+    o = Options();
+    o.method = Method::simplex;
+    CHECK_NEAR(solveChecked(p, o).cost, solveChecked(p).cost, 1e-11);
+  }
+
+  void knownSolutions() {
+    // the same cloud twice: zero cost, identity plan
+    Problem p = random(3, 700, 700, uniform, 2);
+    p.y = p.x;
+    Plan plan = solveChecked(p);
+    CHECK_NEAR(plan.cost, 0, 1e-15);
+    for (std::size_t k = 0; k < plan.size(); ++k) CHECK(plan.source[k] == plan.target[k]);
+
+    // a translation is its own optimal map: cost |t|^2
+    p = random(2, 3000, 3000, uniform, 4);
+    for (std::size_t i = 0; i < 3000; ++i) p.y[2 * i] = p.x[2 * i] + 0.5, p.y[2 * i + 1] = p.x[2 * i + 1] - 0.25;
+    plan = solveChecked(p);
+    CHECK_NEAR(plan.cost, 0.5 * 0.5 + 0.25 * 0.25, 1e-12);
+    for (std::size_t k = 0; k < plan.size(); ++k) CHECK(plan.source[k] == plan.target[k]);
+
+    // points of a line in the plane: same cost as the closed form on the line
+    const Problem line = random(1, 2600, 2100, real, 9);
+    Problem flat = line;
+    flat.dim = 2;
+    flat.x.assign(2 * 2600, 0.0);
+    flat.y.assign(2 * 2100, 0.0);
+    for (std::size_t i = 0; i < 2600; ++i) flat.x[2 * i] = line.x[i];
+    for (std::size_t j = 0; j < 2100; ++j) flat.y[2 * j] = line.y[j];
+    CHECK_NEAR(solveChecked(flat).cost, solveChecked(line).cost, 1e-11);
+
+    // two points to one: everything goes to the single target
+    const std::vector<double> x = {0, 0, 2, 0}, y = {1, 1};
+    plan = deblais::solve(2, x, y);
+    CHECK(plan.size() == 2);
+    CHECK_NEAR(plan.cost, 2, 1e-15);
+    CHECK_NEAR(plan.mass[0] + plan.mass[1], 1, 1e-15);
+  }
+
+  void degenerateInputs() {
+    // points of zero mass get no arc but a feasible potential
+    Problem p = random(2, 600, 500, real, 3);
+    double moved = 0;
+    for (std::size_t i = 0; i < 600; i += 7) moved += p.a[i], p.a[i] = 0;
+    p.a[1] += moved;
+    for (std::size_t j = 3; j < 500; j += 11) p.b[4] += p.b[j], p.b[j] = 0;
+    Plan plan = solveChecked(p);
+    for (std::size_t k = 0; k < plan.size(); ++k) CHECK(p.a[plan.source[k]] > 0 && p.b[plan.target[k]] > 0);
+
+    // duplicated points, and all the points at the same place
+    p = random(2, 900, 900, real, 6);
+    for (std::size_t i = 0; i < 900; ++i) p.x[2 * i] = p.x[2 * (i % 30)], p.x[2 * i + 1] = p.x[2 * (i % 30) + 1];
+    solveChecked(p);
+    p.x.assign(p.x.size(), 0.25);
+    solveChecked(p);
+    p.y.assign(p.y.size(), 0.75);
+    CHECK_NEAR(solveChecked(p).cost, 0.5, 1e-12);
+
+    // masses in other units, and totals that differ by rounding
+    p = random(3, 400, 300, real, 8);
+    const double cost = solveChecked(p).cost;
+    for (double& v : p.a) v *= 1000;
+    for (double& v : p.b) v *= 1000 * (1 + 1e-9);
+    CHECK_NEAR(deblais::solve(3, p.source(), p.target()).cost, 1000 * cost, 1e-10);
+
+    // large coordinates far from the origin
+    p = random(2, 2500, 2500, real, 12);
+    for (double& v : p.x) v = 1e6 + 1e3 * v;
+    for (double& v : p.y) v = 1e6 + 1e3 * v;
+    solveChecked(p);
+  }
+
+  void invalidInputs() {
+    const std::vector<double> x = {0, 0, 1, 1}, y = {0, 1, 1, 0}, one = {1, 1};
+    using Bad = std::invalid_argument;
+    CHECK(throws<Bad>([&] { deblais::solve(2, Cloud(x.data(), 0), Cloud(y.data(), 2)); }));
+    CHECK(throws<Bad>([&] { deblais::solve(2, Cloud(nullptr, 2), Cloud(y.data(), 2)); }));
+    CHECK(throws<Bad>([&] { deblais::solve(0, Cloud(x.data(), 2), Cloud(y.data(), 2)); }));
+    CHECK(throws<Bad>([&] { deblais::solve(DEBLAIS_MAX_DIM + 1, Cloud(x.data(), 1), Cloud(y.data(), 1)); }));
+    CHECK(throws<Bad>([&] { deblais::solve(3, x, y); }));
+    CHECK(throws<Bad>([&] { deblais::solve(2, x, {1, 2}, y, {1, 1}); }));
+    CHECK(throws<Bad>([&] { deblais::solve(2, x, {1, -1}, y, one); }));
+    CHECK(throws<Bad>([&] { deblais::solve(2, x, {0, 0}, y, one); }));
+    CHECK(throws<Bad>([&] { deblais::solve(2, x, {1, std::nan("")}, y, one); }));
+    CHECK(throws<Bad>([&] { deblais::solve(2, {0, 0, 1, INFINITY}, y); }));
+    Options o;
+    o.method = Method::line;
+    CHECK(throws<Bad>([&] { deblais::solve(2, x, y, o); }));
+    o = Options();
+    o.flows = deblais::Flows::integer;
+    CHECK(throws<Bad>([&] { deblais::solve(2, x, {0.5, 1.5}, y, {1.25, 0.75}, o); }));
+  }
+
+  void interfaces() {
+    const std::vector<std::array<double, 3>> x = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, y = {{0, 0, 1}, {1, 0, 1}, {0, 1, 1}};
+    Plan plan = deblais::solve(x, y);
+    CHECK_NEAR(plan.cost, 1, 1e-15);
+    plan = deblais::solve(x, {1, 2, 3}, y, {3, 2, 1});
+    CHECK(plan.stats.integer_flows);
+    CHECK_NEAR(plan.mass[0] + plan.mass[1] + plan.mass[2] + (plan.size() > 3 ? plan.mass[3] : 0), 6, 1e-15);
+
+    // without potentials on the line
+    Options o;
+    o.potentials = false;
+    const Problem p = random(1, 100, 80, real, 1);
+    plan = deblais::solve(1, p.source(), p.target(), o);
+    CHECK(plan.potential_source.empty() && plan.potential_target.empty());
+    CHECK_NEAR(plan.cost, solveChecked(p).cost, 1e-13);
+
+    // the number of threads does not change the optimum
+    const Problem q = random(2, 5000, 4000, real, 21);
+    o = Options();
+    o.threads = 1;
+    const Plan serial = solveChecked(q, o);
+    CHECK(serial.stats.threads == 1);
+    CHECK_NEAR(serial.cost, solveChecked(q).cost, 1e-11);
+    CHECK(std::string(deblais::version) == DEBLAIS_VERSION_STRING);
+  }
+
+}  // namespace
+
+int main() {
+  const std::pair<const char*, std::function<void()>> tests[] = {
+      {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
+      {"known solutions", knownSolutions}, {"degenerate inputs", degenerateInputs},
+      {"invalid inputs", invalidInputs},   {"interfaces", interfaces}};
+  for (const auto& [name, test] : tests) {
+    const int before = failures;
+    test();
+    std::printf("%-18s %s\n", name, failures == before ? "ok" : "FAILED");
+  }
+  std::printf("%d checks, %d failures\n", checks, failures);
+  return failures ? 1 : 0;
+}

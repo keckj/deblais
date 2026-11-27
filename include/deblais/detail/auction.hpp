@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Auction with epsilon scaling for the assignment problem
+// (n sources, n targets, unit masses, squared distance), used by
+// multiscale.hpp to warm start the simplex: the result is an assignment
+// within n eps of the optimum and its potentials, not a certified optimum.
+//
+// Reduced cost of (i, j): c(i, j) + u[i] - v[j]. A source bids on the target
+// that minimizes c - v; a bid lowers v of the target.
+// eps-CS: the arc of every source is within eps of its best arc.
+// Every source keeps a small pool of its best arcs and a lower bound L of
+// c - v over the others; the pool is rebuilt by a scan of the targets, by
+// blocks of consecutive targets (close in space when the points are sorted
+// along a space filling curve) pruned by their bounding boxes.
+#ifndef DEBLAIS_DETAIL_AUCTION_HPP
+#define DEBLAIS_DETAIL_AUCTION_HPP
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <limits>
+#include <vector>
+#include "parallel.hpp"
+
+#include "cost.hpp"
+
+namespace deblais::detail {
+
+  struct AuctionOptions {
+    double eps0, eps1, theta;  // first and last eps, division factor between two phases
+    double pool_thr;           // first pool: arcs within this of the arc of the source
+    int cap;                   // arcs per pool (at most 64)
+    int serial_below;          // bidders below which the bidding runs on one thread
+    long budget, per_thread;   // bids per thread and round, bidders per thread
+    AuctionOptions() : eps0(0), eps1(0), theta(4), pool_thr(0), cap(24), serial_below(4096), budget(4096), per_thread(16) {}
+  };
+
+  template <typename CostPolicy>
+  struct Auction {
+    const CostPolicy &cost;
+    const int n;
+    const AuctionOptions o;
+    std::vector<int> asg, owner, pj, cnt;
+    std::vector<double> pc, u, v;
+    std::vector<int> alt;  // best other target of a source when it is below its own, or -1
+    size_t bids = 0, rounds = 0, scans = 0;
+
+    Auction(const CostPolicy &c, int n_, const AuctionOptions &opt) : cost(c), n(n_), o(opt) {}
+
+#ifdef _OPENMP
+    static int threads() { return omp_get_max_threads(); }
+    static int thread() { return omp_get_thread_num(); }
+    static int team_size() { return omp_get_num_threads(); }
+#else
+    static int threads() { return 1; }
+    static int thread() { return 0; }
+    static int team_size() { return 1; }
+#endif
+
+    // best and second best value of the pool of i; returns the slot of the best
+    inline int best2(int i, double &w1, double &w2) const {
+      const size_t base = (size_t)i * o.cap;
+      int kb = -1;
+      w1 = w2 = std::numeric_limits<double>::infinity();
+      for (int k = 0; k < cnt[i]; ++k) {
+        const double w = pc[base + k] - v[pj[base + k]];
+        if (w < w1) {
+          w2 = w1;
+          w1 = w;
+          kb = k;
+        } else if (w < w2) {
+          w2 = w;
+        }
+      }
+      return kb;
+    }
+
+    // L[i]: lower bound of c - v over the arcs of i that are not in its pool
+    // (v only decreases, so the bound stays valid)
+    std::vector<double> L, thr;
+    // blocks of consecutive targets: bounding box and upper bound of v
+    enum { FB = 64, SB = 32 };
+    int nb = 0, ns = 0;
+    enum { DIM = sizeof(((CostPolicy *)0)->xs) / sizeof(std::vector<double>) };
+    std::vector<double> blo[DIM], bhi[DIM], bv, slo[DIM], shi[DIM], sv;
+
+    void buildBlocks() {
+      nb = (n + FB - 1) / FB;
+      ns = (nb + SB - 1) / SB;
+      for (int d = 0; d < DIM; ++d) blo[d].resize(nb), bhi[d].resize(nb), slo[d].resize(ns), shi[d].resize(ns);
+      bv.resize(nb);
+      sv.resize(ns);
+#pragma omp parallel for schedule(static)
+      for (int g = 0; g < ns; ++g) {
+        const int b0 = g * SB, b1 = std::min(nb, b0 + SB);
+        for (int b = b0; b < b1; ++b) {
+          const int j0 = b * FB, j1 = std::min(n, j0 + FB);
+          bv[b] = *std::max_element(v.begin() + j0, v.begin() + j1);
+          for (int d = 0; d < DIM; ++d) {
+            blo[d][b] = *std::min_element(cost.ys[d].begin() + j0, cost.ys[d].begin() + j1);
+            bhi[d][b] = *std::max_element(cost.ys[d].begin() + j0, cost.ys[d].begin() + j1);
+          }
+        }
+        sv[g] = *std::max_element(bv.begin() + b0, bv.begin() + b1);
+        for (int d = 0; d < DIM; ++d) {
+          slo[d][g] = *std::min_element(blo[d].begin() + b0, blo[d].begin() + b1);
+          shi[d][g] = *std::max_element(bhi[d].begin() + b0, bhi[d].begin() + b1);
+        }
+      }
+    }
+    // only v goes down: refresh of the bounds
+    void refreshBlocks() {
+#pragma omp parallel for schedule(static)
+      for (int g = 0; g < ns; ++g) {
+        const int b0 = g * SB, b1 = std::min(nb, b0 + SB);
+        for (int b = b0; b < b1; ++b) bv[b] = *std::max_element(v.begin() + b * FB, v.begin() + std::min(n, (b + 1) * FB));
+        sv[g] = *std::max_element(bv.begin() + b0, bv.begin() + b1);
+      }
+    }
+
+    // squared distance of x to the box b of the family lo / hi
+    static inline double boxDist2(const double *x, const std::vector<double> *lo, const std::vector<double> *hi, int b) {
+      double s = 0;
+      for (int d = 0; d < DIM; ++d) {
+        const double t = std::max(0.0, std::max(lo[d][b] - x[d], x[d] - hi[d][b]));
+        s += t * t;
+      }
+      return s;
+    }
+
+    // Pool of i := its (at most cap) best arcs with c - v < B; L[i] := bound of the others
+    void rowScan(int i, double B) {
+      const size_t base = (size_t)i * o.cap;
+      const int K = o.cap;
+      double xi[DIM];
+      const double *yp[DIM];
+      for (int d = 0; d < DIM; ++d) xi[d] = cost.xs[d][i], yp[d] = cost.ys[d].data();
+      double wk[64];
+      int jk[64], c = 0;
+      double lim = B;   // nothing at or above lim is wanted
+      double out = B;   // bound of what is left out
+      // blocks around the source first (targets in Hilbert order): tight limit early
+      for (int g = 0; g < ns; ++g) {
+        if (boxDist2(xi, slo, shi, g) - sv[g] >= lim) continue;
+        const int b1 = std::min(nb, (g + 1) * SB);
+        for (int b = g * SB; b < b1; ++b) {
+          if (boxDist2(xi, blo, bhi, b) - bv[b] >= lim) continue;
+          const int j1 = std::min(n, (b + 1) * FB);
+          for (int j = b * FB; j < j1; ++j) {
+            double w = -v[j];
+            for (int d = 0; d < DIM; ++d) {
+              const double t = xi[d] - yp[d][j];
+              w += t * t;
+            }
+            if (w >= lim) continue;
+            int k = c < K ? c++ : K - 1;
+            for (; k > 0 && wk[k - 1] > w; --k) wk[k] = wk[k - 1], jk[k] = jk[k - 1];
+            wk[k] = w;
+            jk[k] = j;
+            if (c == K) lim = wk[K - 1], out = lim;
+          }
+        }
+      }
+      // when full, the K-th is kept and everything else is at or above it
+      cnt[i] = c;
+      for (int k = 0; k < c; ++k) {
+        pj[base + k] = jk[k];
+        pc[base + k] = cost.cost(i, jk[k]);
+      }
+      L[i] = out;
+    }
+
+    inline bool violates(int i, double eps) const {
+      const int j = asg[i];
+      if (j < 0) return true;
+      double w1, w2;
+      best2(i, w1, w2);
+      return cost.cost(i, j) - v[j] > std::min(w1, L[i]) + eps;
+    }
+
+    // the bid of i: slot of its target and price, after rescans of its row if needed
+    inline int prepare(int i, double eps, double &price, size_t &nscan) {
+      double w1, w2;
+      int kb = best2(i, w1, w2);
+      while (kb < 0 || w1 > L[i]) {
+        rowScan(i, L[i] + thr[i]);
+        thr[i] *= 2;
+        ++nscan;
+        kb = best2(i, w1, w2);
+      }
+      w2 = std::min(w2, L[i]);
+      const int j = pj[(size_t)i * o.cap + kb];
+      price = v[j] - (w2 - w1) - eps;
+      return j;
+    }
+
+    // Asynchronous auction: every thread runs the chains of its share of the
+    // bidders on prices that other threads lower meanwhile. A bid computed on
+    // stale prices is valid when it still lowers the price of its target (the
+    // other targets only got less attractive); otherwise the source bids again.
+    void bidding(std::vector<int> &U, double eps, std::vector<std::atomic<int>> &win) {
+      const int T = threads();
+      std::vector<std::vector<int>> next(T);
+      while (!U.empty()) {
+        const long m = (long)U.size();
+        if (m < o.serial_below || T == 1) {
+          while (!U.empty()) {
+            const int i = U.back();
+            U.pop_back();
+            double price;
+            const int j = prepare(i, eps, price, scans);
+            v[j] = price;
+            const int old = owner[j];
+            owner[j] = i;
+            asg[i] = j;
+            if (old >= 0) {
+              asg[old] = -1;
+              U.push_back(old);
+            }
+            ++bids;
+          }
+          break;
+        }
+        ++rounds;
+        const int nt = (int)std::max(1L, std::min((long)T, m / o.per_thread));
+        size_t nscan = 0, nbid = 0;
+#pragma omp parallel num_threads(nt) reduction(+ : nscan, nbid)
+        {
+          const int t = thread(), team = team_size();
+          std::vector<int> &nx = next[t];
+          nx.assign(U.begin() + m * t / team, U.begin() + m * (t + 1) / team);
+          for (long budget = o.budget; !nx.empty() && budget > 0; --budget) {
+            const int i = nx.back();
+            nx.pop_back();
+            for (;;) {
+              double price;
+              const int j = prepare(i, eps, price, nscan);
+              ++nbid;
+              int free = -1;
+              while (!win[j].compare_exchange_weak(free, i)) free = -1;
+              if (price < v[j]) {
+                v[j] = price;
+                const int old = owner[j];
+                owner[j] = i;
+                asg[i] = j;
+                if (old >= 0) asg[old] = -1;
+                win[j].store(-1);
+                if (old >= 0) nx.push_back(old);
+                break;
+              }
+              win[j].store(-1);
+            }
+          }
+        }
+        scans += nscan;
+        bids += nbid;
+        U.clear();
+        for (int t = 0; t < nt; ++t) U.insert(U.end(), next[t].begin(), next[t].end()), next[t].clear();
+      }
+    }
+
+    // asg_in: starting assignment (a permutation), u_in: source potentials (any values)
+    void run(const std::vector<int> &asg_in, const std::vector<double> &u_in) {
+      asg = asg_in;
+      owner.assign(n, -1);
+      u = u_in;
+      v.assign(n, 0);
+      L.assign(n, 0);
+      thr.assign(n, o.pool_thr);
+      for (int i = 0; i < n; ++i) owner[asg[i]] = i;
+#pragma omp parallel for schedule(static)
+      for (int i = 0; i < n; ++i) v[asg[i]] = cost.cost(i, asg[i]) + u[i];
+      pj.assign((size_t)n * o.cap, 0);
+      pc.assign((size_t)n * o.cap, 0);
+      cnt.assign(n, 0);
+      std::vector<std::atomic<int>> win(n);
+#pragma omp parallel for schedule(static)
+      for (int j = 0; j < n; ++j) win[j].store(-1);
+      std::vector<int> U;
+      const int T = threads();
+      std::vector<std::vector<int>> loc(T);
+
+      buildBlocks();
+#pragma omp parallel for schedule(dynamic, 256)
+      for (int i = 0; i < n; ++i) rowScan(i, cost.cost(i, asg[i]) - v[asg[i]] + o.pool_thr);
+
+      for (double eps = o.eps0;; eps = std::max(o.eps1, eps / o.theta)) {
+        refreshBlocks();
+        for (int t = 0; t < T; ++t) loc[t].clear();
+#pragma omp parallel
+        {
+          std::vector<int> &l = loc[thread()];
+#pragma omp for schedule(static)
+          for (int i = 0; i < n; ++i)
+            if (violates(i, eps)) l.push_back(i);
+        }
+        U.clear();
+        for (int t = 0; t < T; ++t) U.insert(U.end(), loc[t].begin(), loc[t].end());
+        for (size_t q = 0; q < U.size(); ++q) {
+          const int i = U[q];
+          owner[asg[i]] = -1;
+          asg[i] = -1;
+        }
+        bidding(U, eps, win);
+        if (eps <= o.eps1) break;
+      }
+#pragma omp parallel for schedule(static)
+      for (int i = 0; i < n; ++i) u[i] = v[asg[i]] - cost.cost(i, asg[i]);
+      // best other arc of every source when it is below its own (reduced cost in [-eps, 0))
+      alt.assign(n, -1);
+#pragma omp parallel for schedule(static)
+      for (int i = 0; i < n; ++i) {
+        const size_t base = (size_t)i * o.cap;
+        const double wa = cost.cost(i, asg[i]) - v[asg[i]];
+        double wb = std::min(wa, L[i]);
+        for (int k = 0; k < cnt[i]; ++k) {
+          const int j = pj[base + k];
+          if (j == asg[i]) continue;
+          const double w = pc[base + k] - v[j];
+          if (w < wb) wb = w, alt[i] = j;
+        }
+      }
+    }
+  };
+
+
+}  // namespace deblais::detail
+
+#endif

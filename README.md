@@ -1,0 +1,199 @@
+# deblais
+
+deblais computes **exact optimal transport** between point clouds: the
+optimal plan, its cost (the squared Wasserstein-2 distance) and the
+Kantorovich potentials, for the squared Euclidean cost. It is a header-only
+C++17 library with no dependency, and a Python package on top of it that takes
+NumPy arrays and PyTorch tensors.
+
+The solver is a network simplex that never stores the cost matrix, started by
+a multiscale scheme and by parallel sweeps of a domain decomposition. It
+solves a million points against a million in 6 to 13 seconds depending on
+the masses and the machine, in linear memory, and returns a certificate of
+optimality.
+
+deblais is the twin of [remblais](https://github.com/keckj/remblais), which
+computes entropic transport (Sinkhorn divergences) on GPUs:
+[which one do I need?](#deblais-and-remblais)
+
+- Documentation: <https://keckj.github.io/deblais/>
+- C++ API reference (Doxygen): <https://keckj.github.io/deblais/doxygen/>
+- Getting started: <https://keckj.github.io/deblais/getting-started/>
+
+```python
+import deblais
+
+plan = deblais.solve(x, y)            # x: (n, d), y: (m, d), NumPy or PyTorch
+plan.cost                             # W2^2, exact
+plan.source, plan.target, plan.mass   # sparse optimal plan
+plan.f, plan.g                        # dual potentials
+```
+
+```cpp
+#include <deblais/deblais.hpp>
+
+const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, point after point
+```
+
+## Why deblais
+
+- **Exact.** The result is an optimal vertex of the transport polytope: no
+  regularization, no blur, no tolerance to tune. With uniform or integer
+  masses the flows are computed in integer arithmetic. The plan comes with
+  dual potentials that prove its optimality, and `deblais::certify` checks
+  them independently of the solver.
+- **Large problems.** The cost matrix is never stored: memory is linear in the
+  number of points. A dense solver needs 8 TB for the cost matrix of a
+  million points; deblais solves that problem in seconds.
+- **Automatic.** `method="auto"` picks the algorithm and its parameters from
+  the dimension, the sizes and the masses: closed form on the line, plain
+  simplex on small problems, multiscale domain decomposition on large ones,
+  auction on assignment problems. See
+  [Automatic mode](docs/automatic-mode.md).
+- **Header-only C++.** One include, C++17, no dependency. OpenMP is used when
+  the compiler has it. CMake target `deblais::deblais`, or just `-I include`.
+- **NumPy and PyTorch.** Tensors go in on any device and come back on it. The
+  cost is differentiable with respect to the points and the masses. The
+  package shares the OpenMP runtime that PyTorch ships.
+- **Permissive license.** MIT or Apache-2.0, no GPL code.
+
+## Installation
+
+Python, on x86-64 Linux (Python 3.10 or later):
+
+```sh
+pip install deblais
+```
+
+C++, with CMake:
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v0.1.0)
+FetchContent_MakeAvailable(deblais)
+target_link_libraries(my_program PRIVATE deblais::deblais)
+```
+
+or without it: copy `include/` and compile with
+`g++ -std=c++17 -O3 -march=native -fopenmp -I include`. The details, and the
+build from source, are in [Getting started](docs/getting-started.md).
+
+## Usage
+
+### Python
+
+```python
+import numpy as np
+import deblais
+
+rng = np.random.default_rng(0)
+x, y = rng.random((100_000, 3)), rng.random((80_000, 3))
+a, b = rng.random(100_000), rng.random(80_000)
+
+plan = deblais.solve(x, y, a / a.sum(), b / b.sum())
+
+print(plan.cost, plan.status, plan.method)   # exact cost, 'optimal', 'decomposition'
+T = plan.map()                               # barycentric map, shape (100000, 3)
+P = plan.sparse()                            # scipy.sparse matrix, at most n + m - 1 entries
+```
+
+With PyTorch, as a loss:
+
+```python
+import torch
+
+x = torch.rand(20_000, 2, device="cuda", requires_grad=True)
+y = torch.rand(20_000, 2, device="cuda")
+
+loss = deblais.wasserstein2(x, y)
+loss.backward()
+```
+
+### C++
+
+```cpp
+#include <deblais/deblais.hpp>
+#include <cstdio>
+#include <vector>
+
+// n source points and m target points in dimension 3, stored point after
+// point (x0 y0 z0 x1 y1 z1 ...), with one mass per point
+std::vector<double> x(3 * n), a(n), y(3 * m), b(m);
+
+deblais::Cloud source(x.data(), n, a.data());   // views, nothing is copied
+deblais::Cloud target(y.data(), m, b.data());
+
+deblais::Options options;                       // method, threads, ...: all automatic by default
+const deblais::Plan plan = deblais::solve<3>(source, target, options);
+
+// The plan is a list of arcs: arc k moves plan.mass[k] from the source point
+// plan.source[k] to the target point plan.target[k]
+std::printf("cost %g, %zu arcs\n", plan.cost, plan.size());
+for (std::size_t k = 0; k < plan.size(); ++k)
+  std::printf("%g from source %d to target %d\n", plan.mass[k], plan.source[k], plan.target[k]);
+
+const deblais::Certificate proof = deblais::certify<3>(source, target, plan);
+assert(proof.optimal());
+```
+
+## Performance
+
+Wall time of a complete solve in the automatic mode, optimality certificate
+included. Dimension 2, points drawn uniformly in the unit square, two AMD
+EPYC 9655 (192 threads, pinned), GCC 14.
+
+| Points per cloud | Random masses | Uniform masses (assignment) |
+| ---: | ---: | ---: |
+| 10 000 | 0.13 s | 0.13 s |
+| 100 000 | 0.72 s | 0.75 s |
+| 1 000 000 | 6.1 s | 10.9 s |
+| 10 000 000 | 71 s | 291 s |
+
+On 8 threads, a million points take 10.6 s (random masses) and 12.9 s
+(uniform masses); on a single thread, 48 s. In dimension 1, a hundred million
+points are transported in 26 s by the closed form.
+
+The protocol, the other dimensions, the scaling with the number of threads
+and the command lines that reproduce these numbers are on the
+[Performance](docs/performance.md) page.
+
+## deblais and remblais
+
+deblais and [remblais](https://github.com/keckj/remblais) are twin projects:
+two solvers for the two ways of computing optimal transport.
+
+| | **deblais** | **[remblais](https://github.com/keckj/remblais)** |
+| --- | --- | --- |
+| Problem | exact optimal transport | entropic transport: Sinkhorn divergences, kernel norms (MMD), Hausdorff |
+| Algorithm | network simplex, domain decomposition | Sinkhorn iterations |
+| Result | optimal sparse plan, exact cost, certificate | a smooth loss, with a blur that trades accuracy for speed |
+| Runs on | CPUs | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, CPUs |
+| Interface | C++17 headers, NumPy, PyTorch | PyTorch, drop-in replacement of GeomLoss |
+
+Take deblais for a plan, an assignment or a reference value; take remblais for
+a loss to minimize on a GPU, for other costs, unbalanced measures, images and
+volumes. The page [deblais and remblais](docs/remblais.md) compares them in
+detail and shows how to use them together.
+
+## About the name
+
+In 1781, Gaspard Monge asked how to move a pile of earth, the *déblais*, into
+a hole of the same volume, the *remblais*, at the lowest cost: the founding
+problem of optimal transport. deblais is where the mass comes from, and
+[remblais](https://github.com/keckj/remblais) is where it ends up.
+
+## License
+
+At your option, [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). deblais
+contains no third-party code; the algorithms it implements are credited in
+[`THIRD_PARTY.md`](THIRD_PARTY.md).
+
+## Related projects
+
+- remblais, the twin project: entropic transport, Sinkhorn divergences and
+  kernel norms on GPUs: <https://github.com/keckj/remblais>
+- network_simplex by Nicolas Bonneel, the implementation deblais started
+  from as a baseline: <https://github.com/nbonneel/network_simplex>
+- LEMON, the graph library behind it: <https://lemon.cs.elte.hu>
+- kernox, fused GPU and CPU reductions, the engine of remblais:
+  <https://github.com/keckj/kernox>

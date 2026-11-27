@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+/**
+ * @file options.hpp
+ * @brief Options, status and statistics of a solve.
+ */
+#ifndef DEBLAIS_OPTIONS_HPP
+#define DEBLAIS_OPTIONS_HPP
+
+#include <cstddef>
+
+namespace deblais {
+
+  /**
+   * @brief Algorithm used by solve().
+   *
+   * Every method returns an exact optimal plan: they only differ in speed.
+   *
+   * @see recipe() for the choice made by Method::automatic.
+   */
+  enum class Method {
+    /** @brief Chosen from the dimension and the sizes of the clouds, see recipe(). */
+    automatic,
+    /** @brief Closed form on the line (monotone rearrangement). Dimension 1 only. */
+    line,
+    /** @brief Network simplex with column generation, started from scratch. */
+    simplex,
+    /** @brief Simplex warm started by a multiscale solve of clustered problems. */
+    multiscale,
+    /**
+     * @brief Multiscale start whose levels are improved by parallel sweeps of
+     *        a domain decomposition before the final simplex.
+     *
+     * The fastest method on large problems, and the one that benefits the
+     * most from several threads.
+     */
+    decomposition,
+  };
+
+  /**
+   * @brief Arithmetic of the flows inside the solver.
+   *
+   * The masses of the returned Plan are always doubles, in the units of the
+   * caller.
+   */
+  enum class Flows {
+    /** @brief Integers when the masses allow it (uniform or integer masses), reals otherwise. */
+    automatic,
+    /** @brief Double precision flows. */
+    real,
+    /**
+     * @brief Integer flows: exact, without rounding tolerances.
+     *
+     * The masses must be integers, or uniform on each side; solve() throws
+     * `std::invalid_argument` otherwise.
+     */
+    integer,
+  };
+
+  /** @brief Outcome of a solve. */
+  enum class Status {
+    /**
+     * @brief The plan is optimal.
+     *
+     * The last pricing pass over all the arcs found no arc with a negative
+     * reduced cost.
+     */
+    optimal,
+    /**
+     * @brief The plan is feasible, and optimal up to rounding.
+     *
+     * The last pricing pass found arcs that violate optimality by less than
+     * Stats::max_violation, which the simplex cannot use in double precision.
+     */
+    stalled,
+  };
+
+  /**
+   * @brief Options of solve().
+   *
+   * The defaults select the automatic mode: an `Options()` is the right
+   * choice unless a measurement says otherwise. The tuning fields keep their
+   * automatic value when left at their default.
+   */
+  struct Options {
+    /** @brief Algorithm of the solve. */
+    Method method = Method::automatic;
+    /** @brief Arithmetic of the flows. */
+    Flows flows = Flows::automatic;
+    /** @brief Number of threads. 0: the OpenMP default (`OMP_NUM_THREADS`). */
+    int threads = 0;
+    /**
+     * @brief Compute the Kantorovich potentials.
+     *
+     * They come for free with every method except Method::line, where
+     * disabling them saves a pass over the points.
+     */
+    bool potentials = true;
+    /**
+     * @brief Largest accepted relative difference between the two total masses.
+     *
+     * Within this tolerance, the target masses are rescaled to the total of
+     * the sources. Beyond it, solve() throws `std::invalid_argument`.
+     */
+    double mass_tolerance = 1e-6;
+
+    /**
+     * @name Tuning
+     * Left at their default, these fields are set by the automatic mode.
+     * @{
+     */
+
+    /** @brief Sweeps of the domain decomposition per level (Method::decomposition). Negative: automatic. */
+    int sweeps = -1;
+    /** @brief Sources per basic cell of the domain decomposition. 0: automatic. */
+    int cell = 0;
+    /**
+     * @brief Run auctions on assignment problems.
+     *
+     * When both clouds have the same number of points and uniform masses,
+     * the levels of the multiscale start are solved by an auction instead of
+     * the simplex. The final simplex still certifies the optimum.
+     */
+    bool auction = true;
+    /** @brief Arcs kept per source in the pool of the simplex. 0: automatic. */
+    int pool = 0;
+    /** @brief Threads that price ahead of the simplex on large problems. Negative: automatic. */
+    int helpers = -1;
+
+    /** @} */
+  };
+
+  /** @brief Counters and timings of a solve, returned in Plan::stats. */
+  struct Stats {
+    /** @brief Wall time of the solve, in seconds. */
+    double seconds = 0;
+    /** @brief Part of Stats::seconds spent ordering the points and in the multiscale start. */
+    double seconds_start = 0;
+    /** @brief Pivots of the final simplex. */
+    std::size_t pivots = 0;
+    /** @brief Pricing passes over all the arcs made by the final simplex. */
+    std::size_t passes = 0;
+    /** @brief Levels of the multiscale start. */
+    int levels = 0;
+    /** @brief Local problems solved by the domain decomposition. */
+    std::size_t local_problems = 0;
+    /** @brief Bids of the auctions (assignment problems). */
+    std::size_t auction_bids = 0;
+    /** @brief Threads used. */
+    int threads = 1;
+    /** @brief True when the solver ran on integer flows. */
+    bool integer_flows = false;
+    /** @brief Largest violation of the reduced costs when the status is Status::stalled, 0 otherwise. */
+    double max_violation = 0;
+  };
+
+}  // namespace deblais
+
+#endif
