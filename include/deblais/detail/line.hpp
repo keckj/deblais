@@ -65,7 +65,7 @@ namespace deblais::detail {
       staircase();
       const int nb = (_n1 + BLOCK - 1) / BLOCK;
       std::vector<double> part(nb, 0);
-#pragma omp parallel for schedule(dynamic, 1)
+      DEBLAIS_OMP(parallel for schedule(dynamic, 1))
       for (int b = 0; b < nb; ++b) {
         double s = 0;
         for (int i = b * BLOCK, e = std::min(_n1, i + BLOCK); i < e; ++i)
@@ -87,7 +87,7 @@ namespace deblais::detail {
     /// Number of arcs of the plan (at most n1 + n2 - 1).
     size_t arcs() const {
       size_t m = 0;
-#pragma omp parallel for schedule(static) reduction(+ : m)
+      DEBLAIS_OMP(parallel for schedule(static) reduction(+ : m))
       for (int i = 0; i < _n1; ++i)
         for (int j = _lo[i]; j <= _hi[i]; ++j) m += flow(i, j) > 0;
       return m;
@@ -106,7 +106,7 @@ namespace deblais::detail {
     /// For an assignment (n1 == n2, unit masses): the target of every source.
     void assignment(std::vector<int> &target) const {
       target.assign(_n1, -1);
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int i = 0; i < _n1; ++i)
         for (int j = _lo[i]; j <= _hi[i]; ++j)
           if (flow(i, j) > 0) target[_sx[i].i] = _sy[j].i;
@@ -116,13 +116,13 @@ namespace deblais::detail {
     void sourcePotentials(std::vector<double> &lo) const {
       lo.assign(_n1, 0);
       if (!_has_pot) return;
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int i = 0; i < _n1; ++i) lo[_sx[i].i] = _u[i];
     }
     void targetPotentials(std::vector<double> &v) const {
       v.assign(_n2, 0);
       if (!_has_pot) return;
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int j = 0; j < _n2; ++j) v[_sy[j].i] = _v[j];
     }
 
@@ -137,7 +137,7 @@ namespace deblais::detail {
     // Parallel sample sort of the points by coordinate (ties by index).
     static void sortKeys(const double *x, int n, std::vector<Key> &s) {
       s.resize(n);
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int i = 0; i < n; ++i) s[i].k = x[i], s[i].i = i;
       int T = 1;
 #ifdef _OPENMP
@@ -157,16 +157,16 @@ namespace deblais::detail {
       std::vector<int> buck(n);
       std::vector<Key> out(n);
       std::vector<size_t> start(nbuck + 1, 0);
-#pragma omp parallel num_threads(T)
+      DEBLAIS_OMP(parallel num_threads(T))
       {
         const int t = omp_get_thread_num();
         std::vector<size_t> &c = cnt[t];
-#pragma omp for schedule(static)
+        DEBLAIS_OMP(for schedule(static))
         for (int i = 0; i < n; ++i) {
           buck[i] = (int)(std::upper_bound(split.begin(), split.end(), s[i]) - split.begin());
           ++c[buck[i]];
         }
-#pragma omp single
+        DEBLAIS_OMP(single)
         {
           size_t pos = 0;
           for (int b = 0; b < nbuck; ++b) {
@@ -179,9 +179,9 @@ namespace deblais::detail {
           }
           start[nbuck] = pos;
         }
-#pragma omp for schedule(static)
+        DEBLAIS_OMP(for schedule(static))
         for (int i = 0; i < n; ++i) out[c[buck[i]]++] = s[i];
-#pragma omp for schedule(dynamic, 1)
+        DEBLAIS_OMP(for schedule(dynamic, 1))
         for (int b = 0; b < nbuck; ++b) std::sort(out.begin() + start[b], out.begin() + start[b + 1]);
       }
       s.swap(out);
@@ -192,14 +192,14 @@ namespace deblais::detail {
       const int n = (int)s.size(), nb = (n + BLOCK - 1) / BLOCK;
       C.resize(n);
       std::vector<Sum> tot(nb + 1, 0);
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int b = 0; b < nb; ++b) {
         Sum acc = 0;
         for (int i = b * BLOCK, e = std::min(n, i + BLOCK); i < e; ++i) C[i] = acc += toSum(sign * m[s[i].i]);
         tot[b + 1] = acc;
       }
       for (int b = 0; b < nb; ++b) tot[b + 1] += tot[b];
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int b = 1; b < nb; ++b)
         for (int i = b * BLOCK, e = std::min(n, i + BLOCK); i < e; ++i) C[i] += tot[b];
     }
@@ -211,7 +211,7 @@ namespace deblais::detail {
     void staircase() {
       _lo.resize(_n1), _hi.resize(_n1);
       const int nb = (_n1 + BLOCK - 1) / BLOCK;
-#pragma omp parallel for schedule(dynamic, 1)
+      DEBLAIS_OMP(parallel for schedule(dynamic, 1))
       for (int b = 0; b < nb; ++b) {
         const int i0 = b * BLOCK, e = std::min(_n1, i0 + BLOCK);
         int j = (int)(std::lower_bound(_B.begin(), _B.end(), _A[i0]) - _B.begin());
@@ -221,7 +221,7 @@ namespace deblais::detail {
         }
       }
       _hi[_n1 - 1] = _n2 - 1;
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int i = 0; i < _n1; ++i) {
         if (i == 0) {
           _lo[i] = 0;
@@ -239,7 +239,7 @@ namespace deblais::detail {
       _u.resize(_n1), _v.resize(_n2);
       const int nb = (_n1 + BLOCK - 1) / BLOCK;
       std::vector<double> tot(nb + 1, 0);
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int b = 0; b < nb; ++b) {
         double acc = 0;
         for (int i = b * BLOCK, e = std::min(_n1, i + BLOCK); i < e; ++i) {
@@ -249,7 +249,7 @@ namespace deblais::detail {
         tot[b + 1] = acc;
       }
       for (int b = 0; b < nb; ++b) tot[b + 1] += tot[b];
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int b = 0; b < nb; ++b)
         for (int i = b * BLOCK, e = std::min(_n1, i + BLOCK); i < e; ++i) {
           _u[i] += tot[b];

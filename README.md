@@ -13,12 +13,15 @@ the masses and the machine, in linear memory, and returns a certificate of
 optimality.
 
 deblais is the twin of [remblais](https://github.com/keckj/remblais), which
-computes entropic transport (Sinkhorn divergences) on GPUs:
+computes geometric losses (Sinkhorn divergences, kernel norms, Hausdorff
+divergences):
 [which one do I need?](#deblais-and-remblais)
 
 - Documentation: <https://keckj.github.io/deblais/>
 - C++ API reference (Doxygen): <https://keckj.github.io/deblais/doxygen/>
 - Getting started: <https://keckj.github.io/deblais/getting-started/>
+- Example, ten million grains from the streets of Paris to the streets of
+  London, in your browser: <https://keckj.github.io/deblais/paris-london/>
 
 ```python
 import deblais
@@ -171,7 +174,7 @@ two solvers for the two ways of computing optimal transport.
 | Interface | C++17 headers, NumPy, PyTorch | PyTorch, drop-in replacement of GeomLoss |
 
 Take deblais for a plan, an assignment or a reference value; take remblais for
-a loss to minimize on a GPU, for other costs, unbalanced measures, images and
+a loss to minimize, for other costs, unbalanced measures, images and
 volumes. The page [deblais and remblais](docs/remblais.md) compares them in
 detail and shows how to use them together.
 
@@ -190,8 +193,9 @@ contains no third-party code; the algorithms it implements are credited in
 
 ## Related projects
 
-- remblais, the twin project: entropic transport, Sinkhorn divergences and
-  kernel norms on GPUs: <https://github.com/keckj/remblais>
+- remblais, the twin project: Sinkhorn divergences, kernel norms and
+  Hausdorff divergences, a drop-in replacement of GeomLoss:
+  <https://github.com/keckj/remblais>
 - network_simplex by Nicolas Bonneel, the implementation deblais started
   from as a baseline: <https://github.com/nbonneel/network_simplex>
 - LEMON, the graph library behind it: <https://lemon.cs.elte.hu>

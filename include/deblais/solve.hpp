@@ -137,7 +137,7 @@ namespace deblais {
       if (!c.points) throw std::invalid_argument("deblais: the " + who + " points are null");
       const int n = (int)c.size;
       bool finite = true;
-#pragma omp parallel for schedule(static) reduction(&& : finite) if (n >= 100000)
+      DEBLAIS_OMP(parallel for schedule(static) reduction(&& : finite) if (n >= 100000))
       for (int i = 0; i < n; ++i)
         for (int d = 0; d < D; ++d) finite = finite && std::isfinite(c.points[(std::size_t)i * D + d]);
       if (!finite) throw std::invalid_argument("deblais: the " + who + " points contain a NaN or an infinite coordinate");
@@ -211,7 +211,7 @@ namespace deblais {
     std::vector<double> gather(const Cloud& c, const std::vector<int>& index) {
       const int n = (int)index.size();
       std::vector<double> p((std::size_t)n * D);
-#pragma omp parallel for schedule(static) if (n >= 100000)
+      DEBLAIS_OMP(parallel for schedule(static) if (n >= 100000))
       for (int i = 0; i < n; ++i)
         for (int d = 0; d < D; ++d) p[(std::size_t)i * D + d] = c.points[(std::size_t)index[i] * D + d];
       return p;
@@ -340,7 +340,7 @@ namespace deblais {
         std::vector<char> seen(A.size, 0);
         for (int i : a.index) seen[i] = 1;
         const int n = (int)A.size, m = (int)others.size();
-#pragma omp parallel for schedule(dynamic, 16)
+        DEBLAIS_OMP(parallel for schedule(dynamic, 16))
         for (int i = 0; i < n; ++i) {
           if (seen[i]) continue;
           double best = std::numeric_limits<double>::infinity();

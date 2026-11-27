@@ -317,7 +317,7 @@ namespace deblais::detail {
       const int H = G / 2 + 1, ncell = D >= 2 ? H * H : H;
       std::vector<int> cell(n1);
       const bool par_glue = plan.size() >= 200000;
-#pragma omp parallel for schedule(static) if (par_glue)
+      DEBLAIS_OMP(parallel for schedule(static) if (par_glue))
       for (int i = 0; i < n1; ++i) {
         int c = 0;
         for (int d = 0; d < 2 && d < D; ++d) {
@@ -339,7 +339,7 @@ namespace deblais::detail {
 #endif
         const size_t m = plan.size(), chunk = (m + T - 1) / T;
         std::vector<int> hist((size_t)T * ncell, 0);
-#pragma omp parallel num_threads(T)
+        DEBLAIS_OMP(parallel num_threads(T))
         {
 #ifdef _OPENMP
           const int t = omp_get_thread_num();
@@ -349,8 +349,8 @@ namespace deblais::detail {
           const size_t e0 = std::min(m, t * chunk), e1 = std::min(m, e0 + chunk);
           int *h = &hist[(size_t)t * ncell];
           for (size_t e = e0; e < e1; ++e) ++h[cell[plan[e].i]];
-#pragma omp barrier
-#pragma omp single
+DEBLAIS_OMP(barrier)
+          DEBLAIS_OMP(single)
           {
             int acc = 0;
             for (int c = 0; c < ncell; ++c) {
@@ -399,14 +399,14 @@ namespace deblais::detail {
         }
       }
 #endif
-#pragma omp parallel num_threads(outer) reduction(+ : pivots, problems, cycles, st_full, st_inner, st_build, st_passes, st_other)
+      DEBLAIS_OMP(parallel num_threads(outer) reduction(+ : pivots, problems, cycles, st_full, st_inner, st_build, st_passes, st_other))
       {
         std::vector<int> gs, gt, oi, oj;
         std::vector<double> lx, ly, la, lb, lu, lp;
         std::vector<PlanArc> larcs;
         ForestBuilder<D> fb;
         size_t my_max = 0;
-#pragma omp for schedule(dynamic, 1)
+        DEBLAIS_OMP(for schedule(dynamic, 1))
         for (int c = 0; c < ncell; ++c) {
           const int e0 = start[c], e1 = start[c + 1];
           if (e0 == e1) continue;
@@ -543,7 +543,7 @@ namespace deblais::detail {
           }
           if (!solved) out[c].assign(sorted.begin() + e0, sorted.begin() + e1);
         }
-#pragma omp critical(deblais_dd_max)
+        DEBLAIS_OMP(critical(deblais_dd_max))
         max_nodes = std::max(max_nodes, my_max);
       }
 #ifdef _OPENMP
@@ -554,7 +554,7 @@ namespace deblais::detail {
         std::vector<size_t> po(ncell + 1, 0);
         for (int c = 0; c < ncell; ++c) po[c + 1] = po[c] + out[c].size();
         plan.resize(po[ncell]);
-#pragma omp parallel for schedule(dynamic, 4)
+        DEBLAIS_OMP(parallel for schedule(dynamic, 4))
         for (int c = 0; c < ncell; ++c) std::copy(out[c].begin(), out[c].end(), plan.begin() + po[c]);
       } else
         for (int c = 0; c < ncell; ++c) plan.insert(plan.end(), out[c].begin(), out[c].end());
@@ -753,10 +753,10 @@ namespace deblais::detail {
       }
       ai.resize(off[no]);
       aj.resize(off[no]);
-#pragma omp parallel if (no >= 100000)
+      DEBLAIS_OMP(parallel if (no >= 100000))
       {
         std::vector<std::pair<double, int>> local;
-#pragma omp for schedule(static, 4096)
+        DEBLAIS_OMP(for schedule(static, 4096))
         for (long h = 0; h < (long)no; ++h) {
           const int A = plan[ord[h]].i, B = plan[ord[h]].j;
           const int i0 = A * g, i1 = std::min(n1, i0 + g), j0 = B * g, j1 = std::min(n2, j0 + g);

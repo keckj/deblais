@@ -90,7 +90,7 @@ namespace deblais::detail {
       for (int d = 0; d < DIM; ++d) blo[d].resize(nb), bhi[d].resize(nb), slo[d].resize(ns), shi[d].resize(ns);
       bv.resize(nb);
       sv.resize(ns);
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int g = 0; g < ns; ++g) {
         const int b0 = g * SB, b1 = std::min(nb, b0 + SB);
         for (int b = b0; b < b1; ++b) {
@@ -110,7 +110,7 @@ namespace deblais::detail {
     }
     // only v goes down: refresh of the bounds
     void refreshBlocks() {
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int g = 0; g < ns; ++g) {
         const int b0 = g * SB, b1 = std::min(nb, b0 + SB);
         for (int b = b0; b < b1; ++b) bv[b] = *std::max_element(v.begin() + b * FB, v.begin() + std::min(n, (b + 1) * FB));
@@ -224,7 +224,7 @@ namespace deblais::detail {
         ++rounds;
         const int nt = (int)std::max(1L, std::min((long)T, m / o.per_thread));
         size_t nscan = 0, nbid = 0;
-#pragma omp parallel num_threads(nt) reduction(+ : nscan, nbid)
+        DEBLAIS_OMP(parallel num_threads(nt) reduction(+ : nscan, nbid))
         {
           const int t = thread(), team = team_size();
           std::vector<int> &nx = next[t];
@@ -268,29 +268,29 @@ namespace deblais::detail {
       L.assign(n, 0);
       thr.assign(n, o.pool_thr);
       for (int i = 0; i < n; ++i) owner[asg[i]] = i;
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int i = 0; i < n; ++i) v[asg[i]] = cost.cost(i, asg[i]) + u[i];
       pj.assign((size_t)n * o.cap, 0);
       pc.assign((size_t)n * o.cap, 0);
       cnt.assign(n, 0);
       std::vector<std::atomic<int>> win(n);
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int j = 0; j < n; ++j) win[j].store(-1);
       std::vector<int> U;
       const int T = threads();
       std::vector<std::vector<int>> loc(T);
 
       buildBlocks();
-#pragma omp parallel for schedule(dynamic, 256)
+      DEBLAIS_OMP(parallel for schedule(dynamic, 256))
       for (int i = 0; i < n; ++i) rowScan(i, cost.cost(i, asg[i]) - v[asg[i]] + o.pool_thr);
 
       for (double eps = o.eps0;; eps = std::max(o.eps1, eps / o.theta)) {
         refreshBlocks();
         for (int t = 0; t < T; ++t) loc[t].clear();
-#pragma omp parallel
+        DEBLAIS_OMP(parallel)
         {
           std::vector<int> &l = loc[thread()];
-#pragma omp for schedule(static)
+          DEBLAIS_OMP(for schedule(static))
           for (int i = 0; i < n; ++i)
             if (violates(i, eps)) l.push_back(i);
         }
@@ -304,11 +304,11 @@ namespace deblais::detail {
         bidding(U, eps, win);
         if (eps <= o.eps1) break;
       }
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int i = 0; i < n; ++i) u[i] = v[asg[i]] - cost.cost(i, asg[i]);
       // best other arc of every source when it is below its own (reduced cost in [-eps, 0))
       alt.assign(n, -1);
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int i = 0; i < n; ++i) {
         const size_t base = (size_t)i * o.cap;
         const double wa = cost.cost(i, asg[i]) - v[asg[i]];

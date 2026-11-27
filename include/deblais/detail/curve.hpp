@@ -70,7 +70,7 @@ namespace deblais::detail {
   void hilbertOrder(const double* pts, int n, const double* lo, double side, std::vector<int>& order) {
     std::vector<std::pair<std::uint64_t, int>> keys((std::size_t)n);
     const double inv_side = side > 0 ? 1.0 / side : 0.0;
-#pragma omp parallel for schedule(static) if (n >= 100000)
+    DEBLAIS_OMP(parallel for schedule(static) if (n >= 100000))
     for (int i = 0; i < n; ++i) keys[i] = {hilbertKey<D>(pts + (std::size_t)i * D, lo, inv_side), i};
     std::sort(keys.begin(), keys.end());
     order.resize((std::size_t)n);

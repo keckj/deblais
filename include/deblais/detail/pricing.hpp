@@ -79,7 +79,7 @@ namespace deblais::detail {
       const double *vv = v + j0;
       const int len = j1 - j0;
       double m = std::numeric_limits<double>::infinity();
-#pragma omp simd reduction(min : m)
+      DEBLAIS_OMP(simd reduction(min : m))
       for (int j = 0; j < len; ++j) {
         const double r = (c[j] + ui) - vv[j];
         rb[j] = r;
@@ -117,10 +117,10 @@ namespace deblais::detail {
       const int n1 = cost.n1, n2 = cost.n2, K = std::min<int>(in.per_row, TopK::MAXK);
       std::vector<Candidate> best((size_t)n1 * K);
       std::vector<int> count(n1);
-#pragma omp parallel num_threads(passThreads(n1))
+      DEBLAIS_OMP(parallel num_threads(passThreads(n1)))
       {
         double cb[PRICE_BLOCK], rb[PRICE_BLOCK];
-#pragma omp for schedule(dynamic, 16)
+        DEBLAIS_OMP(for schedule(dynamic, 16))
         for (int i = 0; i < n1; ++i) {
           const double ui = in.u[i];
           const double *v = in.ku[i] ? in.v1 : in.v0;
@@ -235,16 +235,16 @@ namespace deblais::detail {
       const float margin_coord = (float)(1.0000001 * 40.0 * D * M * M / 8388608.0);
       const float c21 = 4.76837158203125e-07f;
 #ifdef DEBLAIS_PRICER_STATS
-#pragma omp parallel reduction(+ : st_bound, st_float, st_exact)
+DEBLAIS_OMP(parallel reduction(+ : st_bound, st_float, st_exact))
 #else
-#pragma omp parallel num_threads(passThreads(n1))
+DEBLAIS_OMP(parallel num_threads(passThreads(n1)))
 #endif
       {
         double cb[PRICE_BLOCK], rb[PRICE_BLOCK];
         std::vector<double> slbv(prune ? ns : 0);
         double *slb = slbv.data();
         double lb[SB];
-#pragma omp for schedule(dynamic, 16)
+        DEBLAIS_OMP(for schedule(dynamic, 16))
         for (int i = 0; i < n1; ++i) {
           const double ui = in.u[i];
           const double *v = in.ku[i] ? in.v1 : in.v0;
@@ -267,7 +267,7 @@ namespace deblais::detail {
               glo[d] = slo[d].data();
               ghi[d] = shi[d].data();
             }
-#pragma omp simd
+            DEBLAIS_OMP(simd)
             for (int g = 0; g < ns; ++g) {
               double sq = 0;
               for (int d = 0; d < D; ++d) {
@@ -299,7 +299,7 @@ namespace deblais::detail {
                 continue;
               }
               // the same bound for the blocks of the group
-#pragma omp simd
+              DEBLAIS_OMP(simd)
               for (int b = b0; b < b1; ++b) {
                 double sq = 0;
                 for (int d = 0; d < D; ++d) {
@@ -322,7 +322,7 @@ namespace deblais::detail {
               const int j1 = std::min<int>(n2, j0 + FB);
               // min over the block of rc_float - 2^-21 |v_j|
               float mf = std::numeric_limits<float>::infinity();
-#pragma omp simd reduction(min : mf)
+              DEBLAIS_OMP(simd reduction(min : mf))
               for (int j = j0; j < j1; ++j) {
                 float s = 0;
                 for (int d = 0; d < D; ++d) {

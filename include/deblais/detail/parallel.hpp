@@ -6,6 +6,16 @@
 #ifndef DEBLAIS_DETAIL_PARALLEL_HPP
 #define DEBLAIS_DETAIL_PARALLEL_HPP
 
+/// OpenMP directive that vanishes without OpenMP, so that a serial build
+/// stays free of unknown pragma warnings: DEBLAIS_OMP(parallel for) is
+/// `#pragma omp parallel for`.
+#define DEBLAIS_PRAGMA_(...) _Pragma(#__VA_ARGS__)
+#ifdef _OPENMP
+#define DEBLAIS_OMP(...) DEBLAIS_PRAGMA_(omp __VA_ARGS__)
+#else
+#define DEBLAIS_OMP(...)
+#endif
+
 #ifdef _OPENMP
 #include <omp.h>
 #else

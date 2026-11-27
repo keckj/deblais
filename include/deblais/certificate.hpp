@@ -123,7 +123,7 @@ namespace deblais {
     }
     double worst = -std::numeric_limits<double>::infinity(), largest = 0;
     const long rows = (long)n1;
-#pragma omp parallel for schedule(static) reduction(max : worst, largest)
+    DEBLAIS_OMP(parallel for schedule(static) reduction(max : worst, largest))
     for (long i = 0; i < rows; ++i)
       for (std::size_t j = 0; j < n2; ++j) {
         const double c = cost((std::size_t)i, j);

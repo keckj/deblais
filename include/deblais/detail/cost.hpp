@@ -11,6 +11,8 @@
 #include <cstddef>
 #include <vector>
 
+#include "parallel.hpp"
+
 namespace deblais::detail {
 
   template <int D>
@@ -58,7 +60,7 @@ namespace deblais::detail {
         yp[d] = ys[d].data() + j0;
       }
       const int len = j1 - j0;
-#pragma omp simd
+      DEBLAIS_OMP(simd)
       for (int j = 0; j < len; ++j) {
         double s = 0;
         for (int d = 0; d < D; ++d) {

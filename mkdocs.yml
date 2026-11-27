@@ -61,6 +61,7 @@ nav:
   - Getting started: getting-started.md
   - Concepts: concepts.md
   - Automatic mode: automatic-mode.md
+  - 'Example: Paris to London': paris-london.md
   - deblais and remblais: remblais.md
   - Performance: performance.md
   - C++ API reference: cpp.md

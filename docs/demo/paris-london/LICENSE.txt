@@ -1,0 +1,16 @@
+Paris to London, an example of deblais
+https://keckj.github.io/deblais/paris-london/
+
+Code (index.html, viewer.js, worker.js, plan.js, render.js):
+  MIT OR Apache-2.0, like the rest of deblais.
+
+Data (streets.bin.gz, assignment-*.i32.gz, paris-london.mp4):
+  Derived from the street networks of OpenStreetMap,
+  (c) OpenStreetMap contributors, https://www.openstreetmap.org/copyright,
+  via OpenFreeMap and OpenMapTiles.
+  Open Database License 1.0, https://opendatacommons.org/licenses/odbl/1-0/
+
+Fonts (fonts/*.ttf):
+  Instrument Serif, Copyright 2022 The Instrument Serif Project Authors.
+  IBM Plex Mono, Copyright 2017 IBM Corp., Reserved Font Name "Plex".
+  SIL Open Font License 1.1, texts in fonts/*-OFL.txt.

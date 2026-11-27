@@ -191,7 +191,7 @@ namespace deblais::detail {
       init(opt, _init_i.empty());
       if (!_init_i.empty()) {
         std::vector<GArc> arcs(_init_i.size());
-#pragma omp parallel for schedule(static) if (arcs.size() >= 200000)
+        DEBLAIS_OMP(parallel for schedule(static) if (arcs.size() >= 200000))
         for (size_t a = 0; a < arcs.size(); ++a) {
           GArc g = {_cost_fn.cost(_init_i[a], _init_j[a]), _init_i[a], _init_j[a]};
           arcs[a] = g;
@@ -278,7 +278,7 @@ namespace deblais::detail {
         greedyTree(arcs);
       }
       const size_t CAPs = (size_t)_pool_cap;
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int i = 0; i < _n1; ++i)
         for (int k = 0; k < _pool_cnt[i]; ++k) _pool_c[i * CAPs + k] = _cost_fn.cost(i, _pool_j[i * CAPs + k]);
       return solve(pricer, opt);
@@ -1079,14 +1079,14 @@ namespace deblais::detail {
       const long H = 2 * (long)edges.size();
       std::vector<int> slot(H);
       std::vector<char> croot(_n, 0);
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int u = 0; u < _n; ++u)
         for (int s = start[u]; s < start[u + 1]; ++s) {
           const int e = adj[s];
           slot[2 * (long)e + (edges[e].i == u ? 0 : 1)] = s;
         }
       // roots: the unsaturated node of every component (or one of its sources)
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int r = 0; r < _n; ++r) {
         if (!active[r]) continue;
         int a = r;
@@ -1129,9 +1129,9 @@ namespace deblais::detail {
       const long Q = (long)L.size();
       std::vector<int> sub(H), lr(H), sublen(Q), subnext(Q);
       std::vector<long> subbase(Q);
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (long q = 0; q < Q; ++q) sub[L[q]] = (int)q;
-#pragma omp parallel for schedule(dynamic, 64)
+      DEBLAIS_OMP(parallel for schedule(dynamic, 64))
       for (long q = 0; q < Q; ++q) {
         long h = L[q];
         int r = 0;
@@ -1162,7 +1162,7 @@ namespace deblais::detail {
         cur += acc + 2;
       }
       std::vector<int> dedge(_n, -1), dsz(_n, 0);
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (long h = 0; h < H; ++h) {
         const long p = subbase[sub[h]] + lr[h], pt = subbase[sub[h ^ 1]] + lr[h ^ 1];
         if (p < pt) {
@@ -1539,7 +1539,7 @@ namespace deblais::detail {
         const int NC = (int)std::min<size_t>(1024, L / WALK_CHUNK);
         std::vector<std::vector<int>> open(NC);
         std::vector<int> closed(NC, 0);
-#pragma omp parallel for schedule(dynamic, 1)
+        DEBLAIS_OMP(parallel for schedule(dynamic, 1))
         for (int q = 0; q < NC; ++q) {
           std::vector<int> &st = open[q];
           int x = 0;
@@ -1564,7 +1564,7 @@ namespace deblais::detail {
           }
         }
         toff[NC] = tail.size();
-#pragma omp parallel for schedule(dynamic, 1) reduction(max : mx) reduction(min : kmin)
+        DEBLAIS_OMP(parallel for schedule(dynamic, 1) reduction(max : mx) reduction(min : kmin))
         for (int q = 0; q < NC; ++q) {
           std::vector<int> path(tail.begin() + toff[q], tail.begin() + toff[q + 1]);
           const std::vector<int> &op = open[q];
@@ -1585,12 +1585,12 @@ namespace deblais::detail {
       _kmin = kmin;
       // what a full pass needs: source potentials, and the target potentials
       // as seen from a row of component k = 0 / k = 1
-#pragma omp parallel for schedule(static) if (_n >= WALK_PAR_MIN)
+      DEBLAIS_OMP(parallel for schedule(static) if (_n >= WALK_PAR_MIN))
       for (int i = 0; i < _n1; ++i) {
         _pu[i] = _nd[i].val;
         _pk[i] = (signed char)_nd[i].k;
       }
-#pragma omp parallel for schedule(static) if (_n >= WALK_PAR_MIN)
+      DEBLAIS_OMP(parallel for schedule(static) if (_n >= WALK_PAR_MIN))
       for (int j = 0; j < _n2; ++j) {
         const TreeNode &e = _nd[_n1 + j];
         _v0[j] = e.k == 0 ? e.val : e.val + _big;
@@ -1602,7 +1602,7 @@ namespace deblais::detail {
     // Copies the first arcs of the rows of the pool into their heads
     void syncRowHeads() {
       const size_t CAP = (size_t)_pool_cap;
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int i = 0; i < _n1; ++i) {
         RowHead &h = _rh[i];
         h.cnt = _pool_cnt[i];
@@ -1639,7 +1639,7 @@ namespace deblais::detail {
       gr.push_back(cands.size());
       const long ng = (long)gr.size() - 1;
       size_t added = 0, evicted = 0;
-#pragma omp parallel for schedule(static) reduction(+ : added, evicted) if (ng >= 4096)
+      DEBLAIS_OMP(parallel for schedule(static) reduction(+ : added, evicted) if (ng >= 4096))
       for (long g = 0; g < ng; ++g)
         for (size_t c = gr[g]; c < gr[g + 1]; ++c) {
           const int i = cands[c].i, j = cands[c].j;
@@ -1825,7 +1825,7 @@ namespace deblais::detail {
       _ln[_tree_root + 1].vt = _n;
       _ln[_tree_root + 1].sz = _n + 1;
       _anc[_tree_root] = _sent;
-#pragma omp parallel for schedule(static) if (_n >= 200000)
+      DEBLAIS_OMP(parallel for schedule(static) if (_n >= 200000))
       for (int u = 0; u < _n; ++u) {
         const TreeNode &e = _nd[u];
         const DElem d0 = {e.blk[0], e.pos[0], u}, d1 = {e.blk[1], e.pos[1], -1};
@@ -1857,7 +1857,7 @@ namespace deblais::detail {
         _th_mask = cap - 1;
         uint64_t *const th = _th.get();
         // insertions only: a free slot is claimed atomically
-#pragma omp parallel for schedule(static) if (_n >= 200000)
+        DEBLAIS_OMP(parallel for schedule(static) if (_n >= 200000))
         for (int u = 0; u < _n; ++u) {
           const int p = _nd[u].parent;
           if (p == _tree_root) continue;
@@ -1867,7 +1867,7 @@ namespace deblais::detail {
         }
       }
       const size_t CAP = (size_t)_pool_cap;
-#pragma omp parallel for schedule(static) if (_n >= 200000)
+      DEBLAIS_OMP(parallel for schedule(static) if (_n >= 200000))
       for (int i = 0; i < _n1; ++i) {
         uint64_t m = 0;
         for (int k = 0; k < _pool_cnt[i]; ++k)
@@ -1914,13 +1914,13 @@ namespace deblais::detail {
       const int *sq = _seq.data();
       _gpos.resize(_de.size());
       int *gp = _gpos.data();
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (size_t a = 0; a < L; ++a)
         if (sq[a] != _sent) gp[sq[a]] = (int)a;
       const int NC = (int)std::max<size_t>(1, std::min<size_t>(1024, L / WALK_CHUNK));
       std::vector<std::vector<int>> open(NC);
       std::vector<int> closed(NC, 0);
-#pragma omp parallel for schedule(dynamic, 1)
+      DEBLAIS_OMP(parallel for schedule(dynamic, 1))
       for (int q = 0; q < NC; ++q) {
         const size_t a0 = L * q / NC, a1 = L * (q + 1) / NC;
         int x = 0;
@@ -1943,7 +1943,7 @@ namespace deblais::detail {
         for (size_t z = 0; z < open[q].size(); ++z) g.push_back(dynWalkNode(open[q][z], g.back(), mx, kmin));
       }
       toff[NC] = tail.size();
-#pragma omp parallel for schedule(dynamic, 1) reduction(max : mx) reduction(min : kmin)
+      DEBLAIS_OMP(parallel for schedule(dynamic, 1) reduction(max : mx) reduction(min : kmin))
       for (int q = 0; q < NC; ++q) {
         std::vector<int> path(tail.begin() + toff[q], tail.begin() + toff[q + 1]);
         const size_t a0 = L * q / NC, a1 = L * (q + 1) / NC;
@@ -1963,14 +1963,14 @@ namespace deblais::detail {
         }
       }
       _kmin = kmin;
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int u = 0; u <= _n; ++u) _nd[u].blk[0] = _de[_anc[u]].blk;
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int i = 0; i < _n1; ++i) {
         _pu[i] = _nd[i].val;
         _pk[i] = (signed char)_nd[i].k;
       }
-#pragma omp parallel for schedule(static)
+      DEBLAIS_OMP(parallel for schedule(static))
       for (int j = 0; j < _n2; ++j) {
         const TreeNode &e = _nd[_n1 + j];
         _v0[j] = e.k == 0 ? e.val : e.val + _big;
@@ -1988,10 +1988,10 @@ namespace deblais::detail {
       int nroots = 0;
       for (int x = 1; x < NL; ++x)
         if (lcIsRoot(x)) _lstk[nroots++] = x;
-#pragma omp parallel if (par)
+      DEBLAIS_OMP(parallel if (par))
       {
         std::vector<int> st;
-#pragma omp for schedule(dynamic, 1024)
+        DEBLAIS_OMP(for schedule(dynamic, 1024))
         for (int z = 0; z < nroots; ++z) {
           st.clear();
           st.push_back(_lstk[z]);
@@ -2006,7 +2006,7 @@ namespace deblais::detail {
       }
       _stem_lo.resize(_n + 1);
       _stem_k.resize(_n + 1);
-#pragma omp parallel for schedule(static) if (par)
+      DEBLAIS_OMP(parallel for schedule(static) if (par))
       for (int u = 0; u <= _n; ++u) {
         _stem_lo[u] = lo(u);
         _stem_k[u] = kk(u);
@@ -2017,7 +2017,7 @@ namespace deblais::detail {
       for (int b = _nd[_tree_root].blk[0]; b >= 0; b = _bnext[b]) bl.push_back(b);
       const int NB = (int)bl.size();
       std::vector<int> boff(NB + 1, 0);
-#pragma omp parallel for schedule(static) if (par)
+      DEBLAIS_OMP(parallel for schedule(static) if (par))
       for (int q = 0; q < NB; ++q) {
         const int b = bl[q];
         const int *d = &_bel[(size_t)b * _C + _bstart[b]];
@@ -2028,7 +2028,7 @@ namespace deblais::detail {
       for (int q = 0; q < NB; ++q) boff[q + 1] += boff[q];
       _gpos.resize(_de.size());
       int *gp = _gpos.data();
-#pragma omp parallel for schedule(static) if (par)
+      DEBLAIS_OMP(parallel for schedule(static) if (par))
       for (int q = 0; q < NB; ++q) {
         const int b = bl[q];
         const int *d = &_bel[(size_t)b * _C + _bstart[b]];
@@ -2040,7 +2040,7 @@ namespace deblais::detail {
       _seq.resize((size_t)M + 1);
       _seq[0] = _sent;
       _nd[_tree_root].sub_size = 1 + M / 2;
-#pragma omp parallel for schedule(static) if (par)
+      DEBLAIS_OMP(parallel for schedule(static) if (par))
       for (int q = 0; q < NB; ++q) {
         const int b = bl[q];
         const int *d = &_bel[(size_t)b * _C + _bstart[b]];
@@ -2066,7 +2066,7 @@ namespace deblais::detail {
         }
       }
       layout();
-#pragma omp parallel for schedule(static) if (par)
+      DEBLAIS_OMP(parallel for schedule(static) if (par))
       for (int u = 0; u <= _n; ++u) {
         _nd[u].val = _stem_lo[u];
         _nd[u].k = _stem_k[u];

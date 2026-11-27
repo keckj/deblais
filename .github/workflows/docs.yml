@@ -30,6 +30,7 @@ jobs:
       - name: C++ API reference (Doxygen)
         run: |
           sudo apt-get update && sudo apt-get install -y doxygen
+          mkdir -p build
           doxygen docs/doxygen/Doxyfile
           cp -r build/doxygen/html site/doxygen
       - uses: actions/upload-pages-artifact@v3
