@@ -44,8 +44,9 @@ cost. The potentials are defined up to a constant (\(f + t\), \(g - t\)), and
 they are the gradient of the cost with respect to the masses.
 
 Points of zero mass take no part in the solve. Their potentials are completed
-afterwards by a c-transform, so that the pair stays feasible on all the
-points.
+afterwards by a \(c\)-transform,
+\(f_i = \min_j \bigl(|x_i - y_j|^2 - g_j\bigr)\) (and symmetrically for \(g\)),
+so that the pair stays feasible on all the points.
 
 ## Certificates
 

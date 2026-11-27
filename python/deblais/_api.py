@@ -36,31 +36,31 @@ def _masses(v: Any, n: int, name: str) -> np.ndarray | None:
 
 
 class Plan:
-    """An optimal transport plan and its dual certificate.
+    r"""An optimal transport plan and its dual certificate.
 
-    The plan is sparse: at most ``n + m - 1`` arcs for ``n`` sources and ``m``
-    targets. The arc ``k`` ships ``mass[k]`` from the point ``source[k]`` of
+    The plan is sparse: at most \(n + m - 1\) arcs for \(n\) sources and
+    \(m\) targets. The arc ``k`` ships ``mass[k]`` from the point ``source[k]`` of
     ``x`` to the point ``target[k]`` of ``y``; the arcs are sorted by source,
     then by target.
 
     The arrays have the type of the inputs of :func:`solve`: NumPy arrays, or
     PyTorch tensors on the device of ``x``.
 
-    :ivar cost: transport cost, the sum of ``mass[k] * |x[source[k]] - y[target[k]]|**2``.
+    :ivar cost: transport cost \(\sum_k \mathrm{mass}_k \, |x_{\mathrm{source}_k} - y_{\mathrm{target}_k}|^2\).
         With PyTorch inputs it is a tensor that can be differentiated with
         respect to ``x``, ``y``, ``a`` and ``b``.
     :ivar source: indices of the source points of the arcs (int64).
     :ivar target: indices of the target points of the arcs (int64).
     :ivar mass: masses shipped by the arcs.
-    :ivar potential_source: Kantorovich potential ``f`` of the sources, or None.
-    :ivar potential_target: Kantorovich potential ``g`` of the targets, or None.
-        ``f[i] + g[j] <= |x[i] - y[j]|**2`` for every pair, with equality on
-        the arcs, and ``cost = sum(a * f) + sum(b * g)``.
+    :ivar potential_source: Kantorovich potential \(f\) of the sources, or None.
+    :ivar potential_target: Kantorovich potential \(g\) of the targets, or None.
+        \(f_i + g_j \le |x_i - y_j|^2\) for every pair, with equality on
+        the arcs, and \(\mathrm{cost} = \sum_i a_i f_i + \sum_j b_j g_j\).
     :ivar status: ``"optimal"``, or ``"stalled"`` when optimality is only
         certified up to ``stats["max_violation"]`` (rounding).
     :ivar method: the method that ran: ``"line"``, ``"simplex"``,
         ``"multiscale"`` or ``"decomposition"``.
-    :ivar shape: ``(n, m)``, the numbers of source and target points.
+    :ivar shape: ``(n, m)``, the numbers \(n\) and \(m\) of source and target points.
     :ivar stats: counters of the solve (``seconds``, ``pivots``, ``passes``,
         ``levels``, ``local_problems``, ``auction_bids``, ``threads``,
         ``integer_flows``, ``max_violation``).
@@ -115,9 +115,13 @@ class Plan:
         return p
 
     def map(self, y=None):
-        """Barycentric projection of the plan: where the mass of each source goes on average.
+        r"""Barycentric projection of the plan: where the mass of each source goes on average.
 
-        ``T[i] = sum_j P[i, j] * y[j] / sum_j P[i, j]``. For an assignment (as
+        \[
+        T(x_i) = \frac{\sum_j P_{ij} \, y_j}{\sum_j P_{ij}} .
+        \]
+
+        For an assignment (as
         many targets as sources, uniform masses) it is the optimal map itself.
 
         :param y: values carried by the targets, of shape ``(m,)`` or
@@ -160,10 +164,17 @@ class Plan:
 def solve(x, y, a=None, b=None, *, method: str = "auto", threads: int = 0, potentials: bool = True,
           flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
           pool: int = 0, helpers: int = -1) -> Plan:
-    """Exact optimal transport between two weighted point clouds, squared Euclidean cost.
+    r"""Exact optimal transport between two weighted point clouds, squared Euclidean cost.
 
-    Minimizes ``sum_ij P[i, j] * |x[i] - y[j]|**2`` over the plans ``P >= 0``
-    with marginals ``a`` and ``b``. The result is an optimal vertex of the
+    Solves
+
+    \[
+    \min_{P \ge 0} \; \sum_{i,j} P_{ij} \, |x_i - y_j|^2
+    \quad \text{subject to} \quad
+    \sum_j P_{ij} = a_i, \qquad \sum_i P_{ij} = b_j .
+    \]
+
+    with marginals \(a\) and \(b\). The result is an optimal vertex of the
     transport polytope, not an approximation: there is no regularization and
     no tolerance to tune. The cost matrix is never stored, so the memory is
     linear in the number of points.
@@ -178,7 +189,7 @@ def solve(x, y, a=None, b=None, *, method: str = "auto", threads: int = 0, poten
         ``b`` must agree up to ``mass_tolerance``; ``b`` is rescaled to the
         total of ``a``.
     :param method: ``"auto"`` chooses from the dimension and the sizes (see
-        :func:`recipe`): ``"line"`` (closed form, d = 1), ``"simplex"``,
+        :func:`recipe`): ``"line"`` (closed form, \(d = 1\)), ``"simplex"``,
         ``"multiscale"`` or ``"decomposition"``. All of them are exact.
     :param threads: number of threads, 0 for the OpenMP default.
     :param potentials: also return the Kantorovich potentials.
@@ -240,11 +251,14 @@ def solve(x, y, a=None, b=None, *, method: str = "auto", threads: int = 0, poten
 
 
 def wasserstein2(x, y, a=None, b=None, **options):
-    """Squared Wasserstein-2 distance between two weighted point clouds.
+    r"""Squared Wasserstein-2 distance \(W_2^2\) between two weighted point clouds.
 
     Shorthand for ``solve(x, y, a, b, **options).cost``: a float for NumPy
     inputs, a differentiable scalar tensor for PyTorch inputs. With masses
-    that sum to one, its square root is the Wasserstein-2 distance.
+    that sum to one, its square root is the Wasserstein-2 distance \(W_2\).
+    The gradient with respect to the points is that of the envelope theorem,
+    \(\nabla_{x_i} W_2^2 = 2 a_i \, (x_i - T(x_i))\) with \(T\) the
+    barycentric projection of :meth:`Plan.map`.
     """
     return solve(x, y, a, b, **options).cost
 

@@ -7,14 +7,14 @@ with the status `optimal`.
 
 ## Protocol
 
-- Machine: one node with two AMD EPYC 9655 (2 x 96 cores), 192 threads unless
+- Machine: one node with two AMD EPYC 9655 (\(2 \times 96\) cores), 192 threads unless
   stated otherwise.
 - Build: GCC 14.2, `-O3 -march=native -fopenmp`, GNU OpenMP runtime.
 - Threads pinned: `OMP_PLACES=cores OMP_PROC_BIND=spread`
   (see [Thread placement](#thread-placement)).
-- Data: points drawn uniformly in the unit cube, `n` sources against `n`
-  targets. *Uniform masses* is the assignment problem; *random masses* are
-  drawn uniformly in (0.1, 1.1) and normalized.
+- Data: points drawn uniformly in the unit cube \([0, 1]^d\), \(n\) sources
+  against \(n\) targets. *Uniform masses* is the assignment problem; *random
+  masses* are drawn uniformly in \((0.1, 1.1)\) and normalized.
 - Automatic mode: the only argument is the number of threads.
 - Single runs. On a quiet node the times vary by a few percent from one run
   to the next, and by 10 to 20 % from one random instance to the next.

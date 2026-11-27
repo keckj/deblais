@@ -7,11 +7,11 @@ name the two ends of the same transport, and two twin libraries:
 | | **deblais** (this project) | **[remblais](https://github.com/keckj/remblais)** |
 | --- | --- | --- |
 | Problem | exact optimal transport | entropic optimal transport: Sinkhorn divergences, and kernel norms (MMD), Hausdorff divergences |
-| Algorithm | network simplex, multiscale, domain decomposition | Sinkhorn iterations with ε-scaling, multiscale |
+| Algorithm | network simplex, multiscale, domain decomposition | Sinkhorn iterations with \(\varepsilon\)-scaling, multiscale |
 | Result | an optimal vertex: sparse plan, exact cost, dual certificate | a smooth loss, with a blur parameter that trades accuracy for speed |
 | Runs on | CPUs (OpenMP) | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, and CPUs |
 | Cost functions | squared Euclidean | any cost or kernel formula |
-| Data | point clouds, dimension 1 to 8 | point clouds in any dimension, images and volumes |
+| Data | point clouds, dimension \(1 \le d \le 8\) | point clouds in any dimension, images and volumes |
 | Interface | C++17 headers; Python for NumPy and PyTorch | Python for PyTorch, drop-in replacement of GeomLoss |
 | Unbalanced transport | no | yes |
 
@@ -35,8 +35,10 @@ Use **remblais** when you need a loss to minimize, many times, on a GPU:
 - costs other than the squared distance, unbalanced measures, images and
   volumes, high dimension.
 
-The two meet when the blur of the Sinkhorn divergence goes to zero: it then
-converges to the cost that deblais computes.
+The two meet when the blur of the Sinkhorn divergence goes to zero: with
+\(\varepsilon = \mathrm{blur}^p\), the divergence
+\(S_\varepsilon(\alpha, \beta)\) converges to the transport cost that deblais
+computes, \(\tfrac12 W_2^2(\alpha, \beta)\) in the convention of remblais.
 
 ## Together
 

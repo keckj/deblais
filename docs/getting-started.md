@@ -57,7 +57,8 @@ b = rng.random(60_000)
 plan = deblais.solve(x, y[:60_000], a / a.sum(), b / b.sum())
 ```
 
-The plan is sparse (at most `n + m - 1` arcs). A few views of it:
+The plan is sparse: at most \(n + m - 1\) arcs for \(n\) sources and \(m\)
+targets. A few views of it:
 
 ```python
 plan.map()          # barycentric projection: where the mass of each x[i] goes on average
@@ -79,12 +80,21 @@ x = torch.rand(20_000, 3, device="cuda", requires_grad=True)
 y = torch.rand(20_000, 3, device="cuda")
 
 loss = deblais.wasserstein2(x, y)   # scalar tensor on cuda
-loss.backward()                     # x.grad = 2 a_i (x_i - T(x_i))
+loss.backward()                     # x.grad: see below
 ```
 
 The cost is differentiable with respect to the points and the masses. The
-gradient is the one of the envelope theorem: the optimal plan is held fixed,
-and the gradient with respect to the masses is the potential. It is exact
+gradient is the one of the envelope theorem: the optimal plan \(P\) is held
+fixed, so that
+
+\[
+\nabla_{x_i} W_2^2 = 2 \sum_j P_{ij} (x_i - y_j) = 2 a_i \, \bigl(x_i - T(x_i)\bigr),
+\qquad
+\frac{\partial W_2^2}{\partial a_i} = f_i ,
+\]
+
+with \(T\) the barycentric projection (`plan.map()`) and \(f\) the potential
+of the sources. It is exact
 wherever the optimal plan is unique, that is almost everywhere.
 
 ### Threads and the OpenMP runtime of PyTorch
