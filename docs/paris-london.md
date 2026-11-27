@@ -3,21 +3,37 @@
 Ten million grains of sand are spread along the streets of Paris, and ten
 million along the streets of London. Which grain of Paris should go to which
 point of London so that the grains travel the least, in the squared distance
-sense? This is an assignment problem between two clouds of ten million
-points: 10^14 candidate pairs, solved exactly.
+sense? With \(x_i\) the grains of Paris and \(y_j\) the points of London,
+\(n = 10^7\), this is the assignment problem
 
-<iframe src="../demo/paris-london/" title="Paris to London, interactive view"
-        style="width: 100%; aspect-ratio: 3 / 5; border: 0; border-radius: 4px"
-        loading="lazy"></iframe>
+\[
+\min_{\sigma \in \mathfrak{S}_n} \; \sum_{i=1}^{n} |x_i - y_{\sigma(i)}|^2 ,
+\]
 
-[Open the interactive view in full screen](demo/paris-london/index.html) ·
-[Watch the film (MP4, 12 s)](demo/paris-london/paris-london.mp4)
+over the \(n!\) permutations \(\sigma\): \(n^2 = 10^{14}\) candidate pairs,
+solved exactly.
+
+<iframe id="paris-london" src="../demo/paris-london/?embed" title="Paris to London, interactive view"
+        style="display: block; width: 100%; aspect-ratio: 5 / 6; border: 0; border-radius: 4px"></iframe>
+<script>
+  // The viewer reports its height, so that the frame never scrolls
+  addEventListener("message", (e) => {
+    const frame = document.getElementById("paris-london");
+    if (e.source === frame.contentWindow && e.data && e.data.deblaisHeight) {
+      frame.style.aspectRatio = "auto";
+      frame.style.height = e.data.deblaisHeight + "px";
+    }
+  });
+</script>
+
+Ctrl + scroll (or pinch) zooms on a street, a drag pans. [Open the viewer in
+full screen](demo/paris-london/index.html) or
+[watch the film (MP4, 12 s)](demo/paris-london/paris-london.mp4).
 
 Every grain moves in a straight line from its place in Paris to the place in
 London that the optimal assignment gives it: this is the displacement
-interpolation between the two cities. Scroll to zoom on a street and follow
-its grains. The viewer runs in your browser and loads the assignment itself
-(20 MB), not a rendering of it.
+interpolation between the two cities. The viewer runs in your browser and
+loads the assignment itself (20 MB), not a rendering of it.
 
 ## The problem
 
@@ -26,7 +42,7 @@ Neuf and on the Thames by Waterloo Bridge. The streets come from
 OpenStreetMap; each street segment receives grains in proportion to its length
 times a width set by the class of the road (motorway, primary, residential,
 ...), spread along the segment and across that width. Each city gets exactly
-10,000,000 grains of unit mass, so the optimal plan is a permutation.
+\(10^7\) grains of unit mass, so the optimal plan is a permutation.
 
 The two clouds are far from the random point clouds of the
 [performance](performance.md) page: the points lie on lines, in dense
@@ -40,8 +56,8 @@ problem hard for any exact solver.
 | --- | --- |
 | Grains per city | 10,000,000 |
 | Status | optimal, primal and dual values equal |
-| Root mean square displacement | 201.87 m |
-| The same, with the grains matched cell by cell on a 256 × 256 grid | 203.12 m |
+| Root mean square displacement \(\sqrt{\tfrac1n \sum_i \lvert x_i - y_{\sigma(i)} \rvert^2}\) | 201.87 m |
+| The same, with the grains matched cell by cell on a \(256 \times 256\) grid | 203.12 m |
 | Solver time | 5,078 s (1 h 25 min) on 2 × AMD EPYC 9655, 192 threads |
 | Peak memory | 31 GB |
 
@@ -54,7 +70,7 @@ matches the reported one.
 
 [`examples/paris_london.py`](../examples/paris_london.py) rebuilds the two
 clouds from the data of the viewer and solves the assignment with deblais.
-Keeping one grain in 100 gives a problem of 100,000 points per city:
+Keeping one grain in 100 gives a problem of \(10^5\) points per city:
 
 ```console
 $ python examples/paris_london.py --stride 100

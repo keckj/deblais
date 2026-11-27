@@ -67,8 +67,16 @@ $('paris').onclick=()=>seek(0);$('london').onclick=()=>seek(1);
 $('plus').onclick=()=>zoomAt(state.zoom*2);
 $('minus').onclick=()=>zoomAt(state.zoom/2);
 $('reset').onclick=()=>zoomAt(1);
+// Embedded in a page, the wheel scrolls the page: zoom with Ctrl (or a pinch)
+const embedded=document.documentElement.classList.contains('embed');
+let hintTimer=0;
+function hint(){
+  $('hint').classList.add('shown');
+  clearTimeout(hintTimer);hintTimer=setTimeout(()=>$('hint').classList.remove('shown'),1200);
+}
 canvas.addEventListener('wheel',e=>{
   if(!e.deltaY || !ready)return;
+  if(embedded && !e.ctrlKey && !e.metaKey){hint();return;}
   e.preventDefault();
   const rect=canvas.getBoundingClientRect();
   const unit=e.deltaMode===1?16:e.deltaMode===2?rect.height:1;
@@ -95,6 +103,9 @@ canvas.onkeydown=e=>{
 };
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
 new ResizeObserver(requestFrame).observe(canvas);
+// Tells the page that embeds the viewer how tall it is
+if(embedded && parent!==window)
+  new ResizeObserver(()=>parent.postMessage({deblaisHeight:document.documentElement.scrollHeight},'*')).observe(document.body);
 
 function start(){
   ready=true;
