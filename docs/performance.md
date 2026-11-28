@@ -15,6 +15,7 @@ points per cloud. Fitted on the medians of the measurements from
 | ---: | --- | ---: | ---: | --- | ---: | ---: | ---: |
 | 1 | assignment | 1.03 | \(1.5 \times 10^{-7}\) | \(10^5\) to \(10^8\) | 0.03 s | 0.19 s | 2.5 s |
 | 1 | random integer | 1.08 | \(1.4 \times 10^{-7}\) | \(10^5\) to \(10^8\) | 0.04 s | 0.33 s | 4.9 s |
+| 1 | random real | 1.08 | \(1.4 \times 10^{-7}\) | \(10^5\) to \(10^8\) | 0.04 s | 0.36 s | 5.3 s |
 | 2 | assignment | 1.25 | \(4.8 \times 10^{-7}\) | \(10^5\) to \(10^7\) | 0.99 s | 13.9 s | 294 s |
 | 2 | random integer | 1.23 | \(1.1 \times 10^{-6}\) | \(10^5\) to \(10^7\) | 1.6 s | 24.8 s | 418 s |
 | 2 | random real | 1.00 | \(9.0 \times 10^{-6}\) | \(10^5\) to \(3 \times 10^7\) | 0.96 s | 7.5 s | 89 s |
@@ -32,6 +33,7 @@ from \(10^5\) to \(10^6\) points and from \(10^6\) to \(10^7\):
 | ---: | --- | ---: | ---: |
 | 1 | assignment | 0.83 | 1.12 |
 | 1 | random integer | 0.92 | 1.17 |
+| 1 | random real | 0.93 | 1.17 |
 | 2 | assignment | 1.15 | 1.33 |
 | 2 | random integer | 1.20 | 1.23 |
 | 2 | random real | 0.89 | 1.08 |

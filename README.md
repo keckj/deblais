@@ -13,8 +13,8 @@ NumPy arrays and PyTorch tensors.
 
 The solver is a network simplex that never stores the cost matrix, started by
 a multiscale scheme and by parallel sweeps of a domain decomposition. It
-solves a million points against a million in 6 to 13 seconds depending on
-the masses and the machine, in linear memory, and returns a certificate of
+solves a million points against a million in the plane in 7 to 25 seconds
+depending on the masses, in linear memory, and returns a certificate of
 optimality.
 
 deblais is the twin of [remblais](https://github.com/keckj/remblais), which
@@ -149,44 +149,36 @@ assert(proof.optimal());
 ## Performance
 
 Wall time of a complete solve in the automatic mode, optimality certificate
-included. Dimension 2, points drawn uniformly in the unit square, two AMD
-EPYC 9655 (192 threads, pinned), GCC 14.
-
-| Points per cloud | Random masses | Uniform masses (assignment) |
-| ---: | ---: | ---: |
-| 10 000 | 0.13 s | 0.13 s |
-| 100 000 | 0.72 s | 0.75 s |
-| 1 000 000 | 6.1 s | 10.9 s |
-| 10 000 000 | 71 s | 291 s |
-
-On 8 threads, a million points take 10.6 s (random masses) and 12.9 s
-(uniform masses); on a single thread, 48 s. In dimension 1, a hundred million
-points are transported in 26 s by the closed form.
-
-The time grows like $n^\alpha$ with the number $n$ of points per cloud
-(192 threads, fitted from $10^5$ points to the largest size, up to
-$3 \times 10^7$ points; two EPYC 9654):
+included, for a million points against a million, drawn uniformly in the
+unit cube. Two AMD EPYC 9654 (192 threads, pinned), GCC 14.
 
 | Masses | Dimension 1 | Dimension 2 | Dimension 3 | Dimension 4 |
 | --- | ---: | ---: | ---: | ---: |
-| uniform (assignment) | 1.03 | 1.25 | 1.30 | 1.28 |
-| random integers | 1.08 | 1.23 | 1.25 | 1.24 |
-| random reals | | 1.00 | 0.95 | 1.05 |
+| uniform (assignment) | 0.19 s | 14 s | 11 s | 21 s |
+| random integers | 0.33 s | 25 s | 33 s | 92 s |
+| random reals | 0.36 s | 7.5 s | 15 s | 49 s |
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/perf/size-dark.png">
-  <img alt="Time against the number of points, one panel per dimension, log-log scale" src="docs/perf/size-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/perf/size-grid-dark.png">
+  <img alt="Time against the number of points, one panel per dimension, log-log scale" src="docs/perf/size-grid-light.png">
 </picture>
 
-Against [network_simplex](https://github.com/nbonneel/network_simplex), the
-implementation deblais started from (the one behind POT's `ot.emd`), on the
-same instances and a single thread: 100 000 random points take 1 662 s with
-network_simplex and 3.4 s with deblais, 500 times less; network_simplex
-grows like $n^{2.5}$, and needs the 80 GB cost matrix.
+The time grows like $n^\alpha$ with the number $n$ of points per cloud,
+with $\alpha$ between 1.0 and 1.3 in every dimension, up to thirty million
+points (a hundred million on the line).
 
-The protocol, the three families of masses, the scaling with the number of
-threads and the command lines that reproduce these numbers are on the
-[Performance](docs/performance.md) page.
+Against [network_simplex](https://github.com/nbonneel/network_simplex), the
+implementation deblais started from (the one behind POT's `ot.emd`), on one
+thread, dimension 2, random masses (two EPYC 9655):
+
+| Points per cloud | network_simplex | deblais |
+| ---: | ---: | ---: |
+| 10 000 | 5.6 s | 0.26 s |
+| 100 000 | 1662 s | 3.4 s |
+
+The protocol, the fitted exponents, the three families of masses, the
+scaling with the number of threads and the command lines that reproduce
+these numbers are on the [Performance](docs/performance.md) page.
 
 ## deblais and remblais
 
