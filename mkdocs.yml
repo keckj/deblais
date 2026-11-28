@@ -50,6 +50,7 @@ plugins:
 
 markdown_extensions:
   - admonition
+  - md_in_html
   - tables
   - toc: {permalink: true}
   - pymdownx.highlight
@@ -62,6 +63,7 @@ nav:
   - Getting started: getting-started.md
   - Concepts: concepts.md
   - Automatic mode: automatic-mode.md
+  - Examples: examples.md
   - 'Example: Paris to London': paris-london.md
   - deblais and remblais: remblais.md
   - Performance: performance.md

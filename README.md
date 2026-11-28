@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
-    <img alt="deblais" src="docs/logo.svg" width="520">
+    <img alt="deblais" src="docs/logo.svg" width="760">
   </picture>
 </h1>
 
@@ -26,7 +26,9 @@ divergences):
 - C++ API reference (Doxygen): <https://keckj.github.io/deblais/doxygen/>
 - Getting started: <https://keckj.github.io/deblais/getting-started/>
 - Example, ten million grains from the streets of Paris to the streets of
-  London, in your browser: <https://keckj.github.io/deblais/paris-london/>
+  London, in your browser: <https://keckj.github.io/deblais/demo/paris-london/>
+- More examples (morphing, color transfer, stippling, a generative network
+  trained with the exact distance): <https://keckj.github.io/deblais/examples/>
 
 ```python
 import deblais
@@ -161,8 +163,29 @@ On 8 threads, a million points take 10.6 s (random masses) and 12.9 s
 (uniform masses); on a single thread, 48 s. In dimension 1, a hundred million
 points are transported in 26 s by the closed form.
 
-The protocol, the other dimensions, the scaling with the number of threads
-and the command lines that reproduce these numbers are on the
+The time grows like $n^\alpha$ with the number $n$ of points per cloud
+(192 threads, fitted from $10^5$ points to the largest size, up to
+$3 \times 10^7$ points; two EPYC 9654):
+
+| Masses | Dimension 1 | Dimension 2 | Dimension 3 | Dimension 4 |
+| --- | ---: | ---: | ---: | ---: |
+| uniform (assignment) | 1.03 | 1.25 | 1.30 | 1.28 |
+| random integers | 1.08 | 1.23 | 1.25 | 1.24 |
+| random reals | | 1.00 | 0.95 | 1.05 |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/perf/size-dark.png">
+  <img alt="Time against the number of points, one panel per dimension, log-log scale" src="docs/perf/size-light.png">
+</picture>
+
+Against [network_simplex](https://github.com/nbonneel/network_simplex), the
+implementation deblais started from (the one behind POT's `ot.emd`), on the
+same instances and a single thread: 100 000 random points take 1 662 s with
+network_simplex and 3.4 s with deblais, 500 times less; network_simplex
+grows like $n^{2.5}$, and needs the 80 GB cost matrix.
+
+The protocol, the three families of masses, the scaling with the number of
+threads and the command lines that reproduce these numbers are on the
 [Performance](docs/performance.md) page.
 
 ## deblais and remblais
