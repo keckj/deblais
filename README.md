@@ -13,8 +13,8 @@ NumPy arrays and PyTorch tensors.
 
 The solver is a network simplex that never stores the cost matrix, started by
 a multiscale scheme and by parallel sweeps of a domain decomposition. It
-solves a million points against a million in the plane in 7 to 25 seconds
-depending on the masses, in linear memory, and returns a certificate of
+solves a million points against a million in the plane in 13 to 31 seconds
+on 8 threads depending on the masses, in linear memory, and returns a certificate of
 optimality.
 
 deblais is the twin of [remblais](https://github.com/keckj/remblais), which
@@ -52,6 +52,12 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   masses the flows are computed in integer arithmetic. The plan comes with
   dual potentials that prove its optimality, and `deblais::certify` checks
   them independently of the solver.
+- **Fast.** The time grows almost linearly with the number of points, in
+  every dimension from 1 to 4. On 8 threads, a million points against a
+  million take 13 to 31 seconds in the plane, ten million points 4 to 10
+  minutes.
+  On one thread, deblais is 500 times faster than the network simplex it
+  started from at 100 000 points. See [Performance](docs/performance.md).
 - **Large problems.** The cost matrix is never stored: memory is linear in the
   number of points. A dense solver needs 8 TB for the cost matrix of a
   million points; deblais solves that problem in seconds.

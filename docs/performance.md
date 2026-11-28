@@ -5,12 +5,30 @@ mode: validation of the input, ordering of the points, multiscale start,
 final simplex, and the last pricing pass over all the pairs that certifies
 the optimum. Every run ended with the status `optimal`.
 
+<div class="grid cards" markdown>
+
+-   <span class="big">500 ×</span>
+    faster than the original network simplex on one thread, at 100 000
+    points
+
+-   <span class="big">13 to 31 s</span>
+    a million points against a million in the plane, 8 threads
+
+-   <span class="big">\(n^{1.0}\) to \(n^{1.3}\)</span>
+    growth of the time with the number of points, dimensions 1 to 4
+
+-   <span class="big">linear memory</span>
+    the cost matrix is never stored: 8 TB saved at a million points
+
+</div>
+
 ## Against network_simplex
 
 deblais started from the network simplex of Nicolas Bonneel,
 [network_simplex](https://github.com/nbonneel/network_simplex), the solver
 behind `ot.emd` in [POT](https://pythonot.github.io). That solver stores the
-dense cost matrix and runs on one thread. Both were run on the same
+dense cost matrix; its search for the entering arc is parallelized with
+OpenMP, and it was measured here on one thread. Both were run on the same
 instances, in dimension 2, and return the same cost: to 15 digits on the
 assignment, to \(10^{-4}\) relative with random real masses, where the
 original solver accumulates the rounding errors of its real flows (deblais
@@ -38,7 +56,9 @@ On one thread, deblais is 20 to 30 times faster at 10 000 points and 500 to
 ![Time of network_simplex and deblais against the number of points](perf/reference-light.png#only-light)
 ![Time of network_simplex and deblais against the number of points](perf/reference-dark.png#only-dark)
 <figcaption>The original network simplex (one thread) against deblais on
-one and 192 threads, same instances, dimension 2.</figcaption>
+one and 192 threads, same instances, dimension 2, log-log scale. The dotted lines are the fits
+<em>C n</em><sup>α</sup> in the colour of each curve, the dashed ones the
+slopes <em>n</em> and <em>n</em><sup>2</sup>.</figcaption>
 </figure>
 
 ## In short
@@ -98,11 +118,13 @@ from \(10^5\) to \(10^6\) points and from \(10^6\) to \(10^7\):
   and its share grows with the size.
 
 <figure markdown>
-![Time against the number of points, one panel per dimension](perf/size-light.png#only-light)
-![Time against the number of points, one panel per dimension](perf/size-dark.png#only-dark)
+![Time against the number of points, one panel per dimension](perf/size-grid-light.png#only-light)
+![Time against the number of points, one panel per dimension](perf/size-grid-dark.png#only-dark)
 <figcaption>Time of a solve against the number of points per cloud, 192
-threads, median of the seeds. The dotted lines are the fits of the table
-above.</figcaption>
+threads, median of the seeds, log-log scale. The dotted lines are the fits
+<em>C n</em><sup>α</sup> of the table above, in the colour of each curve,
+with their exponent in the corner; the dashed ones are the slopes <em>n</em>
+and <em>n</em><sup>2</sup>. Click to enlarge.</figcaption>
 </figure>
 
 ## Protocol
@@ -217,7 +239,8 @@ memory bandwidth.
 ![Time against the number of threads, dimension 2](perf/threads-light.png#only-light)
 ![Time against the number of threads, dimension 2](perf/threads-dark.png#only-dark)
 <figcaption>Time against the number of threads, dimension 2, one and ten
-million points per cloud.</figcaption>
+million points per cloud. The dashed line is the linear speed-up from the
+first point of the random real masses.</figcaption>
 </figure>
 
 The speed-up is real but far from linear. The sweeps of the domain

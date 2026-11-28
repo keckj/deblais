@@ -31,12 +31,20 @@ exclude_docs: |
 hooks:
   - tools/mkdocs_hooks.py
 
+extra_css:
+  - stylesheets/extra.css
+
 extra_javascript:
   - javascripts/mathjax.js
   - https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js
 
 plugins:
   - search
+  - glightbox:
+      effect: fade
+      zoomable: true
+      draggable: false
+      skip_classes: [no-zoom]
   - mkdocstrings:
       handlers:
         python:
@@ -50,6 +58,7 @@ plugins:
 
 markdown_extensions:
   - admonition
+  - attr_list
   - md_in_html
   - tables
   - toc: {permalink: true}
