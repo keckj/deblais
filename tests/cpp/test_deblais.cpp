@@ -192,6 +192,35 @@ namespace {
     CHECK_NEAR(plan.cost, 0.5 * 0.5 + 0.25 * 0.25, 1e-12);
     for (std::size_t k = 0; k < plan.size(); ++k) CHECK(plan.source[k] == plan.target[k]);
 
+    // translating a cloud adds |delta|^2 + 2 <delta, mean x - mean y> to the
+    // cost; far apart clouds, with every method that recenters them
+    for (int dim : {2, 3})
+      for (Masses m : {uniform, real}) {
+        const Problem q = random(dim, 2600, 2300, m, 40 + dim);
+        Problem far = q;
+        const double delta[3] = {50, -7, 3};
+        for (std::size_t j = 0; j < far.y.size(); ++j) far.y[j] -= delta[j % dim];
+        double mx[3] = {}, my[3] = {}, ma = 0, mb = 0;
+        for (std::size_t i = 0; i < q.x.size() / dim; ++i) {
+          const double w = q.a.empty() ? 1 : q.a[i];
+          ma += w;
+          for (int d = 0; d < dim; ++d) mx[d] += w * q.x[i * dim + d];
+        }
+        for (std::size_t j = 0; j < q.y.size() / dim; ++j) {
+          const double w = q.b.empty() ? 1 : q.b[j];
+          mb += w;
+          for (int d = 0; d < dim; ++d) my[d] += w * q.y[j * dim + d];
+        }
+        double shift = 0;
+        for (int d = 0; d < dim; ++d) shift += delta[d] * delta[d] + 2 * delta[d] * (mx[d] / ma - my[d] / mb);
+        const double ref = solveChecked(q).cost;
+        for (Method method : {Method::simplex, Method::multiscale, Method::decomposition}) {
+          Options o;
+          o.method = method;
+          CHECK_NEAR(solveChecked(far, o).cost, ref + shift, 1e-9 * (ref + shift));
+        }
+      }
+
     // points of a line in the plane: same cost as the closed form on the line
     const Problem line = random(1, 2600, 2100, real, 9);
     Problem flat = line;

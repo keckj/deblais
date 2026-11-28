@@ -206,15 +206,32 @@ namespace deblais {
       return 1;
     }
 
-    /// Points of a side in solver order, interleaved.
+    /// Points of a side in solver order, interleaved, translated by -shift
+    /// (D values) when shift is given.
     template <int D>
-    std::vector<double> gather(const Cloud& c, const std::vector<int>& index) {
+    std::vector<double> gather(const Cloud& c, const std::vector<int>& index, const double* shift = nullptr) {
       const int n = (int)index.size();
+      double o[D] = {};
+      if (shift)
+        for (int d = 0; d < D; ++d) o[d] = shift[d];
       std::vector<double> p((std::size_t)n * D);
       DEBLAIS_OMP(parallel for schedule(static) if (n >= 100000))
       for (int i = 0; i < n; ++i)
-        for (int d = 0; d < D; ++d) p[(std::size_t)i * D + d] = c.points[(std::size_t)index[i] * D + d];
+        for (int d = 0; d < D; ++d) p[(std::size_t)i * D + d] = c.points[(std::size_t)index[i] * D + d] - o[d];
       return p;
+    }
+
+    /// Centre of mass of a side, in the coordinates of the caller.
+    template <int D>
+    std::vector<double> centreOfMass(const Cloud& c, const Side& sd) {
+      long double m = 0, g[D] = {};
+      for (std::size_t k = 0; k < sd.index.size(); ++k) {
+        m += sd.mass[k];
+        for (int d = 0; d < D; ++d) g[d] += (long double)sd.mass[k] * c.points[(std::size_t)sd.index[k] * D + d];
+      }
+      std::vector<double> r(D);
+      for (int d = 0; d < D; ++d) r[d] = (double)(g[d] / m);
+      return r;
     }
 
     template <typename T>
@@ -224,22 +241,24 @@ namespace deblais {
       return r;
     }
 
-    /// Sorts both sides along the Hilbert curve of their common bounding box.
+    /// Sorts both sides along the Hilbert curve of their common bounding box,
+    /// each side translated by -shift (its centre of mass, see solve()).
     template <int D>
-    void sortAlongCurve(const Cloud& S, const Cloud& T, Side& s, Side& t) {
+    void sortAlongCurve(const Cloud& S, const Cloud& T, Side& s, Side& t, const double* shift_s,
+                        const double* shift_t) {
+      const std::vector<double> ps = gather<D>(S, s.index, shift_s), pt = gather<D>(T, t.index, shift_t);
       double lo[D], hi[D];
       for (int d = 0; d < D; ++d) lo[d] = std::numeric_limits<double>::infinity(), hi[d] = -lo[d];
-      for (const Cloud* c : {&S, &T})
-        for (std::size_t i = 0; i < c->size; ++i)
+      for (const std::vector<double>* p : {&ps, &pt})
+        for (std::size_t k = 0; k < p->size(); k += D)
           for (int d = 0; d < D; ++d) {
-            const double v = c->points[i * D + d];
-            lo[d] = std::min(lo[d], v);
-            hi[d] = std::max(hi[d], v);
+            lo[d] = std::min(lo[d], (*p)[k + d]);
+            hi[d] = std::max(hi[d], (*p)[k + d]);
           }
       double side = 0;
       for (int d = 0; d < D; ++d) side = std::max(side, hi[d] - lo[d]);
-      for (auto [c, sd] : {std::pair<const Cloud*, Side*>{&S, &s}, {&T, &t}}) {
-        const std::vector<double> pts = gather<D>(*c, sd->index);
+      for (auto [p, sd] : {std::pair<const std::vector<double>*, Side*>{&ps, &s}, {&pt, &t}}) {
+        const std::vector<double>& pts = *p;
         std::vector<int> order;
         hilbertOrder<D>(pts.data(), (int)sd->index.size(), lo, side, order);
         sd->index = permuted(sd->index, order);
@@ -413,6 +432,7 @@ namespace deblais {
     plan.stats.integer_flows = integer;
 
     detail::Raw raw;
+    std::vector<double> shift_s, shift_t;  // centres of mass, see below
     if (line) {
       const std::vector<double> x = detail::gather<D>(source, s.index), y = detail::gather<D>(target, t.index);
       if (integer)
@@ -421,8 +441,16 @@ namespace deblais {
         detail::runLine<double>(x, s, y, t, options, raw);
     } else {
       const auto t1 = detail::Clock::now();
-      detail::sortAlongCurve<D>(source, target, s, t);
-      const std::vector<double> x = detail::gather<D>(source, s.index), y = detail::gather<D>(target, t.index);
+      // Each cloud is translated to its centre of mass. For the squared
+      // Euclidean cost a translation does not change the optimal plan, only
+      // the cost (by a constant) and the potentials (by affine terms), but
+      // the multiscale start and the decomposition work on the common
+      // bounding box: two clouds far apart would share none of its cells.
+      shift_s = detail::centreOfMass<D>(source, s);
+      shift_t = detail::centreOfMass<D>(target, t);
+      detail::sortAlongCurve<D>(source, target, s, t, shift_s.data(), shift_t.data());
+      const std::vector<double> x = detail::gather<D>(source, s.index, shift_s.data()),
+                                y = detail::gather<D>(target, t.index, shift_t.data());
       plan.stats.seconds_start = detail::seconds(t1);
       if (integer)
         detail::runSimplex<D, std::int32_t>(x, s, y, t, r, options, raw, plan);
@@ -461,6 +489,22 @@ namespace deblais {
       plan.potential_target.assign(target.size, 0.0);
       for (std::size_t k = 0; k < s.index.size(); ++k) plan.potential_source[s.index[k]] = -raw.u[k];
       for (std::size_t k = 0; k < t.index.size(); ++k) plan.potential_target[t.index[k]] = raw.v[k];
+      if (!shift_s.empty()) {
+        // Back from the translated clouds: with x' = x - gs, y' = y - gt and
+        // delta = gs - gt, |x - y|^2 = |x' - y'|^2 + 2 <x', delta> - 2 <y', delta> + |delta|^2
+        double delta[D], dd = 0;
+        for (int d = 0; d < D; ++d) delta[d] = shift_s[d] - shift_t[d], dd += delta[d] * delta[d];
+        for (int i : s.index) {
+          double e = dd;
+          for (int d = 0; d < D; ++d) e += 2 * (source.points[(std::size_t)i * D + d] - shift_s[d]) * delta[d];
+          plan.potential_source[i] += e;
+        }
+        for (int j : t.index) {
+          double e = 0;
+          for (int d = 0; d < D; ++d) e -= 2 * (target.points[(std::size_t)j * D + d] - shift_t[d]) * delta[d];
+          plan.potential_target[j] += e;
+        }
+      }
       detail::completePotentials<D>(source, target, s, t, plan);
     }
     plan.stats.seconds = detail::seconds(t0);
