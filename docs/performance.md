@@ -33,30 +33,30 @@ in \([0, 100]^2\) after `srand(0)`, the same points as sources and targets,
 random masses. network_simplex is timed on `run()` only, as in its
 `main.cpp`; deblais on the whole `solve()`. Two AMD EPYC 9655, GCC 14.
 
-| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | network_simplex, 192 threads | deblais, 1 thread | deblais, 16 threads | deblais, 192 threads |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 000 | 0.039 s | 0.091 s | 0.84 s | 0.016 s | 0.012 s | 0.015 s |
-| 10 000 | 4.4 s | 3.4 s | 14 s | 0.21 s | 0.092 s | 0.11 s |
-| 100 000 | 1 385 s | 658 s | 1 005 s | 3.1 s | 0.72 s | 0.75 s |
-| 1 000 000 | | | | 47 s | 8.4 s | 7.4 s |
-| 10 000 000 | | | | 683 s | 147 s | 76 s |
+| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | deblais, 1 thread | deblais, 16 threads |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 000 | 0.039 s | 0.091 s | 0.016 s | 0.012 s |
+| 10 000 | 4.4 s | 3.4 s | 0.21 s | 0.092 s |
+| 100 000 | 1 385 s | 658 s | 3.1 s | 0.72 s |
+| 1 000 000 | | | 47 s | 8.4 s |
+| 10 000 000 | | | 683 s | 147 s |
 
 On one thread, deblais is 20 times faster at 10 000 points and 450 times
 faster at 100 000: the original solver grows like \(n^{2.5}\), deblais like
-\(n^{1.2}\) on one thread and \(n\) on 192. On 16 threads, deblais is 900
-times faster at 100 000 points. The original solver gains little from the
-threads: 2 times on 16 threads at 100 000 points, and on 192 threads it is
-slower than on one below 100 000 points, where opening a parallel region for
-every block of its pricing costs more than the block itself. The dense cost matrix takes 80 GB at 100 000 points
-and 8 TB at a million. The costs agree to \(3 \times 10^{-5}\) relative,
+\(n^{1.2}\). On 16 threads, deblais is 900 times faster at 100 000 points
+and grows like \(n\). The original solver gains little from the threads,
+2 times on 16 threads at 100 000 points, and it is slower on 16 threads than
+on one below 5 000 points: it opens a parallel region for every block of its
+pricing, which costs more than the block itself on small problems. The
+dense cost matrix takes 80 GB at 100 000 points and 8 TB at a million. The costs agree to \(3 \times 10^{-5}\) relative,
 the cost of network_simplex being the larger one: it accumulates the rounding
 errors of its real flows.
 
 <figure markdown>
 ![Time of network_simplex and deblais against the number of points](perf/reference-light.png#only-light)
 ![Time of network_simplex and deblais against the number of points](perf/reference-dark.png#only-dark)
-<figcaption>network_simplex against deblais on 1, 16 and 192 threads, on
-the test case of network_simplex, log-log scale. The
+<figcaption>network_simplex against deblais on 1 and 16 threads, on the
+test case of network_simplex, log-log scale. The
 dashed lines are the slopes <em>n</em>, <em>n</em><sup>2</sup> and
 <em>n</em><sup>3</sup>; the exponent α of each curve is in the
 legend.</figcaption>
