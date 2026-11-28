@@ -253,9 +253,15 @@ than on 32. On 4 threads, a million points with random real masses take
 
 Sixteen cores get most of it. At a million points they run 4 to 6 times
 faster than one thread and save more than 95 % of the time that 192 threads
-save, for the three families of masses. At ten million points they save 90 %
-of it with random masses and 76 % on the assignment (528 s against 280 s on
-192 threads): only the largest problems need a whole node.
+save, for the three families of masses. At ten million points they still
+save 90 % of it with random real masses.
+
+The assignment is the exception. With uniform masses the solve starts with
+an auction whose bids run on one thread, so the assignment gains the least
+from the threads: 4 times faster on 192 threads than on one at a million
+points, against 8.5 times with random real masses. And at ten million points
+16 cores save only 76 % of what 192 save (528 s against 280 s): large
+assignments are the problems that use a whole node.
 
 ## Thread placement
 
