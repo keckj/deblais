@@ -7,7 +7,7 @@ the optimum. Every run ended with the status `optimal`.
 
 <div class="grid cards" markdown>
 
--   <span class="big">500 ×</span>
+-   <span class="big">450 ×</span>
     faster than the original network simplex on one thread, at 100 000
     points
 
@@ -27,38 +27,38 @@ the optimum. Every run ended with the status `optimal`.
 deblais started from the network simplex of Nicolas Bonneel,
 [network_simplex](https://github.com/nbonneel/network_simplex), the solver
 behind `ot.emd` in [POT](https://pythonot.github.io). That solver stores the
-dense cost matrix; its search for the entering arc is parallelized with
-OpenMP, and it was measured here on one thread. Both were run on the same
-instances, in dimension 2, and return the same cost: to 15 digits on the
-assignment, to \(10^{-4}\) relative with random real masses, where the
-original solver accumulates the rounding errors of its real flows (deblais
-reaches the same cost as the research code it comes from, to 13 digits).
+dense cost matrix, and its search for the entering arc is parallelized with
+OpenMP. Both were run on the test case of its `main.cpp`: \(n\) points drawn
+in \([0, 100]^2\) after `srand(0)`, the same points as sources and targets,
+random masses. network_simplex is timed on `run()` only, as in its
+`main.cpp`; deblais on the whole `solve()`. Two AMD EPYC 9655, GCC 14.
 
-| Points per cloud | network_simplex, 1 thread | deblais, 1 thread | deblais, 192 threads |
-| ---: | ---: | ---: | ---: |
-| *random real masses* | | | |
-| 1 000 | 0.042 s | 0.016 s | 0.023 s |
-| 10 000 | 5.6 s | 0.26 s | 0.13 s |
-| 30 000 | 80 s | 0.83 s | 0.28 s |
-| 100 000 | 1 662 s | 3.4 s | 0.69 s |
-| *assignment* | | | |
-| 1 000 | 0.033 s | 0.012 s | 0.013 s |
-| 10 000 | 4.8 s | 0.17 s | 0.11 s |
-| 30 000 | 65 s | 0.58 s | 0.28 s |
-| 100 000 | 1 562 s | 2.5 s | 0.82 s |
+| Points per cloud | network_simplex, 1 thread | network_simplex, 192 threads | deblais, 1 thread | deblais, 192 threads |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 000 | 0.039 s | 0.84 s | 0.016 s | 0.015 s |
+| 10 000 | 4.4 s | 14 s | 0.21 s | 0.11 s |
+| 100 000 | 1 385 s | 1 005 s | 3.1 s | 0.75 s |
+| 1 000 000 | | | 47 s | 7.4 s |
+| 10 000 000 | | | 683 s | 76 s |
 
-On one thread, deblais is 20 to 30 times faster at 10 000 points and 500 to
-600 times faster at 100 000: the original solver grows like \(n^{2.5}\), deblais like
-\(n\). The dense cost matrix takes 80 GB at 100 000 points, 720 GB at
-300 000 and 8 TB at a million.
+On one thread, deblais is 20 times faster at 10 000 points and 450 times
+faster at 100 000: the original solver grows like \(n^{2.5}\), deblais like
+\(n^{1.2}\) on one thread and \(n\) on 192. The threads do not help the
+original solver below 100 000 points, where its parallel search costs more
+than it saves; at 100 000 points the best time of deblais is 1 300 times
+smaller than its best. The dense cost matrix takes 80 GB at 100 000 points
+and 8 TB at a million. The costs agree to \(3 \times 10^{-5}\) relative,
+the cost of network_simplex being the larger one: it accumulates the rounding
+errors of its real flows.
 
 <figure markdown>
 ![Time of network_simplex and deblais against the number of points](perf/reference-light.png#only-light)
 ![Time of network_simplex and deblais against the number of points](perf/reference-dark.png#only-dark)
-<figcaption>The original network simplex (one thread) against deblais on
-one and 192 threads, same instances, dimension 2, log-log scale. The dashed lines are the slopes <em>n</em>,
-<em>n</em><sup>2</sup> and <em>n</em><sup>3</sup>; the exponent α of each
-curve is in the legend.</figcaption>
+<figcaption>network_simplex on one and 192 threads against deblais on one
+and 192 threads, on the test case of network_simplex, log-log scale. The
+dashed lines are the slopes <em>n</em>, <em>n</em><sup>2</sup> and
+<em>n</em><sup>3</sup>; the exponent α of each curve is in the
+legend.</figcaption>
 </figure>
 
 ## In short

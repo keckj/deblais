@@ -56,7 +56,7 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   every dimension from 1 to 4. On 8 threads, a million points against a
   million take 13 to 31 seconds in the plane, ten million points 4 to 10
   minutes.
-  On one thread, deblais is 500 times faster than the network simplex it
+  On one thread, deblais is 450 times faster than the network simplex it
   started from at 100 000 points. See [Performance](https://keckj.github.io/deblais/performance/).
 - **Large problems.** The cost matrix is never stored: memory is linear in the
   number of points. A dense solver needs 8 TB for the cost matrix of a
@@ -155,23 +155,23 @@ assert(proof.optimal());
 ## Performance
 
 Against [network_simplex](https://github.com/nbonneel/network_simplex), the
-implementation deblais started from (the one behind POT's `ot.emd`), on the
-same instances, dimension 2:
+implementation deblais started from (the one behind POT's `ot.emd`), on its
+own test case (dimension 2, random masses):
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/reference-dark.png">
   <img alt="Time of network_simplex and deblais against the number of points, log-log scale" src="docs/perf/reference-light.png">
 </picture>
 
-| Points per cloud | network_simplex, 1 thread | deblais, 1 thread | deblais, 192 threads |
-| ---: | ---: | ---: | ---: |
-| 10 000 | 5.6 s | 0.26 s | 0.13 s |
-| 100 000 | 1662 s | 3.4 s | 0.69 s |
+| Points per cloud | network_simplex, 1 thread | network_simplex, 192 threads | deblais, 1 thread | deblais, 192 threads |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 000 | 4.4 s | 14 s | 0.21 s | 0.11 s |
+| 100 000 | 1 385 s | 1 005 s | 3.1 s | 0.75 s |
+| 1 000 000 | | | 47 s | 7.4 s |
 
 network_simplex grows like $n^{2.5}$ and stores the cost matrix (80 GB at
 100 000 points); deblais grows like $n$ in linear memory, and on a single
-thread it is 500 times faster at 100 000 points. Random masses, two AMD
-EPYC 9655.
+thread it is 450 times faster at 100 000 points. Two AMD EPYC 9655.
 
 Larger problems, in every dimension: wall time of a complete solve in the
 automatic mode, optimality certificate included, for a million points
