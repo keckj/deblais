@@ -52,6 +52,12 @@ plugins:
           options:
             show_source: false
             show_root_heading: true
+            heading_level: 3
+            separate_signature: true
+            line_length: 80
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            docstring_section_style: list
             members_order: source
             docstring_style: sphinx
             filters: ["!^_"]

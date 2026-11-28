@@ -43,7 +43,7 @@ class Plan:
     ``x`` to the point ``target[k]`` of ``y``; the arcs are sorted by source,
     then by target.
 
-    The arrays have the type of the inputs of :func:`solve`: NumPy arrays, or
+    The arrays have the type of the inputs of `solve`: NumPy arrays, or
     PyTorch tensors on the device of ``x``.
 
     :ivar cost: transport cost \(\sum_k \mathrm{mass}_k \, |x_{\mathrm{source}_k} - y_{\mathrm{target}_k}|^2\).
@@ -125,7 +125,7 @@ class Plan:
         many targets as sources, uniform masses) it is the optimal map itself.
 
         :param y: values carried by the targets, of shape ``(m,)`` or
-            ``(m, ...)``. By default the target points given to :func:`solve`.
+            ``(m, ...)``. By default the target points given to `solve`.
         :returns: an array of shape ``(n, ...)``; the rows of the sources of
             zero mass are NaN.
         """
@@ -189,7 +189,7 @@ def solve(x, y, a=None, b=None, *, method: str = "auto", threads: int = 0, poten
         ``b`` must agree up to ``mass_tolerance``; ``b`` is rescaled to the
         total of ``a``.
     :param method: ``"auto"`` chooses from the dimension and the sizes (see
-        :func:`recipe`): ``"line"`` (closed form, \(d = 1\)), ``"simplex"``,
+        `recipe`): ``"line"`` (closed form, \(d = 1\)), ``"simplex"``,
         ``"multiscale"`` or ``"decomposition"``. All of them are exact.
     :param threads: number of threads, 0 for the OpenMP default.
     :param potentials: also return the Kantorovich potentials.
@@ -201,7 +201,7 @@ def solve(x, y, a=None, b=None, *, method: str = "auto", threads: int = 0, poten
     :param auction: solve the levels of assignment problems by an auction.
     :param pool: arcs kept per source by the simplex, 0: automatic (48).
     :param helpers: pricing helper threads of the simplex, < 0: automatic.
-    :returns: the optimal :class:`Plan`.
+    :returns: the optimal `Plan`.
     :raises ValueError: on invalid shapes, masses or options.
     """
     px, py = _points(x, "x"), _points(y, "y")
@@ -258,7 +258,7 @@ def wasserstein2(x, y, a=None, b=None, **options):
     that sum to one, its square root is the Wasserstein-2 distance \(W_2\).
     The gradient with respect to the points is that of the envelope theorem,
     \(\nabla_{x_i} W_2^2 = 2 a_i \, (x_i - T(x_i))\) with \(T\) the
-    barycentric projection of :meth:`Plan.map`.
+    barycentric projection of `Plan.map`.
     """
     return solve(x, y, a, b, **options).cost
 
