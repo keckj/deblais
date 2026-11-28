@@ -9,7 +9,7 @@ import numpy as np
 
 from . import _core, _openmp
 
-__all__ = ["Plan", "solve", "wasserstein2", "recipe", "openmp_info"]
+__all__ = ["Plan", "solve", "wasserstein2", "tune", "recipe", "openmp_info"]
 
 
 def _is_torch(v: Any) -> bool:
@@ -163,7 +163,7 @@ class Plan:
 
 def solve(x, y, a=None, b=None, *, method: str = "auto", threads: int = 0, potentials: bool = True,
           flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
-          pool: int = 0, helpers: int = -1) -> Plan:
+          pool: int = 0, helpers: int = -1, min_size: int = 0) -> Plan:
     r"""Exact optimal transport between two weighted point clouds, squared Euclidean cost.
 
     Solves
@@ -201,17 +201,28 @@ def solve(x, y, a=None, b=None, *, method: str = "auto", threads: int = 0, poten
     :param auction: solve the levels of assignment problems by an auction.
     :param pool: arcs kept per source by the simplex, 0: automatic (48).
     :param helpers: pricing helper threads of the simplex, < 0: automatic.
+    :param min_size: size of the coarsest level of the multiscale start, 0: automatic (100 to 3000, a sixth of the points at most).
     :returns: the optimal `Plan`.
     :raises ValueError: on invalid shapes, masses or options.
     """
+    px, py, ma, mb = _inputs(x, y, a, b)
+    r = _core.solve(px, py, ma, mb, method, flows, int(threads), bool(potentials), float(mass_tolerance),
+                    int(sweeps), int(cell), bool(auction), int(pool), int(helpers), int(min_size))
+    return _plan(r, x, y, a, b, px, py)
+
+
+def _inputs(x, y, a, b):
+    """Points and masses as float64 NumPy arrays, checked."""
     px, py = _points(x, "x"), _points(y, "y")
     if px.shape[1] != py.shape[1]:
         raise ValueError(f"deblais: x and y must have the same dimension, got {px.shape[1]} and {py.shape[1]}")
     if not 1 <= px.shape[1] <= _core.max_dim:
         raise ValueError(f"deblais: the dimension must be between 1 and {_core.max_dim}, got {px.shape[1]}")
-    ma, mb = _masses(a, px.shape[0], "a"), _masses(b, py.shape[0], "b")
-    r = _core.solve(px, py, ma, mb, method, flows, int(threads), bool(potentials), float(mass_tolerance),
-                    int(sweeps), int(cell), bool(auction), int(pool), int(helpers))
+    return px, py, _masses(a, px.shape[0], "a"), _masses(b, py.shape[0], "b")
+
+
+def _plan(r: dict, x, y, a, b, px: np.ndarray, py: np.ndarray) -> Plan:
+    """The Plan of a result of the core, in the type of the inputs."""
     fields = dict(status=r["status"], method=r["method"], shape=(px.shape[0], py.shape[0]), stats=r["stats"])
     source, target = r["source"].astype(np.int64), r["target"].astype(np.int64)
 
@@ -263,10 +274,61 @@ def wasserstein2(x, y, a=None, b=None, **options):
     return solve(x, y, a, b, **options).cost
 
 
+def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, **options) -> dict:
+    """The fastest options of `solve` for these clouds on this machine, found by timing solves.
+
+    `recipe` predicts what ``method="auto"`` does from the dimension and the
+    sizes alone; `tune` measures instead. It solves the problem in the
+    automatic mode, then changes one choice at a time and keeps a change
+    when the solve gets faster by at least ``margin``: the method, the number
+    of threads (halved while the time does not grow by more than ``margin``,
+    to free the rest of the machine), the coarsest level of the multiscale
+    start, the auctions of assignment problems and the sweeps of the domain
+    decomposition. Short solves are repeated and the fastest time is kept.
+
+    Every configuration is an exact solve, so the search costs 5 to 15
+    solves: it pays off when many problems of the same size and shape follow,
+    as in a training loop.
+
+    ```python
+    t = deblais.tune(x, y)
+    for x, y in batches:
+        loss = deblais.wasserstein2(x, y, **t["options"])
+    ```
+
+    :param x: source points, as in `solve`.
+    :param y: target points.
+    :param a: masses of the sources.
+    :param b: masses of the targets.
+    :param max_seconds: no new configuration is tried after this time, 0: no limit.
+    :param margin: relative gain needed to change a choice.
+    :param options: starting options of `solve`. An explicit ``method`` is
+        kept, a positive ``threads`` is the largest number of threads tried.
+    :returns: ``options`` (keyword arguments of `solve`), ``seconds`` (time of
+        a solve with them), ``seconds_automatic`` (time in the automatic mode),
+        ``trials`` (every configuration timed, with its ``options`` and
+        ``seconds``) and ``plan`` (the `Plan` of the clouds).
+    """
+    o = dict(method="auto", flows="auto", threads=0, potentials=True, mass_tolerance=1e-6, sweeps=-1, cell=0,
+             auction=True, pool=0, helpers=-1, min_size=0)
+    unknown = set(options) - set(o)
+    if unknown:
+        raise TypeError(f"deblais: unknown options {sorted(unknown)}")
+    o.update(options)
+    px, py, ma, mb = _inputs(x, y, a, b)
+    r = _core.tune(px, py, ma, mb, o["method"], o["flows"], int(o["threads"]), bool(o["potentials"]),
+                   float(o["mass_tolerance"]), int(o["sweeps"]), int(o["cell"]), bool(o["auction"]), int(o["pool"]),
+                   int(o["helpers"]), int(o["min_size"]), float(max_seconds), float(margin))
+    return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
+                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, px, py))
+
+
 def recipe(dim: int, n: int, m: int) -> dict:
     """What ``method="auto"`` chooses for ``n`` sources and ``m`` targets of dimension ``dim``.
 
-    :returns: ``{"method": ..., "sweeps": ..., "cell": ...}``.
+    It is a prediction from the sizes alone; `tune` measures on the clouds.
+
+    :returns: ``{"method": ..., "sweeps": ..., "cell": ..., "min_size": ...}``.
     """
     return _core.recipe(int(dim), int(n), int(m))
 

@@ -126,6 +126,13 @@ namespace deblais {
     int pool = 0;
     /** @brief Threads that price ahead of the simplex on large problems. Negative: automatic. */
     int helpers = -1;
+    /**
+     * @brief Size of the coarsest level of the multiscale start. 0: automatic.
+     *
+     * The clouds are clustered until the larger one has at most this number
+     * of points; that level is solved by the simplex from scratch.
+     */
+    int min_size = 0;
 
     /** @} */
   };

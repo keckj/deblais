@@ -13,9 +13,11 @@ start with [Getting started](getting-started.md) and [Concepts](concepts.md).
 
 ::: deblais.Plan
 
-## Automatic mode and runtime
+## Automatic mode, tuning and runtime
 
 ::: deblais.recipe
+
+::: deblais.tune
 
 ::: deblais.openmp_info
 

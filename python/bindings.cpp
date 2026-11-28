@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
-// Python binding of deblais: one function, _core.solve(), on float64 NumPy
+// Python binding of deblais: _core.solve() and _core.tune(), on float64 NumPy
 // arrays. The package (python/deblais) adds the conversions from and to NumPy
 // and PyTorch and the Plan class.
 #include <pybind11/numpy.h>
@@ -59,14 +59,9 @@ namespace {
     return deblais::Cloud(points.data(), n, keep.data());
   }
 
-  py::dict solve(const Array& x, const Array& y, const py::object& a, const py::object& b, const std::string& method_,
-                 const std::string& flows_, int threads, bool potentials, double mass_tolerance, int sweeps, int cell,
-                 bool auction, int pool, int helpers) {
-    Array ka, kb;
-    const deblais::Cloud source = cloud(x, a, ka, "source"), target = cloud(y, b, kb, "target");
-    if (x.shape(1) != y.shape(1)) throw py::value_error("deblais: the two clouds must have the same dimension");
-    const int dim = (int)x.shape(1);
-
+  deblais::Options options(const std::string& method_, const std::string& flows_, int threads, bool potentials,
+                           double mass_tolerance, int sweeps, int cell, bool auction, int pool, int helpers,
+                           int min_size) {
     deblais::Options o;
     o.method = method(method_);
     o.flows = flows(flows_);
@@ -78,13 +73,23 @@ namespace {
     o.auction = auction;
     o.pool = pool;
     o.helpers = helpers;
+    o.min_size = min_size;
+    return o;
+  }
 
-    deblais::Plan plan;
-    {
-      py::gil_scoped_release release;
-      plan = deblais::solve(dim, source, target, o);
-    }
+  // The tuning fields of solve(), as keyword arguments of deblais.solve()
+  py::dict tuningFields(const deblais::Options& o) {
+    py::dict d;
+    d["method"] = name(o.method);
+    d["threads"] = o.threads;
+    d["sweeps"] = o.sweeps;
+    d["cell"] = o.cell;
+    d["min_size"] = o.min_size;
+    d["auction"] = o.auction;
+    return d;
+  }
 
+  py::dict result(const deblais::Plan& plan) {
     py::dict stats;
     stats["seconds"] = plan.stats.seconds;
     stats["seconds_start"] = plan.stats.seconds_start;
@@ -115,6 +120,54 @@ namespace {
     return r;
   }
 
+  py::dict solve(const Array& x, const Array& y, const py::object& a, const py::object& b, const std::string& method_,
+                 const std::string& flows_, int threads, bool potentials, double mass_tolerance, int sweeps, int cell,
+                 bool auction, int pool, int helpers, int min_size) {
+    Array ka, kb;
+    const deblais::Cloud source = cloud(x, a, ka, "source"), target = cloud(y, b, kb, "target");
+    if (x.shape(1) != y.shape(1)) throw py::value_error("deblais: the two clouds must have the same dimension");
+    const deblais::Options o = options(method_, flows_, threads, potentials, mass_tolerance, sweeps, cell, auction,
+                                       pool, helpers, min_size);
+    deblais::Plan plan;
+    {
+      py::gil_scoped_release release;
+      plan = deblais::solve((int)x.shape(1), source, target, o);
+    }
+    return result(plan);
+  }
+
+  py::dict tune(const Array& x, const Array& y, const py::object& a, const py::object& b, const std::string& method_,
+                const std::string& flows_, int threads, bool potentials, double mass_tolerance, int sweeps, int cell,
+                bool auction, int pool, int helpers, int min_size, double max_seconds, double margin) {
+    Array ka, kb;
+    const deblais::Cloud source = cloud(x, a, ka, "source"), target = cloud(y, b, kb, "target");
+    if (x.shape(1) != y.shape(1)) throw py::value_error("deblais: the two clouds must have the same dimension");
+    const deblais::Options o = options(method_, flows_, threads, potentials, mass_tolerance, sweeps, cell, auction,
+                                       pool, helpers, min_size);
+    deblais::TuneOptions bounds;
+    bounds.max_seconds = max_seconds;
+    bounds.margin = margin;
+    deblais::Tuning tu;
+    {
+      py::gil_scoped_release release;
+      tu = deblais::tune((int)x.shape(1), source, target, o, bounds);
+    }
+    py::list trials;
+    for (const deblais::Trial& t : tu.trials) {
+      py::dict d;
+      d["options"] = tuningFields(t.options);
+      d["seconds"] = t.seconds;
+      trials.append(d);
+    }
+    py::dict r;
+    r["options"] = tuningFields(tu.options);
+    r["seconds"] = tu.seconds;
+    r["seconds_automatic"] = tu.seconds_automatic;
+    r["trials"] = trials;
+    r["result"] = result(tu.plan);
+    return r;
+  }
+
   py::dict recipe(int dim, std::size_t n1, std::size_t n2) {
     if (dim < 1) throw py::value_error("deblais: the dimension must be positive");
     const deblais::Recipe r = deblais::recipe(dim, n1, n2);
@@ -122,6 +175,7 @@ namespace {
     d["method"] = name(r.method);
     d["sweeps"] = r.sweeps;
     d["cell"] = r.cell;
+    d["min_size"] = r.min_size;
     return d;
   }
 
@@ -138,7 +192,11 @@ PYBIND11_MODULE(_core, m) {
 #endif
   m.def("solve", &solve, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("method"), py::arg("flows"),
         py::arg("threads"), py::arg("potentials"), py::arg("mass_tolerance"), py::arg("sweeps"), py::arg("cell"),
-        py::arg("auction"), py::arg("pool"), py::arg("helpers"));
+        py::arg("auction"), py::arg("pool"), py::arg("helpers"), py::arg("min_size"));
+  m.def("tune", &tune, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("method"), py::arg("flows"),
+        py::arg("threads"), py::arg("potentials"), py::arg("mass_tolerance"), py::arg("sweeps"), py::arg("cell"),
+        py::arg("auction"), py::arg("pool"), py::arg("helpers"), py::arg("min_size"), py::arg("max_seconds"),
+        py::arg("margin"));
   m.def("recipe", &recipe, py::arg("dim"), py::arg("n1"), py::arg("n2"));
   m.def("max_threads", [] { return deblais::detail::maxThreads(); });
 }

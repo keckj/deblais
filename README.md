@@ -64,7 +64,8 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
 - **Automatic.** `method="auto"` picks the algorithm and its parameters from
   the dimension, the sizes and the masses: closed form on the line, plain
   simplex on small problems, multiscale domain decomposition on large ones,
-  auction on assignment problems. See
+  auction on assignment problems. `deblais.tune` times a few solves of your
+  clouds and returns the fastest options on your machine. See
   [Automatic mode](https://keckj.github.io/deblais/automatic-mode/).
 - **Header-only C++.** One include, C++17, no dependency. OpenMP is used when
   the compiler has it. CMake target `deblais::deblais`, or just `-I include`.
@@ -163,8 +164,8 @@ network_simplex grows like $n^{2.5}$ and stores the cost matrix (80 GB at
 thread it is 450 times faster at 100 000 points.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/perf/reference-dark.png">
-  <img alt="Time of network_simplex and deblais against the number of points, log-log scale" src="docs/perf/reference-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/perf/comparison-dark.png">
+  <img alt="Time of network_simplex and deblais against the number of points, log-log scale" src="docs/perf/comparison-light.png">
 </picture>
 
 | Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | deblais, 1 thread | deblais, 16 threads |

@@ -158,8 +158,13 @@ namespace {
   void automaticMode() {
     CHECK(deblais::recipe(1, 10, 10).method == Method::line);
     CHECK(deblais::recipe(1, 10000000, 10000000).method == Method::line);
-    CHECK(deblais::recipe(2, 1999, 500).method == Method::simplex);
-    CHECK(deblais::recipe(2, 500, 2000).method == Method::decomposition);
+    CHECK(deblais::recipe(2, 499, 300).method == Method::simplex);
+    CHECK(deblais::recipe(2, 300, 500).method == Method::decomposition);
+    CHECK(deblais::recipe(3, 1999, 500).method == Method::simplex);
+    CHECK(deblais::recipe(3, 500, 2000).method == Method::decomposition);
+    CHECK(deblais::recipe(2, 1000, 1000).min_size == 100);
+    CHECK(deblais::recipe(2, 6000, 1000).min_size == 1000);
+    CHECK(deblais::recipe(3, 1000000, 1000000).min_size == 3000);
     CHECK(deblais::recipe(3, 1000000, 1000000).sweeps == 2);
     Options o;
     o.method = Method::multiscale;
@@ -168,12 +173,41 @@ namespace {
     o.sweeps = 0;
     CHECK(deblais::recipe(2, 5000, 5000, o).method == Method::multiscale);
     CHECK(solveChecked(random(1, 500, 400, real, 1)).method == Method::line);
-    CHECK(solveChecked(random(2, 500, 400, real, 1)).method == Method::simplex);
+    CHECK(solveChecked(random(2, 400, 300, real, 1)).method == Method::simplex);
+    CHECK(solveChecked(random(3, 500, 400, real, 1)).method == Method::simplex);
     CHECK(solveChecked(random(2, 2500, 2400, real, 1)).method == Method::decomposition);
     // the simplex also solves problems of dimension 1
     const Problem p = random(1, 800, 700, real, 5);
     o = Options();
     o.method = Method::simplex;
+    CHECK_NEAR(solveChecked(p, o).cost, solveChecked(p).cost, 1e-11);
+  }
+
+  void tuning() {
+    for (const Masses m : {real, uniform}) {
+      const Problem p = random(2, 2500, m == uniform ? 2500 : 2200, m, 31);
+      deblais::TuneOptions bounds;
+      bounds.max_seconds = 20;
+      const deblais::Tuning tu = deblais::tune(2, p.source(), p.target(), Options(), bounds);
+      CHECK(tu.trials.size() >= 4);
+      CHECK(tu.options.method != Method::automatic && tu.options.threads >= 1 && tu.options.min_size > 0);
+      CHECK(tu.seconds > 0 && tu.seconds <= tu.seconds_automatic * 1.5);
+      CHECK(certify(p, tu.plan).optimal(1e-9));
+      const Plan ref = solveChecked(p), again = solveChecked(p, tu.options);
+      CHECK_NEAR(tu.plan.cost, ref.cost, 1e-11 * ref.cost);
+      CHECK_NEAR(again.cost, ref.cost, 1e-11 * ref.cost);
+    }
+    // an explicit method is kept, the line is not searched
+    Options o;
+    o.method = Method::multiscale;
+    const Problem p = random(2, 1500, 1500, real, 32);
+    CHECK(deblais::tune(2, p.source(), p.target(), o).options.method == Method::multiscale);
+    const Problem q = random(1, 3000, 2000, real, 33);
+    const deblais::Tuning line = deblais::tune(1, q.source(), q.target());
+    CHECK(line.options.method == Method::line && line.trials.size() == 1);
+    // min_size changes the levels, not the optimum
+    o = Options();
+    o.min_size = 300;
     CHECK_NEAR(solveChecked(p, o).cost, solveChecked(p).cost, 1e-11);
   }
 
@@ -325,7 +359,7 @@ int main() {
   const std::pair<const char*, std::function<void()>> tests[] = {
       {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
       {"known solutions", knownSolutions}, {"degenerate inputs", degenerateInputs},
-      {"invalid inputs", invalidInputs},   {"interfaces", interfaces}};
+      {"invalid inputs", invalidInputs},   {"interfaces", interfaces},       {"tuning", tuning}};
   for (const auto& [name, test] : tests) {
     const int before = failures;
     test();

@@ -147,8 +147,28 @@ def test_plan_views():
 
 def test_automatic_mode():
     assert deblais.recipe(1, 10**7, 10**7)["method"] == "line"
-    assert deblais.recipe(2, 1000, 1000)["method"] == "simplex"
-    assert deblais.recipe(3, 10**6, 10**6) == {"method": "decomposition", "sweeps": 2, "cell": 512}
+    assert deblais.recipe(2, 400, 400)["method"] == "simplex"
+    assert deblais.recipe(3, 1000, 1000)["method"] == "simplex"
+    assert deblais.recipe(2, 1000, 1000) == {"method": "decomposition", "sweeps": 2, "cell": 384, "min_size": 100}
+    assert deblais.recipe(3, 10**6, 10**6) == {"method": "decomposition", "sweeps": 2, "cell": 512, "min_size": 3000}
+
+
+def test_tune():
+    rng = np.random.default_rng(6)
+    x, y = rng.random((2500, 2)), rng.normal(0.5, 0.15, (2000, 2))
+    a, b = rng.random(2500), rng.random(2000)
+    a, b = a / a.sum(), b / b.sum()
+    t = deblais.tune(x, y, a, b, max_seconds=20)
+    assert set(t) == {"options", "seconds", "seconds_automatic", "trials", "plan"}
+    assert set(t["options"]) == {"method", "threads", "sweeps", "cell", "min_size", "auction"}
+    assert t["options"]["method"] in ("simplex", "multiscale", "decomposition") and len(t["trials"]) >= 4
+    ref = deblais.solve(x, y, a, b)
+    assert t["plan"].cost == pytest.approx(ref.cost, rel=1e-11)
+    check(t["plan"], x, y, a, b)
+    assert deblais.solve(x, y, a, b, **t["options"]).cost == pytest.approx(ref.cost, rel=1e-11)
+    assert deblais.tune(x, y, a, b, method="multiscale", max_seconds=5)["options"]["method"] == "multiscale"
+    with pytest.raises(TypeError, match="unknown options"):
+        deblais.tune(x, y, sweep=2)
 
 
 def test_threads():

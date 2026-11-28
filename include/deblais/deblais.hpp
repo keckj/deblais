@@ -28,6 +28,7 @@
 #include "options.hpp"
 #include "plan.hpp"
 #include "solve.hpp"
+#include "tune.hpp"
 #include "version.hpp"
 
 #endif

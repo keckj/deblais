@@ -61,6 +61,8 @@ namespace deblais {
     int sweeps = 0;
     /** @brief Sources per basic cell of the domain decomposition. */
     int cell = 512;
+    /** @brief Size of the coarsest level of the multiscale start. */
+    int min_size = 3000;
   };
 
   /**
@@ -72,19 +74,51 @@ namespace deblais {
   struct AutoThresholds {
     /**
      * @brief Number of points of the larger cloud from which
-     *        Method::decomposition replaces Method::simplex.
+     *        Method::decomposition replaces Method::simplex, in dimension 3
+     *        and above.
      *
      * Below, the multiscale start does not pay for itself.
      */
     static constexpr std::size_t decomposition = 2000;
+    /** @brief The same threshold in dimension 2, where the start pays off sooner. */
+    static constexpr std::size_t decomposition_plane = 500;
+    /**
+     * @brief Points of the larger cloud per point of the coarsest level.
+     *
+     * The automatic Options::min_size is the largest of 100, 300, 1000 and
+     * 3000 that leaves at least this ratio, 100 at least.
+     */
+    static constexpr std::size_t coarsening = 6;
+    /**
+     * @brief Points of the larger cloud below which the domain decomposition
+     *        uses cells of 384 sources instead of 512, and the pricing helper
+     *        threads start at 20 000 sources instead of 100 000.
+     *
+     * Both save 7 to 25 % from 10 000 to 100 000 points on 16 threads, and
+     * cost 1 to 2 % from a million points on.
+     */
+    static constexpr std::size_t medium = 300000;
+
+    /** @brief Threshold of Method::decomposition in dimension @p dim. */
+    static constexpr std::size_t decompositionFrom(int dim) { return dim == 2 ? decomposition_plane : decomposition; }
+    /** @brief Automatic size of the coarsest level for @p n points. */
+    static constexpr int minSize(std::size_t n) {
+      int m = 100;
+      for (int v : {300, 1000, 3000})
+        if ((std::size_t)v * coarsening <= n) m = v;
+      return m;
+    }
   };
 
   /**
    * @brief The automatic mode: method and main parameters chosen for a problem.
    *
    * - dimension 1: closed form on the line, whatever the size;
-   * - fewer than AutoThresholds::decomposition points in both clouds: plain simplex;
-   * - otherwise: multiscale start and domain decomposition, 2 sweeps per level.
+   * - fewer than AutoThresholds::decompositionFrom(dim) points in both clouds
+   *   (500 in dimension 2, 2000 above): plain simplex;
+   * - otherwise: multiscale start and domain decomposition, 2 sweeps per
+   *   level, with a coarsest level of AutoThresholds::minSize() points
+   *   (from 100 to 3000, a sixth of the points at most).
    *
    * Explicit choices made in @p options are kept. Two more decisions are
    * taken inside solve() from the masses: integer flows when they are uniform
@@ -103,14 +137,15 @@ namespace deblais {
     if (r.method == Method::automatic) {
       if (dim == 1)
         r.method = Method::line;
-      else if (std::max(n1, n2) < AutoThresholds::decomposition)
+      else if (std::max(n1, n2) < AutoThresholds::decompositionFrom(dim))
         r.method = Method::simplex;
       else
         r.method = Method::decomposition;
     }
     if (r.method == Method::decomposition) r.sweeps = options.sweeps >= 0 ? options.sweeps : 2;
     if (r.method == Method::decomposition && r.sweeps == 0) r.method = Method::multiscale;
-    r.cell = options.cell > 0 ? options.cell : 512;
+    r.cell = options.cell > 0 ? options.cell : std::max(n1, n2) < AutoThresholds::medium ? 384 : 512;
+    r.min_size = options.min_size > 0 ? options.min_size : AutoThresholds::minSize(std::max(n1, n2));
     return r;
   }
 
@@ -283,6 +318,7 @@ namespace deblais {
       SimplexOptions so;
       if (o.pool > 0) so.pool_cap = o.pool;
       if (o.helpers >= 0) so.pricing_helpers = o.helpers;
+      if ((std::size_t)std::max(n1, n2) < AutoThresholds::medium) so.pricing_helpers_min = 20000;
 
       using Solver = PoolSimplex<SqEuclideanCost<D>, Fl>;
       const SqEuclideanCost<D> cost(x.data(), n1, y.data(), n2);
@@ -294,6 +330,7 @@ namespace deblais {
         MultiscaleOptions mo;
         mo.sweeps = r.sweeps;
         mo.cell = r.cell;
+        mo.min_size = r.min_size;
         mo.auction = o.auction;
         MultiscaleStats ms;
         std::vector<int> ai, aj;

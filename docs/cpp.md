@@ -79,10 +79,11 @@ target masses are rescaled to the total of the source masses.
 | `bool auction` | `true` | use an auction on the levels of assignment problems |
 | `int pool` | 0 | arcs kept per source by the simplex, 0: automatic |
 | `int helpers` | -1 | pricing helper threads of the simplex, < 0: automatic |
+| `int min_size` | 0 | size of the coarsest level of the multiscale start, 0: automatic (100 to 3000, a sixth of the points at most) |
 
-The last five are tuning knobs. The defaults are the measured best on the
+The last six are tuning knobs. The defaults are the measured best on the
 problems of the [Performance](performance.md) page; none of them changes the
-result.
+result. `tune` measures them on your clouds: see [Tuning](#tuning).
 
 ## `Plan`
 
@@ -112,13 +113,34 @@ final simplex, `levels`, `local_problems`, `auction_bids`, `threads`,
 ## Automatic mode
 
 ```cpp
-struct Recipe { Method method; int sweeps; int cell; };
+struct Recipe { Method method; int sweeps; int cell; int min_size; };
 
 Recipe recipe(int dim, std::size_t n1, std::size_t n2, const Options& options = {});
 ```
 
 What `solve` will run for these sizes and options: see
 [Automatic mode](automatic-mode.md).
+
+## Tuning
+
+```cpp
+struct TuneOptions { double max_seconds = 0; double margin = 0.03; };
+struct Trial { Options options; double seconds; };
+struct Tuning {
+  Options options;            // the fastest options, every tuning field explicit
+  double seconds;             // time of a solve with them
+  double seconds_automatic;   // time of a solve in the automatic mode
+  Plan plan;                  // the plan of the clouds
+  std::vector<Trial> trials;  // every configuration timed
+};
+
+template <int D>
+Tuning tune(const Cloud& source, const Cloud& target, const Options& base = {}, const TuneOptions& bounds = {});
+Tuning tune(int dim, const Cloud& source, const Cloud& target, const Options& base = {}, const TuneOptions& bounds = {});
+```
+
+The fastest options for these clouds on this machine, found by timing
+solves: see [Automatic mode](automatic-mode.md#tuning-for-your-clouds).
 
 ## Certificates
 

@@ -53,8 +53,8 @@ the cost of network_simplex being the larger one: it accumulates the rounding
 errors of its real flows.
 
 <figure markdown>
-![Time of network_simplex and deblais against the number of points](perf/reference-light.png#only-light)
-![Time of network_simplex and deblais against the number of points](perf/reference-dark.png#only-dark)
+![Time of network_simplex and deblais against the number of points](perf/comparison-light.png#only-light)
+![Time of network_simplex and deblais against the number of points](perf/comparison-dark.png#only-dark)
 <figcaption>network_simplex against deblais on 1 and 16 threads, on the
 test case of network_simplex, log-log scale. The
 dashed lines are the slopes <em>n</em>, <em>n</em><sup>2</sup> and
