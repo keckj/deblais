@@ -164,9 +164,13 @@ namespace deblais::detail {
   /// pays when consecutive targets are close to each other (Hilbert order).
   /// The same bound is first applied to groups of DEBLAIS_CPU_SUPER_BLOCK blocks,
   /// so that a row only looks at the blocks of the groups it cannot discard.
-  template <int D>
-  Pricer makeCpuPricer(const SqEuclideanCost<D> &cost, bool float_filter = DEBLAIS_CPU_FLOAT_FILTER) {
-    if (!float_filter) return makeCpuPricer<SqEuclideanCost<D>>(cost);
+  ///
+  /// For the other powers of the distance, h(dist(x_i, B)^2) bounds the cost
+  /// the same way (h is increasing) and the float32 filter is left out: its
+  /// error bound is written for p = 2.
+  template <int D, typename H>
+  Pricer makeCpuPricer(const RadialCost<D, H> &cost, bool float_filter = DEBLAIS_CPU_FLOAT_FILTER) {
+    if (!float_filter) return makeCpuPricer<RadialCost<D, H>>(cost);
     return [&cost](const PricingInput &in, std::vector<Candidate> &out) {
       enum { FB = DEBLAIS_CPU_FILTER_BLOCK };
       const int n1 = cost.n1, n2 = cost.n2, K = std::min<int>(in.per_row, TopK::MAXK);
@@ -276,6 +280,7 @@ DEBLAIS_OMP(parallel num_threads(passThreads(n1)))
                 t = t > 0 ? t : 0;
                 sq += t * t;
               }
+              sq = cost.h(sq);
               slb[g] = ((sq + ui) - sv[g]) - 1e-15 * (sq + aui + std::abs(sv[g]));
             }
           }
@@ -308,6 +313,7 @@ DEBLAIS_OMP(parallel num_threads(passThreads(n1)))
                   t = t > 0 ? t : 0;
                   sq += t * t;
                 }
+                sq = cost.h(sq);
                 lb[b - b0] = ((sq + ui) - bv[b]) - 1e-15 * (sq + aui + std::abs(bv[b]));
               }
             }
@@ -320,6 +326,10 @@ DEBLAIS_OMP(parallel num_threads(passThreads(n1)))
                 continue;
               }
               const int j1 = std::min<int>(n2, j0 + FB);
+              if constexpr (!H::squared) {
+                priceBlock(cost, i, j0, j1, ui, v, cb, rb, top);
+                continue;
+              }
               // min over the block of rc_float - 2^-21 |v_j|
               float mf = std::numeric_limits<float>::infinity();
               DEBLAIS_OMP(simd reduction(min : mf))

@@ -7,9 +7,9 @@ the optimum. Every run ended with the status `optimal`.
 
 <div class="grid cards" markdown>
 
--   <span class="big">450 ×</span>
-    faster than the original network simplex on one thread, at 100 000
-    points
+-   <span class="big">1 000 ×</span>
+    faster than the original network simplex on 16 threads, at 100 000
+    points (450 × on one thread)
 
 -   <span class="big">13 to 31 s</span>
     a million points against a million in the plane, 8 threads
@@ -37,13 +37,13 @@ random masses. network_simplex is timed on `run()` only, as in its
 | ---: | ---: | ---: | ---: | ---: |
 | 1 000 | 0.039 s | 0.091 s | 0.016 s | 0.012 s |
 | 10 000 | 4.4 s | 3.4 s | 0.21 s | 0.092 s |
-| 100 000 | 1 385 s | 658 s | 3.1 s | 0.72 s |
-| 1 000 000 | | | 47 s | 8.4 s |
-| 10 000 000 | | | 683 s | 147 s |
+| 100 000 | 1 385 s | 658 s | 3.1 s | 0.62 s |
+| 1 000 000 | | | 48 s | 8.5 s |
+| 10 000 000 | | | 684 s | 142 s |
 
 On one thread, deblais is 20 times faster at 10 000 points and 450 times
 faster at 100 000: the original solver grows like \(n^{2.5}\), deblais like
-\(n^{1.2}\). On 16 threads, deblais is 900 times faster at 100 000 points
+\(n^{1.2}\). On 16 threads, deblais is 1 000 times faster at 100 000 points
 and grows like \(n\). The original solver gains little from the threads,
 2 times on 16 threads at 100 000 points, and it is slower on 16 threads than
 on one below 5 000 points: it opens a parallel region for every block of its

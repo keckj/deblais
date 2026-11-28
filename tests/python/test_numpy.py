@@ -9,15 +9,16 @@ import deblais
 scipy_optimize = pytest.importorskip("scipy.optimize")
 
 
-def costs(x, y):
+def costs(x, y, p=2):
     x, y = np.atleast_2d(x.T).T, np.atleast_2d(y.T).T
-    return ((x[:, None, :] - y[None, :, :]) ** 2).sum(-1)
+    sq = ((x[:, None, :] - y[None, :, :]) ** 2).sum(-1)
+    return sq if p == 2 else sq ** (p / 2)
 
 
-def reference(x, y, a, b):
+def reference(x, y, a, b, p=2):
     """Optimal cost by the linear programming solver of SciPy."""
     n, m = len(a), len(b)
-    C = costs(x, y)
+    C = costs(x, y, p)
     rows = np.kron(np.eye(n), np.ones((1, m)))
     cols = np.kron(np.ones((1, n)), np.eye(m))
     r = scipy_optimize.linprog(C.ravel(), A_eq=np.vstack([rows, cols])[:-1], b_eq=np.concatenate([a, b])[:-1],
@@ -28,7 +29,7 @@ def reference(x, y, a, b):
 
 def check(plan, x, y, a, b, tol=1e-9):
     """Optimality certificate: marginals, duality gap and dual feasibility."""
-    C = costs(x, y)
+    C = costs(x, y, plan.p)
     P = plan.dense()
     assert np.abs(P.sum(1) - a).max() <= tol * a.sum()
     assert np.abs(P.sum(0) - b).max() <= tol * a.sum()
@@ -51,6 +52,41 @@ def test_matches_linear_programming(dim, method):
     assert plan.method == ({1: "line"}.get(dim, "simplex") if method == "auto" else method)
     check(plan, x, y, a, b)
     assert plan.cost == pytest.approx(reference(x, y, a, b), rel=1e-8)
+
+
+@pytest.mark.parametrize("p", [0.5, 1, 1.5, 3])
+@pytest.mark.parametrize("dim", [1, 2, 3])
+@pytest.mark.parametrize("method", ["auto", "line", "simplex", "multiscale", "decomposition"])
+def test_other_costs(p, dim, method):
+    if method == "line" and (dim != 1 or p < 1):
+        with pytest.raises(ValueError):
+            deblais.solve(np.zeros((3, dim)), np.ones((3, dim)), p=p, method=method)
+        return
+    rng = np.random.default_rng(dim)
+    n, m = 60, 45
+    x, y = rng.random((n, dim)), rng.random((m, dim)) + 2  # apart: the clouds cannot be centred separately
+    a, b = rng.random(n) + 0.1, rng.random(m) + 0.1
+    a, b = a / a.sum(), b / b.sum()
+    plan = deblais.solve(x, y, a, b, p=p, method=method, min_size=20)
+    assert plan.status == "optimal" and plan.p == p
+    check(plan, x, y, a, b)
+    assert plan.cost == pytest.approx(reference(x, y, a, b, p), rel=1e-8)
+
+
+def test_other_costs_options():
+    rng = np.random.default_rng(5)
+    x, y = rng.random((300, 2)), rng.random((300, 2))
+    t = deblais.tune(x, y, p=1, max_seconds=2)
+    assert t["options"]["p"] == 1 and t["plan"].p == 1
+    assert deblais.solve(x, y, **t["options"]).cost == pytest.approx(t["plan"].cost, rel=1e-12)
+    assert "p" not in deblais.tune(x, y, max_seconds=1)["options"]
+    with pytest.raises(ValueError):
+        deblais.wasserstein2(x, y, p=1)
+    assert deblais.recipe(1, 100, 100)["method"] == "line"
+    assert deblais.recipe(1, 100, 100, p=0.5)["method"] == "simplex"
+    for p in (0, -1, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            deblais.solve(x, y, p=p)
 
 
 @pytest.mark.parametrize("dim", [1, 2, 3, 5])

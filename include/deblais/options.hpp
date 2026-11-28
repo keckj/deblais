@@ -87,6 +87,17 @@ namespace deblais {
     Method method = Method::automatic;
     /** @brief Arithmetic of the flows. */
     Flows flows = Flows::automatic;
+    /**
+     * @brief Exponent of the cost @f$|x - y|^p@f$, positive.
+     *
+     * The default, 2, is the squared Euclidean cost of the Wasserstein-2
+     * distance: the automatic mode was tuned on it, and it alone keeps the
+     * float32 filter of the pricing. Every exponent gives an exact plan, but
+     * for the others the automatic mode is not always the fastest choice:
+     * tune() finds a better one. Method::line needs @f$p \ge 1@f$ (a convex
+     * cost).
+     */
+    double p = 2;
     /** @brief Number of threads. 0: the OpenMP default (`OMP_NUM_THREADS`). */
     int threads = 0;
     /**

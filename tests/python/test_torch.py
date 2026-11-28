@@ -58,6 +58,25 @@ def test_gradient_of_the_points():
     assert gy.shape == y.shape and gy.abs().sum() > 0
 
 
+@pytest.mark.parametrize("p", [0.5, 1, 3])
+def test_gradient_of_other_costs(p):
+    x, y, a, b = problem()
+    x.requires_grad_(True)
+    plan = deblais.solve(x, y, a, b, p=p)
+    plan.cost.backward()
+    # envelope theorem: the plan is fixed, d/dx_i sum_k m_k |x_i - y_k|^p
+    P = torch.as_tensor(deblais.solve(x.detach().numpy(), y.numpy(), a.numpy(), b.numpy(), p=p).dense())
+    d = x.detach()[:, None, :] - y[None, :, :]
+    r = d.norm(dim=-1, keepdim=True)
+    expected = (P[:, :, None] * p * r ** (p - 2) * d).sum(1)
+    torch.testing.assert_close(x.grad, expected)
+    assert plan.cost.item() == pytest.approx(deblais.solve(x.detach().numpy(), y.numpy(), a.numpy(), b.numpy(), p=p).cost)
+    # coinciding points: a zero gradient, not NaN
+    z = torch.zeros(3, 2, dtype=torch.float64, requires_grad=True)
+    deblais.solve(z, torch.zeros(3, 2, dtype=torch.float64), p=p).cost.backward()
+    assert torch.isfinite(z.grad).all()
+
+
 def test_gradient_of_the_masses():
     x, y, a, b = problem()
     a.requires_grad_(True)

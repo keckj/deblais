@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "detail/cost.hpp"
 #include "detail/parallel.hpp"
 #include "plan.hpp"
 
@@ -29,7 +30,7 @@ namespace deblais {
    * violation.
    */
   struct Certificate {
-    /** @brief Primal value: sum of `mass * |x - y|^2` over the arcs of the plan. */
+    /** @brief Primal value: sum of `mass * |x - y|^p` over the arcs of the plan. */
     double primal = 0;
     /** @brief Dual value: @f$\sum_i a_i f_i + \sum_j b_j g_j@f$. */
     double dual = 0;
@@ -38,7 +39,7 @@ namespace deblais {
     /** @brief Largest `|row or column sum - mass| / total mass`. Infinite if an arc has a negative mass. */
     double marginal_error = 0;
     /**
-     * @brief Largest @f$f_i + g_j - |x_i - y_j|^2@f$ over all the pairs,
+     * @brief Largest @f$f_i + g_j - |x_i - y_j|^p@f$ over all the pairs,
      *        relative to the largest cost.
      *
      * Non positive up to rounding for an optimal plan. NaN when the check of
@@ -86,7 +87,7 @@ namespace deblais {
         const double e = source.points[i * D + d] - target.points[j * D + d];
         c += e * e;
       }
-      return c;
+      return detail::powerOfSquared(c, plan.p);
     };
     const auto mass = [](const Cloud& c, std::size_t i) { return c.masses ? c.masses[i] : 1.0 / (double)c.size; };
 

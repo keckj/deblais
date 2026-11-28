@@ -128,14 +128,14 @@ namespace deblais::detail {
       }
     }
 
-    // squared distance of x to the box b of the family lo / hi
-    static inline double boxDist2(const double *x, const std::vector<double> *lo, const std::vector<double> *hi, int b) {
+    // lower bound of the cost from x to the box b of the family lo / hi
+    inline double boxDist2(const double *x, const std::vector<double> *lo, const std::vector<double> *hi, int b) {
       double s = 0;
       for (int d = 0; d < DIM; ++d) {
         const double t = std::max(0.0, std::max(lo[d][b] - x[d], x[d] - hi[d][b]));
         s += t * t;
       }
-      return s;
+      return cost.h(s);
     }
 
     // Pool of i := its (at most cap) best arcs with c - v < B; L[i] := bound of the others
@@ -157,11 +157,12 @@ namespace deblais::detail {
           if (boxDist2(xi, blo, bhi, b) - bv[b] >= lim) continue;
           const int j1 = std::min(n, (b + 1) * FB);
           for (int j = b * FB; j < j1; ++j) {
-            double w = -v[j];
+            double w = 0;
             for (int d = 0; d < DIM; ++d) {
               const double t = xi[d] - yp[d][j];
               w += t * t;
             }
+            w = cost.h(w) - v[j];
             if (w >= lim) continue;
             int k = c < K ? c++ : K - 1;
             for (; k > 0 && wk[k - 1] > w; --k) wk[k] = wk[k - 1], jk[k] = jk[k - 1];

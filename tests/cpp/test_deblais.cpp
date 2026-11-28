@@ -306,6 +306,39 @@ namespace {
     solveChecked(p);
   }
 
+  void otherCosts() {
+    for (double pw : {0.5, 1.0, 1.5, 3.0})
+      for (int dim : {1, 2, 3})
+        for (Masses m : {uniform, real, integer})
+          for (auto [n1, n2] : {std::pair<int, int>{300, 211}, {3000, m == uniform ? 3000 : 2400}}) {
+            Problem p = random(dim, n1, n2, m, 31 * dim + n1);
+            if (n1 == 300)
+              for (double& v : p.y) v += 4;  // far apart: a common translation only
+            double ref = 0;
+            for (Method method : {Method::automatic, Method::line, Method::simplex, Method::multiscale,
+                                  Method::decomposition}) {
+              if (method == Method::line && (dim != 1 || pw < 1)) continue;
+              Options o;
+              o.p = pw;
+              o.method = method;
+              o.min_size = 100;
+              const Plan plan = solveChecked(p, o);
+              CHECK(plan.p == pw);
+              if (method == Method::automatic) ref = plan.cost;
+              CHECK_NEAR(plan.cost, ref, 1e-11);
+            }
+          }
+    // p = 2 is the default
+    const Problem q = random(2, 500, 400, real, 3);
+    Options o;
+    o.p = 2;
+    CHECK(deblais::solve(2, q.source(), q.target(), o).cost == deblais::solve(2, q.source(), q.target()).cost);
+    // on the line, p < 1 is solved by the simplex
+    o.p = 0.5;
+    CHECK(deblais::recipe(1, 100, 100, o).method == Method::simplex);
+    CHECK(deblais::recipe(1, 100, 100).method == Method::line);
+  }
+
   void invalidInputs() {
     const std::vector<double> x = {0, 0, 1, 1}, y = {0, 1, 1, 0}, one = {1, 1};
     using Bad = std::invalid_argument;
@@ -322,6 +355,13 @@ namespace {
     Options o;
     o.method = Method::line;
     CHECK(throws<Bad>([&] { deblais::solve(2, x, y, o); }));
+    o.p = 0.5;
+    CHECK(throws<Bad>([&] { deblais::solve(1, {0.0, 1.0}, {0.5, 2.0}, o); }));
+    for (double pw : {0.0, -1.0, (double)NAN, (double)INFINITY}) {
+      o = Options();
+      o.p = pw;
+      CHECK(throws<Bad>([&] { deblais::solve(2, x, y, o); }));
+    }
     o = Options();
     o.flows = deblais::Flows::integer;
     CHECK(throws<Bad>([&] { deblais::solve(2, x, {0.5, 1.5}, y, {1.25, 0.75}, o); }));
@@ -359,6 +399,7 @@ int main() {
   const std::pair<const char*, std::function<void()>> tests[] = {
       {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
       {"known solutions", knownSolutions}, {"degenerate inputs", degenerateInputs},
+      {"other costs", otherCosts},
       {"invalid inputs", invalidInputs},   {"interfaces", interfaces},       {"tuning", tuning}};
   for (const auto& [name, test] : tests) {
     const int before = failures;

@@ -48,8 +48,9 @@ namespace deblais::detail {
     // (auction.hpp) instead of the simplex, which only runs at the end, from a
     // starting tree made of the assignment and of the tight arcs of the auction.
     bool auction = true;
-    double auc_e0 = 3e-2, auc_e1 = 1e-3, auc_theta = 6;  // first and last eps and their ratio, eps in units of h^2 (h: mean spacing of the points)
-    double auc_thr = 4;                                  // first pools of the auction, in units of h^2
+    double p = 2;  ///< exponent of the cost |x - y|^p, see the transforms of cost.hpp
+    double auc_e0 = 3e-2, auc_e1 = 1e-3, auc_theta = 6;  // first and last eps and their ratio, eps in units of h^p (h: mean spacing of the points)
+    double auc_thr = 4;                                  // first pools of the auction, in units of h^p
     int auc_min = 2000;                                  // levels with at least this many sources
     int auc_local = 64;                                  // local problems with at least this many sources (0: none)
     int auc_aborts = 3;                                  // auctions given up before the auction is turned off (0: never)
@@ -123,14 +124,15 @@ namespace deblais::detail {
       double f;
     };
 
-    template <int D>
-    inline double sqDist(const double *x, int i, const double *y, int j) {
+    // cost h(|x_i - y_j|^2) of two interleaved points
+    template <int D, typename Tr>
+    inline double sqDist(const Tr &h, const double *x, int i, const double *y, int j) {
       double s = 0;
       for (int d = 0; d < D; ++d) {
         const double t = x[(size_t)i * D + d] - y[(size_t)j * D + d];
         s += t * t;
       }
-      return s;
+      return h(s);
     }
 
     // Ships the arcs greedily in the order of the list (same rule as PoolSimplex::greedyTree)
@@ -154,12 +156,13 @@ namespace deblais::detail {
     // descending direction), and returns its arcs in a leaf elimination order:
     // shipped greedily in that order they give back the flows of the forest.
     // Nodes: sources 0..n1-1, targets n1..n1+n2-1.
-    template <int D>
+    template <int D, typename Tr>
     struct ForestBuilder {
       std::vector<int> parent, uf, stamp, pa, pb;
       std::vector<double> pflow;
       int tick;
       size_t cycles;
+      Tr cost_h;  // cost transform (see cost.hpp)
       ForestBuilder() : tick(0), cycles(0) {}
 
       int find(int u) {
@@ -246,13 +249,13 @@ namespace deblais::detail {
             pb.resize(k);
           }
           // More flow on (i, j): the arcs of even rank on both paths lose it, the odd ones gain it
-          double rc = sqDist<D>(x, i, y, j - n1), dn_even = 1e300, dn_odd = 1e300;
+          double rc = sqDist<D>(cost_h, x, i, y, j - n1), dn_even = 1e300, dn_odd = 1e300;
           int w_even = -1, w_odd = -1, side_even = 0, side_odd = 0;
           for (int s = 0; s < 2; ++s) {
             const std::vector<int> &p = s ? pb : pa;
             for (size_t k = 0; k < p.size(); ++k) {
               const int u = p[k], q = parent[u];
-              const double c = u < n1 ? sqDist<D>(x, u, y, q - n1) : sqDist<D>(x, q, y, u - n1), fl = pflow[u];
+              const double c = u < n1 ? sqDist<D>(cost_h, x, u, y, q - n1) : sqDist<D>(cost_h, x, q, y, u - n1), fl = pflow[u];
               if (k & 1) {
                 rc += c;
                 if (fl < dn_odd) dn_odd = fl, w_odd = u, side_odd = s;
@@ -316,7 +319,7 @@ namespace deblais::detail {
     // One sweep: grid of G basic cells per direction over the bounding box of
     // the sources (first two coordinates), the local problems are the 2 x 2
     // groups of basic cells, shifted by one basic cell when parity is 1.
-    template <int D, typename Fl>
+    template <int D, typename Fl, typename Tr>
     void ddSweep(const double *x, int n1, const double *y, int /*n2*/, std::vector<PlanArc> &plan, int G, int parity,
                  const double *bbox, const SimplexOptions &opt,
                  const MultiscaleOptions &mo, MultiscaleStats &ms, std::vector<double> *gu) {
@@ -410,7 +413,8 @@ DEBLAIS_OMP(barrier)
         std::vector<int> gs, gt, oi, oj;
         std::vector<double> lx, ly, la, lb, lu, lp;
         std::vector<PlanArc> larcs;
-        ForestBuilder<D> fb;
+        ForestBuilder<D, Tr> fb;
+        fb.cost_h = Tr::of(mo.p);
         size_t my_max = 0;
         DEBLAIS_OMP(for schedule(dynamic, 1))
         for (int c = 0; c < ncell; ++c) {
@@ -474,12 +478,13 @@ DEBLAIS_OMP(barrier)
                 }
                 const double h2 = (bbox[1] - bbox[0]) * (bbox[1] - bbox[0]) / std::pow((double)n1, 2.0 / D);
                 AuctionOptions ao;
-                ao.eps0 = mo.auc_e0 * h2, ao.eps1 = mo.auc_e1 * h2, ao.theta = mo.auc_theta, ao.pool_thr = mo.auc_thr * h2;
+                const double hc = Tr::of(mo.p)(h2);  // cost of the mean spacing
+                ao.eps0 = mo.auc_e0 * hc, ao.eps1 = mo.auc_e1 * hc, ao.theta = mo.auc_theta, ao.pool_thr = mo.auc_thr * hc;
 #ifdef _OPENMP
                 omp_set_num_threads(mo.inner_rows > 0 ? std::max(1, std::min(inner[c], ns / mo.inner_rows)) : inner[c]);
 #endif
-                const SqEuclideanCost<D> cost(lx.data(), ns, ly.data(), nt);
-                Auction<SqEuclideanCost<D>> A(cost, ns, ao);
+                const RadialCost<D, Tr> cost(lx.data(), ns, ly.data(), nt, Tr::of(mo.p));
+                Auction<RadialCost<D, Tr>> A(cost, ns, ao);
                 A.run(asg, lu);
                 DEBLAIS_OMP(atomic update)
                 ms.auc_bids += A.bids;
@@ -511,8 +516,8 @@ DEBLAIS_OMP(barrier)
               const std::chrono::steady_clock::time_point q0 = std::chrono::steady_clock::now();
               fb.build(lx.data(), ns, ly.data(), nt, larcs, oi, oj);
               const std::chrono::steady_clock::time_point q1 = std::chrono::steady_clock::now();
-              const SqEuclideanCost<D> cost(lx.data(), ns, ly.data(), nt);
-              PoolSimplex<SqEuclideanCost<D>, Fl> solver(cost, ns, nt);
+              const RadialCost<D, Tr> cost(lx.data(), ns, ly.data(), nt, Tr::of(mo.p));
+              PoolSimplex<RadialCost<D, Tr>, Fl> solver(cost, ns, nt);
               solver.supply(la.data(), lb.data());
               solver.initialArcs(oi, oj);
               // Source potentials of the coarse level / of the previous sweep:
@@ -528,7 +533,7 @@ DEBLAIS_OMP(barrier)
               // A local problem that is not solved to optimality keeps its current (feasible) plan
               Pricer pr;
               if (mo.local_pricer) pr = mo.local_pricer(lx.data(), ns, ly.data(), nt, D);
-              if (solver.run(pr ? pr : makeCpuPricer(cost), opt) == PoolSimplex<SqEuclideanCost<D>, Fl>::OPTIMAL) {
+              if (solver.run(pr ? pr : makeCpuPricer(cost), opt) == PoolSimplex<RadialCost<D, Tr>, Fl>::OPTIMAL) {
                 std::vector<PlanArc> &o = out[c];
                 solver.forEachFlow([&](int i, int j, double f) {
                   PlanArc r = {gs[i], gt[j], f};
@@ -592,7 +597,7 @@ DEBLAIS_OMP(barrier)
     }
 
     // Cascade of sweeps on the plan cur, then the ordered arcs of the forest
-    template <int D, typename Fl>
+    template <int D, typename Fl, typename Tr>
     void ddCascade(const double *x, int n1, const double *y, int n2, std::vector<PlanArc> &cur,
                    const MultiscaleOptions &mo, const SimplexOptions &opt,
                    MultiscaleStats &ms, std::vector<int> &ai, std::vector<int> &aj, std::vector<double> *gu = 0) {
@@ -616,10 +621,11 @@ DEBLAIS_OMP(barrier)
         const double per_dir = D >= 2 ? std::sqrt((double)n1 / cell) : (double)n1 / cell;
         const int G = std::max(2, (int)std::floor(per_dir + 0.5));
         if (lvl > 0 && (cell > cell_max || G < mo.grid_min)) break;
-        for (int s = 0; s < mo.sweeps; ++s) ddSweep<D, Fl>(x, n1, y, n2, cur, G, s & 1, bbox, opt, mo, ms, gu);
+        for (int s = 0; s < mo.sweeps; ++s) ddSweep<D, Fl, Tr>(x, n1, y, n2, cur, G, s & 1, bbox, opt, mo, ms, gu);
         if (mo.cell_growth <= 1) break;
       }
-      ForestBuilder<D> fb;
+      ForestBuilder<D, Tr> fb;
+      fb.cost_h = Tr::of(mo.p);
       fb.build(x, n1, y, n2, cur, ai, aj);
       ms.dd_cycles += fb.cycles;
       ms.dd_time += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -628,7 +634,7 @@ DEBLAIS_OMP(barrier)
     // x, y: interleaved coordinates; a >= 0, b <= 0. Fills the ordered list of
     // arcs of the starting basis of this level (empty at the coarsest level).
     // pot: source potentials of this start when it comes from an auction (else empty).
-    template <int D, typename Fl>
+    template <int D, typename Fl, typename Tr>
     void multiscaleRec(const double *x, const double *a, int n1, const double *y, const double *b, int n2,
                          const MultiscaleOptions &mo, const SimplexOptions &opt,
                          MultiscaleStats &ms, std::vector<int> &ai, std::vector<int> &aj, std::vector<double> &pot) {
@@ -642,7 +648,7 @@ DEBLAIS_OMP(barrier)
           cur[e].j = (*mo.start_j)[e];
           cur[e].f = (*mo.start_f)[e];
         }
-        ddCascade<D, Fl>(x, n1, y, n2, cur, mo, opt, ms, ai, aj);
+        ddCascade<D, Fl, Tr>(x, n1, y, n2, cur, mo, opt, ms, ai, aj);
         return;
       }
       const int g = std::max(2, std::max(n1, n2) <= mo.group_switch ? mo.group_coarse : mo.group);
@@ -674,10 +680,10 @@ DEBLAIS_OMP(barrier)
       {
         std::vector<int> ci, cj;
         std::vector<double> coff;
-        multiscaleRec<D, Fl>(cx.data(), ca.data(), c1, cy.data(), cb.data(), c2, mo, opt, ms, ci, cj, coff);
+        multiscaleRec<D, Fl, Tr>(cx.data(), ca.data(), c1, cy.data(), cb.data(), c2, mo, opt, ms, ci, cj, coff);
         const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-        const SqEuclideanCost<D> cost(cx.data(), c1, cy.data(), c2);
-        PoolSimplex<SqEuclideanCost<D>, Fl> solver(cost, c1, c2);
+        const RadialCost<D, Tr> cost(cx.data(), c1, cy.data(), c2, Tr::of(mo.p));
+        PoolSimplex<RadialCost<D, Tr>, Fl> solver(cost, c1, c2);
         solver.supply(ca.data(), cb.data());
         solver.initialArcs(ci, cj);
         if ((int)coff.size() == c1) solver.rootOffsets(coff.data());
@@ -803,7 +809,7 @@ DEBLAIS_OMP(barrier)
       if (mo.sweeps > 0) {
         std::vector<PlanArc> cur;
         greedyShip(a, n1, b, n2, ai, aj, cur);
-        ddCascade<D, Fl>(x, n1, y, n2, cur, mo, opt, ms, ai, aj, gu.empty() ? 0 : &gu);
+        ddCascade<D, Fl, Tr>(x, n1, y, n2, cur, mo, opt, ms, ai, aj, gu.empty() ? 0 : &gu);
         {
           // equal masses and a plan that is a permutation: auction on the whole level
           bool ok = mo.auction && (mo.auc_aborts <= 0 || ms.auc_aborts < mo.auc_aborts) && n1 == n2 &&
@@ -829,9 +835,10 @@ DEBLAIS_OMP(barrier)
             }
             const double h2 = (hi - lo) * (hi - lo) / std::pow((double)n1, 2.0 / D);
             AuctionOptions ao;
-            ao.eps0 = mo.auc_e0 * h2, ao.eps1 = mo.auc_e1 * h2, ao.theta = mo.auc_theta, ao.pool_thr = mo.auc_thr * h2;
-            const SqEuclideanCost<D> cost(x, n1, y, n2);
-            Auction<SqEuclideanCost<D>> A(cost, n1, ao);
+            const double hc = Tr::of(mo.p)(h2);  // cost of the mean spacing
+            ao.eps0 = mo.auc_e0 * hc, ao.eps1 = mo.auc_e1 * hc, ao.theta = mo.auc_theta, ao.pool_thr = mo.auc_thr * hc;
+            const RadialCost<D, Tr> cost(x, n1, y, n2, Tr::of(mo.p));
+            Auction<RadialCost<D, Tr>> A(cost, n1, ao);
             A.run(asg, gu);
             if (A.aborted) ++ms.auc_aborts;  // price war: keep the start of the cascade, the simplex settles the level
             else {
@@ -873,12 +880,12 @@ DEBLAIS_OMP(barrier)
   /// PoolSimplex::rootOffsets() with these arcs (assignment problems solved by auction)
   /// Fl: flow type of the local solvers (see PoolSimplex), an integer type
   /// for integer masses (unit masses: assignment)
-  template <int D, typename Fl = double>
+  template <int D, typename Fl = double, typename Tr = Squared>
   void multiscaleStart(const double *x, const double *a, int n1, const double *y, const double *b, int n2,
                        const MultiscaleOptions &mo, const SimplexOptions &opt,
                        MultiscaleStats &ms, std::vector<int> &ai, std::vector<int> &aj, std::vector<double> *offsets = 0) {
     std::vector<double> off;
-    multiscaleRec<D, Fl>(x, a, n1, y, b, n2, mo, opt, ms, ai, aj, off);
+    multiscaleRec<D, Fl, Tr>(x, a, n1, y, b, n2, mo, opt, ms, ai, aj, off);
     if (offsets) offsets->swap(off);
   }
 

@@ -7,7 +7,7 @@ deblais is two things in one repository:
 - a **Python package** built on it, for NumPy arrays and PyTorch tensors.
 
 Both solve the same problem: the optimal transport plan between two weighted
-point clouds for the squared Euclidean cost, exactly.
+point clouds for the squared Euclidean cost, or any power \(|x - y|^p\), exactly.
 
 ## Python
 

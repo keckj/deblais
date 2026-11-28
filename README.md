@@ -7,7 +7,8 @@
 
 deblais computes **exact optimal transport** between point clouds: the
 optimal plan, its cost (the squared Wasserstein-2 distance) and the
-Kantorovich potentials, for the squared Euclidean cost. It is a header-only
+Kantorovich potentials, for the squared Euclidean cost or any power of the
+distance, |x - y|<sup>p</sup>. It is a header-only
 C++17 library with no dependency, and a Python package on top of it that takes
 NumPy arrays and PyTorch tensors.
 
@@ -56,7 +57,7 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   million take 13 to 31 seconds in the plane, ten million points 4 to 10
   minutes.
   At 100 000 points, deblais is 450 times faster than the network simplex it
-  started from on one thread, and 900 times faster when both run on 16
+  started from on one thread, and 1 000 times faster when both run on 16
   cores. See [Performance](https://keckj.github.io/deblais/performance/).
 - **Large problems.** The cost matrix is never stored: memory is linear in the
   number of points. A dense solver needs 8 TB for the cost matrix of a
@@ -65,7 +66,9 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   the dimension, the sizes and the masses: closed form on the line, plain
   simplex on small problems, multiscale domain decomposition on large ones,
   auction on assignment problems. `deblais.tune` times a few solves of your
-  clouds and returns the fastest options on your machine. See
+  clouds and returns the fastest options on your machine. The automatic mode
+  is tuned for the squared distance: for another exponent (`p=1`, `p=3`...),
+  run `deblais.tune` once. See
   [Automatic mode](https://keckj.github.io/deblais/automatic-mode/).
 - **Header-only C++.** One include, C++17, no dependency. OpenMP is used when
   the compiler has it. CMake target `deblais::deblais`, or just `-I include`.

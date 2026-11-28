@@ -5,16 +5,19 @@
 Given source points \(x_1, \dots, x_n\) of \(\mathbb{R}^d\) with masses
 \(a_i \ge 0\), and target points \(y_1, \dots, y_m\) with masses
 \(b_j \ge 0\) of the same total, deblais solves the discrete
-Monge-Kantorovich problem for the squared Euclidean cost:
+Monge-Kantorovich problem for the cost \(|x - y|^p\), the squared Euclidean
+cost \(p = 2\) by default:
 
 \[
-\min_{P \ge 0} \; \sum_{i,j} P_{ij} \, |x_i - y_j|^2
+\min_{P \ge 0} \; \sum_{i,j} P_{ij} \, |x_i - y_j|^p
 \quad \text{subject to} \quad
 \sum_j P_{ij} = a_i, \qquad \sum_i P_{ij} = b_j .
 \]
 
 With probability masses the optimal value is \(W_2^2\), the squared
-Wasserstein-2 distance between the two measures.
+Wasserstein-2 distance between the two measures, and \(W_p^p\) for another
+exponent. Any \(p > 0\) is accepted (option `p`); the automatic mode is tuned
+for \(p = 2\), see [Other costs](automatic-mode.md#other-costs).
 
 This is a linear program, and deblais returns one of its **optimal vertices**:
 there is no regularization, no blur and no stopping tolerance. The price is
@@ -35,7 +38,7 @@ The dual problem maximizes \(\sum_i a_i f_i + \sum_j b_j g_j\) over the
 potentials that satisfy
 
 \[
-f_i + g_j \le |x_i - y_j|^2 \quad \text{for all } i, j .
+f_i + g_j \le |x_i - y_j|^p \quad \text{for all } i, j .
 \]
 
 deblais returns an optimal pair \((f, g)\): the inequality holds for every
@@ -45,7 +48,7 @@ they are the gradient of the cost with respect to the masses.
 
 Points of zero mass take no part in the solve. Their potentials are completed
 afterwards by a \(c\)-transform,
-\(f_i = \min_j \bigl(|x_i - y_j|^2 - g_j\bigr)\) (and symmetrically for \(g\)),
+\(f_i = \min_j \bigl(|x_i - y_j|^p - g_j\bigr)\) (and symmetrically for \(g\)),
 so that the pair stays feasible on all the points.
 
 ## Certificates
@@ -59,7 +62,7 @@ measures the three quantities:
 | --- | --- |
 | `marginal_error` | largest error on a row or column sum, relative to the total mass |
 | `gap` | \(\lvert \text{primal} - \text{dual} \rvert / \text{primal}\) |
-| `dual_violation` | largest \(f_i + g_j - \lvert x_i - y_j \rvert^2\), relative to the largest cost |
+| `dual_violation` | largest \(f_i + g_j - \lvert x_i - y_j \rvert^p\), relative to the largest cost |
 
 The last one looks at all the \(n\,m\) pairs: it is meant for tests and for
 problems of moderate size. The solver itself ends with a pass over all the

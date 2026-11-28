@@ -10,7 +10,7 @@ Every method is exact: the choice only changes the running time.
 | --- | --- | --- |
 | dimension 1 | `line` | closed form |
 | fewer than 500 points on the larger side in dimension 2, 2000 above | `simplex` | from scratch |
-| more | `decomposition` | multiscale start, 2 sweeps per level, cells of 512 sources |
+| more | `decomposition` | multiscale start, 2 sweeps per level, cells of 384 sources below 300 000 points, 512 above |
 
 The coarsest level of the multiscale start, `min_size`, follows the size: the
 largest of 100, 300, 1000 and 3000 points that is at most a sixth of the
@@ -84,6 +84,37 @@ These timings come from one machine and one family of problems. If your
 problems are very different (strongly clustered data, very unequal sizes), it
 is worth timing the methods once: the result is the same, only the time
 changes.
+
+## Other costs
+
+The rule above was measured for the squared Euclidean cost, \(p = 2\), and
+the automatic mode applies it to every exponent (except `line` with
+\(p < 1\), where the closed form does not hold and the simplex runs
+instead). Only \(p = 2\) keeps the single precision filter of the pricing;
+the other exponents compute every candidate cost in double precision.
+
+The strategies of deblais still pay for other costs, but less, and the best
+one depends more on the problem. On the 192-core node, 16 threads, dimensions
+2 and 3, four shapes of clouds, uniform and random masses, speed-up over the
+plain simplex (geometric means, below 1: slower):
+
+| Cost | best method, 10 000 points | best method, 20 000 points | automatic mode, 2 000 points |
+| --- | ---: | ---: | ---: |
+| \(p = 0.5\) | 2.3 | 5.8 | 0.68 |
+| \(p = 1\) | 2.0 | 5.4 | 0.65 |
+| \(p = 1.5\) | 2.8 | 7.7 | 0.78 |
+| \(p = 2\) | 4.0 | 11.4 | 1.17 |
+| \(p = 3\) | 2.8 | 8.8 | 0.67 |
+
+For \(p \ne 2\) the automatic mode is slower than the plain simplex up to a
+few thousand points, and the winner among `multiscale` and `decomposition`
+and their coarsest levels changes from one problem to the next. **For another
+exponent, run `tune` once on a typical problem** and reuse its options:
+
+```python
+t = deblais.tune(x, y, p=1)
+plan = deblais.solve(x2, y2, **t["options"])   # t["options"] contains p=1
+```
 
 ## Overriding
 

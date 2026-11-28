@@ -38,7 +38,7 @@ Plan solve(const std::vector<std::array<double, D>>& x, const std::vector<double
 ```
 
 All of them compute an optimal plan between the two clouds for the cost
-\(|x - y|^2\). They throw `std::invalid_argument` when the input is invalid:
+\(|x - y|^p\), \(p = 2\) by default (`Options::p`). They throw `std::invalid_argument` when the input is invalid:
 empty cloud, null pointer, negative or non finite mass, zero total mass,
 totals that differ by more than `Options::mass_tolerance`, non finite
 coordinate, dimension out of range, sizes of the containers that do not match.
@@ -73,9 +73,10 @@ target masses are rescaled to the total of the source masses.
 | `Flows flows` | `automatic` | `automatic`, `real` (doubles) or `integer` (throws when the masses are neither uniform nor integers) |
 | `int threads` | 0 | threads of the solve, 0: the OpenMP default |
 | `bool potentials` | `true` | compute the potentials; only `Method::line` saves time without them |
+| `double p` | 2 | exponent of the cost \(\lvert x - y \rvert^p\), any \(p > 0\); `Method::line` needs \(p \ge 1\). The automatic mode is tuned for 2, see [Other costs](automatic-mode.md#other-costs) |
 | `double mass_tolerance` | 1e-6 | largest relative difference between the two total masses |
 | `int sweeps` | -1 | sweeps of the domain decomposition per level, < 0: automatic (2). 0 turns `decomposition` into `multiscale` |
-| `int cell` | 0 | sources per basic cell of the domain decomposition, 0: automatic (512) |
+| `int cell` | 0 | sources per basic cell of the domain decomposition, 0: automatic (384 below 300 000 points, 512 above) |
 | `bool auction` | `true` | use an auction on the levels of assignment problems |
 | `int pool` | 0 | arcs kept per source by the simplex, 0: automatic |
 | `int helpers` | -1 | pricing helper threads of the simplex, < 0: automatic |
@@ -91,7 +92,8 @@ result. `tune` measures them on your clouds: see [Tuning](#tuning).
 struct Plan {
   Status status;                        // optimal, or stalled (optimal up to rounding)
   Method method;                        // the method that ran, never automatic
-  double cost;                          // sum of mass[k] |x_source[k] - y_target[k]|^2
+  double cost;                          // sum of mass[k] |x_source[k] - y_target[k]|^p
+  double p;                             // exponent of the cost, Options::p
   std::vector<std::int32_t> source, target;
   std::vector<double> mass;             // arcs sorted by source, then target
   std::vector<double> potential_source; // f, size n (empty without potentials)
@@ -101,7 +103,7 @@ struct Plan {
 };
 ```
 
-The potentials satisfy \(f_i + g_j \le |x_i - y_j|^2\) for every pair, with
+The potentials satisfy \(f_i + g_j \le |x_i - y_j|^p\) for every pair, with
 equality on the arcs, and `cost` \(= \sum_i a_i f_i + \sum_j b_j g_j\) (with
 the rescaled \(b\)).
 

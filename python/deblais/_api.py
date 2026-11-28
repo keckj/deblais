@@ -46,7 +46,7 @@ class Plan:
     The arrays have the type of the inputs of `solve`: NumPy arrays, or
     PyTorch tensors on the device of ``x``.
 
-    :ivar cost: transport cost \(\sum_k \mathrm{mass}_k \, |x_{\mathrm{source}_k} - y_{\mathrm{target}_k}|^2\).
+    :ivar cost: transport cost \(\sum_k \mathrm{mass}_k \, |x_{\mathrm{source}_k} - y_{\mathrm{target}_k}|^p\).
         With PyTorch inputs it is a tensor that can be differentiated with
         respect to ``x``, ``y``, ``a`` and ``b``.
     :ivar source: indices of the source points of the arcs (int64).
@@ -54,8 +54,9 @@ class Plan:
     :ivar mass: masses shipped by the arcs.
     :ivar potential_source: Kantorovich potential \(f\) of the sources, or None.
     :ivar potential_target: Kantorovich potential \(g\) of the targets, or None.
-        \(f_i + g_j \le |x_i - y_j|^2\) for every pair, with equality on
+        \(f_i + g_j \le |x_i - y_j|^p\) for every pair, with equality on
         the arcs, and \(\mathrm{cost} = \sum_i a_i f_i + \sum_j b_j g_j\).
+    :ivar p: exponent of the cost, the ``p`` of `solve`.
     :ivar status: ``"optimal"``, or ``"stalled"`` when optimality is only
         certified up to ``stats["max_violation"]`` (rounding).
     :ivar method: the method that ran: ``"line"``, ``"simplex"``,
@@ -66,7 +67,7 @@ class Plan:
         ``integer_flows``, ``max_violation``).
     """
 
-    __slots__ = ("cost", "source", "target", "mass", "potential_source", "potential_target", "status", "method",
+    __slots__ = ("cost", "source", "target", "mass", "potential_source", "potential_target", "p", "status", "method",
                  "shape", "stats", "_y")
 
     def __init__(self, **fields: Any) -> None:
@@ -161,15 +162,15 @@ class Plan:
         return self.target  # sorted by source: one arc per source
 
 
-def solve(x, y, a=None, b=None, *, method: str = "auto", threads: int = 0, potentials: bool = True,
+def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: int = 0, potentials: bool = True,
           flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
           pool: int = 0, helpers: int = -1, min_size: int = 0) -> Plan:
-    r"""Exact optimal transport between two weighted point clouds, squared Euclidean cost.
+    r"""Exact optimal transport between two weighted point clouds, cost \(|x - y|^p\).
 
     Solves
 
     \[
-    \min_{P \ge 0} \; \sum_{i,j} P_{ij} \, |x_i - y_j|^2
+    \min_{P \ge 0} \; \sum_{i,j} P_{ij} \, |x_i - y_j|^p
     \quad \text{subject to} \quad
     \sum_j P_{ij} = a_i, \qquad \sum_i P_{ij} = b_j .
     \]
@@ -188,9 +189,15 @@ def solve(x, y, a=None, b=None, *, method: str = "auto", threads: int = 0, poten
     :param b: masses of the targets, shape ``(m,)``. The totals of ``a`` and
         ``b`` must agree up to ``mass_tolerance``; ``b`` is rescaled to the
         total of ``a``.
+    :param p: exponent of the cost, positive. The default, 2, is the squared
+        Euclidean cost of the Wasserstein-2 distance, on which the automatic
+        mode was tuned. Any other exponent is solved exactly, but the
+        automatic mode is not always the fastest there: `tune` finds better
+        options for a given shape of problem.
     :param method: ``"auto"`` chooses from the dimension and the sizes (see
-        `recipe`): ``"line"`` (closed form, \(d = 1\)), ``"simplex"``,
-        ``"multiscale"`` or ``"decomposition"``. All of them are exact.
+        `recipe`): ``"line"`` (closed form, \(d = 1\) and \(p \ge 1\)),
+        ``"simplex"``, ``"multiscale"`` or ``"decomposition"``. All of them
+        are exact.
     :param threads: number of threads, 0 for the OpenMP default.
     :param potentials: also return the Kantorovich potentials.
     :param flows: ``"auto"`` uses integer flows when the masses are uniform or
@@ -207,8 +214,8 @@ def solve(x, y, a=None, b=None, *, method: str = "auto", threads: int = 0, poten
     """
     px, py, ma, mb = _inputs(x, y, a, b)
     r = _core.solve(px, py, ma, mb, method, flows, int(threads), bool(potentials), float(mass_tolerance),
-                    int(sweeps), int(cell), bool(auction), int(pool), int(helpers), int(min_size))
-    return _plan(r, x, y, a, b, px, py)
+                    int(sweeps), int(cell), bool(auction), int(pool), int(helpers), int(min_size), float(p))
+    return _plan(r, x, y, a, b, px, py, float(p))
 
 
 def _inputs(x, y, a, b):
@@ -221,9 +228,9 @@ def _inputs(x, y, a, b):
     return px, py, _masses(a, px.shape[0], "a"), _masses(b, py.shape[0], "b")
 
 
-def _plan(r: dict, x, y, a, b, px: np.ndarray, py: np.ndarray) -> Plan:
+def _plan(r: dict, x, y, a, b, px: np.ndarray, py: np.ndarray, p: float = 2) -> Plan:
     """The Plan of a result of the core, in the type of the inputs."""
-    fields = dict(status=r["status"], method=r["method"], shape=(px.shape[0], py.shape[0]), stats=r["stats"])
+    fields = dict(status=r["status"], method=r["method"], shape=(px.shape[0], py.shape[0]), stats=r["stats"], p=p)
     source, target = r["source"].astype(np.int64), r["target"].astype(np.int64)
 
     like = next((v for v in (x, y, a, b) if _is_torch(v)), None)
@@ -250,7 +257,12 @@ def _plan(r: dict, x, y, a, b, px: np.ndarray, py: np.ndarray) -> Plan:
     if grads:
         tx = torch.as_tensor(x, **to).reshape(px.shape)
         ty = torch.as_tensor(y, **to).reshape(py.shape)
-        cost = (mass * ((tx[src] - ty[tgt]) ** 2).sum(-1)).sum()
+        sq = ((tx[src] - ty[tgt]) ** 2).sum(-1)
+        if p != 2:
+            # |x - y|^p, with a zero gradient where the points coincide (no NaN for p <= 1)
+            pos = sq > 0
+            sq = torch.where(pos, torch.where(pos, sq, torch.ones_like(sq)) ** (p / 2), torch.zeros_like(sq))
+        cost = (mass * sq).sum()
         for m, pot, name in ((a, f, "a"), (b, g, "b")):
             if _is_torch(m) and m.requires_grad:
                 if pot is None:
@@ -270,7 +282,12 @@ def wasserstein2(x, y, a=None, b=None, **options):
     The gradient with respect to the points is that of the envelope theorem,
     \(\nabla_{x_i} W_2^2 = 2 a_i \, (x_i - T(x_i))\) with \(T\) the
     barycentric projection of `Plan.map`.
+
+    For the cost \(|x - y|^p\) with another exponent, use
+    ``solve(x, y, a, b, p=p).cost``.
     """
+    if options.get("p", 2) != 2:
+        raise ValueError("deblais: wasserstein2 is the cost p = 2; use solve(x, y, a, b, p=p).cost")
     return solve(x, y, a, b, **options).cost
 
 
@@ -302,14 +319,16 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
     :param b: masses of the targets.
     :param max_seconds: no new configuration is tried after this time, 0: no limit.
     :param margin: relative gain needed to change a choice.
-    :param options: starting options of `solve`. An explicit ``method`` is
-        kept, a positive ``threads`` is the largest number of threads tried.
-    :returns: ``options`` (keyword arguments of `solve`), ``seconds`` (time of
+    :param options: starting options of `solve`, among them the exponent
+        ``p`` of the cost. An explicit ``method`` is kept, a positive
+        ``threads`` is the largest number of threads tried.
+    :returns: ``options`` (keyword arguments of `solve`, with ``p`` when it
+        is not 2), ``seconds`` (time of
         a solve with them), ``seconds_automatic`` (time in the automatic mode),
         ``trials`` (every configuration timed, with its ``options`` and
         ``seconds``) and ``plan`` (the `Plan` of the clouds).
     """
-    o = dict(method="auto", flows="auto", threads=0, potentials=True, mass_tolerance=1e-6, sweeps=-1, cell=0,
+    o = dict(p=2, method="auto", flows="auto", threads=0, potentials=True, mass_tolerance=1e-6, sweeps=-1, cell=0,
              auction=True, pool=0, helpers=-1, min_size=0)
     unknown = set(options) - set(o)
     if unknown:
@@ -318,19 +337,21 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
     px, py, ma, mb = _inputs(x, y, a, b)
     r = _core.tune(px, py, ma, mb, o["method"], o["flows"], int(o["threads"]), bool(o["potentials"]),
                    float(o["mass_tolerance"]), int(o["sweeps"]), int(o["cell"]), bool(o["auction"]), int(o["pool"]),
-                   int(o["helpers"]), int(o["min_size"]), float(max_seconds), float(margin))
+                   int(o["helpers"]), int(o["min_size"]), float(o["p"]), float(max_seconds), float(margin))
     return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
-                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, px, py))
+                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, px, py, float(o["p"])))
 
 
-def recipe(dim: int, n: int, m: int) -> dict:
-    """What ``method="auto"`` chooses for ``n`` sources and ``m`` targets of dimension ``dim``.
+def recipe(dim: int, n: int, m: int, p: float = 2) -> dict:
+    r"""What ``method="auto"`` chooses for ``n`` sources and ``m`` targets of dimension ``dim``.
 
-    It is a prediction from the sizes alone; `tune` measures on the clouds.
+    It is a prediction from the sizes alone, measured for the cost ``p = 2``;
+    `tune` measures on the clouds, for any cost. The exponent ``p`` only
+    matters on the line, where the closed form needs \(p \ge 1\).
 
     :returns: ``{"method": ..., "sweeps": ..., "cell": ..., "min_size": ...}``.
     """
-    return _core.recipe(int(dim), int(n), int(m))
+    return _core.recipe(int(dim), int(n), int(m), float(p))
 
 
 def openmp_info() -> dict:

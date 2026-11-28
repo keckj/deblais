@@ -3,10 +3,10 @@
 /**
  * @file solve.hpp
  * @brief deblais::solve(): exact optimal transport between two weighted point
- *        clouds for the squared Euclidean cost.
+ *        clouds for the cost @f$|x - y|^p@f$ (squared Euclidean by default).
  *
  * @f[
- *   \min_{P \ge 0} \ \sum_{ij} P_{ij}\,|x_i - y_j|^2
+ *   \min_{P \ge 0} \ \sum_{ij} P_{ij}\,|x_i - y_j|^p
  *   \quad \text{subject to} \quad
  *   \sum_j P_{ij} = a_i, \qquad \sum_i P_{ij} = b_j .
  * @f]
@@ -121,14 +121,17 @@ namespace deblais {
   /**
    * @brief The automatic mode: method and main parameters chosen for a problem.
    *
-   * - dimension 1: closed form on the line, whatever the size;
+   * - dimension 1: closed form on the line, whatever the size, for
+   *   @f$p \ge 1@f$ (below, the cost is not convex: the rule of dimension 2);
    * - fewer than AutoThresholds::decompositionFrom(dim) points in both clouds
    *   (500 in dimension 2, 2000 above): plain simplex;
    * - otherwise: multiscale start and domain decomposition, 2 sweeps per
    *   level, with a coarsest level of AutoThresholds::minSize() points
    *   (from 100 to 3000, a sixth of the points at most).
    *
-   * Explicit choices made in @p options are kept. Two more decisions are
+   * The rule was measured for the squared Euclidean cost (Options::p = 2).
+   * For other exponents tune() is the better guide. Explicit choices made in
+   * @p options are kept. Two more decisions are
    * taken inside solve() from the masses: integer flows when they are uniform
    * or integers (Options::flows), and auctions on the levels of the
    * multiscale start for assignment problems (Options::auction).
@@ -143,9 +146,9 @@ namespace deblais {
     Recipe r;
     r.method = options.method;
     if (r.method == Method::automatic) {
-      if (dim == 1)
+      if (dim == 1 && options.p >= 1)
         r.method = Method::line;
-      else if (std::max(n1, n2) < AutoThresholds::decompositionFrom(dim))
+      else if (std::max(n1, n2) < AutoThresholds::decompositionFrom(dim == 1 ? 2 : dim))
         r.method = Method::simplex;
       else
         r.method = Method::decomposition;
@@ -316,7 +319,7 @@ namespace deblais {
       std::vector<double> flow, u, v;
     };
 
-    template <int D, typename Fl>
+    template <int D, typename Fl, typename H>
     void runSimplex(const std::vector<double>& x, const Side& s, const std::vector<double>& y, const Side& t,
                     const Recipe& r, const Options& o, Raw& raw, Plan& plan) {
       const int n1 = (int)s.mass.size(), n2 = (int)t.mass.size();
@@ -328,8 +331,8 @@ namespace deblais {
       if (o.helpers >= 0) so.pricing_helpers = o.helpers;
       if ((std::size_t)std::max(n1, n2) < AutoThresholds::medium) so.pricing_helpers_min = 20000;
 
-      using Solver = PoolSimplex<SqEuclideanCost<D>, Fl>;
-      const SqEuclideanCost<D> cost(x.data(), n1, y.data(), n2);
+      using Solver = PoolSimplex<RadialCost<D, H>, Fl>;
+      const RadialCost<D, H> cost(x.data(), n1, y.data(), n2, H::of(o.p));
       Solver solver(cost, n1, n2);
       solver.supply(s.mass.data(), demand.data());
 
@@ -340,10 +343,11 @@ namespace deblais {
         mo.cell = r.cell;
         mo.min_size = r.min_size;
         mo.auction = o.auction;
+        mo.p = o.p;
         MultiscaleStats ms;
         std::vector<int> ai, aj;
         std::vector<double> offsets;
-        multiscaleStart<D, Fl>(x.data(), s.mass.data(), n1, y.data(), demand.data(), n2, mo, so, ms, ai, aj, &offsets);
+        multiscaleStart<D, Fl, H>(x.data(), s.mass.data(), n1, y.data(), demand.data(), n2, mo, so, ms, ai, aj, &offsets);
         if ((int)offsets.size() == n1) solver.rootOffsets(offsets.data());
         solver.initialArcs(ai, aj);
         plan.stats.levels = (int)ms.n1.size();
@@ -371,6 +375,27 @@ namespace deblais {
       for (int j = 0; j < n2; ++j) raw.v[j] = solver.potentialTarget(j);
     }
 
+    /// runSimplex() with the fast cost transform of Options::p (see cost.hpp)
+    template <int D, typename Fl>
+    void runSimplexFor(const std::vector<double>& x, const Side& s, const std::vector<double>& y, const Side& t,
+                       const Recipe& r, const Options& o, Raw& raw, Plan& plan) {
+      if (o.p == 2)
+        runSimplex<D, Fl, Squared>(x, s, y, t, r, o, raw, plan);
+      else if (o.p == 1)
+        runSimplex<D, Fl, Distance>(x, s, y, t, r, o, raw, plan);
+      else
+        runSimplex<D, Fl, Power>(x, s, y, t, r, o, raw, plan);
+    }
+
+    /// |x - y|^p on the line
+    struct PowDist1D {
+      double p;
+      double operator()(double x, double y) const {
+        const double d = std::abs(x - y);
+        return p == 2 ? d * d : p == 1 ? d : std::pow(d, p);
+      }
+    };
+
     template <typename Fl>
     void runLine(const std::vector<double>& x, const Side& s, const std::vector<double>& y, const Side& t,
                  const Options& o, Raw& raw) {
@@ -379,7 +404,10 @@ namespace deblais {
       for (int j = 0; j < n2; ++j) demand[j] = -t.mass[j];
       LineTransport<Fl> solver(x.data(), n1, y.data(), n2);
       solver.supply(s.mass.data(), demand.data());
-      solver.run(SqDist1D(), o.potentials);
+      if (o.p == 2)
+        solver.run(SqDist1D(), o.potentials);
+      else
+        solver.run(PowDist1D{o.p}, o.potentials);
       solver.forEachFlow([&](int i, int j, Fl f) {
         raw.i.push_back(i);
         raw.j.push_back(j);
@@ -398,7 +426,8 @@ namespace deblais {
     /// points of zero mass are feasible too.
     template <int D>
     void completePotentials(const Cloud& S, const Cloud& T, const Side& s, const Side& t, Plan& plan) {
-      const auto fill = [](const Cloud& A, const Side& a, std::vector<double>& fa, const Cloud& B,
+      const double p = plan.p;
+      const auto fill = [p](const Cloud& A, const Side& a, std::vector<double>& fa, const Cloud& B,
                            const std::vector<int>& others, const std::vector<double>& fb) {
         if (a.index.size() == A.size) return;
         std::vector<char> seen(A.size, 0);
@@ -415,7 +444,7 @@ namespace deblais {
               const double e = A.points[(std::size_t)i * D + d] - B.points[(std::size_t)j * D + d];
               c += e * e;
             }
-            best = std::min(best, c - fb[j]);
+            best = std::min(best, powerOfSquared(c, p) - fb[j]);
           }
           fa[i] = best;
         }
@@ -430,7 +459,7 @@ namespace deblais {
 
   /**
    * @brief Solves the optimal transport problem between two weighted point
-   *        clouds for the squared Euclidean cost.
+   *        clouds for the cost @f$|x - y|^p@f$ (Options::p, 2 by default).
    *
    * The masses must be non negative, with equal totals up to
    * Options::mass_tolerance. A cloud without masses carries the uniform
@@ -443,8 +472,9 @@ namespace deblais {
    * @param options Options of the solve. The default is the automatic mode.
    * @return The optimal plan, its cost and its potentials.
    * @throws std::invalid_argument if a cloud is empty, a coordinate or a mass
-   *         is not finite, a mass is negative, the total masses differ, or
-   *         the options do not apply to the problem.
+   *         is not finite, a mass is negative, the total masses differ,
+   *         Options::p is not positive, or the options do not apply to the
+   *         problem.
    *
    * @par Example
    * @code{.cpp}
@@ -457,15 +487,20 @@ namespace deblais {
     static_assert(D >= 1, "the dimension must be positive");
     const auto t0 = detail::Clock::now();
     const detail::ThreadScope scope(options.threads);
+    if (!(options.p > 0) || !std::isfinite(options.p))
+      throw std::invalid_argument("deblais: the exponent p of the cost must be positive and finite");
 
     detail::Side s = detail::readSide<D>(source, "source");
     detail::Side t = detail::readSide<D>(target, "target");
     const Recipe r = recipe(D, s.mass.size(), t.mass.size(), options);
     if (r.method == Method::line && D != 1)
       throw std::invalid_argument("deblais: Method::line needs points of dimension 1");
+    if (r.method == Method::line && options.p < 1)
+      throw std::invalid_argument("deblais: Method::line needs p >= 1 (a convex cost)");
 
     Plan plan;
     plan.method = r.method;
+    plan.p = options.p;
     plan.stats.threads = detail::maxThreads();
 
     // Flows: 64 bit integers on the line (sums only), 32 bit in the simplex
@@ -491,16 +526,17 @@ namespace deblais {
       // the cost (by a constant) and the potentials (by affine terms), but
       // the multiscale start and the decomposition work on the common
       // bounding box: two clouds far apart would share none of its cells.
+      // Other costs only allow the same translation of both clouds.
       shift_s = detail::centreOfMass<D>(source, s);
-      shift_t = detail::centreOfMass<D>(target, t);
+      shift_t = options.p == 2 ? detail::centreOfMass<D>(target, t) : shift_s;
       detail::sortAlongCurve<D>(source, target, s, t, shift_s.data(), shift_t.data());
       const std::vector<double> x = detail::gather<D>(source, s.index, shift_s.data()),
                                 y = detail::gather<D>(target, t.index, shift_t.data());
       plan.stats.seconds_start = detail::seconds(t1);
       if (integer)
-        detail::runSimplex<D, std::int32_t>(x, s, y, t, r, options, raw, plan);
+        detail::runSimplexFor<D, std::int32_t>(x, s, y, t, r, options, raw, plan);
       else
-        detail::runSimplex<D, double>(x, s, y, t, r, options, raw, plan);
+        detail::runSimplexFor<D, double>(x, s, y, t, r, options, raw, plan);
     }
 
     // Back to the indices and to the mass units of the caller, sorted by source then target
@@ -525,7 +561,7 @@ namespace deblais {
         const double e = source.points[(std::size_t)i * D + d] - target.points[(std::size_t)j * D + d];
         c += e * e;
       }
-      cost += (long double)plan.mass[k] * c;
+      cost += (long double)plan.mass[k] * detail::powerOfSquared(c, options.p);
     }
     plan.cost = (double)cost;
 
@@ -537,6 +573,7 @@ namespace deblais {
       if (!shift_s.empty()) {
         // Back from the translated clouds: with x' = x - gs, y' = y - gt and
         // delta = gs - gt, |x - y|^2 = |x' - y'|^2 + 2 <x', delta> - 2 <y', delta> + |delta|^2
+        // (delta = 0 when p != 2)
         double delta[D], dd = 0;
         for (int d = 0; d < D; ++d) delta[d] = shift_s[d] - shift_t[d], dd += delta[d] * delta[d];
         for (int i : s.index) {
