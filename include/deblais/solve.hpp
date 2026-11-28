@@ -99,9 +99,17 @@ namespace deblais {
      */
     static constexpr std::size_t medium = 300000;
 
-    /** @brief Threshold of Method::decomposition in dimension @p dim. */
+    /**
+     * @brief Threshold of Method::decomposition in a given dimension.
+     * @param dim Dimension of the points.
+     * @return AutoThresholds::decomposition_plane in dimension 2, AutoThresholds::decomposition otherwise.
+     */
     static constexpr std::size_t decompositionFrom(int dim) { return dim == 2 ? decomposition_plane : decomposition; }
-    /** @brief Automatic size of the coarsest level for @p n points. */
+    /**
+     * @brief Automatic size of the coarsest level of the multiscale start.
+     * @param n Number of points of the larger cloud.
+     * @return 100, 300, 1000 or 3000: the largest that leaves AutoThresholds::coarsening points per point of the level.
+     */
     static constexpr int minSize(std::size_t n) {
       int m = 100;
       for (int v : {300, 1000, 3000})
