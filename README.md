@@ -148,9 +148,29 @@ assert(proof.optimal());
 
 ## Performance
 
-Wall time of a complete solve in the automatic mode, optimality certificate
-included, for a million points against a million, drawn uniformly in the
-unit cube. Two AMD EPYC 9654 (192 threads, pinned), GCC 14.
+Against [network_simplex](https://github.com/nbonneel/network_simplex), the
+implementation deblais started from (the one behind POT's `ot.emd`), on the
+same instances, dimension 2:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/perf/reference-dark.png">
+  <img alt="Time of network_simplex and deblais against the number of points, log-log scale" src="docs/perf/reference-light.png">
+</picture>
+
+| Points per cloud | network_simplex, 1 thread | deblais, 1 thread | deblais, 192 threads |
+| ---: | ---: | ---: | ---: |
+| 10 000 | 5.6 s | 0.26 s | 0.13 s |
+| 100 000 | 1662 s | 3.4 s | 0.69 s |
+
+network_simplex grows like $n^{2.5}$ and stores the cost matrix (80 GB at
+100 000 points); deblais grows like $n$ in linear memory, and on a single
+thread it is 500 times faster at 100 000 points. Random masses, two AMD
+EPYC 9655.
+
+Larger problems, in every dimension: wall time of a complete solve in the
+automatic mode, optimality certificate included, for a million points
+against a million drawn uniformly in the unit cube, two AMD EPYC 9654 (192
+threads, pinned), GCC 14.
 
 | Masses | Dimension 1 | Dimension 2 | Dimension 3 | Dimension 4 |
 | --- | ---: | ---: | ---: | ---: |
@@ -166,15 +186,6 @@ unit cube. Two AMD EPYC 9654 (192 threads, pinned), GCC 14.
 The time grows like $n^\alpha$ with the number $n$ of points per cloud,
 with $\alpha$ between 1.0 and 1.3 in every dimension, up to thirty million
 points (a hundred million on the line).
-
-Against [network_simplex](https://github.com/nbonneel/network_simplex), the
-implementation deblais started from (the one behind POT's `ot.emd`), on one
-thread, dimension 2, random masses (two EPYC 9655):
-
-| Points per cloud | network_simplex | deblais |
-| ---: | ---: | ---: |
-| 10 000 | 5.6 s | 0.26 s |
-| 100 000 | 1662 s | 3.4 s |
 
 The protocol, the fitted exponents, the three families of masses, the
 scaling with the number of threads and the command lines that reproduce

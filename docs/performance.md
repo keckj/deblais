@@ -5,6 +5,42 @@ mode: validation of the input, ordering of the points, multiscale start,
 final simplex, and the last pricing pass over all the pairs that certifies
 the optimum. Every run ended with the status `optimal`.
 
+## Against network_simplex
+
+deblais started from the network simplex of Nicolas Bonneel,
+[network_simplex](https://github.com/nbonneel/network_simplex), the solver
+behind `ot.emd` in [POT](https://pythonot.github.io). That solver stores the
+dense cost matrix and runs on one thread. Both were run on the same
+instances, in dimension 2, and return the same cost: to 15 digits on the
+assignment, to \(10^{-4}\) relative with random real masses, where the
+original solver accumulates the rounding errors of its real flows (deblais
+reaches the same cost as the research code it comes from, to 13 digits).
+
+| Points per cloud | network_simplex, 1 thread | deblais, 1 thread | deblais, 192 threads |
+| ---: | ---: | ---: | ---: |
+| *random real masses* | | | |
+| 1 000 | 0.042 s | 0.016 s | 0.023 s |
+| 10 000 | 5.6 s | 0.26 s | 0.13 s |
+| 30 000 | 80 s | 0.83 s | 0.28 s |
+| 100 000 | 1 662 s | 3.4 s | 0.69 s |
+| *assignment* | | | |
+| 1 000 | 0.033 s | 0.012 s | 0.013 s |
+| 10 000 | 4.8 s | 0.17 s | 0.11 s |
+| 30 000 | 65 s | 0.58 s | 0.28 s |
+| 100 000 | 1 562 s | 2.5 s | 0.82 s |
+
+On one thread, deblais is 20 to 30 times faster at 10 000 points and 500 to
+600 times faster at 100 000: the original solver grows like \(n^{2.5}\), deblais like
+\(n\). The dense cost matrix takes 80 GB at 100 000 points, 720 GB at
+300 000 and 8 TB at a million.
+
+<figure markdown>
+![Time of network_simplex and deblais against the number of points](perf/reference-light.png#only-light)
+![Time of network_simplex and deblais against the number of points](perf/reference-dark.png#only-dark)
+<figcaption>The original network simplex (one thread) against deblais on
+one and 192 threads, same instances, dimension 2.</figcaption>
+</figure>
+
 ## In short
 
 The time of a solve grows like \(C\, n^\alpha\) with the number \(n\) of
@@ -125,42 +161,6 @@ Dimension 2, 192 threads, median of the seeds, in seconds:
 
 Rectangular problems follow the larger side: 100 000 sources against
 1 000 000 targets with random masses take 3.7 s.
-
-## Against network_simplex
-
-deblais started from the network simplex of Nicolas Bonneel,
-[network_simplex](https://github.com/nbonneel/network_simplex), the solver
-behind `ot.emd` in [POT](https://pythonot.github.io). That solver stores the
-dense cost matrix and runs on one thread. Both were run on the same
-instances, in dimension 2, and return the same cost: to 15 digits on the
-assignment, to \(10^{-4}\) relative with random real masses, where the
-original solver accumulates the rounding errors of its real flows (deblais
-reaches the same cost as the research code it comes from, to 13 digits).
-
-| Points per cloud | network_simplex, 1 thread | deblais, 1 thread | deblais, 192 threads |
-| ---: | ---: | ---: | ---: |
-| *random real masses* | | | |
-| 1 000 | 0.042 s | 0.016 s | 0.023 s |
-| 10 000 | 5.6 s | 0.26 s | 0.13 s |
-| 30 000 | 80 s | 0.83 s | 0.28 s |
-| 100 000 | 1 662 s | 3.4 s | 0.69 s |
-| *assignment* | | | |
-| 1 000 | 0.033 s | 0.012 s | 0.013 s |
-| 10 000 | 4.8 s | 0.17 s | 0.11 s |
-| 30 000 | 65 s | 0.58 s | 0.28 s |
-| 100 000 | 1 562 s | 2.5 s | 0.82 s |
-
-On one thread, deblais is 20 to 30 times faster at 10 000 points and 500 to
-600 times faster at 100 000: the original solver grows like \(n^{2.5}\), deblais like
-\(n\). The dense cost matrix takes 80 GB at 100 000 points, 720 GB at
-300 000 and 8 TB at a million.
-
-<figure markdown>
-![Time of network_simplex and deblais against the number of points](perf/reference-light.png#only-light)
-![Time of network_simplex and deblais against the number of points](perf/reference-dark.png#only-dark)
-<figcaption>The original network simplex (one thread) against deblais on
-one and 192 threads, same instances, dimension 2.</figcaption>
-</figure>
 
 ## Dimension
 
