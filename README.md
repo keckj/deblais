@@ -56,8 +56,8 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   million take 13 to 31 seconds in the plane, ten million points 4 to 10
   minutes.
   At 100 000 points, deblais is 450 times faster than the network simplex it
-  started from on one thread, and 1 300 times faster when both run on the
-  192 cores of a node. See [Performance](https://keckj.github.io/deblais/performance/).
+  started from on one thread, and 900 times faster when both run on 16
+  cores. See [Performance](https://keckj.github.io/deblais/performance/).
 - **Large problems.** The cost matrix is never stored: memory is linear in the
   number of points. A dense solver needs 8 TB for the cost matrix of a
   million points; deblais solves that problem in seconds.
@@ -167,11 +167,11 @@ thread it is 450 times faster at 100 000 points.
   <img alt="Time of network_simplex and deblais against the number of points, log-log scale" src="docs/perf/reference-light.png">
 </picture>
 
-| Points per cloud | network_simplex, 1 thread | network_simplex, 192 threads | deblais, 1 thread | deblais, 192 threads |
+| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | deblais, 1 thread | deblais, 16 threads |
 | ---: | ---: | ---: | ---: | ---: |
-| 10 000 | 4.4 s | 14 s | 0.21 s | 0.11 s |
-| 100 000 | 1 385 s | 1 005 s | 3.1 s | 0.75 s |
-| 1 000 000 | | | 47 s | 7.4 s |
+| 10 000 | 4.4 s | 3.4 s | 0.21 s | 0.092 s |
+| 100 000 | 1 385 s | 658 s | 3.1 s | 0.72 s |
+| 1 000 000 | | | 47 s | 8.4 s |
 
 Larger problems, in every dimension: wall time of a complete solve in the
 automatic mode, optimality certificate included, for a million points
