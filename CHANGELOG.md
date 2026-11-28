@@ -18,7 +18,8 @@ Euclidean cost, as a header-only C++17 library and a Python package.
 - **Four exact methods**: closed form on the line, network simplex with
   column generation (the cost matrix is never stored), multiscale warm start,
   and parallel sweeps of a domain decomposition. An auction replaces the
-  simplex on the levels of assignment problems.
+  simplex on the levels of assignment problems; it gives the problem back to
+  the simplex when it starts a price war (clustered clouds).
 - **Automatic mode**: the method, the arithmetic of the flows (integer or
   real) and the parameters are chosen from the dimension, the sizes and the
   masses. `deblais::recipe` tells what will run.

@@ -52,6 +52,7 @@ namespace deblais::detail {
     double auc_thr = 4;                                  // first pools of the auction, in units of h^2
     int auc_min = 2000;                                  // levels with at least this many sources
     int auc_local = 64;                                  // local problems with at least this many sources (0: none)
+    int auc_aborts = 3;                                  // auctions given up before the auction is turned off (0: never)
     int group;     ///< points per cluster
     /// Levels with at most group_switch points per side use group_coarse
     /// points per cluster instead: a small factor gives a better start (fewer
@@ -108,7 +109,12 @@ namespace deblais::detail {
     // auctions of the levels (assignment problems)
     size_t auc_bids;
     double auc_time;
-    MultiscaleStats() : dd_problems(0), dd_pivots(0), dd_cycles(0), dd_max_nodes(0), dd_time(0), auc_bids(0), auc_time(0) {}
+    // auctions given up (price war, see AuctionOptions::phase_bids), levels and
+    // local problems: from mo.auc_aborts on, the auction is off for the rest of the solve
+    int auc_aborts;
+    MultiscaleStats()
+        : dd_problems(0), dd_pivots(0), dd_cycles(0), dd_max_nodes(0), dd_time(0), auc_bids(0), auc_time(0),
+          auc_aborts(0) {}
   };
 
 
@@ -450,7 +456,12 @@ DEBLAIS_OMP(barrier)
             bool by_auction = false;
             {
               // unit masses and a local plan that is a permutation: auction, no simplex
-              if (mo.auction && mo.auc_local > 0 && gu && ns == nt && ns >= mo.auc_local && (int)larcs.size() == ns) {
+              int aborts;
+              DEBLAIS_OMP(atomic read)
+              aborts = ms.auc_aborts;
+              const bool auc_on = mo.auc_aborts <= 0 || aborts < mo.auc_aborts;
+              if (mo.auction && auc_on && mo.auc_local > 0 && gu && ns == nt && ns >= mo.auc_local &&
+                  (int)larcs.size() == ns) {
                 const std::chrono::steady_clock::time_point q0 = std::chrono::steady_clock::now();
                 std::vector<int> asg(ns);
                 for (int e = 0; e < ns; ++e) asg[larcs[e].i] = larcs[e].j;
@@ -470,20 +481,29 @@ DEBLAIS_OMP(barrier)
                 const SqEuclideanCost<D> cost(lx.data(), ns, ly.data(), nt);
                 Auction<SqEuclideanCost<D>> A(cost, ns, ao);
                 A.run(asg, lu);
-                std::vector<PlanArc> &o = out[c];
-                const double f0 = larcs[0].f;
-                double shift = 0;
-                for (int k = 0; k < ns; ++k) {
-                  PlanArc r = {gs[k], gt[A.asg[k]], f0};
-                  o.push_back(r);
-                  shift += lu[k] - A.u[k];
+                DEBLAIS_OMP(atomic update)
+                ms.auc_bids += A.bids;
+                if (A.aborted) {
+                  // price war: the simplex below solves this problem
+                  DEBLAIS_OMP(atomic update)
+                  ++ms.auc_aborts;
+                  st_other += std::chrono::duration<double>(std::chrono::steady_clock::now() - q0).count();
+                } else {
+                  std::vector<PlanArc> &o = out[c];
+                  const double f0 = larcs[0].f;
+                  double shift = 0;
+                  for (int k = 0; k < ns; ++k) {
+                    PlanArc r = {gs[k], gt[A.asg[k]], f0};
+                    o.push_back(r);
+                    shift += lu[k] - A.u[k];
+                  }
+                  shift /= ns;
+                  for (int k = 0; k < ns; ++k) (*gu)[gs[k]] = A.u[k] + shift;
+                  solved = by_auction = true;
+                  st_other += std::chrono::duration<double>(std::chrono::steady_clock::now() - q0).count();
+                  ++problems;
+                  my_max = std::max(my_max, (size_t)(ns + nt));
                 }
-                shift /= ns;
-                for (int k = 0; k < ns; ++k) (*gu)[gs[k]] = A.u[k] + shift;
-                solved = by_auction = true;
-                st_other += std::chrono::duration<double>(std::chrono::steady_clock::now() - q0).count();
-                ++problems;
-                my_max = std::max(my_max, (size_t)(ns + nt));
               }
             }
             if (!by_auction) {
@@ -786,7 +806,8 @@ DEBLAIS_OMP(barrier)
         ddCascade<D, Fl>(x, n1, y, n2, cur, mo, opt, ms, ai, aj, gu.empty() ? 0 : &gu);
         {
           // equal masses and a plan that is a permutation: auction on the whole level
-          bool ok = mo.auction && n1 == n2 && n1 >= mo.auc_min && (int)gu.size() == n1;
+          bool ok = mo.auction && (mo.auc_aborts <= 0 || ms.auc_aborts < mo.auc_aborts) && n1 == n2 &&
+                    n1 >= mo.auc_min && (int)gu.size() == n1;
           for (int i = 0; ok && i < n1; ++i) ok = a[i] == a[0] && b[i] == -a[0];
           std::vector<int> asg;
           if (ok) {
@@ -812,7 +833,8 @@ DEBLAIS_OMP(barrier)
             const SqEuclideanCost<D> cost(x, n1, y, n2);
             Auction<SqEuclideanCost<D>> A(cost, n1, ao);
             A.run(asg, gu);
-            {
+            if (A.aborted) ++ms.auc_aborts;  // price war: keep the start of the cascade, the simplex settles the level
+            else {
               // Starting forest: the assignment and the best other arc of the
               // sources that have one below their own, with no flow. greedyTree
               // takes the second arc of i when its target is still free: the
@@ -837,8 +859,8 @@ DEBLAIS_OMP(barrier)
                 ai.push_back(i), aj.push_back(A.asg[i]);
                 if (A.alt[i] >= 0) ai.push_back(i), aj.push_back(A.alt[i]);
               }
+              pot = A.u;
             }
-            pot = A.u;
             ms.auc_bids += A.bids;
             ms.auc_time += std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();
           }

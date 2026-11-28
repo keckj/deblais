@@ -126,6 +126,15 @@ levels are solved by an auction algorithm rather than by the simplex, which
 is much faster on them; the final simplex starts from the plan of the auction
 and proves optimality.
 
+The auction lowers its step \(\varepsilon\) in stages, and on uniform clouds a
+stage costs at most about a hundred bids per point. On clouds with empty
+regions, such as letters or the tails of a Gaussian, a stage can start a
+price war: the prices climb by steps of \(\varepsilon\) until a point decides
+to cross the gap, thousands of bids per point. deblais caps every stage at
+128 bids per point. When a stage runs out, the auction gives up and the
+simplex solves that problem; after three such failures, the auction is turned
+off for the rest of the solve.
+
 This is the method that benefits the most from several threads (see
 [Performance](performance.md) for the measured scaling), and the default
 above a few thousand points.

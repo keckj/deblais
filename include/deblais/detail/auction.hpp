@@ -32,7 +32,16 @@ namespace deblais::detail {
     int cap;                   // arcs per pool (at most 64)
     int serial_below;          // bidders below which the bidding runs on one thread
     long budget, per_thread;   // bids per thread and round, bidders per thread
-    AuctionOptions() : eps0(0), eps1(0), theta(4), pool_thr(0), cap(24), serial_below(4096), budget(4096), per_thread(16) {}
+    // Bids allowed to an eps phase, per source of the problem (plus a constant):
+    // beyond, the auction gives up (aborted). On uniform random clouds a phase
+    // takes at most about 110 bids per source (small local problems), 40 on a
+    // whole level; clouds with empty regions between clusters (letters, the
+    // tails of a Gaussian) start price wars of hundreds to thousands of bids
+    // per source, which the simplex settles faster. 0: no limit.
+    double phase_bids;
+    AuctionOptions()
+        : eps0(0), eps1(0), theta(4), pool_thr(0), cap(24), serial_below(4096), budget(4096), per_thread(16),
+          phase_bids(128) {}
   };
 
   template <typename CostPolicy>
@@ -44,6 +53,7 @@ namespace deblais::detail {
     std::vector<double> pc, u, v;
     std::vector<int> alt;  // best other target of a source when it is below its own, or -1
     size_t bids = 0, rounds = 0, scans = 0;
+    bool aborted = false;  // the bid budget of a phase ran out: asg, u and alt are not usable
 
     Auction(const CostPolicy &c, int n_, const AuctionOptions &opt) : cost(c), n(n_), o(opt) {}
 
@@ -198,13 +208,16 @@ namespace deblais::detail {
     // bidders on prices that other threads lower meanwhile. A bid computed on
     // stale prices is valid when it still lowers the price of its target (the
     // other targets only got less attractive); otherwise the source bids again.
-    void bidding(std::vector<int> &U, double eps, std::vector<std::atomic<int>> &win) {
+    // Returns false when the phase exceeds its bid budget (``limit`` bids in all).
+    bool bidding(std::vector<int> &U, double eps, std::vector<std::atomic<int>> &win, size_t limit) {
       const int T = threads();
       std::vector<std::vector<int>> next(T);
       while (!U.empty()) {
+        if (bids > limit) return false;
         const long m = (long)U.size();
         if (m < o.serial_below || T == 1) {
           while (!U.empty()) {
+            if (bids > limit) return false;
             const int i = U.back();
             U.pop_back();
             double price;
@@ -257,6 +270,7 @@ namespace deblais::detail {
         U.clear();
         for (int t = 0; t < nt; ++t) U.insert(U.end(), next[t].begin(), next[t].end()), next[t].clear();
       }
+      return true;
     }
 
     // asg_in: starting assignment (a permutation), u_in: source potentials (any values)
@@ -301,7 +315,12 @@ namespace deblais::detail {
           owner[asg[i]] = -1;
           asg[i] = -1;
         }
-        bidding(U, eps, win);
+        const size_t limit = o.phase_bids > 0 ? bids + (size_t)(o.phase_bids * (double)n) + 4096
+                                              : std::numeric_limits<size_t>::max();
+        if (!bidding(U, eps, win, limit)) {
+          aborted = true;
+          return;
+        }
         if (eps <= o.eps1) break;
       }
       DEBLAIS_OMP(parallel for schedule(static))
