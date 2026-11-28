@@ -52,9 +52,9 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   masses the flows are computed in integer arithmetic. The plan comes with
   dual potentials that prove its optimality, and `deblais::certify` checks
   them independently of the solver.
-- **Fast.** The time grows almost linearly with the number of points, in
-  every dimension from 1 to 4. On 8 threads, a million points against a
-  million take 13 to 31 seconds in the plane, ten million points 4 to 10
+- **Fast.** On the benchmark clouds, wall time grows almost linearly with the
+  number of points in dimensions 1 to 4. On 8 threads, a million points
+  against a million take 13 to 31 seconds in the plane, ten million points 4 to 10
   minutes.
   At 100 000 points, deblais is 450 times faster than the network simplex it
   started from on one thread, and 1 000 times faster when both run on 16
@@ -193,9 +193,21 @@ threads, pinned), GCC 14.
   <img alt="Time against the number of points, one panel per dimension, log-log scale" src="docs/perf/size-grid-light.png">
 </picture>
 
-The time grows like $n^\alpha$ with the number $n$ of points per cloud,
-with $\alpha$ between 1.0 and 1.3 in every dimension, up to thirty million
-points (a hundred million on the line).
+### Why is the time almost linear?
+
+Fitting wall time to $n^\alpha$, with $n$ points per cloud, gives exponents
+from 0.95 to 1.30 over the sizes tested (up to thirty million points per
+cloud, a hundred million on the line).
+
+On the line, deblais sorts both clouds and matches their masses in order.
+In higher dimensions, the simplex refines a plan from coarser scales, so
+that it starts close to the optimum, and pivots on a small pool of
+candidate arcs instead of all $n^2$ arcs. The optimality checks over all
+arcs remain, and they are quadratic: each source still visits every group
+of 4 096 consecutive targets. But one bounding-box test usually rules out
+a whole group, so a check costs about $n^2 / 4\,096$ cheap tests, and only
+a few checks are needed. This quadratic term stays small next to the rest
+up to the sizes tested; it may dominate on much larger problems.
 
 The protocol, the fitted exponents, the three families of masses, the
 scaling with the number of threads and the command lines that reproduce
