@@ -56,9 +56,9 @@ On one thread, deblais is 20 to 30 times faster at 10 000 points and 500 to
 ![Time of network_simplex and deblais against the number of points](perf/reference-light.png#only-light)
 ![Time of network_simplex and deblais against the number of points](perf/reference-dark.png#only-dark)
 <figcaption>The original network simplex (one thread) against deblais on
-one and 192 threads, same instances, dimension 2, log-log scale. The dotted lines are the fits
-<em>C n</em><sup>α</sup> in the colour of each curve, the dashed ones the
-slopes <em>n</em> and <em>n</em><sup>2</sup>.</figcaption>
+one and 192 threads, same instances, dimension 2, log-log scale. The dashed lines are the slopes <em>n</em>,
+<em>n</em><sup>2</sup> and <em>n</em><sup>3</sup>; the exponent α of each
+curve is in the legend.</figcaption>
 </figure>
 
 ## In short
@@ -121,10 +121,9 @@ from \(10^5\) to \(10^6\) points and from \(10^6\) to \(10^7\):
 ![Time against the number of points, one panel per dimension](perf/size-grid-light.png#only-light)
 ![Time against the number of points, one panel per dimension](perf/size-grid-dark.png#only-dark)
 <figcaption>Time of a solve against the number of points per cloud, 192
-threads, median of the seeds, log-log scale. The dotted lines are the fits
-<em>C n</em><sup>α</sup> of the table above, in the colour of each curve,
-with their exponent in the corner; the dashed ones are the slopes <em>n</em>
-and <em>n</em><sup>2</sup>. Click to enlarge.</figcaption>
+threads, median of the seeds, log-log scale. The dashed lines are the slopes
+<em>n</em> and <em>n</em><sup>2</sup>; the fitted exponent α of each curve,
+from the table above, is in the corner. Click to enlarge.</figcaption>
 </figure>
 
 ## Protocol

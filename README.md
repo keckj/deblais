@@ -57,7 +57,7 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   million take 13 to 31 seconds in the plane, ten million points 4 to 10
   minutes.
   On one thread, deblais is 500 times faster than the network simplex it
-  started from at 100 000 points. See [Performance](docs/performance.md).
+  started from at 100 000 points. See [Performance](https://keckj.github.io/deblais/performance/).
 - **Large problems.** The cost matrix is never stored: memory is linear in the
   number of points. A dense solver needs 8 TB for the cost matrix of a
   million points; deblais solves that problem in seconds.
@@ -65,7 +65,7 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   the dimension, the sizes and the masses: closed form on the line, plain
   simplex on small problems, multiscale domain decomposition on large ones,
   auction on assignment problems. See
-  [Automatic mode](docs/automatic-mode.md).
+  [Automatic mode](https://keckj.github.io/deblais/automatic-mode/).
 - **Header-only C++.** One include, C++17, no dependency. OpenMP is used when
   the compiler has it. CMake target `deblais::deblais`, or just `-I include`.
 - **NumPy and PyTorch.** Tensors go in on any device and come back on it. The
@@ -92,7 +92,7 @@ target_link_libraries(my_program PRIVATE deblais::deblais)
 
 or without it: copy `include/` and compile with
 `g++ -std=c++17 -O3 -march=native -fopenmp -I include`. The details, and the
-build from source, are in [Getting started](docs/getting-started.md).
+build from source, are in [Getting started](https://keckj.github.io/deblais/getting-started/).
 
 ## Usage
 
@@ -195,7 +195,7 @@ points (a hundred million on the line).
 
 The protocol, the fitted exponents, the three families of masses, the
 scaling with the number of threads and the command lines that reproduce
-these numbers are on the [Performance](docs/performance.md) page.
+these numbers are on the [Performance](https://keckj.github.io/deblais/performance/) page.
 
 ## deblais and remblais
 
@@ -212,7 +212,7 @@ two solvers for the two ways of computing optimal transport.
 
 Take deblais for a plan, an assignment or a reference value; take remblais for
 a loss to minimize, for other costs, unbalanced measures, images and
-volumes. The page [deblais and remblais](docs/remblais.md) compares them in
+volumes. The page [deblais and remblais](https://keckj.github.io/deblais/remblais/) compares them in
 detail and shows how to use them together.
 
 ## About the name
