@@ -5,7 +5,7 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-11-28)
 
 First version: exact optimal transport between point clouds for the squared
 Euclidean cost, as a header-only C++17 library and a Python package.
@@ -23,6 +23,9 @@ Euclidean cost, as a header-only C++17 library and a Python package.
 - **Automatic mode**: the method, the arithmetic of the flows (integer or
   real) and the parameters are chosen from the dimension, the sizes and the
   masses. `deblais::recipe` tells what will run.
+- **Tuning**: `deblais::tune` (`deblais.tune` in Python) times solves of the
+  given clouds and returns the fastest options on this machine (method,
+  threads, coarsest level of the multiscale start, auction, sweeps).
 - **Certificates**: `deblais::certify` measures the marginals, the duality
   gap and the dual feasibility of a plan.
 - **Python package**: `deblais.solve` and `deblais.wasserstein2` for NumPy

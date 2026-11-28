@@ -68,5 +68,7 @@ test-requires = ["pytest", "scipy"]
 test-command = "pytest {project}/tests/python"
 
 [tool.cibuildwheel.linux]
+# GCC 11 or newer for -march=x86-64-v3; glibc 2.28 (every Linux since 2018)
+manylinux-x86_64-image = "manylinux_2_28"
 environment = { CMAKE_ARGS = "-DDEBLAIS_ARCH=x86-64-v3" }
 repair-wheel-command = "auditwheel repair --exclude libgomp.so.1 -w {dest_dir} {wheel}"
