@@ -573,7 +573,10 @@ namespace deblais::detail {
 #endif
         }
         HelpGuard hg(*this, helpers, dyn, seq);
-        while (idle < _n1) {
+        // The splits fragment the Euler tour, which the next full pass lays
+        // out again: the pass ends early before the tour runs out of block
+        // ids (16 bits, newBlock()).
+        while (idle < _n1 && (pass_pivots == 0 || _bsize.size() - _bfree.size() + 1024 < (size_t)MAX_BLOCKS)) {
           DEBLAIS_TICK(4)
           if (hg.on) __atomic_store_n(&_hmain, seq, __ATOMIC_RELAXED);
           double best = -_tol;
@@ -1032,9 +1035,14 @@ namespace deblais::detail {
         S = 32;
         while ((double)S * S < 0.1 * N) S *= 2;  // 10M points: 2048 rather than 4096
       }
+      // at most 65535 blocks (newBlock): keep room for the blocks that splits add
+      if (opt.block_size <= 0)
+        while (S < 16384 && N / std::max(1, 3 * S / 4) + 2 * (N / S) + 64 > MAX_BLOCKS - 5535) S *= 2;
       _S = std::max(4, std::min(S, 16384));
       _C = 2 * _S;
-      const int nb = N / std::max(1, 3 * _S / 4) + 2 * (N / _S) + 64;
+      const int nb = std::min(N / std::max(1, 3 * _S / 4) + 2 * (N / _S) + 64, (int)MAX_BLOCKS);
+      if ((long)N > (long)nb * 3 * _S / 4)  // the tour does not fit in MAX_BLOCKS blocks
+        throw std::length_error("deblais: too many Euler tour blocks, increase SimplexOptions::block_size");
       _bel.assign((size_t)nb * _C, 0);
       _bstart.assign(nb, 0);
       _bsize.assign(nb, 0);
@@ -1298,10 +1306,17 @@ namespace deblais::detail {
 
     // ---- blocks of the Euler tour
 
+    // block ids are 16 bits (an element stores its block and its index as
+    // two unsigned shorts); smaller for the tests only
+#ifndef DEBLAIS_MAX_BLOCKS
+#define DEBLAIS_MAX_BLOCKS 65535
+#endif
+    enum { MAX_BLOCKS = DEBLAIS_MAX_BLOCKS };
+
     int newBlock() {
       if (_bfree.empty()) {
-        const int nb = (int)_bsize.size(), add = nb / 2 + 16;
-        if (nb + add > 65535) {
+        const int nb = (int)_bsize.size(), add = std::min(nb / 2 + 16, MAX_BLOCKS - nb);
+        if (add <= 0) {
           throw std::length_error("deblais: too many Euler tour blocks, increase SimplexOptions::block_size");
         }
         _bel.resize((size_t)(nb + add) * _C);
