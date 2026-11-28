@@ -23,7 +23,6 @@ divergences):
 [which one do I need?](#deblais-and-remblais)
 
 - Documentation: <https://keckj.github.io/deblais/>
-- C++ API reference (Doxygen): <https://keckj.github.io/deblais/doxygen/>
 - Getting started: <https://keckj.github.io/deblais/getting-started/>
 - Example, ten million grains from the streets of Paris to the streets of
   London, in your browser: <https://keckj.github.io/deblais/demo/paris-london/>
