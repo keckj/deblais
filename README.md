@@ -200,7 +200,7 @@ these numbers are on the [Performance](https://keckj.github.io/deblais/performan
 ## deblais and remblais
 
 deblais and [remblais](https://github.com/keckj/remblais) are twin projects:
-two solvers for the two ways of computing optimal transport.
+two solvers for the two ways of computing discrete-discrete optimal transport.
 
 | | **deblais** | **[remblais](https://github.com/keckj/remblais)** |
 | --- | --- | --- |
