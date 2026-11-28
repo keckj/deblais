@@ -55,7 +55,9 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
 - **Fast.** The time grows almost linearly with the number of points, in
   every dimension from 1 to 4. On 8 threads, a million points against a
   million take 13 to 31 seconds in the plane, ten million points 4 to 10
-  minutes.
+  minutes. The speed-up with the threads is not linear: 16 cores run 4 to 6
+  times faster than one and already give more than 95 % of the time that 192
+  cores save at a million points.
   On one thread, deblais is 450 times faster than the network simplex it
   started from at 100 000 points. See [Performance](https://keckj.github.io/deblais/performance/).
 - **Large problems.** The cost matrix is never stored: memory is linear in the
