@@ -46,7 +46,7 @@ namespace deblais::detail {
     // bids per source each. The reverse bids break the price wars of a cloud
     // concentrated against a spread out one (a Gaussian against uniform in
     // the plane: 300 s to 20 s at a million points), but they make the price
-    // wars of clusters last longer before the auction gives up (up to 2x).
+    // wars of clusters last longer before the auction gives up (2 to 3x).
     // 0: forward bids only.
     double fr_first, fr_stage;
     AuctionOptions()

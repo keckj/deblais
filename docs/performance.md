@@ -22,7 +22,7 @@ the optimum. Every run ended with the status `optimal`.
 -   <span class="big">13 to 31 s</span>
     a million points against a million in the plane, 8 threads
 
--   <span class="big">\(n^{1.0}\) to \(n^{1.3}\)</span>
+-   <span class="big">\(n^{1.0}\) to \(n^{1.4}\)</span>
     growth of the time with the number of points, dimensions 1 to 4
 
 -   <span class="big">linear memory</span>
@@ -78,53 +78,52 @@ points per cloud. Fitted on the medians of the measurements from
 
 | Dimension | Masses | \(\alpha\) | \(C\) (s) | Fitted on | \(10^5\) | \(10^6\) | \(10^7\) |
 | ---: | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| 1 | assignment | 1.03 | \(1.5 \times 10^{-7}\) | \(10^5\) to \(10^8\) | 0.03 s | 0.19 s | 2.5 s |
-| 1 | random integer | 1.08 | \(1.4 \times 10^{-7}\) | \(10^5\) to \(10^8\) | 0.04 s | 0.33 s | 4.9 s |
-| 1 | random real | 1.08 | \(1.4 \times 10^{-7}\) | \(10^5\) to \(10^8\) | 0.04 s | 0.36 s | 5.3 s |
-| 2 | assignment | 1.25 | \(4.8 \times 10^{-7}\) | \(10^5\) to \(10^7\) | 0.99 s | 13.9 s | 294 s |
-| 2 | random integer | 1.23 | \(1.1 \times 10^{-6}\) | \(10^5\) to \(10^7\) | 1.6 s | 24.8 s | 418 s |
-| 2 | random real | 1.00 | \(9.0 \times 10^{-6}\) | \(10^5\) to \(3 \times 10^7\) | 0.96 s | 7.5 s | 89 s |
-| 3 | assignment | 1.30 | \(2.6 \times 10^{-7}\) | \(10^5\) to \(3 \times 10^7\) | 1.1 s | 10.7 s | 329 s |
-| 3 | random integer | 1.25 | \(1.3 \times 10^{-6}\) | \(10^5\) to \(3 \times 10^7\) | 2.5 s | 32.9 s | 514 s |
-| 3 | random real | 0.95 | \(3.5 \times 10^{-5}\) | \(10^5\) to \(10^7\) | 1.9 s | 14.5 s | 188 s |
-| 4 | assignment | 1.28 | \(6.1 \times 10^{-7}\) | \(3 \times 10^4\) to \(3 \times 10^7\) | 1.6 s | 21.3 s | 485 s |
-| 4 | random integer | 1.24 | \(4.2 \times 10^{-6}\) | \(3 \times 10^4\) to \(10^7\) | 6.5 s | 92 s | 2 928 s |
-| 4 | random real | 1.05 | \(3.3 \times 10^{-5}\) | \(3 \times 10^4\) to \(10^7\) | 5.8 s | 49 s | 1 197 s |
+| 1 | assignment | 1.09 | \(4.4 \times 10^{-8}\) | \(10^5\) to \(10^8\) | 0.014 s | 0.15 s | 2.0 s |
+| 1 | random integer | 1.11 | \(6.2 \times 10^{-8}\) | \(10^5\) to \(10^8\) | 0.024 s | 0.26 s | 3.9 s |
+| 1 | random real | 1.12 | \(5.7 \times 10^{-8}\) | \(10^5\) to \(10^8\) | 0.024 s | 0.28 s | 4.2 s |
+| 2 | assignment | 1.40 | \(6.8 \times 10^{-8}\) | \(10^5\) to \(3 \times 10^7\) | 0.84 s | 12.5 s | 383 s |
+| 2 | random integer | 1.26 | \(5.9 \times 10^{-7}\) | \(10^5\) to \(3 \times 10^7\) | 1.2 s | 21.5 s | 404 s |
+| 2 | random real | 1.07 | \(2.6 \times 10^{-6}\) | \(10^5\) to \(10^8\) | 0.68 s | 5.9 s | 72 s |
+| 3 | assignment | 1.16 | \(9.5 \times 10^{-7}\) | \(10^5\) to \(3 \times 10^7\) | 0.66 s | 8.6 s | 116 s |
+| 3 | random integer | 1.17 | \(3.1 \times 10^{-6}\) | \(10^5\) to \(3 \times 10^7\) | 2.2 s | 29 s | 431 s |
+| 3 | random real | 1.08 | \(5.0 \times 10^{-6}\) | \(10^5\) to \(10^8\) | 1.6 s | 12.1 s | 110 s |
+| 4 | assignment | 1.32 | \(2.2 \times 10^{-7}\) | \(3 \times 10^4\) to \(3 \times 10^7\) | 0.91 s | 15 s | 303 s |
+| 4 | random integer | 1.15 | \(1.1 \times 10^{-5}\) | \(3 \times 10^4\) to \(10^7\) | 6.1 s | 92 s | 1 300 s |
+| 4 | random real | 1.03 | \(3.5 \times 10^{-5}\) | \(3 \times 10^4\) to \(3 \times 10^7\) | 5.0 s | 47 s | 403 s |
 
 The exponent of a single fit hides a curvature. Measured decade by decade,
 from \(10^5\) to \(10^6\) points and from \(10^6\) to \(10^7\):
 
 | Dimension | Masses | \(10^5 \to 10^6\) | \(10^6 \to 10^7\) |
 | ---: | --- | ---: | ---: |
-| 1 | assignment | 0.83 | 1.12 |
-| 1 | random integer | 0.92 | 1.17 |
-| 1 | random real | 0.93 | 1.17 |
-| 2 | assignment | 1.15 | 1.33 |
-| 2 | random integer | 1.20 | 1.23 |
-| 2 | random real | 0.89 | 1.08 |
-| 3 | assignment | 0.98 | 1.49 |
-| 3 | random integer | 1.11 | 1.19 |
-| 3 | random real | 0.87 | 1.11 |
-| 4 | assignment | 1.11 | 1.36 |
-| 4 | random integer | 1.15 | 1.50 |
-| 4 | random real | 0.93 | 1.39 |
+| 1 | assignment | 1.02 | 1.13 |
+| 1 | random integer | 1.04 | 1.18 |
+| 1 | random real | 1.06 | 1.18 |
+| 2 | assignment | 1.17 | 1.49 |
+| 2 | random integer | 1.25 | 1.27 |
+| 2 | random real | 0.94 | 1.09 |
+| 3 | assignment | 1.11 | 1.13 |
+| 3 | random integer | 1.13 | 1.17 |
+| 3 | random real | 0.88 | 0.96 |
+| 4 | assignment | 1.22 | 1.31 |
+| 4 | random integer | 1.18 | 1.15 |
+| 4 | random real | 0.98 | 0.93 |
 
 - **On the line** the closed form is a sort: the time is linear, plus the
   logarithm of the sort. Below a million points the threads are not all
   busy, which flattens the first decade.
-- **General masses** (random real numbers) scale linearly, up to thirty
-  million points in the plane and ten million in space: ten times more
-  points cost ten times more. In dimension 4 the last decade is steeper
-  (see [Dimension](#dimension)).
-- **Random integer masses** are slower and scale like \(n^{1.2}\) in
-  dimensions 2 to 4: their optimal plans are degenerate, which the simplex handles
-  poorly (see [Three families of masses](#three-families-of-masses)).
-- **Assignments** are the fastest family up to a million points, thanks to
-  the auction, then the steepest: from \(10^6\) to \(10^7\) points their time
-  grows like \(n^{1.3}\) in the plane and in dimension 4, \(n^{1.5}\) in
-  space. The auction
-  on the levels of the multiscale start is the sequential part of the solve,
-  and its share grows with the size.
+- **General masses** (random real numbers) scale linearly up to ten
+  million points in dimensions 2 to 4: ten times more points cost ten times
+  more. The last decade, up to a hundred million points, is steeper:
+  \(n^{1.2}\) in the plane (20 minutes), \(n^{1.6}\) in space (79 minutes).
+- **Random integer masses** are slower and scale like \(n^{1.15}\) to
+  \(n^{1.25}\) in dimensions 2 to 4: their optimal plans are degenerate, which
+  the simplex handles poorly (see [Three families of masses](#three-families-of-masses)).
+- **Assignments** are the fastest family in space and in dimension 4, thanks
+  to the auction. In the plane they are the steepest: from \(10^6\) to
+  \(10^7\) points their time grows like \(n^{1.5}\), and thirty million points
+  take 44 minutes. The auction on the levels of the multiscale start is the
+  sequential part of the solve, and its share grows with the size.
 
 <figure markdown>
 ![Time against the number of points, one panel per dimension](perf/size-grid-light.png#only-light)
@@ -137,19 +136,20 @@ from the table above, is in the corner. Click to enlarge.</figcaption>
 
 ## Protocol
 
-- Machines: the curves and the fits ran on nodes with two AMD EPYC 9654
-  (Zen 4, \(2 \times 96\) cores), the comparison with network_simplex and the
-  thread placement on nodes with two AMD EPYC 9655 (Zen 5, \(2 \times 96\)
-  cores), where the same solves take a quarter to a third less time. 192 threads unless stated
-  otherwise.
+- Machines: nodes with two AMD EPYC 9655 (Zen 5, \(2 \times 96\) cores),
+  deblais 1.0.0. The scaling with the threads was measured earlier, with
+  deblais 0.3, on nodes with two AMD EPYC 9654 (Zen 4, \(2 \times 96\)
+  cores), where the same solves take a quarter to a third more time. 192
+  threads unless stated otherwise.
 - Build: GCC 14.2, `-O3 -march=native -fopenmp`, GNU OpenMP runtime.
 - Threads pinned: `OMP_PLACES=cores OMP_PROC_BIND=spread`
   (see [Thread placement](#thread-placement)).
 - Data: points drawn uniformly in the unit cube \([0, 1]^d\), \(n\) sources
   against \(n\) targets.
 - Automatic mode: the only argument is the number of threads.
-- Two to three random instances (seeds) per point, the curves show the
-  median. On a quiet node the times vary by a few percent from one run to the
+- Three random instances (seeds) per point up to 300 000 points, two at one
+  and three million, one beyond; the curves show the median. Each family
+  stops at the first size predicted, or measured, over two hours. On a quiet node the times vary by a few percent from one run to the
   next, and by 10 to 20 % from one instance to the next.
 
 Everything is reproducible with the benchmark built by the examples:
@@ -176,18 +176,19 @@ simplex makes many pivots that move no mass. The automatic mode computes the
 flows in integer arithmetic, which keeps the plan exact, and solves the levels
 of the multiscale start of an assignment with an auction (see
 [Concepts](concepts.md)). With random real masses no two flows tie, and the
-same simplex runs three times faster.
+same simplex runs three to six times faster.
 
 Dimension 2, 192 threads, median of the seeds, in seconds:
 
 | Points per cloud | Assignment | Random integer masses | Random real masses |
 | ---: | ---: | ---: | ---: |
-| 10 000 | 0.14 | 0.20 | 0.18 |
-| 100 000 | 0.99 | 1.56 | 0.96 |
-| 1 000 000 | 13.9 | 24.8 | 7.5 |
-| 3 000 000 | 51 | 110 | 26.5 |
-| 10 000 000 | 294 | 418 | 89 |
-| 30 000 000 | | | 260 |
+| 10 000 | 0.10 | 0.14 | 0.12 |
+| 100 000 | 0.84 | 1.22 | 0.68 |
+| 1 000 000 | 12.5 | 21.5 | 5.9 |
+| 3 000 000 | 54 | 89 | 18.6 |
+| 10 000 000 | 383 | 404 | 72 |
+| 30 000 000 | 2 630 | 1 630 | 219 |
+| 100 000 000 | | | 1 204 |
 
 Rectangular problems follow the larger side: 100 000 sources against
 1 000 000 targets with random masses take 3.7 s.
@@ -205,38 +206,42 @@ cube), 192 threads:
 
 | Masses | Points per cloud | Dimension 2 | Dimension 3 | Dimension 4 |
 | --- | ---: | ---: | ---: | ---: |
-| assignment | 10 000 | 0.14 s | 0.14 s | 0.17 s |
-| | 100 000 | 0.99 s | 1.1 s | 1.6 s |
-| | 1 000 000 | 13.9 s | 10.7 s | 21.3 s |
-| | 10 000 000 | 294 s | 329 s | 485 s |
-| random integer | 10 000 | 0.20 s | 0.26 s | 0.40 s |
-| | 100 000 | 1.6 s | 2.5 s | 6.5 s |
-| | 1 000 000 | 25 s | 33 s | 92 s |
-| | 10 000 000 | 418 s | 514 s | 2 928 s |
-| random real | 10 000 | 0.18 s | 0.28 s | 0.43 s |
-| | 100 000 | 0.96 s | 1.9 s | 5.8 s |
-| | 1 000 000 | 7.5 s | 14.5 s | 49 s |
-| | 10 000 000 | 89 s | 188 s | 1 197 s |
+| assignment | 10 000 | 0.10 s | 0.095 s | 0.13 s |
+| | 100 000 | 0.84 s | 0.66 s | 0.91 s |
+| | 1 000 000 | 12.5 s | 8.6 s | 15 s |
+| | 10 000 000 | 383 s | 116 s | 303 s |
+| random integer | 10 000 | 0.14 s | 0.22 s | 0.34 s |
+| | 100 000 | 1.2 s | 2.2 s | 6.1 s |
+| | 1 000 000 | 21.5 s | 29 s | 92 s |
+| | 10 000 000 | 404 s | 431 s | 1 300 s |
+| random real | 10 000 | 0.12 s | 0.21 s | 0.32 s |
+| | 100 000 | 0.68 s | 1.6 s | 5.0 s |
+| | 1 000 000 | 5.9 s | 12.1 s | 47 s |
+| | 10 000 000 | 72 s | 110 s | 403 s |
 
-Up to a million points the exponent hardly moves with the dimension, the
-constant does: from the plane to space a solve costs up to twice as much,
-and dimension 4 costs again two to three times more. Beyond, dimension 4
-steepens: from \(10^6\) to \(10^7\) points the time grows like
-\(n^{1.4}\) to \(n^{1.5}\), and ten million points with random masses
-take 20 to 50 minutes. Thirty million points in space take 29 minutes
-for an assignment and 69 minutes with random integer masses; the assignment
-of thirty million points takes 55 minutes in dimension 4.
+Up to ten million points the exponent hardly moves with the dimension, the
+constant does: with random masses, a solve costs up to twice as much in
+space as in the plane, and dimension 4 costs again three to four times more.
+Assignments are the exception: thanks to the auction, they are cheaper in
+space than in the plane. Thirty million points take 9 minutes in space for
+an assignment or random real masses, 38 minutes with random integer masses;
+in dimension 4, 45 minutes for an assignment and 51 minutes with random real
+masses. A hundred million points with random real masses take 79 minutes in
+space.
 
 ## The line
 
 In dimension 1 the automatic mode uses the closed form: two sorts and a
 linear pass. There is no simplex, and the masses only change the linear pass.
 
-| Points per cloud | Assignment, 192 threads | Assignment, 1 thread | Random integer masses, 192 threads | Random integer masses, 1 thread |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 000 000 | 0.19 s | 0.38 s | 0.33 s | 0.52 s |
-| 10 000 000 | 2.5 s | 4.8 s | 4.9 s | 7.3 s |
-| 100 000 000 | 32 s | 59 s | 59 s | 88 s |
+| Points per cloud | Assignment | Random integer masses | Random real masses |
+| ---: | ---: | ---: | ---: |
+| 1 000 000 | 0.15 s | 0.26 s | 0.28 s |
+| 10 000 000 | 2.0 s | 3.9 s | 4.2 s |
+| 100 000 000 | 26 s | 48 s | 53 s |
+
+192 threads. On one thread (deblais 0.3, EPYC 9654), a hundred million
+points took 59 s for an assignment and 88 s with random integer masses.
 
 The parallel sort gains a factor of two at most: the line is bound by the
 memory bandwidth.
@@ -313,16 +318,17 @@ counts, at the same size:
 | Clouds | 2D | 3D |
 | --- | ---: | ---: |
 | uniform against uniform | 13 s | 10 s |
-| Gaussian against uniform | 300 s (20 s with `reverse_bids`) | 70 s |
-| 20 clusters against 20 clusters | 400 s | 1 090 s |
+| Gaussian against uniform | 300 s (20 s with `reverse_bids`) | 70 s (50 s with `reverse_bids`) |
+| 20 clusters against 20 clusters | 400 s | 830 to 1 090 s |
 | folded curve or sheets against elongated clusters | 420 s | 340 s |
 
 The "Gaussian against uniform" row is a cloud concentrated against a spread out
 one. With forward bids only, the auction starts price wars: many sources want
 the few targets of the center. `reverse_bids=True` lets the targets bid for
 the sources too, and in the plane the solve goes from 300 s to 20 s. On
-clusters and folded curves the same option makes the failing auctions last
-longer, up to twice the time, so it is off by default and `tune` tries it.
+clusters and folded curves the failing auctions last longer and the solve can
+take two to three times longer, so the option is off by default and `tune`
+tries it.
 
 On assignments of clustered clouds the auction can also start a price war:
 deblais detects it, gives the problem back to the simplex and, once three

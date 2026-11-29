@@ -169,9 +169,9 @@ namespace deblais {
      * Bertsekas and Castañon 1992). It ends the price wars of a cloud
      * concentrated against a spread out one: a million points drawn from a
      * Gaussian against a million uniform points in the plane take 20 s
-     * instead of 300 s on 16 threads. On clouds in clusters it makes the
-     * failing auctions last longer, up to twice the time: off by default,
-     * tried by tune().
+     * instead of 300 s on 16 threads. On clouds in clusters the failing
+     * auctions last longer and the solve can take two to three times longer:
+     * off by default, tried by tune().
      */
     bool reverse_bids = false;
     /** @brief Which cloud the solver treats as the sources, see Orientation. */

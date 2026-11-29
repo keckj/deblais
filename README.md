@@ -193,14 +193,14 @@ thread it is 450 times faster at 100 000 points.
 
 Larger problems, in every dimension: wall time of a complete solve in the
 automatic mode, optimality certificate included, for a million points
-against a million drawn uniformly in the unit cube, two AMD EPYC 9654 (192
+against a million drawn uniformly in the unit cube, two AMD EPYC 9655 (192
 threads, pinned), GCC 14.
 
 | Masses | Dimension 1 | Dimension 2 | Dimension 3 | Dimension 4 |
 | --- | ---: | ---: | ---: | ---: |
-| uniform (assignment) | 0.19 s | 14 s | 11 s | 21 s |
-| random integers | 0.33 s | 25 s | 33 s | 92 s |
-| random reals | 0.36 s | 7.5 s | 15 s | 49 s |
+| uniform (assignment) | 0.15 s | 12.5 s | 8.6 s | 15 s |
+| random integers | 0.26 s | 21.5 s | 29 s | 92 s |
+| random reals | 0.28 s | 5.9 s | 12 s | 47 s |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/size-grid-dark.png">
@@ -210,8 +210,9 @@ threads, pinned), GCC 14.
 ### Why is the time almost linear?
 
 Fitting wall time to $n^\alpha$, with $n$ points per cloud, gives exponents
-from 0.95 to 1.30 over the sizes tested (up to thirty million points per
-cloud, a hundred million on the line).
+from 1.03 to 1.40 over the sizes tested (up to thirty million points per
+cloud, a hundred million on the line and with random real masses in
+dimensions 2 and 3).
 
 On the line, deblais sorts both clouds and matches their masses in order.
 In higher dimensions, the simplex refines a plan from coarser scales, so

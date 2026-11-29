@@ -16,7 +16,7 @@ The interface is now stable: later 1.x versions only add features.
   (forward / reverse auction of Bertsekas and Castañon). It ends the price
   wars of a concentrated cloud against a spread out one: a million Gaussian
   points against a million uniform points in the plane go from 300 s to 20 s
-  on 16 threads. On clouds in clusters it can double the time, so it is off by
+  on 16 threads. On clouds in clusters it can take two to three times longer, so it is off by
   default; `tune` tries it.
 
 ### Changed

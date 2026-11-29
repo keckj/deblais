@@ -211,7 +211,7 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
         (the targets bid for the sources too). It ends the price wars of a
         cloud concentrated against a spread out one (20 s instead of 300 s for
         a million points from a Gaussian against a million uniform ones in the
-        plane), but costs up to twice the time on clouds in clusters: off by
+        plane), but can make the solve two to three times longer on clouds in clusters: off by
         default, tried by `tune`.
     :param pool: arcs kept per source by the simplex, 0: automatic (48).
     :param helpers: pricing helper threads of the simplex, < 0: automatic.
