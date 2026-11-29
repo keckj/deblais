@@ -47,23 +47,28 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
 
 ## Why deblais
 
-- **Exact.** An optimal vertex of the transport polytope, no regularization
-  or tolerance, with dual potentials that `deblais::certify` checks
-  independently. Integer masses give integer flows.
-- **Fast.** Almost linear in the number of points in dimensions 1 to 4: a
-  million points against a million in 13 to 31 s on 8 threads, 1 000 times
-  faster than the network simplex it started from. Measured on uniform
-  clouds; clusters can take 20 to 50 times longer
-  ([Performance](https://keckj.github.io/deblais/performance/)).
-- **Large problems.** The cost matrix is never stored: memory is linear in
-  the number of points.
+- **Exact.** The result is an optimal vertex of the transport polytope: no
+  regularization, no tolerance to tune. Integer masses, or uniform ones on
+  clouds of the same size, give integer flows. The dual potentials prove the
+  optimality, and `deblais::certify` checks them independently of the solver.
+- **Fast.** Wall time grows almost linearly with the number of points in
+  dimensions 1 to 4: a million points against a million take 13 to 31 s in
+  the plane on 8 threads. At 100 000 points, deblais is 450 times faster than
+  the network simplex it started from on one thread, 1 000 times on 16 cores.
+  These are uniform clouds: clusters, or clouds of different shapes, can take
+  20 to 50 times longer ([Performance](https://keckj.github.io/deblais/performance/)).
+- **Large problems.** The cost matrix is never stored and memory is linear in
+  the number of points: a dense solver needs 8 TB at a million points.
 - **Automatic.** `method="auto"` picks the algorithm from the dimension, the
-  sizes and the masses; `deblais.tune` finds the fastest options on your
-  machine ([Automatic mode](https://keckj.github.io/deblais/automatic-mode/)).
-- **Images and volumes.** `deblais.solve_grid` takes two grids of masses,
-  empty cells included.
-- **C++, NumPy and PyTorch.** Header-only C++17 with no dependency; tensors
-  on any device, with a cost differentiable in the points and the masses.
+  sizes and the masses. `deblais.tune` times a few solves of your clouds and
+  returns the fastest options; run it once for an exponent other than 2
+  ([Automatic mode](https://keckj.github.io/deblais/automatic-mode/)).
+- **Images and volumes.** `deblais.solve_grid` takes two grids of masses as
+  they are, empty cells included.
+- **C++, NumPy and PyTorch.** Header-only C++17 with no dependency (CMake
+  target `deblais::deblais`, or just `-I include`). Tensors go in on any
+  device and come back on it, with a cost differentiable in the points and
+  the masses.
 - **Permissive license.** MIT or Apache-2.0, no GPL code.
 
 ## Installation
