@@ -1,6 +1,6 @@
 # References
 
-For an annotated reading guide in French, see the [bibliography by problem](bibliographie.md).
+For an annotated reading guide, see the [bibliography by problem](bibliography.md).
 
 - **The problem.** G. Monge. *Mémoire sur la théorie des déblais et des
   remblais.* Histoire de l'Académie Royale des Sciences de Paris, 1781.
@@ -40,6 +40,10 @@ For an annotated reading guide in French, see the [bibliography by problem](bibl
 - **Hilbert curve in any dimension.** J. Skilling. *Programming the Hilbert
   curve.* AIP Conference Proceedings 707, pp. 381-387, 2004.
   [doi:10.1063/1.1751381](https://doi.org/10.1063/1.1751381)
+- **DOTmark**, the benchmark of the [DOTmark](dotmark.md) page. J. Schrieber,
+  D. Schuhmacher, C. Gottschlich. *DOTmark - A Benchmark for Discrete Optimal
+  Transport.* IEEE Access 5, pp. 271-282, 2017.
+  [doi:10.1109/ACCESS.2016.2639065](https://doi.org/10.1109/ACCESS.2016.2639065)
 - **Entropic transport**, the subject of the twin project
   [remblais](https://github.com/keckj/remblais): see its
   [references](https://keckj.github.io/remblais/references/).

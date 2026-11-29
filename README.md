@@ -27,6 +27,9 @@ divergences):
 - Getting started: <https://keckj.github.io/deblais/getting-started/>
 - Example, ten million grains from the streets of Paris to the streets of
   London, in your browser: <https://keckj.github.io/deblais/demo/paris-london/>
+- Benchmark on DOTmark, the 2 250 image pairs of the reference benchmark,
+  against GridOT, MatryoshkaIIO, HALO, HOT and BSP-OT:
+  <https://keckj.github.io/deblais/dotmark/>
 - More examples (morphing, color transfer, stippling, a generative network
   trained with the exact distance): <https://keckj.github.io/deblais/examples/>
 
@@ -64,7 +67,10 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   returns the fastest options; run it once for an exponent other than 2
   ([Automatic mode](https://keckj.github.io/deblais/automatic-mode/)).
 - **Images and volumes.** `deblais.solve_grid` takes two grids of masses as
-  they are, empty cells included.
+  they are, empty cells included. It solves all 2 250 problems of the
+  [DOTmark](https://keckj.github.io/deblais/dotmark/) benchmark on a laptop,
+  17 s on 1 thread and 5.9 s on 16 threads for the median pair at
+  512 × 512.
 - **C++, NumPy and PyTorch.** Header-only C++17 with no dependency (CMake
   target `deblais::deblais`, or just `-I include`). Tensors go in on any
   device and come back on it, with a cost differentiable in the points and
@@ -226,6 +232,11 @@ the dense network simplex runs out of memory on most pairs at 256 × 256. The de
 per class, and the comparison with GridOT, MatryoshkaIIO, the R shielding,
 BSP-OT and the GPU solvers HALO and HOT are on the
 [DOTmark](https://keckj.github.io/deblais/dotmark/) page.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/perf/dotmark-deblais-dark.png">
+  <img alt="Time of deblais on the 2 250 DOTmark problems against resolution, 1 and 16 threads" src="docs/perf/dotmark-deblais-light.png">
+</picture>
 
 ## deblais and remblais
 

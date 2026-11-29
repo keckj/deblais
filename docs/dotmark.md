@@ -15,13 +15,13 @@ deblais solved all 2 250 problems, on 1 and on 16 threads, on a laptop. All
 | Problems solved | 2 250 out of 2 250, all `optimal` |
 | 512 × 512, median over the 450 pairs | 17 s on 1 thread, 5.9 s on 16 threads |
 | 512 × 512, slowest pair | 54 s on 1 thread, 41 s on 16 threads (Shapes) |
-| Peak memory | under 1 GB at 512 × 512 |
+| Peak memory | 1.0 GB at 512 × 512 |
 | Total solve time | 3.5 hours for the 4 500 solves |
 
 ## Protocol
 
 - **Machine.** A laptop with an Intel Core Ultra 9 185H (16 cores: 6
-  performance, 8 efficient and 2 low-power) and 64 GB of memory. The
+  performance, 8 efficient and 2 low-power) and 69 GB of memory. The
   runs are pinned: one CPU for the single-thread runs, 16 for the others.
 - **Problems.** The official integer counts of the DOTmark 1.0 archive,
   normalized to mass one, on a square grid of step 1/n. The cost is the
@@ -103,8 +103,8 @@ ran on an NVIDIA RTX 5090 on another machine.
 | [BSP-OT](https://github.com/baptiste-genest/BSP-OT) | coupling from [random binary space partitions](https://doi.org/10.1145/3763281) | 512 × 512 | 0.2 to 3 (20 % to 300 %) |
 
 The error is relative to the optimal cost found by deblais. network_simplex
-stores the cost matrix: 32 GB at 256 × 256, which failed on all but one pair,
-and 512 GB at 512 × 512, beyond the 56 GB limit. MatryoshkaIIO and the R
+stores the cost matrix: 34 GB at 256 × 256, which failed on all but one pair,
+and 550 GB at 512 × 512, beyond the 60 GB limit. MatryoshkaIIO and the R
 shielding ran out of memory at 256 × 256.
 
 The figure follows one pair, images 1 and 2 of WhiteNoise, the only pair that
@@ -152,3 +152,18 @@ Notes on the comparison:
 - The GPU and the laptop are different machines: the comparison says how
   long each takes on hardware one would use for it, not which algorithm does
   less work.
+
+## Data
+
+Every measurement of this page, one solve per line:
+
+- [dotmark-cpu.csv](data/dotmark-cpu.csv): the 4 500 solves of deblais and
+  the runs of the other CPU solvers on the laptop, failures included;
+- [dotmark-gpu.csv](data/dotmark-gpu.csv): HALO and HOT on the RTX 5090
+  (HOT up to 128 × 128).
+
+`first` and `second` are the numbers of the two images in the DOTmark
+archive (1001 to 1010), `n` the number of pixels per side. `cost` is the
+transport cost on the grid of step 1/n, `relative_cost_error` its distance to
+the optimal cost found by deblais, `marginal_error_max` the largest error on
+a pixel mass, and `note` the reason of a failure.
