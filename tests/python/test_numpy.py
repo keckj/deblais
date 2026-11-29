@@ -196,7 +196,7 @@ def test_tune():
     a, b = a / a.sum(), b / b.sum()
     t = deblais.tune(x, y, a, b, max_seconds=20)
     assert set(t) == {"options", "seconds", "seconds_automatic", "trials", "plan"}
-    assert set(t["options"]) == {"method", "threads", "sweeps", "cell", "min_size", "auction", "orientation"}
+    assert set(t["options"]) == {"method", "threads", "sweeps", "cell", "min_size", "auction", "reverse_bids", "orientation"}
     assert t["options"]["method"] in ("simplex", "multiscale", "decomposition") and len(t["trials"]) >= 4
     ref = deblais.solve(x, y, a, b)
     assert t["plan"].cost == pytest.approx(ref.cost, rel=1e-11)

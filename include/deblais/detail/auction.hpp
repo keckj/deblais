@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <vector>
 #include "parallel.hpp"
 
@@ -39,9 +40,18 @@ namespace deblais::detail {
     // tails of a Gaussian) start price wars of hundreds to thousands of bids
     // per source, which the simplex settles faster. 0: no limit.
     double phase_bids;
+    // Forward / reverse auction (Bertsekas and Castanon, 1992): a phase that
+    // made fr_first bids per source without ending alternates with stages of
+    // reverse bids (the targets bid for the sources) and forward bids, fr_stage
+    // bids per source each. The reverse bids break the price wars of a cloud
+    // concentrated against a spread out one (a Gaussian against uniform in
+    // the plane: 300 s to 20 s at a million points), but they make the price
+    // wars of clusters last longer before the auction gives up (up to 2x).
+    // 0: forward bids only.
+    double fr_first, fr_stage;
     AuctionOptions()
         : eps0(0), eps1(0), theta(4), pool_thr(0), cap(24), serial_below(4096), budget(4096), per_thread(16),
-          phase_bids(128) {}
+          phase_bids(128), fr_first(48), fr_stage(0) {}
   };
 
   template <typename CostPolicy>
@@ -278,6 +288,38 @@ namespace deblais::detail {
       return j;
     }
 
+    // The pools rebuilt for an assignment, owners and prices given from outside
+    // (the other direction of the forward / reverse auction)
+    bool blocks_built = false;
+    void reload(const std::vector<int> &a, const std::vector<int> &ow, std::vector<double> &&vv) {
+      asg = a;
+      owner = ow;
+      v = std::move(vv);
+      if ((int)L.size() != n) {
+        L.assign(n, 0);
+        pj.assign((size_t)n * o.cap, 0);
+        pc.assign((size_t)n * o.cap, 0);
+        cnt.assign(n, 0);
+      }
+      thr.assign(n, o.pool_thr);
+      if (!blocks_built) buildBlocks(), blocks_built = true;
+      refreshBlocks();
+      DEBLAIS_OMP(parallel for schedule(dynamic, 256))
+      for (int i = 0; i < n; ++i)
+        rowScan(i, asg[i] >= 0 ? cost.cost(i, asg[i]) - v[asg[i]] + o.pool_thr : std::numeric_limits<double>::infinity());
+    }
+    // min over j of c(i, j) - v[j]
+    double bestValue(int i) {
+      double w1, w2;
+      int kb = best2(i, w1, w2);
+      while (kb < 0 || w1 > L[i]) {
+        rowScan(i, L[i] + thr[i]);
+        thr[i] *= 2;
+        kb = best2(i, w1, w2);
+      }
+      return w1;
+    }
+
     // Asynchronous auction: every thread runs the chains of its share of the
     // bidders on prices that other threads lower meanwhile. A bid computed on
     // stale prices is valid when it still lowers the price of its target (the
@@ -347,6 +389,66 @@ namespace deblais::detail {
       return true;
     }
 
+    // Forward / reverse auction (AuctionOptions::fr_first, fr_stage). The
+    // reverse auction is the forward auction of the transposed problem, with
+    // the potentials u' = -v and v' = -u: both keep the same eps-CS,
+    // c + u - v >= -eps on every arc and = 0 on the assigned ones, so the
+    // bids of one direction stay valid in the other. Every switch rebuilds
+    // the pools of the direction that resumes.
+    std::unique_ptr<CostPolicy> tcost;  // before rev: destroyed after it
+    std::unique_ptr<Auction> rev;
+    std::unique_ptr<std::vector<std::atomic<int>>> rwin;
+    bool frBidding(std::vector<int> &U, double eps, std::vector<std::atomic<int>> &win, size_t limit) {
+      bool fwd = true, used = false;
+      std::vector<double> uu(n);
+      for (;;) {
+        const size_t lim = std::min(limit, bids + (size_t)((used ? o.fr_stage : o.fr_first) * n) + 1024);
+        bool done;
+        if (fwd) done = bidding(U, eps, win, lim);
+        else {
+          rev->bids = bids;
+          const size_t s0 = rev->scans;
+          done = rev->bidding(U, eps, *rwin, lim);
+          scans += rev->scans - s0;
+          bids = rev->bids;
+        }
+        if (!done && bids > limit) return false;
+        if (done && fwd) return true;
+        used = true;
+        if (fwd) {
+          // potentials of the sources: v - c when assigned, the best value otherwise
+          DEBLAIS_OMP(parallel for schedule(dynamic, 256))
+          for (int i = 0; i < n; ++i) uu[i] = asg[i] >= 0 ? v[asg[i]] - cost.cost(i, asg[i]) : -bestValue(i);
+          if (!rev) {
+            tcost = std::make_unique<CostPolicy>(cost);
+            for (int d = 0; d < DIM; ++d) std::swap(tcost->xs[d], tcost->ys[d]);
+            std::swap(tcost->n1, tcost->n2);
+            rev = std::make_unique<Auction>(*tcost, n, o);
+            rwin = std::make_unique<std::vector<std::atomic<int>>>(n);
+          }
+          for (int j = 0; j < n; ++j) (*rwin)[j].store(-1);
+          std::vector<double> mu(n);
+          for (int i = 0; i < n; ++i) mu[i] = -uu[i];
+          rev->reload(owner, asg, std::move(mu));
+          U.clear();
+          for (int j = 0; j < n; ++j)
+            if (owner[j] < 0) U.push_back(j);
+        } else {
+          // back to the forward bids: u = -v', v of the assigned targets from their arc
+          for (int i = 0; i < n; ++i) uu[i] = -rev->v[i];
+          std::vector<double> vv = v;
+          for (int j = 0; j < n; ++j)
+            if (rev->asg[j] >= 0) vv[j] = cost.cost(rev->asg[j], j) + uu[rev->asg[j]];
+          reload(rev->owner, rev->asg, std::move(vv));
+          U.clear();
+          for (int i = 0; i < n; ++i)
+            if (asg[i] < 0) U.push_back(i);
+          if (done) return true;
+        }
+        fwd = !fwd;
+      }
+    }
+
     // asg_in: starting assignment (a permutation), u_in: source potentials (any values)
     void run(const std::vector<int> &asg_in, const std::vector<double> &u_in) {
       asg = asg_in;
@@ -370,6 +472,7 @@ namespace deblais::detail {
 
       buildBlocks();
       affineBlocks();
+      blocks_built = true;
       DEBLAIS_OMP(parallel for schedule(dynamic, 256))
       for (int i = 0; i < n; ++i) rowScan(i, cost.cost(i, asg[i]) - v[asg[i]] + o.pool_thr);
 
@@ -392,7 +495,7 @@ namespace deblais::detail {
         }
         const size_t limit = o.phase_bids > 0 ? bids + (size_t)(o.phase_bids * (double)n) + 4096
                                               : std::numeric_limits<size_t>::max();
-        if (!bidding(U, eps, win, limit)) {
+        if (!(o.fr_stage > 0 ? frBidding(U, eps, win, limit) : bidding(U, eps, win, limit))) {
           aborted = true;
           return;
         }

@@ -164,7 +164,7 @@ class Plan:
 
 def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: int = 0, potentials: bool = True,
           flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
-          pool: int = 0, helpers: int = -1, min_size: int = 0, orientation: str = "auto") -> Plan:
+          reverse_bids: bool = False, pool: int = 0, helpers: int = -1, min_size: int = 0, orientation: str = "auto") -> Plan:
     r"""Exact optimal transport between two weighted point clouds, cost \(|x - y|^p\).
 
     Solves
@@ -200,12 +200,19 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
         are exact.
     :param threads: number of threads, 0 for the OpenMP default.
     :param potentials: also return the Kantorovich potentials.
-    :param flows: ``"auto"`` uses integer flows when the masses are uniform or
-        integers and real flows otherwise; ``"real"`` or ``"integer"`` force one.
+    :param flows: ``"auto"`` uses integer flows when the masses are integers,
+        or uniform with as many sources as targets, and real flows otherwise;
+        ``"real"`` or ``"integer"`` force one.
     :param mass_tolerance: largest relative difference between the totals of ``a`` and ``b``.
     :param sweeps: sweeps of the domain decomposition per level, < 0: automatic (2).
     :param cell: sources per basic cell of the domain decomposition, 0: automatic (512).
     :param auction: solve the levels of assignment problems by an auction.
+    :param reverse_bids: alternate forward and reverse bids in the auctions
+        (the targets bid for the sources too). It ends the price wars of a
+        cloud concentrated against a spread out one (20 s instead of 300 s for
+        a million points from a Gaussian against a million uniform ones in the
+        plane), but costs up to twice the time on clouds in clusters: off by
+        default, tried by `tune`.
     :param pool: arcs kept per source by the simplex, 0: automatic (48).
     :param helpers: pricing helper threads of the simplex, < 0: automatic.
     :param min_size: size of the coarsest level of the multiscale start, 0: automatic (100 to 3000, a sixth of the points at most).
@@ -219,7 +226,8 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
     """
     px, py, ma, mb = _inputs(x, y, a, b)
     r = _core.solve(px, py, ma, mb, method, flows, int(threads), bool(potentials), float(mass_tolerance),
-                    int(sweeps), int(cell), bool(auction), int(pool), int(helpers), int(min_size), orientation,
+                    int(sweeps), int(cell), bool(auction), bool(reverse_bids), int(pool), int(helpers),
+                    int(min_size), orientation,
                     float(p))
     return _plan(r, x, y, a, b, px, py, float(p))
 
@@ -363,7 +371,7 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
     when the solve gets faster by at least ``margin``: the method, the number
     of threads (halved while the time does not grow by more than ``margin``,
     to free the rest of the machine), the coarsest level of the multiscale
-    start, the auctions of assignment problems and which cloud is treated as
+    start, the auctions of assignment problems and their reverse bids, which cloud is treated as
     the sources, and the sweeps of the domain decomposition. Short solves are repeated and the fastest time is kept.
 
     Every configuration is an exact solve, so the search costs 5 to 15
@@ -392,14 +400,15 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
         ``seconds``) and ``plan`` (the `Plan` of the clouds).
     """
     o = dict(p=2, method="auto", flows="auto", threads=0, potentials=True, mass_tolerance=1e-6, sweeps=-1, cell=0,
-             auction=True, pool=0, helpers=-1, min_size=0, orientation="auto")
+             auction=True, reverse_bids=False, pool=0, helpers=-1, min_size=0, orientation="auto")
     unknown = set(options) - set(o)
     if unknown:
         raise TypeError(f"deblais: unknown options {sorted(unknown)}")
     o.update(options)
     px, py, ma, mb = _inputs(x, y, a, b)
     r = _core.tune(px, py, ma, mb, o["method"], o["flows"], int(o["threads"]), bool(o["potentials"]),
-                   float(o["mass_tolerance"]), int(o["sweeps"]), int(o["cell"]), bool(o["auction"]), int(o["pool"]),
+                   float(o["mass_tolerance"]), int(o["sweeps"]), int(o["cell"]), bool(o["auction"]),
+                   bool(o["reverse_bids"]), int(o["pool"]),
                    int(o["helpers"]), int(o["min_size"]), o["orientation"], float(o["p"]), float(max_seconds),
                    float(margin))
     return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],

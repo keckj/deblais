@@ -5,6 +5,35 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## 1.0.0 (2026-11-29)
+
+The interface is now stable: later 1.x versions only add features.
+
+### Added
+
+- **Reverse bids**: `Options::reverse_bids` (`reverse_bids=` in Python)
+  alternates forward and reverse bids in the auctions of assignment problems
+  (forward / reverse auction of Bertsekas and Castañon). It ends the price
+  wars of a concentrated cloud against a spread out one: a million Gaussian
+  points against a million uniform points in the plane go from 300 s to 20 s
+  on 16 threads. On clouds in clusters it can double the time, so it is off by
+  default; `tune` tries it.
+
+### Changed
+
+- **Flows**: uniform masses on clouds of different sizes now take real flows
+  by default, integer flows only on request (`flows="integer"`). From 200 000
+  to 800 000 points, the solve is 1.3 to 2.6 times faster.
+
+### Documentation
+
+- The [performance page](https://keckj.github.io/deblais/performance/) and the
+  README say that the time depends on the shape of the clouds as much as on
+  their size, with a table of assignment problems of a million points
+  (13 s between uniform clouds, 340 to 1 090 s between clusters or folded
+  curves).
+- A bibliography by problem, in French.
+
 ## 0.3.0 (2026-11-29)
 
 ### Added

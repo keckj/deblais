@@ -77,11 +77,16 @@ pairs (with pruning) that finds no arc of negative reduced cost; that is what
 
 ## Integer and real flows
 
-When the masses are uniform on each side, or are integers, the simplex works
-with integer flows: additions and subtractions of integers are exact, so no
-tolerance decides whether an arc is saturated. The masses of the plan are then
-exact multiples of a common unit. Otherwise the flows are doubles. This is
-automatic; `flows` forces one or the other.
+When the masses are integers, or uniform with as many sources as targets, the
+simplex works with integer flows: additions and subtractions of integers are
+exact, so no tolerance decides whether an arc is saturated. The masses of the
+plan are then exact multiples of a common unit. Otherwise the flows are
+doubles. This is automatic; `flows` forces one or the other.
+
+Uniform masses on clouds of different sizes could take integer flows too
+(\(m / g\) per source and \(n / g\) per target, \(g\) their gcd), but most pivots
+are then degenerate: from 200 000 to 800 000 points, real flows are 1.3 to 2.6
+times faster, so the automatic mode chooses them.
 
 The reduced costs are always doubles. The final status is `stalled` instead of
 `optimal` in the rare case where the last pass still sees violations that are
@@ -153,6 +158,16 @@ mean spacing between neighbouring points of the two clouds and, when the
 sources are clearly closer to each other than the targets (ratio below 0.8),
 solves the transposed problem and swaps the plan back (`Stats::swapped`). The
 result is the same plan; `Options::orientation` forces either direction.
+
+Swapping does not always suffice: a Gaussian against a uniform square still
+starts price wars, the sources of the center outbidding each other for the
+few targets near them. With `reverse_bids`, the targets bid for the sources
+too, alternating with the forward bids (the forward / reverse auction of
+Bertsekas and Castañon): 48 forward bids per source, then stages of 4, both
+sides keeping the same \(\varepsilon\)-complementary slackness. In the plane, a
+million points go from 300 s to 20 s. On clouds in clusters the reverse bids
+are as expensive as the forward ones and make the failing auctions last
+longer, so the option is off by default and `tune` tries it.
 
 This is the method that benefits the most from several threads (see
 [Performance](performance.md) for the measured scaling), and the default

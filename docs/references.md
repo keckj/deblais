@@ -1,5 +1,7 @@
 # References
 
+For an annotated reading guide in French, see the [bibliography by problem](bibliographie.md).
+
 - **The problem.** G. Monge. *Mémoire sur la théorie des déblais et des
   remblais.* Histoire de l'Académie Royale des Sciences de Paris, 1781.
 - **Network simplex for transport between point clouds.** N. Bonneel,

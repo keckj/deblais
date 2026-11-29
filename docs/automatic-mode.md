@@ -18,8 +18,8 @@ larger cloud. Small problems get a few levels instead of a single one.
 
 Two more decisions are taken from the masses, whatever the method:
 
-- **Flows**: integers when the masses are uniform on each side or are
-  integers, doubles otherwise.
+- **Flows**: integers when the masses are integers, or uniform with as many
+  sources as targets, doubles otherwise.
 - **Auction**: when there are as many targets as sources with uniform masses
   (an assignment problem), the levels of the multiscale start are solved by an
   auction instead of the simplex.
@@ -151,7 +151,7 @@ and keeps a change when the solve gets faster by at least 3 %:
    frees the rest of the machine, or doubled when the solve gets faster;
 3. the size of the coarsest level of the multiscale start, `min_size`, from
    100 to 30 000 points;
-4. the auction, on assignment problems;
+4. the auction and its reverse bids (`reverse_bids`), on assignment problems;
 5. the sweeps and the cell size of the domain decomposition.
 
 Steps 2 to 5 are repeated while one of them changes something, since the

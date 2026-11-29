@@ -48,8 +48,9 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
 ## Why deblais
 
 - **Exact.** The result is an optimal vertex of the transport polytope: no
-  regularization, no blur, no tolerance to tune. With uniform or integer
-  masses the flows are computed in integer arithmetic. The plan comes with
+  regularization, no blur, no tolerance to tune. With integer masses, or
+  uniform ones on clouds of the same size, the flows are computed in integer
+  arithmetic. The plan comes with
   dual potentials that prove its optimality, and `deblais::certify` checks
   them independently of the solver.
 - **Fast.** On the benchmark clouds, wall time grows almost linearly with the
@@ -58,7 +59,10 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   minutes.
   At 100 000 points, deblais is 450 times faster than the network simplex it
   started from on one thread, and 1 000 times faster when both run on 16
-  cores. See [Performance](https://keckj.github.io/deblais/performance/).
+  cores. These are clouds drawn uniformly: the time depends as much on the
+  shape of the clouds as on their size, and clouds in clusters, or of
+  different shapes, can take 20 to 50 times longer at the same size. See
+  [Performance](https://keckj.github.io/deblais/performance/).
 - **Large problems.** The cost matrix is never stored: memory is linear in the
   number of points. A dense solver needs 8 TB for the cost matrix of a
   million points; deblais solves that problem in seconds.
@@ -93,7 +97,7 @@ C++, with CMake:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v0.3.0)
+FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v1.0.0)
 FetchContent_MakeAvailable(deblais)
 target_link_libraries(my_program PRIVATE deblais::deblais)
 ```

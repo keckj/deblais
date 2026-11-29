@@ -123,9 +123,17 @@ namespace {
         for (auto [n1, n2] : {std::pair<int, int>{1, 1}, {1, 17}, {23, 1}, {64, 64}, {300, 211}, {2500, 2500}, {4000, 3100}}) {
           if (dim == 4 && n1 > 3000) continue;
           const Plan plan = solveChecked(random(dim, n1, n2, m, 100 * dim + n1));
-          // a single point on each side is a uniform problem, whatever its mass
-          CHECK(plan.stats.integer_flows == (m != real || (n1 == 1 && n2 == 1)));
+          // a single point on each side is a uniform problem, whatever its mass;
+          // uniform masses on clouds of different sizes take real flows
+          CHECK(plan.stats.integer_flows == (m == integer || (m == uniform && n1 == n2) || (n1 == 1 && n2 == 1)));
         }
+    // integer flows can still be asked for them, same optimum
+    const Problem p = random(2, 3000, 2000, uniform, 5);
+    Options o;
+    o.flows = deblais::Flows::integer;
+    const Plan integer_plan = solveChecked(p, o);
+    CHECK(integer_plan.stats.integer_flows);
+    CHECK_NEAR(integer_plan.cost, solveChecked(p).cost, 1e-11);
   }
 
   void methodsAgree() {
@@ -432,6 +440,19 @@ namespace {
     Options no_auction;
     no_auction.auction = false;
     CHECK(!solveChecked(concentrated(big, true), no_auction).stats.swapped);
+    // reverse bids: a Gaussian against uniform (price wars of the forward
+    // bids), same optimum
+    {
+      Problem g = random(2, 30000, 30000, uniform, 5);
+      std::mt19937_64 rng(6);
+      std::normal_distribution<double> N(0.5, 0.15);
+      for (double& v : g.x) v = N(rng);
+      Options rb = as_given;
+      rb.reverse_bids = true;
+      const Plan f = solveChecked(g, as_given), r = solveChecked(g, rb);
+      CHECK(r.stats.auction_bids > 0);
+      CHECK_NEAR(f.cost, r.cost, 1e-11);
+    }
   }
 
 

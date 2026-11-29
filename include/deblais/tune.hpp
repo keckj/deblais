@@ -80,7 +80,8 @@ namespace deblais {
    *    when it gets faster;
    * 3. the size of the coarsest level of the multiscale start
    *    (Options::min_size), from 100 to 30 000 points;
-   * 4. the auctions of assignment problems, and which cloud the solver
+   * 4. the auctions of assignment problems and their reverse bids
+   *    (Options::reverse_bids), and which cloud the solver
    *    treats as the sources (Options::orientation, dimension 2 and above);
    * 5. the sweeps and the cell size of the domain decomposition.
    *
@@ -144,7 +145,8 @@ namespace deblais {
     // Keeps a candidate when it is faster by the margin
     const auto same = [](const Options& a, const Options& b) {
       return a.method == b.method && a.threads == b.threads && a.sweeps == b.sweeps && a.cell == b.cell &&
-             a.min_size == b.min_size && a.auction == b.auction && a.orientation == b.orientation;
+             a.min_size == b.min_size && a.auction == b.auction && a.reverse_bids == b.reverse_bids &&
+             a.orientation == b.orientation;
     };
     const auto attempt = [&](const Options& o) {
       if (out()) return false;
@@ -243,6 +245,12 @@ namespace deblais {
           Options o = best;
           o.auction = !best.auction;
           changed |= attempt(o);
+          //  Reverse bids, when the auctions are kept
+          if (best.auction) {
+            o = best;
+            o.reverse_bids = !best.reverse_bids;
+            changed |= attempt(o);
+          }
         }
         //    Orientation, unless the caller chose one
         if (pass == 0 && D >= 2 && base.orientation == Orientation::automatic) {

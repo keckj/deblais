@@ -107,7 +107,7 @@ target masses are rescaled to the total of the source masses.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `Method method` | `automatic` | `automatic`, `line`, `simplex`, `multiscale`, `decomposition`: see [Concepts](concepts.md#the-methods) and [Automatic mode](automatic-mode.md) |
-| `Flows flows` | `automatic` | `automatic`, `real` (doubles) or `integer` (throws when the masses are neither uniform nor integers) |
+| `Flows flows` | `automatic` | `automatic` (integers for integer masses and for uniform masses with n = m), `real` (doubles) or `integer` (throws when the masses are neither uniform nor integers) |
 | `int threads` | 0 | threads of the solve, 0: the OpenMP default |
 | `bool potentials` | `true` | compute the potentials; only `Method::line` saves time without them |
 | `double p` | 2 | exponent of the cost \(\lvert x - y \rvert^p\), any \(p > 0\); `Method::line` needs \(p \ge 1\). The automatic mode is tuned for 2, see [Other costs](automatic-mode.md#other-costs) |
@@ -115,6 +115,7 @@ target masses are rescaled to the total of the source masses.
 | `int sweeps` | -1 | sweeps of the domain decomposition per level, < 0: automatic (2). 0 turns `decomposition` into `multiscale` |
 | `int cell` | 0 | sources per basic cell of the domain decomposition, 0: automatic (384 below 300 000 points, 512 above) |
 | `bool auction` | `true` | use an auction on the levels of assignment problems |
+| `bool reverse_bids` | `false` | alternate forward and reverse bids in the auctions: much faster on a concentrated cloud against a spread out one, slower on clusters, tried by `tune` |
 | `Orientation orientation` | `automatic` | which cloud the solver treats as the sources: `automatic` (swapped on assignment problems whose sources are concentrated, see [Automatic mode](automatic-mode.md)), `as_given`, `swapped`. The plan is always returned from `source` to `target` |
 | `int pool` | 0 | arcs kept per source by the simplex, 0: automatic |
 | `int helpers` | -1 | pricing helper threads of the simplex, < 0: automatic |

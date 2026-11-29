@@ -44,7 +44,7 @@ namespace deblais {
    * caller.
    */
   enum class Flows {
-    /** @brief Integers when the masses allow it (uniform or integer masses), reals otherwise. */
+    /** @brief Integers for integer masses and for uniform masses with as many sources as targets, reals otherwise. */
     automatic,
     /** @brief Double precision flows. */
     real,
@@ -162,6 +162,18 @@ namespace deblais {
      * the simplex. The final simplex still certifies the optimum.
      */
     bool auction = true;
+    /**
+     * @brief Alternate forward and reverse bids in the auctions.
+     *
+     * The targets bid for the sources too (forward / reverse auction,
+     * Bertsekas and Castañon 1992). It ends the price wars of a cloud
+     * concentrated against a spread out one: a million points drawn from a
+     * Gaussian against a million uniform points in the plane take 20 s
+     * instead of 300 s on 16 threads. On clouds in clusters it makes the
+     * failing auctions last longer, up to twice the time: off by default,
+     * tried by tune().
+     */
+    bool reverse_bids = false;
     /** @brief Which cloud the solver treats as the sources, see Orientation. */
     Orientation orientation = Orientation::automatic;
     /** @brief Arcs kept per source in the pool of the simplex. 0: automatic. */

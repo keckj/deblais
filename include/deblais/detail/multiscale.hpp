@@ -62,6 +62,8 @@ namespace deblais::detail {
     int auc_aborts = 3;
     double auc_rate = 0.05;
     int auc_grace = 400;
+    // AuctionOptions::fr_first and fr_stage of every auction (Options::reverse_bids)
+    double auc_fr_first = 48, auc_fr_stage = 0;
     int level_cap = 48;  // arcs per pool of the auction of a whole level (AuctionOptions::cap): fewer rescans when the prices climb far
     int group;     ///< points per cluster
     /// Levels with at most group_switch points per side use group_coarse
@@ -504,6 +506,7 @@ DEBLAIS_OMP(barrier)
                 AuctionOptions ao;
                 const double hc = Tr::of(mo.p)(h2);  // cost of the mean spacing
                 ao.eps0 = mo.auc_e0 * hc, ao.eps1 = mo.auc_e1 * hc, ao.theta = mo.auc_theta, ao.pool_thr = mo.auc_thr * hc;
+                ao.fr_first = mo.auc_fr_first, ao.fr_stage = mo.auc_fr_stage;
 #ifdef _OPENMP
                 omp_set_num_threads(mo.inner_rows > 0 ? std::max(1, std::min(inner[c], ns / mo.inner_rows)) : inner[c]);
 #endif
@@ -867,6 +870,7 @@ DEBLAIS_OMP(barrier)
             AuctionOptions ao;
             const double hc = Tr::of(mo.p)(h2);  // cost of the mean spacing
             ao.eps0 = mo.auc_e0 * hc, ao.eps1 = mo.auc_e1 * hc, ao.theta = mo.auc_theta, ao.pool_thr = mo.auc_thr * hc;
+            ao.fr_first = mo.auc_fr_first, ao.fr_stage = mo.auc_fr_stage;
             if (mo.level_cap > 0) ao.cap = mo.level_cap;
             const RadialCost<D, Tr> cost(x, n1, y, n2, Tr::of(mo.p));
             Auction<RadialCost<D, Tr>> A(cost, n1, ao);

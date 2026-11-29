@@ -160,7 +160,8 @@ namespace deblais {
    * For other exponents tune() is the better guide. Explicit choices made in
    * @p options are kept. Two more decisions are
    * taken inside solve() from the masses: integer flows when they are uniform
-   * or integers (Options::flows), and auctions on the levels of the
+   * with as many sources as targets, or integers (Options::flows), and
+   * auctions on the levels of the
    * multiscale start for assignment problems (Options::auction).
    *
    * @param dim     Dimension of the points.
@@ -245,7 +246,8 @@ namespace deblais {
 
     /// Brings the masses of both sides to the flow units of the solver.
     /// Returns the mass of one flow unit, in the units of the caller.
-    ///   - uniform masses on both sides: integers n2 / g and n1 / g (g: gcd);
+    ///   - uniform masses on both sides: integers n2 / g and n1 / g (g: gcd),
+    ///     by default only when n1 = n2;
     ///   - integer masses: kept;
     ///   - otherwise reals, the targets being rescaled to the total of the sources.
     /// integer: in, the flows may be integers below limit; out, they are.
@@ -254,7 +256,11 @@ namespace deblais {
       if (gap > o.mass_tolerance * scale)
         throw std::invalid_argument("deblais: the total masses differ (" + std::to_string(s.total) + " and " +
                                     std::to_string(t.total) + "): the problem must be balanced");
-      const bool want = o.flows != Flows::real;
+      // Uniform masses on clouds of different sizes: real flows by default. The
+      // integer masses n2 / g and n1 / g make most pivots degenerate (200 000
+      // and 800 000 points: 1.3 to 2.6 times slower than with real flows).
+      const bool uneven = s.uniform && t.uniform && s.mass.size() != t.mass.size();
+      const bool want = o.flows == Flows::integer || (o.flows == Flows::automatic && !uneven);
       if (want && s.uniform && t.uniform) {
         const std::size_t n1 = s.mass.size(), n2 = t.mass.size(), g = std::gcd(n1, n2);
         const double total = (double)(n1 / g) * (double)n2;
@@ -370,6 +376,7 @@ namespace deblais {
         mo.cell = r.cell;
         mo.min_size = r.min_size;
         mo.auction = o.auction;
+        mo.auc_fr_stage = o.reverse_bids ? 4 : 0;
         mo.p = o.p;
         MultiscaleStats ms;
         std::vector<int> ai, aj;

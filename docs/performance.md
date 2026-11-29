@@ -5,6 +5,14 @@ mode: validation of the input, ordering of the points, multiscale start,
 final simplex, and the last pricing pass over all the pairs that certifies
 the optimum. Every run ended with the status `optimal`.
 
+!!! warning "The geometry of the clouds matters as much as their size"
+    Unless stated otherwise, the points are drawn uniformly in a cube: the
+    optimal plan moves every point a short distance, which is the best case
+    of the multiscale start and of the domain decomposition. Clouds in
+    clusters separated by empty regions, or two clouds of different shapes,
+    make the plan move mass far away, and can take 20 to 50 times longer at
+    the same size (see [Clustered clouds](#clustered-clouds)).
+
 <div class="grid cards" markdown>
 
 -   <span class="big">1 000 ×</span>
@@ -296,18 +304,36 @@ plan moves every point a short distance, which is the case between two
 samples of the same density. When the two clouds have different shapes, or
 when the points gather in clusters separated by empty regions, the plan moves
 mass far away, across many subdomains, and the final simplex has much more
-work. An example, 4 096 points drawn from a Gaussian against 4 096 points in
-eight blobs on a circle take 0.54 s on 8 threads, against 0.05 s between two
-uniform clouds of the same size.
+work.
+
+Assignment problems (uniform masses, a million points against a million,
+16 threads of an AMD EPYC 9654, median of the seeds) show how much the shape
+counts, at the same size:
+
+| Clouds | 2D | 3D |
+| --- | ---: | ---: |
+| uniform against uniform | 13 s | 10 s |
+| Gaussian against uniform | 300 s (20 s with `reverse_bids`) | 70 s |
+| 20 clusters against 20 clusters | 400 s | 1 090 s |
+| folded curve or sheets against elongated clusters | 420 s | 340 s |
+
+The "Gaussian against uniform" row is a cloud concentrated against a spread out
+one. With forward bids only, the auction starts price wars: many sources want
+the few targets of the center. `reverse_bids=True` lets the targets bid for
+the sources too, and in the plane the solve goes from 300 s to 20 s. On
+clusters and folded curves the same option makes the failing auctions last
+longer, up to twice the time, so it is off by default and `tune` tries it.
 
 On assignments of clustered clouds the auction can also start a price war:
 deblais detects it, gives the problem back to the simplex and, once three
 auctions failed and the failures exceed 5 % of the auctions started, turns the
 auction off for the rest of the solve. The subdomains of
 the decomposition run in parallel, so several of them may fail before the
-auction is turned off: in the example above, `auction=False` brings the time
-down from 0.54 s to 0.25 s. When the same kind of clustered problem is solved
-many times, in a training loop for instance, measure both.
+auction is turned off: on 4 096 points drawn from a Gaussian against 4 096
+points in eight blobs on a circle, `auction=False` brings the time down from
+0.54 s to 0.25 s (0.05 s between two uniform clouds of the same size). When the
+same kind of problem is solved many times, in a training loop for instance,
+let [`tune`](automatic-mode.md) measure `auction` and `reverse_bids`.
 
 ## Memory
 
