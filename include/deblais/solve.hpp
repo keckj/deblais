@@ -54,6 +54,18 @@
 #define DEBLAIS_MAX_DIM 4
 #endif
 
+/**
+ * @brief Whether the final simplex uses the c-transform of grids in its
+ *        pricing (1, the default) or not (0).
+ *
+ * When both clouds fill a grid and the cost is the squared distance, a
+ * pricing pass is skipped when the separable c-transform proves that no arc
+ * is violated. The plan is the same either way.
+ */
+#ifndef DEBLAIS_GRID_PRICER
+#define DEBLAIS_GRID_PRICER 1
+#endif
+
 namespace deblais {
 
   /** @brief What the automatic mode decides for a problem, as returned by recipe(). */
@@ -380,12 +392,9 @@ namespace deblais {
       std::fprintf(stderr, "  start %.3fs\n", seconds(t0));
       const auto tf = Clock::now();
 #endif
-      // Clouds on grids (images, volumes): the passes of the final simplex
-      // only scan the rows that the c-transform cannot clear.
+      // Clouds on grids (images, volumes): the c-transform clears the passes
+      // of the final simplex that find no violated arc (DEBLAIS_GRID_PRICER).
       Pricer pricer = makeCpuPricer(cost);
-#ifndef DEBLAIS_GRID_PRICER
-#define DEBLAIS_GRID_PRICER 1
-#endif
       std::shared_ptr<GridPricer<D, RadialCost<D, H>>> grid;
       if constexpr (H::squared)
         if (DEBLAIS_GRID_PRICER) grid = makeGridPricer<D>(cost, pricer);
@@ -912,14 +921,16 @@ namespace deblais {
     /** @brief Position of the cell of index zero. */
     std::array<double, D> origin = detail::filled<D>(0.0);
 
-    /** @brief Number of cells. */
+    /** @brief Number of cells.
+     *  @return The product of the sizes of the axes. */
     std::size_t size() const {
       std::size_t n = 1;
       for (int d = 0; d < D; ++d) n *= shape[d];
       return n;
     }
 
-    /** @brief The `size() * D` coordinates of the cells, row-major. */
+    /** @brief Coordinates of the cells.
+     *  @return The `size() * D` coordinates, cell after cell in row-major order. */
     std::vector<double> points() const {
       const std::size_t n = size();
       std::vector<double> p(n * D);

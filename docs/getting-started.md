@@ -67,6 +67,42 @@ plan.dense()        # dense matrix, small problems only
 plan.assignment()   # sigma with x[i] -> y[sigma[i]], when the plan is a matching
 ```
 
+### Images and volumes
+
+When the masses sit on the cells of a grid (an image, a volume, a histogram),
+pass the arrays as they are to `solve_grid`, empty cells included:
+
+```python
+rng = np.random.default_rng(0)
+a = np.zeros((256, 256)); a[40:120, 30:200] = rng.random((80, 170))
+b = np.zeros((256, 256)); b[100:230, 60:180] = rng.random((130, 120))
+a /= a.sum(); b /= b.sum()
+
+plan = deblais.solve_grid(a, b)
+print(plan)
+# Plan(cost=7618.866275, arcs=29199, shape=(65536, 65536), method='decomposition', status='optimal')
+```
+
+The cell \((k_0, \dots, k_{d-1})\) is the point
+\(\text{origin} + k \cdot \text{spacing}\), at unit spacing by default, so the
+cost above is in squared pixels. `spacing` and `origin` take a number or one
+value per axis, and `target_spacing`, `target_origin` set those of `b` when
+they differ; the two grids may also have different shapes. The plan is the
+one of `solve` between the cells, indexed by their row-major flat index:
+
+```python
+plan = deblais.solve_grid(a, b, spacing=1 / 256)  # the image as the unit square
+i, j = np.unravel_index(plan.source, a.shape)      # cells of the arcs in a
+f = plan.f.reshape(a.shape)                        # potential of the sources, as an image
+```
+
+The empty cells take no part in the solve, so a large empty region costs
+nothing. Their potentials are still computed, and for the squared distance
+by a separable \(c\)-transform, linear in the number of cells: see
+[Concepts](concepts.md#the-potentials). `solve` recognizes grids by itself,
+in any order of the points, so passing the cell coordinates to `solve` gives
+the same plan in the same time.
+
 ### PyTorch
 
 Tensors go in, tensors come out, on the device and with the floating point
@@ -182,6 +218,24 @@ To check a result independently of the solver:
 const deblais::Certificate c = deblais::certify<3>(source, target, plan);
 // c.gap, c.marginal_error, c.dual_violation; c.optimal()
 ```
+
+For an image or a volume, `deblais::Grid` describes the masses on the cells,
+row-major (last axis fastest), empty cells included:
+
+```cpp
+std::vector<double> a(256 * 256), b(256 * 256);  // two images, same total mass
+
+deblais::Grid<2> A, B;
+A.masses = a.data(); A.shape = {256, 256};
+B.masses = b.data(); B.shape = {256, 256};
+B.spacing = {0.5, 0.5};                          // optional: spacing and origin per axis
+
+const deblais::Plan plan = deblais::solveGrid<2>(A, B);  // arcs index the cells, row-major
+```
+
+`A.points()` returns the coordinates of the cells, for `certify` or other
+uses; for two grids and the squared distance `certify` checks all the pairs
+in linear time.
 
 The [examples](../examples/) folder has complete programs, and the
 [C++ API reference](cpp.md) lists everything.
