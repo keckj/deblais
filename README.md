@@ -70,6 +70,10 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   is tuned for the squared distance: for another exponent (`p=1`, `p=3`...),
   run `deblais.tune` once. See
   [Automatic mode](https://keckj.github.io/deblais/automatic-mode/).
+- **Images and volumes.** `deblais.solve_grid` (`deblais::solveGrid`) takes
+  two grids of masses as they are, empty cells included. For the squared
+  distance the potentials of the empty cells and the certificate use a
+  separable \(c\)-transform, linear in the number of cells.
 - **Header-only C++.** One include, C++17, no dependency. OpenMP is used when
   the compiler has it. CMake target `deblais::deblais`, or just `-I include`.
 - **NumPy and PyTorch.** Tensors go in on any device and come back on it. The
@@ -89,7 +93,7 @@ C++, with CMake:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v0.1.0)
+FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v0.3.0)
 FetchContent_MakeAvailable(deblais)
 target_link_libraries(my_program PRIVATE deblais::deblais)
 ```
@@ -115,6 +119,12 @@ plan = deblais.solve(x, y, a / a.sum(), b / b.sum())
 print(plan.cost, plan.status, plan.method)   # exact cost, 'optimal', 'decomposition'
 T = plan.map()                               # barycentric map, shape (100000, 3)
 P = plan.sparse()                            # scipy.sparse matrix, at most n + m - 1 entries
+```
+
+Two images, empty pixels included:
+
+```python
+plan = deblais.solve_grid(image_a, image_b)  # same total mass, any shapes
 ```
 
 With PyTorch, as a loss:

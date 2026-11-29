@@ -53,7 +53,16 @@ namespace deblais::detail {
     double auc_thr = 4;                                  // first pools of the auction, in units of h^p
     int auc_min = 2000;                                  // levels with at least this many sources
     int auc_local = 64;                                  // local problems with at least this many sources (0: none)
-    int auc_aborts = 3;                                  // auctions given up before the auction is turned off (0: never)
+    // The auction is turned off once auc_aborts auctions were given up and
+    // the given up ones exceed auc_rate times max(auctions started,
+    // auc_grace) (auc_aborts = 0: never off). A few price wars early on are
+    // common, and turning the auction off for them cost up to 4x on 500 000
+    // points concentrated against uniform; a solve where most auctions fail
+    // still turns it off.
+    int auc_aborts = 3;
+    double auc_rate = 0.05;
+    int auc_grace = 400;
+    int level_cap = 48;  // arcs per pool of the auction of a whole level (AuctionOptions::cap): fewer rescans when the prices climb far
     int group;     ///< points per cluster
     /// Levels with at most group_switch points per side use group_coarse
     /// points per cluster instead: a small factor gives a better start (fewer
@@ -111,11 +120,21 @@ namespace deblais::detail {
     size_t auc_bids;
     double auc_time;
     // auctions given up (price war, see AuctionOptions::phase_bids), levels and
-    // local problems: from mo.auc_aborts on, the auction is off for the rest of the solve
-    int auc_aborts;
+    // local problems, out of auc_tries started: see MultiscaleOptions::auc_aborts
+    int auc_aborts, auc_tries;
     MultiscaleStats()
         : dd_problems(0), dd_pivots(0), dd_cycles(0), dd_max_nodes(0), dd_time(0), auc_bids(0), auc_time(0),
-          auc_aborts(0) {}
+          auc_aborts(0), auc_tries(0) {}
+    /// Whether the auction is still on (read concurrently by the local problems).
+    bool aucOn(const MultiscaleOptions &mo) const {
+      int ab, tr;
+      DEBLAIS_OMP(atomic read)
+      ab = auc_aborts;
+      DEBLAIS_OMP(atomic read)
+      tr = auc_tries;
+      if (mo.auc_aborts <= 0 || ab < mo.auc_aborts) return true;
+      return mo.auc_rate > 0 && ab <= mo.auc_rate * std::max(tr, mo.auc_grace);
+    }
   };
 
 
@@ -316,20 +335,28 @@ namespace deblais::detail {
       }
     };
 
+    // Coordinates that the grid of the domain decomposition splits: up to 3.
+    template <int D>
+    constexpr int ddDims() { return D < 3 ? D : 3; }
+
     // One sweep: grid of G basic cells per direction over the bounding box of
-    // the sources (first two coordinates), the local problems are the 2 x 2
-    // groups of basic cells, shifted by one basic cell when parity is 1.
+    // the sources (first ddDims<D>() coordinates), the local problems are the
+    // 2 x 2 (x 2) groups of basic cells, shifted by one basic cell when
+    // parity is 1.
     template <int D, typename Fl, typename Tr>
     void ddSweep(const double *x, int n1, const double *y, int /*n2*/, std::vector<PlanArc> &plan, int G, int parity,
                  const double *bbox, const SimplexOptions &opt,
                  const MultiscaleOptions &mo, MultiscaleStats &ms, std::vector<double> *gu) {
-      const int H = G / 2 + 1, ncell = D >= 2 ? H * H : H;
+      constexpr int Dd = ddDims<D>();
+      const int H = G / 2 + 1;
+      int ncell = 1;
+      for (int d = 0; d < Dd; ++d) ncell *= H;
       std::vector<int> cell(n1);
       const bool par_glue = plan.size() >= 200000;
       DEBLAIS_OMP(parallel for schedule(static) if (par_glue))
       for (int i = 0; i < n1; ++i) {
         int c = 0;
-        for (int d = 0; d < 2 && d < D; ++d) {
+        for (int d = 0; d < Dd; ++d) {
           const double w = bbox[2 * d + 1] - bbox[2 * d];
           int q = w > 0 ? (int)((x[(size_t)i * D + d] - bbox[2 * d]) / w * G) : 0;
           q = std::min(G - 1, std::max(0, q));
@@ -460,10 +487,7 @@ DEBLAIS_OMP(barrier)
             bool by_auction = false;
             {
               // unit masses and a local plan that is a permutation: auction, no simplex
-              int aborts;
-              DEBLAIS_OMP(atomic read)
-              aborts = ms.auc_aborts;
-              const bool auc_on = mo.auc_aborts <= 0 || aborts < mo.auc_aborts;
+              const bool auc_on = ms.aucOn(mo);
               if (mo.auction && auc_on && mo.auc_local > 0 && gu && ns == nt && ns >= mo.auc_local &&
                   (int)larcs.size() == ns) {
                 const std::chrono::steady_clock::time_point q0 = std::chrono::steady_clock::now();
@@ -486,6 +510,8 @@ DEBLAIS_OMP(barrier)
                 const RadialCost<D, Tr> cost(lx.data(), ns, ly.data(), nt, Tr::of(mo.p));
                 Auction<RadialCost<D, Tr>> A(cost, ns, ao);
                 A.run(asg, lu);
+                DEBLAIS_OMP(atomic update)
+                ++ms.auc_tries;
                 DEBLAIS_OMP(atomic update)
                 ms.auc_bids += A.bids;
                 if (A.aborted) {
@@ -602,8 +628,9 @@ DEBLAIS_OMP(barrier)
                    const MultiscaleOptions &mo, const SimplexOptions &opt,
                    MultiscaleStats &ms, std::vector<int> &ai, std::vector<int> &aj, std::vector<double> *gu = 0) {
       const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-      double bbox[4] = {0, 0, 0, 0};
-      for (int d = 0; d < 2 && d < D; ++d) {
+      constexpr int Dd = ddDims<D>();
+      double bbox[6] = {0, 0, 0, 0, 0, 0};
+      for (int d = 0; d < Dd; ++d) {
         bbox[2 * d] = bbox[2 * d + 1] = x[d];
         for (int i = 1; i < n1; ++i) {
           bbox[2 * d] = std::min(bbox[2 * d], x[(size_t)i * D + d]);
@@ -618,7 +645,10 @@ DEBLAIS_OMP(barrier)
 #endif
       }
       for (long cell = std::max(1, mo.cell), lvl = 0;; cell *= (cell < 8192 ? mo.cell_growth : std::max(2, mo.cell_growth_large)), ++lvl) {
-        const double per_dir = D >= 2 ? std::sqrt((double)n1 / cell) : (double)n1 / cell;
+        // a local problem: 2^Dd basic cells, 4 cell sources in all
+        const double per_dir = Dd == 3   ? std::cbrt((double)n1 / (cell / 2.0))
+                               : Dd == 2 ? std::sqrt((double)n1 / cell)
+                                         : (double)n1 / cell;
         const int G = std::max(2, (int)std::floor(per_dir + 0.5));
         if (lvl > 0 && (cell > cell_max || G < mo.grid_min)) break;
         for (int s = 0; s < mo.sweeps; ++s) ddSweep<D, Fl, Tr>(x, n1, y, n2, cur, G, s & 1, bbox, opt, mo, ms, gu);
@@ -812,7 +842,7 @@ DEBLAIS_OMP(barrier)
         ddCascade<D, Fl, Tr>(x, n1, y, n2, cur, mo, opt, ms, ai, aj, gu.empty() ? 0 : &gu);
         {
           // equal masses and a plan that is a permutation: auction on the whole level
-          bool ok = mo.auction && (mo.auc_aborts <= 0 || ms.auc_aborts < mo.auc_aborts) && n1 == n2 &&
+          bool ok = mo.auction && ms.aucOn(mo) && n1 == n2 &&
                     n1 >= mo.auc_min && (int)gu.size() == n1;
           for (int i = 0; ok && i < n1; ++i) ok = a[i] == a[0] && b[i] == -a[0];
           std::vector<int> asg;
@@ -837,9 +867,11 @@ DEBLAIS_OMP(barrier)
             AuctionOptions ao;
             const double hc = Tr::of(mo.p)(h2);  // cost of the mean spacing
             ao.eps0 = mo.auc_e0 * hc, ao.eps1 = mo.auc_e1 * hc, ao.theta = mo.auc_theta, ao.pool_thr = mo.auc_thr * hc;
+            if (mo.level_cap > 0) ao.cap = mo.level_cap;
             const RadialCost<D, Tr> cost(x, n1, y, n2, Tr::of(mo.p));
             Auction<RadialCost<D, Tr>> A(cost, n1, ao);
             A.run(asg, gu);
+            ++ms.auc_tries;
             if (A.aborted) ++ms.auc_aborts;  // price war: keep the start of the cascade, the simplex settles the level
             else {
               // Starting forest: the assignment and the best other arc of the

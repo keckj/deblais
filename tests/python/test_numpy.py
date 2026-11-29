@@ -196,7 +196,7 @@ def test_tune():
     a, b = a / a.sum(), b / b.sum()
     t = deblais.tune(x, y, a, b, max_seconds=20)
     assert set(t) == {"options", "seconds", "seconds_automatic", "trials", "plan"}
-    assert set(t["options"]) == {"method", "threads", "sweeps", "cell", "min_size", "auction"}
+    assert set(t["options"]) == {"method", "threads", "sweeps", "cell", "min_size", "auction", "orientation"}
     assert t["options"]["method"] in ("simplex", "multiscale", "decomposition") and len(t["trials"]) >= 4
     ref = deblais.solve(x, y, a, b)
     assert t["plan"].cost == pytest.approx(ref.cost, rel=1e-11)
@@ -236,3 +236,58 @@ def test_invalid_inputs(call):
     rng = np.random.default_rng(5)
     with pytest.raises(ValueError, match="deblais"):
         call(rng.random((10, 3)), rng.random((8, 3)))
+
+
+def test_orientation():
+    rng = np.random.default_rng(5)
+    x, y = rng.random((300, 2)), rng.normal(0.5, 0.05, (300, 2))
+    given = deblais.solve(x, y, orientation="as_given")
+    swapped = deblais.solve(x, y, orientation="swapped")
+    assert not given.stats["swapped"] and swapped.stats["swapped"]
+    assert swapped.cost == pytest.approx(given.cost, rel=1e-12)
+    check(swapped, x, y, np.full(300, 1 / 300), np.full(300, 1 / 300))
+    with pytest.raises(ValueError):
+        deblais.solve(x, y, orientation="sideways")
+
+
+@pytest.mark.parametrize("dim", [1, 2, 3])
+def test_solve_grid(dim):
+    rng = np.random.default_rng(6)
+    sa, sb = (9, 7, 4)[:dim], (6, 8, 5)[:dim]
+    a, b = rng.random(sa), rng.random(sb)
+    a[a < 0.3] = 0  # empty cells: completed potentials
+    b[b < 0.5] = 0
+    b *= a.sum() / b.sum()
+    sp, org = (0.5, 1.5, 1.0)[:dim], (-1.0, 2.0, 0.5)[:dim]
+    plan = deblais.solve_grid(a, b, spacing=sp, origin=0.0, target_spacing=1.2, target_origin=org)
+    x = np.stack(np.meshgrid(*[np.arange(n) * s for n, s in zip(sa, sp)], indexing="ij"), -1).reshape(-1, dim)
+    y = np.stack(np.meshgrid(*[o + 1.2 * np.arange(n) for n, o in zip(sb, org)], indexing="ij"), -1).reshape(-1, dim)
+    check(plan, x, y, a.ravel(), b.ravel())
+    assert plan.shape == (a.size, b.size)
+    assert plan.cost == pytest.approx(deblais.solve(x, y, a.ravel(), b.ravel()).cost, rel=1e-12)
+    assert plan.potential_source.reshape(sa).shape == sa
+
+
+def test_solve_grid_images():
+    """Two images with large empty regions, as in DOTmark."""
+    rng = np.random.default_rng(7)
+    a, b = np.zeros((40, 40)), np.zeros((40, 40))
+    a[5:20, 8:30] = rng.random((15, 22))
+    b[22:38, 3:35] = rng.random((16, 32))
+    b *= a.sum() / b.sum()
+    plan = deblais.solve_grid(a, b)
+    i = np.indices(a.shape).reshape(2, -1).T.astype(float)
+    check(plan, i, i, a.ravel(), b.ravel())
+    assert (a.ravel()[plan.source] > 0).all() and (b.ravel()[plan.target] > 0).all()
+
+
+@pytest.mark.parametrize("call", [
+    lambda: deblais.solve_grid(np.ones((3, 3)), np.ones(9)),
+    lambda: deblais.solve_grid(np.ones((3, 3)), np.ones((3, 3)), spacing=0),
+    lambda: deblais.solve_grid(np.ones((3, 3)), np.ones((3, 3)), spacing=(1, 2, 3)),
+    lambda: deblais.solve_grid(np.ones((3, 0)), np.ones((3, 3))),
+    lambda: deblais.solve_grid(np.float64(1), np.float64(1)),
+])
+def test_solve_grid_invalid(call):
+    with pytest.raises(ValueError, match="deblais"):
+        call()

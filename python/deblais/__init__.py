@@ -26,6 +26,6 @@ except ImportError as error:  # pragma: no cover
         ) from error
     raise
 
-from ._api import Plan, openmp_info, recipe, solve, tune, wasserstein2  # noqa: E402
+from ._api import Plan, openmp_info, recipe, solve, solve_grid, tune, wasserstein2  # noqa: E402
 
-__all__ = ["Plan", "solve", "wasserstein2", "tune", "recipe", "openmp_info", "max_dim", "__version__"]
+__all__ = ["Plan", "solve", "solve_grid", "wasserstein2", "tune", "recipe", "openmp_info", "max_dim", "__version__"]

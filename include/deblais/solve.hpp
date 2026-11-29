@@ -23,7 +23,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -31,6 +33,7 @@
 
 #include "detail/cost.hpp"
 #include "detail/curve.hpp"
+#include "detail/grid.hpp"
 #include "detail/line.hpp"
 #include "detail/multiscale.hpp"
 #include "detail/parallel.hpp"
@@ -98,6 +101,18 @@ namespace deblais {
      * cost 1 to 2 % from a million points on.
      */
     static constexpr std::size_t medium = 300000;
+    /**
+     * @brief Points per cloud from which Orientation::automatic may swap the
+     *        clouds of an assignment problem.
+     *
+     * Below, the sample that compares the clouds costs more than it saves.
+     */
+    static constexpr std::size_t orientation = 50000;
+    /**
+     * @brief Ratio of the neighbour distances (sources over targets) below
+     *        which Orientation::automatic swaps the clouds.
+     */
+    static constexpr double orientation_ratio = 0.8;
 
     /**
      * @brief Threshold of Method::decomposition in a given dimension.
@@ -353,10 +368,33 @@ namespace deblais {
         plan.stats.levels = (int)ms.n1.size();
         plan.stats.local_problems = ms.dd_problems;
         plan.stats.auction_bids = ms.auc_bids;
+#ifdef DEBLAIS_LEVEL_STATS
+        for (std::size_t l = 0; l < ms.n1.size(); ++l)
+          std::fprintf(stderr, "  level %dx%d: simplex %.3fs, %zu pivots\n", ms.n1[l], ms.n2[l], ms.time[l], ms.pivots[l]);
+        std::fprintf(stderr, "  cascades %.3fs (%zu problems), auctions %.3fs (%d tries, %d aborts)\n", ms.dd_time,
+                     ms.dd_problems, ms.auc_time, ms.auc_tries, ms.auc_aborts);
+#endif
       }
       plan.stats.seconds_start += seconds(t0);
-
-      const auto status = solver.run(makeCpuPricer(cost), so);
+#ifdef DEBLAIS_LEVEL_STATS
+      std::fprintf(stderr, "  start %.3fs\n", seconds(t0));
+      const auto tf = Clock::now();
+#endif
+      // Clouds on grids (images, volumes): the passes of the final simplex
+      // only scan the rows that the c-transform cannot clear.
+      Pricer pricer = makeCpuPricer(cost);
+#ifndef DEBLAIS_GRID_PRICER
+#define DEBLAIS_GRID_PRICER 1
+#endif
+      std::shared_ptr<GridPricer<D, RadialCost<D, H>>> grid;
+      if constexpr (H::squared)
+        if (DEBLAIS_GRID_PRICER) grid = makeGridPricer<D>(cost, pricer);
+      if (grid) pricer = [grid](const PricingInput& in, std::vector<Candidate>& out) { (*grid)(in, out); };
+      const auto status = solver.run(pricer, so);
+#ifdef DEBLAIS_LEVEL_STATS
+      std::fprintf(stderr, "  final %dx%d: %.3fs (pricing %.3f, potentials %.3f, insert %.3f, pool %.3f), %zu pivots, %zu passes, grid skipped %lld, rows scanned %.3gM skipped %.3gM\n", n1, n2, seconds(tf), solver.stats().t_full, solver.stats().t_potentials, solver.stats().t_insert, solver.stats().t_inner,
+                   solver.stats().pivots, solver.stats().passes, grid ? grid->skipped() : -1LL, solver.stats().rows_scanned / 1e6, solver.stats().rows_skipped / 1e6);
+#endif
       if (status == Solver::INFEASIBLE || status == Solver::UNBOUNDED)
         throw std::runtime_error("deblais: the simplex did not reach a feasible plan, please report this problem");
       plan.status = status == Solver::STALLED ? Status::stalled : Status::optimal;
@@ -419,6 +457,57 @@ namespace deblais {
       }
     }
 
+    /// completePotentials() on two clouds that fill grids (p = 2): each
+    /// value is recomputed exactly on the pair the transform picked.
+    template <int D>
+    void gridPotentials(const Cloud& S, const Cloud& T, const Lattice<D>& A, const Lattice<D>& B, const Side& s,
+                        const Side& t, Plan& plan) {
+      constexpr double inf = std::numeric_limits<double>::infinity();
+      const auto cost = [&](std::int64_t i, std::int64_t j) {
+        double c = 0;
+        for (int d = 0; d < D; ++d) {
+          const double e = S.points[(std::size_t)i * D + d] - T.points[(std::size_t)j * D + d];
+          c += e * e;
+        }
+        return c;
+      };
+      std::vector<double> h, out;
+      std::vector<std::int64_t> arg;
+      // Sources of zero mass, against the targets that carry mass
+      if (s.index.size() < S.size) {
+        std::vector<char> live(T.size, 0);
+        for (int j : t.index) live[j] = 1;
+        h.assign(B.volume(), inf);
+        for (std::size_t b = 0; b < B.volume(); ++b)
+          if (live[B.point[b]]) h[b] = -plan.potential_target[B.point[b]];
+        separableTransform<D>(B, h, A, out, arg);
+        std::vector<char> seen(S.size, 0);
+        for (int i : s.index) seen[i] = 1;
+        DEBLAIS_OMP(parallel for schedule(static) if (A.volume() >= 100000))
+        for (long long a = 0; a < (long long)A.volume(); ++a) {
+          const std::int64_t i = A.point[a];
+          if (seen[i]) continue;
+          const std::int64_t j = B.point[arg[a]];
+          plan.potential_source[i] = cost(i, j) - plan.potential_target[j];
+        }
+      }
+      // Targets of zero mass, against all the sources
+      if (t.index.size() < T.size) {
+        h.assign(A.volume(), 0.0);
+        for (std::size_t a = 0; a < A.volume(); ++a) h[a] = -plan.potential_source[A.point[a]];
+        separableTransform<D>(A, h, B, out, arg);
+        std::vector<char> seen(T.size, 0);
+        for (int j : t.index) seen[j] = 1;
+        DEBLAIS_OMP(parallel for schedule(static) if (B.volume() >= 100000))
+        for (long long b = 0; b < (long long)B.volume(); ++b) {
+          const std::int64_t j = B.point[b];
+          if (seen[j]) continue;
+          const std::int64_t i = A.point[arg[b]];
+          plan.potential_target[j] = cost(i, j) - plan.potential_source[i];
+        }
+      }
+    }
+
     /// Potentials of the points of zero mass, which the solvers do not see:
     /// the largest values that keep the dual feasible (c-transforms). The
     /// sources come first, against the targets that carry mass; the targets
@@ -427,6 +516,18 @@ namespace deblais {
     template <int D>
     void completePotentials(const Cloud& S, const Cloud& T, const Side& s, const Side& t, Plan& plan) {
       const double p = plan.p;
+      if (s.index.size() == S.size && t.index.size() == T.size) return;
+      // On two grids the squared cost is separable: the same c-transforms in
+      // O(D (N1 + N2)) (detail/grid.hpp), when that beats the direct loops.
+      const double direct = (double)(S.size - s.index.size()) * (double)t.index.size() +
+                            (double)(T.size - t.index.size()) * (double)S.size;
+      if (p == 2 && direct > 64.0 * D * (double)(S.size + T.size))
+        if (const auto A = findLattice<D>(S)) {
+          if (const auto B = findLattice<D>(T)) {
+            gridPotentials<D>(S, T, *A, *B, s, t, plan);
+            return;
+          }
+        }
       const auto fill = [p](const Cloud& A, const Side& a, std::vector<double>& fa, const Cloud& B,
                            const std::vector<int>& others, const std::vector<double>& fb) {
         if (a.index.size() == A.size) return;
@@ -454,6 +555,57 @@ namespace deblais {
       std::iota(all.begin(), all.end(), 0);
       fill(T, t, plan.potential_target, S, all, plan.potential_source);
     }
+
+    /// All the masses of the cloud are equal (no masses: uniform).
+    inline bool uniformMasses(const Cloud& c) {
+      if (!c.masses) return true;
+      for (std::size_t i = 1; i < c.size; ++i)
+        if (c.masses[i] != c.masses[0]) return false;
+      return true;
+    }
+
+    /// Geometric mean of the distance to the nearest neighbour inside a
+    /// strided sample of k points of the cloud: small for a concentrated
+    /// cloud. The same k for both clouds makes them comparable.
+    template <int D>
+    double sampleSpacing(const Cloud& c, std::size_t k) {
+      k = std::min(k, c.size);
+      std::vector<double> p(k * D);
+      for (std::size_t a = 0; a < k; ++a)
+        for (int d = 0; d < D; ++d) p[a * D + d] = c.points[(a * c.size / k) * D + d];
+      double sum = 0;
+      DEBLAIS_OMP(parallel for schedule(static) reduction(+ : sum))
+      for (long long a = 0; a < (long long)k; ++a) {
+        double best = std::numeric_limits<double>::infinity();
+        for (std::size_t b = 0; b < k; ++b) {
+          if (b == (std::size_t)a) continue;
+          double e2 = 0;
+          for (int d = 0; d < D; ++d) {
+            const double e = p[a * D + d] - p[b * D + d];
+            e2 += e * e;
+          }
+          best = std::min(best, e2);
+        }
+        sum += 0.5 * std::log(std::max(best, 1e-300));
+      }
+      return std::exp(sum / (double)k);
+    }
+
+    /// Whether solve() runs on the swapped problem (see Orientation).
+    template <int D>
+    bool swapClouds(const Cloud& source, const Cloud& target, const Options& options) {
+      if (options.orientation != Orientation::automatic) return options.orientation == Orientation::swapped;
+      if (D < 2 || !options.auction || source.size != target.size || source.size < AutoThresholds::orientation ||
+          !source.points || !target.points || !uniformMasses(source) || !uniformMasses(target))
+        return false;
+      const Method m = recipe(D, source.size, target.size, options).method;
+      if (m != Method::multiscale && m != Method::decomposition) return false;
+      return sampleSpacing<D>(source, 2048) < AutoThresholds::orientation_ratio * sampleSpacing<D>(target, 2048);
+    }
+
+    /// solve() on the problem as given, whatever Options::orientation.
+    template <int D>
+    Plan solveAsGiven(const Cloud& source, const Cloud& target, const Options& options);
 
   }  // namespace detail
 
@@ -487,6 +639,42 @@ namespace deblais {
     static_assert(D >= 1, "the dimension must be positive");
     const auto t0 = detail::Clock::now();
     const detail::ThreadScope scope(options.threads);
+    if (!detail::swapClouds<D>(source, target, options)) {
+      Plan plan = detail::solveAsGiven<D>(source, target, options);
+      plan.stats.seconds = detail::seconds(t0);
+      return plan;
+    }
+    // The swapped problem, then its plan transposed. Its target masses were
+    // rescaled to the total of its sources (our targets): back to ours.
+    Plan plan = detail::solveAsGiven<D>(target, source, options);
+    std::swap(plan.source, plan.target);
+    std::swap(plan.potential_source, plan.potential_target);
+    long double ta = 0, tb = 0;
+    for (std::size_t i = 0; i < source.size; ++i) ta += source.masses ? source.masses[i] : 1.0 / source.size;
+    for (std::size_t j = 0; j < target.size; ++j) tb += target.masses ? target.masses[j] : 1.0 / target.size;
+    const double scale = (double)(ta / tb);
+    const std::size_t m = plan.mass.size();
+    std::vector<std::size_t> order(m);
+    std::iota(order.begin(), order.end(), (std::size_t)0);
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      return plan.source[a] != plan.source[b] ? plan.source[a] < plan.source[b] : plan.target[a] < plan.target[b];
+    });
+    std::vector<std::int32_t> si(m), ti(m);
+    std::vector<double> mass(m);
+    for (std::size_t k = 0; k < m; ++k)
+      si[k] = plan.source[order[k]], ti[k] = plan.target[order[k]], mass[k] = plan.mass[order[k]] * scale;
+    plan.source = std::move(si);
+    plan.target = std::move(ti);
+    plan.mass = std::move(mass);
+    plan.cost *= scale;
+    plan.stats.swapped = true;
+    plan.stats.seconds = detail::seconds(t0);
+    return plan;
+  }
+
+  template <int D>
+  Plan detail::solveAsGiven(const Cloud& source, const Cloud& target, const Options& options) {
+    const auto t0 = detail::Clock::now();
     if (!(options.p > 0) || !std::isfinite(options.p))
       throw std::invalid_argument("deblais: the exponent p of the cost must be positive and finite");
 
@@ -692,6 +880,95 @@ namespace deblais {
       throw std::invalid_argument("deblais: one mass per point is expected");
     return solve<(int)D>(Cloud(x.empty() ? nullptr : x[0].data(), x.size(), a.data()),
                          Cloud(y.empty() ? nullptr : y[0].data(), y.size(), b.data()), options);
+  }
+
+  namespace detail {
+    template <int D>
+    std::array<double, D> filled(double v) {
+      std::array<double, D> a;
+      a.fill(v);
+      return a;
+    }
+  }  // namespace detail
+
+  /**
+   * @brief Masses on the cells of a regular grid: an image, a volume.
+   *
+   * The cell of index @f$(k_0, \dots, k_{D-1})@f$ is the point
+   * @f$x_d = \mathrm{origin}_d + k_d \, \mathrm{spacing}_d@f$, and its mass is
+   * `masses[k]` with `k` the row-major (C order, NumPy) flat index: the last
+   * axis varies fastest.
+   *
+   * @tparam D Dimension of the grid.
+   */
+  template <int D>
+  struct Grid {
+    /** @brief One non negative mass per cell, row-major. Zero cells are allowed. */
+    const double* masses = nullptr;
+    /** @brief Number of cells along each axis. */
+    std::array<std::size_t, D> shape{};
+    /** @brief Distance between two cells along each axis. */
+    std::array<double, D> spacing = detail::filled<D>(1.0);
+    /** @brief Position of the cell of index zero. */
+    std::array<double, D> origin = detail::filled<D>(0.0);
+
+    /** @brief Number of cells. */
+    std::size_t size() const {
+      std::size_t n = 1;
+      for (int d = 0; d < D; ++d) n *= shape[d];
+      return n;
+    }
+
+    /** @brief The `size() * D` coordinates of the cells, row-major. */
+    std::vector<double> points() const {
+      const std::size_t n = size();
+      std::vector<double> p(n * D);
+      for (std::size_t k = 0; k < n; ++k) {
+        std::size_t r = k;
+        for (int d = D - 1; d >= 0; --d) {
+          p[k * D + d] = origin[d] + (double)(r % shape[d]) * spacing[d];
+          r /= shape[d];
+        }
+      }
+      return p;
+    }
+  };
+
+  /**
+   * @brief Exact optimal transport between two grids of masses (images,
+   *        volumes), cost @f$|x - y|^p@f$.
+   *
+   * Same as solve() on the points of the cells: the plan, its arcs and its
+   * potentials index the cells by their row-major flat index. The two grids
+   * can have different shapes, spacings and origins.
+   *
+   * The empty cells (zero mass) are left out of the solve, and their
+   * potentials are completed afterwards. For the squared cost this
+   * completion, and the check of all the pairs by certify(), use the
+   * separable c-transform of the grids: linear in the number of cells
+   * instead of quadratic.
+   *
+   * @tparam D      Dimension of the grids.
+   * @param source  Source grid.
+   * @param target  Target grid.
+   * @param options Options of the solve.
+   * @return The optimal plan, its cost and its potentials.
+   * @throws std::invalid_argument on invalid input (no masses, a zero axis,
+   *         a spacing that is not positive and finite).
+   */
+  template <int D>
+  Plan solveGrid(const Grid<D>& source, const Grid<D>& target, const Options& options = Options()) {
+    for (const Grid<D>* g : {&source, &target}) {
+      if (!g->masses) throw std::invalid_argument("deblais: solveGrid() needs the masses of the cells");
+      for (int d = 0; d < D; ++d) {
+        if (g->shape[d] == 0) throw std::invalid_argument("deblais: solveGrid() needs at least one cell per axis");
+        if (!(g->spacing[d] > 0) || !std::isfinite(g->spacing[d]) || !std::isfinite(g->origin[d]))
+          throw std::invalid_argument("deblais: the spacings of a grid must be positive and finite");
+      }
+    }
+    const std::vector<double> x = source.points(), y = target.points();
+    return solve<D>(Cloud(x.data(), source.size(), source.masses), Cloud(y.data(), target.size(), target.masses),
+                    options);
   }
 
 }  // namespace deblais

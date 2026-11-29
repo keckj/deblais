@@ -9,7 +9,7 @@ import numpy as np
 
 from . import _core, _openmp
 
-__all__ = ["Plan", "solve", "wasserstein2", "tune", "recipe", "openmp_info"]
+__all__ = ["Plan", "solve", "solve_grid", "wasserstein2", "tune", "recipe", "openmp_info"]
 
 
 def _is_torch(v: Any) -> bool:
@@ -64,7 +64,7 @@ class Plan:
     :ivar shape: ``(n, m)``, the numbers \(n\) and \(m\) of source and target points.
     :ivar stats: counters of the solve (``seconds``, ``pivots``, ``passes``,
         ``levels``, ``local_problems``, ``auction_bids``, ``threads``,
-        ``integer_flows``, ``max_violation``).
+        ``integer_flows``, ``swapped``, ``max_violation``).
     """
 
     __slots__ = ("cost", "source", "target", "mass", "potential_source", "potential_target", "p", "status", "method",
@@ -164,7 +164,7 @@ class Plan:
 
 def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: int = 0, potentials: bool = True,
           flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
-          pool: int = 0, helpers: int = -1, min_size: int = 0) -> Plan:
+          pool: int = 0, helpers: int = -1, min_size: int = 0, orientation: str = "auto") -> Plan:
     r"""Exact optimal transport between two weighted point clouds, cost \(|x - y|^p\).
 
     Solves
@@ -209,13 +209,76 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
     :param pool: arcs kept per source by the simplex, 0: automatic (48).
     :param helpers: pricing helper threads of the simplex, < 0: automatic.
     :param min_size: size of the coarsest level of the multiscale start, 0: automatic (100 to 3000, a sixth of the points at most).
+    :param orientation: which cloud the solver treats as the sources: ``"auto"``
+        swaps the clouds of large assignment problems (same size, uniform
+        masses, dimension 2 and above) when the sources are the more
+        concentrated cloud; ``"as_given"`` or ``"swapped"`` force one. The
+        plan is always returned for the problem as given.
     :returns: the optimal `Plan`.
     :raises ValueError: on invalid shapes, masses or options.
     """
     px, py, ma, mb = _inputs(x, y, a, b)
     r = _core.solve(px, py, ma, mb, method, flows, int(threads), bool(potentials), float(mass_tolerance),
-                    int(sweeps), int(cell), bool(auction), int(pool), int(helpers), int(min_size), float(p))
+                    int(sweeps), int(cell), bool(auction), int(pool), int(helpers), int(min_size), orientation,
+                    float(p))
     return _plan(r, x, y, a, b, px, py, float(p))
+
+
+def _grid_points(shape: tuple, spacing, origin, name: str) -> np.ndarray:
+    """The points of the cells of a grid, row-major, shape (cells, ndim)."""
+    d = len(shape)
+    try:
+        sp = np.broadcast_to(np.asarray(spacing, dtype=np.float64), (d,))
+        org = np.broadcast_to(np.asarray(origin, dtype=np.float64), (d,))
+    except ValueError:
+        raise ValueError(f"deblais: the spacing and the origin of {name} must be numbers or one per axis ({d})") from None
+    if not (np.all(sp > 0) and np.all(np.isfinite(sp)) and np.all(np.isfinite(org))):
+        raise ValueError(f"deblais: the spacing of {name} must be positive and finite, and its origin finite")
+    if min(shape, default=0) == 0:
+        raise ValueError(f"deblais: {name} must have at least one cell per axis, got shape {shape}")
+    axes = [org[k] + sp[k] * np.arange(shape[k], dtype=np.float64) for k in range(d)]
+    return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, d)
+
+
+def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_origin=None, **options) -> Plan:
+    r"""Exact optimal transport between two grids of masses: images, volumes.
+
+    ``a`` and ``b`` hold one mass per cell, as arrays of the same number of
+    dimensions \(d\) (shapes may differ). The cell of index
+    \((k_0, \dots, k_{d-1})\) is the point
+    \(x_\ell = \mathrm{origin}_\ell + k_\ell \, \mathrm{spacing}_\ell\).
+    The problem is the one of `solve` between these points; the arcs and the
+    potentials of the plan index the cells by their row-major flat index
+    (``np.unravel_index(plan.source, a.shape)`` gives the cells, and
+    ``plan.potential_source.reshape(a.shape)`` the potential as an image).
+
+    The empty cells (zero mass) are left out of the solve and their
+    potentials completed afterwards: images with large empty regions cost
+    what their non empty cells cost. For the squared cost, this completion
+    uses the separable c-transform of the grids (linear in the number of
+    cells).
+
+    :param a: masses of the source cells, a NumPy array or a PyTorch tensor
+        of shape ``(n_0, ..., n_{d-1})``, non negative.
+    :param b: masses of the target cells, ``d`` dimensions as well. The
+        totals must agree up to ``mass_tolerance``, as in `solve`.
+    :param spacing: distance between two cells of ``a``, a number or one per axis.
+    :param origin: position of the cell of index zero of ``a``, a number or one per axis.
+    :param target_spacing: spacing of ``b``, by default that of ``a``.
+    :param target_origin: origin of ``b``, by default that of ``a``.
+    :param options: the options of `solve` (``p``, ``threads``, ``potentials`` ...).
+    :returns: the optimal `Plan`, in the type of ``a`` and ``b``.
+    :raises ValueError: on invalid shapes, masses or options.
+    """
+    sa = tuple(a.shape) if _is_torch(a) else np.shape(a)
+    sb = tuple(b.shape) if _is_torch(b) else np.shape(b)
+    if len(sa) != len(sb) or len(sa) == 0:
+        raise ValueError(f"deblais: a and b must be grids of the same number of dimensions, got shapes {sa} and {sb}")
+    x = _grid_points(sa, spacing, origin, "a")
+    y = _grid_points(sb, spacing if target_spacing is None else target_spacing,
+                     origin if target_origin is None else target_origin, "b")
+    flat = lambda m: m.reshape(-1) if _is_torch(m) else np.asarray(m).reshape(-1)  # noqa: E731
+    return solve(x, y, flat(a), flat(b), **options)
 
 
 def _inputs(x, y, a, b):
@@ -300,8 +363,8 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
     when the solve gets faster by at least ``margin``: the method, the number
     of threads (halved while the time does not grow by more than ``margin``,
     to free the rest of the machine), the coarsest level of the multiscale
-    start, the auctions of assignment problems and the sweeps of the domain
-    decomposition. Short solves are repeated and the fastest time is kept.
+    start, the auctions of assignment problems and which cloud is treated as
+    the sources, and the sweeps of the domain decomposition. Short solves are repeated and the fastest time is kept.
 
     Every configuration is an exact solve, so the search costs 5 to 15
     solves: it pays off when many problems of the same size and shape follow,
@@ -329,7 +392,7 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
         ``seconds``) and ``plan`` (the `Plan` of the clouds).
     """
     o = dict(p=2, method="auto", flows="auto", threads=0, potentials=True, mass_tolerance=1e-6, sweeps=-1, cell=0,
-             auction=True, pool=0, helpers=-1, min_size=0)
+             auction=True, pool=0, helpers=-1, min_size=0, orientation="auto")
     unknown = set(options) - set(o)
     if unknown:
         raise TypeError(f"deblais: unknown options {sorted(unknown)}")
@@ -337,7 +400,8 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
     px, py, ma, mb = _inputs(x, y, a, b)
     r = _core.tune(px, py, ma, mb, o["method"], o["flows"], int(o["threads"]), bool(o["potentials"]),
                    float(o["mass_tolerance"]), int(o["sweeps"]), int(o["cell"]), bool(o["auction"]), int(o["pool"]),
-                   int(o["helpers"]), int(o["min_size"]), float(o["p"]), float(max_seconds), float(margin))
+                   int(o["helpers"]), int(o["min_size"]), o["orientation"], float(o["p"]), float(max_seconds),
+                   float(margin))
     return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
                 trials=r["trials"], plan=_plan(r["result"], x, y, a, b, px, py, float(o["p"])))
 

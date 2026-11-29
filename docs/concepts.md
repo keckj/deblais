@@ -49,7 +49,12 @@ they are the gradient of the cost with respect to the masses.
 Points of zero mass take no part in the solve. Their potentials are completed
 afterwards by a \(c\)-transform,
 \(f_i = \min_j \bigl(|x_i - y_j|^p - g_j\bigr)\) (and symmetrically for \(g\)),
-so that the pair stays feasible on all the points.
+so that the pair stays feasible on all the points. When the points of each
+side fill a regular or rectilinear grid (an image, a volume) and the cost is
+the squared distance, this transform is separable: it is computed one axis
+after the other by lower envelopes of parabolas, in time linear in the
+number of cells instead of \(n\,m\). A full \(512 \times 512\) image with
+its empty pixels then costs the same as its non zero pixels alone.
 
 ## Certificates
 
@@ -65,7 +70,8 @@ measures the three quantities:
 | `dual_violation` | largest \(f_i + g_j - \lvert x_i - y_j \rvert^p\), relative to the largest cost |
 
 The last one looks at all the \(n\,m\) pairs: it is meant for tests and for
-problems of moderate size. The solver itself ends with a pass over all the
+problems of moderate size, except on grids with the squared cost, where the
+separable transform above checks all the pairs in linear time. The solver itself ends with a pass over all the
 pairs (with pruning) that finds no arc of negative reduced cost; that is what
 `status == optimal` reports.
 
@@ -135,8 +141,18 @@ regions, such as letters or the tails of a Gaussian, a stage can start a
 price war: the prices climb by steps of \(\varepsilon\) until a point decides
 to cross the gap, thousands of bids per point. deblais caps every stage at
 128 bids per point. When a stage runs out, the auction gives up and the
-simplex solves that problem; after three such failures, the auction is turned
-off for the rest of the solve.
+simplex solves that problem. A few price wars early on are common and do not
+say much about the rest of the solve: the auction is turned off for the rest
+of the solve only once three auctions failed and the failures exceed 5 % of
+the auctions started (counted as 400 at least).
+
+The direction matters too. When one cloud is concentrated and the other
+spread out, an auction whose bidders are the spread-out points converges much
+faster. On assignment problems in dimension 2 and above, deblais compares the
+mean spacing between neighbouring points of the two clouds and, when the
+sources are clearly closer to each other than the targets (ratio below 0.8),
+solves the transposed problem and swaps the plan back (`Stats::swapped`). The
+result is the same plan; `Options::orientation` forces either direction.
 
 This is the method that benefits the most from several threads (see
 [Performance](performance.md) for the measured scaling), and the default

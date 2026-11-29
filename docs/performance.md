@@ -301,8 +301,9 @@ eight blobs on a circle take 0.54 s on 8 threads, against 0.05 s between two
 uniform clouds of the same size.
 
 On assignments of clustered clouds the auction can also start a price war:
-deblais detects it, gives the problem back to the simplex and, after three
-failures, turns the auction off for the rest of the solve. The subdomains of
+deblais detects it, gives the problem back to the simplex and, once three
+auctions failed and the failures exceed 5 % of the auctions started, turns the
+auction off for the rest of the solve. The subdomains of
 the decomposition run in parallel, so several of them may fail before the
 auction is turned off: in the example above, `auction=False` brings the time
 down from 0.54 s to 0.25 s. When the same kind of clustered problem is solved

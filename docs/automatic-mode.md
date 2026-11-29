@@ -23,6 +23,17 @@ Two more decisions are taken from the masses, whatever the method:
 - **Auction**: when there are as many targets as sources with uniform masses
   (an assignment problem), the levels of the multiscale start are solved by an
   auction instead of the simplex.
+- **Orientation**: on such an assignment problem in dimension 2 and above,
+  from 50 000 points per cloud, the solver treats the targets as the sources
+  when the sources are concentrated (their typical neighbour distance, on a
+  sample, is below 0.8 times that of the targets). The plan is returned from
+  `source` to `target` either way, and `Stats::swapped` tells which way it
+  ran. `Options::orientation` forces either direction.
+- **Grids**: when both clouds fill a grid (an image, a volume) and the cost is
+  the squared distance, the potentials of the empty cells are completed by a
+  separable \(c\)-transform, linear in the number of cells, and the last
+  pricing pass of the simplex is skipped when that transform shows that no
+  arc is violated.
 
 Inside the simplex, the dynamic trees and the pricing helper threads switch on
 by themselves on large problems.

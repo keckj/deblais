@@ -533,6 +533,7 @@ namespace deblais::detail {
         _viol_cnt = 0;
         in.tol = slack > _tol ? -slack : _tol;
         in.max_abs = max_lo;
+        in.strict_tol = _tol;
         in.per_row = opt.per_row > 0 ? opt.per_row : (large ? 8 : 32);
         cands.clear();
         pricer(in, cands);

@@ -28,7 +28,7 @@ dependencies = ["numpy"]
 torch = ["torch"]
 # scipy is the reference solver the tests compare against.
 test = ["pytest", "scipy"]
-docs = ["mkdocs-material", "mkdocstrings[python]", "mkdocs-glightbox", "ruff"]
+docs = ["mkdocs-material", "mkdocstrings[python]", "mkdocs-glightbox", "pymdown-extensions<12", "ruff"]
 
 [project.urls]
 Homepage = "https://github.com/keckj/deblais"

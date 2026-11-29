@@ -57,6 +57,35 @@ namespace deblais {
     integer,
   };
 
+  /**
+   * @brief Which cloud the solver treats as the sources.
+   *
+   * The optimal plan of the swapped problem, transposed, is an optimal plan
+   * of the problem: the choice only changes the speed. The plan, the cost and
+   * the potentials are always returned for the problem as given.
+   */
+  enum class Orientation {
+    /**
+     * @brief Swapped when the sources are the more concentrated cloud, on
+     *        assignment problems only.
+     *
+     * Assignment problems (same number of points, uniform masses, auctions
+     * on) in dimension 2 and above, from AutoThresholds::orientation points:
+     * the clouds are swapped when the typical distance between neighbouring
+     * sources is below AutoThresholds::orientation_ratio times that of the
+     * targets (measured on a sample of 2048 points of each cloud). The
+     * auctions then bid from the spread out cloud, which avoids the price
+     * wars of many sources competing for few targets: 500 000 Gaussian
+     * points against a uniform cube are solved 6 times faster. Other
+     * problems are solved as given.
+     */
+    automatic,
+    /** @brief The sources are the sources. */
+    as_given,
+    /** @brief The targets are the sources. Valid for every problem. */
+    swapped,
+  };
+
   /** @brief Outcome of a solve. */
   enum class Status {
     /**
@@ -133,6 +162,8 @@ namespace deblais {
      * the simplex. The final simplex still certifies the optimum.
      */
     bool auction = true;
+    /** @brief Which cloud the solver treats as the sources, see Orientation. */
+    Orientation orientation = Orientation::automatic;
     /** @brief Arcs kept per source in the pool of the simplex. 0: automatic. */
     int pool = 0;
     /** @brief Threads that price ahead of the simplex on large problems. Negative: automatic. */
@@ -168,6 +199,8 @@ namespace deblais {
     int threads = 1;
     /** @brief True when the solver ran on integer flows. */
     bool integer_flows = false;
+    /** @brief True when the solver ran on the swapped problem (see Orientation). */
+    bool swapped = false;
     /** @brief Largest violation of the reduced costs when the status is Status::stalled, 0 otherwise. */
     double max_violation = 0;
   };

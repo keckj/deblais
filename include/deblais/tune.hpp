@@ -66,17 +66,6 @@ namespace deblais {
     double margin = 0.03;
   };
 
-  namespace detail {
-
-    inline bool uniformMasses(const Cloud& c) {
-      if (!c.masses) return true;
-      for (std::size_t i = 1; i < c.size; ++i)
-        if (c.masses[i] != c.masses[0]) return false;
-      return true;
-    }
-
-  }  // namespace detail
-
   /**
    * @brief Finds the fastest options for two clouds on this machine.
    *
@@ -91,7 +80,8 @@ namespace deblais {
    *    when it gets faster;
    * 3. the size of the coarsest level of the multiscale start
    *    (Options::min_size), from 100 to 30 000 points;
-   * 4. the auctions of assignment problems;
+   * 4. the auctions of assignment problems, and which cloud the solver
+   *    treats as the sources (Options::orientation, dimension 2 and above);
    * 5. the sweeps and the cell size of the domain decomposition.
    *
    * Steps 2 to 5 are repeated while one of them changes something, three
@@ -146,6 +136,7 @@ namespace deblais {
     best.sweeps = r.sweeps;
     best.cell = r.cell;
     best.min_size = r.min_size;
+    best.orientation = detail::swapClouds<D>(source, target, best) ? Orientation::swapped : Orientation::as_given;
     solve<D>(source, target, best);  // warms the threads and the memory up
     double time = measure(best, tu.plan);
     tu.seconds_automatic = time;
@@ -153,7 +144,7 @@ namespace deblais {
     // Keeps a candidate when it is faster by the margin
     const auto same = [](const Options& a, const Options& b) {
       return a.method == b.method && a.threads == b.threads && a.sweeps == b.sweeps && a.cell == b.cell &&
-             a.min_size == b.min_size && a.auction == b.auction;
+             a.min_size == b.min_size && a.auction == b.auction && a.orientation == b.orientation;
     };
     const auto attempt = [&](const Options& o) {
       if (out()) return false;
@@ -251,6 +242,12 @@ namespace deblais {
         if (pass == 0 && n1 == n2 && detail::uniformMasses(source) && detail::uniformMasses(target)) {
           Options o = best;
           o.auction = !best.auction;
+          changed |= attempt(o);
+        }
+        //    Orientation, unless the caller chose one
+        if (pass == 0 && D >= 2 && base.orientation == Orientation::automatic) {
+          Options o = best;
+          o.orientation = best.orientation == Orientation::swapped ? Orientation::as_given : Orientation::swapped;
           changed |= attempt(o);
         }
         // 5. Domain decomposition: sweeps per level and size of the cells

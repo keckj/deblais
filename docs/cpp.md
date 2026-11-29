@@ -50,6 +50,43 @@ it; the compile time grows with it. `solve<D>` has no such limit.
 The calls are reentrant, and a solve uses its own threads: do not call
 `solve` from inside an OpenMP parallel region expecting nested speed-ups.
 
+## Grids
+
+```cpp
+template <int D>
+struct Grid {
+  const double* masses = nullptr;     // one mass per cell, row-major (last axis fastest)
+  std::array<std::size_t, D> shape;   // cells along each axis
+  std::array<double, D> spacing;      // 1 by default
+  std::array<double, D> origin;       // 0 by default
+  std::size_t size() const;           // number of cells
+  std::vector<double> points() const; // coordinates of the cells, row-major
+};
+
+template <int D>
+Plan solveGrid(const Grid<D>& source, const Grid<D>& target, const Options& options = {});
+```
+
+The cell \((k_0, \dots, k_{D-1})\) sits at
+\(x_d = \text{origin}_d + k_d \, \text{spacing}_d\). `solveGrid` gives the
+same plan as `solve` on the points of the cells, indexed by the row-major
+flat index of the cells; the two grids can differ in shape, spacing and
+origin. Zero cells are allowed: they are left out of the solve and their
+potentials completed afterwards. For the squared cost this completion, and
+`certify` on the plan, use the separable \(c\)-transform of the grids
+(linear in the number of cells), so whole images can be passed as they are.
+
+```cpp
+std::vector<double> a(512 * 512), b(512 * 512);  // two images, same total mass
+deblais::Grid<2> A, B;
+A.masses = a.data(); A.shape = {512, 512};
+B.masses = b.data(); B.shape = {512, 512};
+const deblais::Plan plan = deblais::solveGrid<2>(A, B);
+```
+
+`solve` detects grids by itself (any order of the points, rectilinear
+spacings), so `solveGrid` is a convenience, not a requirement.
+
 ## `Cloud`
 
 ```cpp
@@ -78,11 +115,12 @@ target masses are rescaled to the total of the source masses.
 | `int sweeps` | -1 | sweeps of the domain decomposition per level, < 0: automatic (2). 0 turns `decomposition` into `multiscale` |
 | `int cell` | 0 | sources per basic cell of the domain decomposition, 0: automatic (384 below 300 000 points, 512 above) |
 | `bool auction` | `true` | use an auction on the levels of assignment problems |
+| `Orientation orientation` | `automatic` | which cloud the solver treats as the sources: `automatic` (swapped on assignment problems whose sources are concentrated, see [Automatic mode](automatic-mode.md)), `as_given`, `swapped`. The plan is always returned from `source` to `target` |
 | `int pool` | 0 | arcs kept per source by the simplex, 0: automatic |
 | `int helpers` | -1 | pricing helper threads of the simplex, < 0: automatic |
 | `int min_size` | 0 | size of the coarsest level of the multiscale start, 0: automatic (100 to 3000, a sixth of the points at most) |
 
-The last six are tuning knobs. The defaults are the measured best on the
+The last seven are tuning knobs. The defaults are the measured best on the
 problems of the [Performance](performance.md) page; none of them changes the
 result. `tune` measures them on your clouds: see [Tuning](#tuning).
 
@@ -110,7 +148,8 @@ the rescaled \(b\)).
 `Stats` holds the counters of the solve: `seconds`, `seconds_start`
 (ordering of the points and multiscale start), `pivots` and `passes` of the
 final simplex, `levels`, `local_problems`, `auction_bids`, `threads`,
-`integer_flows`, `max_violation`.
+`integer_flows`, `max_violation`, and `swapped` (the solver ran on the
+transposed problem, see `Options::orientation`).
 
 ## Automatic mode
 

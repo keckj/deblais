@@ -3,10 +3,13 @@
 // Tests of the C++ library, without a test framework: every solve is checked
 // by its dual certificate (marginals, duality gap, dual feasibility over all
 // the pairs), which proves optimality without a reference solver.
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -393,13 +396,140 @@ namespace {
     CHECK(std::string(deblais::version) == DEBLAIS_VERSION_STRING);
   }
 
+  void orientation() {
+    using deblais::Orientation;
+    Options as_given, swapped;
+    as_given.orientation = Orientation::as_given;
+    swapped.orientation = Orientation::swapped;
+    for (int dim = 1; dim <= 3; ++dim)
+      for (Masses m : {uniform, real, integer})
+        for (auto [n1, n2] : {std::pair<int, int>{1, 9}, {64, 64}, {300, 211}, {2500, 2500}}) {
+          const Problem p = random(dim, n1, n2, m, 31 * dim + n1);
+          const Plan a = solveChecked(p, as_given), b = solveChecked(p, swapped);
+          CHECK(!a.stats.swapped && b.stats.swapped);
+          CHECK_NEAR(b.cost, a.cost, 1e-11);
+        }
+    // totals that differ within the tolerance: the plan carries the mass of the sources
+    Problem p = random(2, 700, 500, real, 5);
+    for (double& v : p.b) v *= 1 + 1e-8;
+    const Plan q = solveChecked(p, swapped);
+    double total = 0;
+    for (double v : q.mass) total += v;
+    CHECK_NEAR(total, 1, 1e-14);
+    // automatic: swapped when the sources are concentrated, large assignment problems only
+    const auto concentrated = [](std::size_t n, bool sources) {
+      Problem c = random(2, n, n, uniform, 9);
+      std::mt19937_64 rng(4);
+      std::normal_distribution<double> N(0.5, 0.03);
+      for (double& v : sources ? c.x : c.y) v = N(rng);
+      return c;
+    };
+    const std::size_t big = deblais::AutoThresholds::orientation;
+    const Plan s = solveChecked(concentrated(big, true)), t = solveChecked(concentrated(big, false));
+    CHECK(s.stats.swapped && !t.stats.swapped);
+    CHECK_NEAR(s.cost, solveChecked(concentrated(big, true), as_given).cost, 1e-11);
+    CHECK(!solveChecked(concentrated(big - 1, true)).stats.swapped);
+    Options no_auction;
+    no_auction.auction = false;
+    CHECK(!solveChecked(concentrated(big, true), no_auction).stats.swapped);
+  }
+
+
+  // Grids: separable c-transform against brute force, solveGrid, and the
+  // grid paths of the completion of the potentials and of certify().
+  void grids() {
+    std::mt19937_64 rng(11);
+    std::uniform_real_distribution<double> U(0, 1);
+    // A lattice with irregular spacings, its points in any order
+    const auto lattice = [&](const std::array<int, 3>& shape, int dim) {
+      std::vector<double> ax[3], p;
+      for (int d = 0; d < dim; ++d)
+        for (double x = U(rng), k = 0; k < shape[d]; ++k, x += 0.2 + U(rng)) ax[d].push_back(x);
+      int n = 1;
+      for (int d = 0; d < dim; ++d) n *= shape[d];
+      std::vector<int> order(n);
+      for (int k = 0; k < n; ++k) order[k] = k;
+      std::shuffle(order.begin(), order.end(), rng);
+      for (int k : order)
+        for (int d = 0; d < dim; ++d, k /= shape[d - 1]) p.push_back(ax[d][k % shape[d]]);
+      return p;
+    };
+    {
+      const auto pa = lattice({13, 6, 1}, 2), pb = lattice({7, 11, 1}, 2);
+      const auto A = deblais::detail::findLattice<2>(Cloud(pa.data(), pa.size() / 2));
+      const auto B = deblais::detail::findLattice<2>(Cloud(pb.data(), pb.size() / 2));
+      CHECK(A && B);
+      if (A && B) {
+        const std::size_t na = pa.size() / 2, nb = pb.size() / 2;
+        std::vector<double> g(nb), h(nb), out;
+        std::vector<std::int64_t> arg;
+        for (std::size_t j = 0; j < nb; ++j) g[j] = j % 4 == 0 ? std::numeric_limits<double>::infinity() : 3 * U(rng);
+        for (std::size_t c = 0; c < nb; ++c) h[c] = g[B->point[c]];
+        deblais::detail::separableTransform<2>(*B, h, *A, out, arg);
+        for (std::size_t c = 0; c < na; ++c) {
+          const std::size_t i = A->point[c];
+          double best = std::numeric_limits<double>::infinity();
+          for (std::size_t j = 0; j < nb; ++j)
+            best = std::min(best, (pa[2 * i] - pb[2 * j]) * (pa[2 * i] - pb[2 * j]) +
+                                      (pa[2 * i + 1] - pb[2 * j + 1]) * (pa[2 * i + 1] - pb[2 * j + 1]) + g[j]);
+          CHECK_NEAR(out[c], best, 1e-12);
+        }
+      }
+      std::vector<double> dup = pa;
+      dup.insert(dup.end(), pa.begin(), pa.begin() + 2);  // a point twice: no lattice
+      CHECK(!deblais::detail::findLattice<2>(Cloud(dup.data(), dup.size() / 2)));
+    }
+    // solveGrid: same plan as solve on the points of the cells, empty cells completed
+    std::vector<double> a(40 * 30), b(30 * 45);
+    for (std::size_t k = 0; k < a.size(); ++k) a[k] = (k / 30) % 40 < 25 && k % 30 > 5 ? U(rng) : 0;
+    for (std::size_t k = 0; k < b.size(); ++k) b[k] = k % 45 > 20 ? U(rng) : 0;
+    double ta = 0, tb = 0;
+    for (double v : a) ta += v;
+    for (double v : b) tb += v;
+    for (double& v : b) v *= ta / tb;
+    deblais::Grid<2> A, B;
+    A.masses = a.data();
+    A.shape = {40, 30};
+    B.masses = b.data();
+    B.shape = {30, 45};
+    B.spacing = {1.3, 0.8};
+    B.origin = {-5, 2};
+    const Plan p = deblais::solveGrid<2>(A, B);
+    const std::vector<double> x = A.points(), y = B.points();
+    CHECK_NEAR(x[2 * 31], 1, 0);  // row-major: cell (1, 1)
+    CHECK_NEAR(x[2 * 31 + 1], 1, 0);
+    CHECK_NEAR(y[2 * 46], -5 + 1.3, 1e-15);
+    const Cloud cx(x.data(), a.size(), a.data()), cy(y.data(), b.size(), b.data());
+    const Plan q = deblais::solve<2>(cx, cy);
+    CHECK_NEAR(p.cost, q.cost, 1e-12 * q.cost);
+    const Certificate c = deblais::certify<2>(cx, cy, p);  // grid path
+    CHECK(c.optimal(1e-9));
+    // the same check over all the pairs, by brute force
+    double worst = -1e300;
+    for (std::size_t i = 0; i < a.size(); ++i)
+      for (std::size_t j = 0; j < b.size(); ++j) {
+        const double e0 = x[2 * i] - y[2 * j], e1 = x[2 * i + 1] - y[2 * j + 1];
+        worst = std::max(worst, p.potential_source[i] + p.potential_target[j] - (e0 * e0 + e1 * e1));
+      }
+    CHECK(worst <= 1e-9 * 3000);
+    deblais::Grid<2> bad = A;
+    bad.spacing[1] = 0;
+    bool thrown = false;
+    try {
+      deblais::solveGrid<2>(bad, B);
+    } catch (const std::invalid_argument&) {
+      thrown = true;
+    }
+    CHECK(thrown);
+  }
+
 }  // namespace
 
 int main() {
   const std::pair<const char*, std::function<void()>> tests[] = {
       {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
       {"known solutions", knownSolutions}, {"degenerate inputs", degenerateInputs},
-      {"other costs", otherCosts},
+      {"other costs", otherCosts},        {"orientation", orientation},       {"grids", grids},
       {"invalid inputs", invalidInputs},   {"interfaces", interfaces},       {"tuning", tuning}};
   for (const auto& [name, test] : tests) {
     const int before = failures;

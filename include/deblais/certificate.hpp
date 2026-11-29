@@ -12,11 +12,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <vector>
 
 #include "detail/cost.hpp"
+#include "detail/grid.hpp"
 #include "detail/parallel.hpp"
 #include "plan.hpp"
 
@@ -123,6 +125,31 @@ namespace deblais {
       return r;
     }
     double worst = -std::numeric_limits<double>::infinity(), largest = 0;
+    // Two grids and the squared cost: the worst pair of each source by the
+    // separable c-transform (detail/grid.hpp), its value recomputed exactly,
+    // and the largest cost from the extremes of the axes.
+    if (plan.p == 2 && (double)n1 * (double)n2 > 64.0 * D * (double)(n1 + n2))
+      if (const auto A = detail::findLattice<D>(source)) {
+        if (const auto B = detail::findLattice<D>(target)) {
+          std::vector<double> h(n2), out;
+          std::vector<std::int64_t> arg;
+          for (std::size_t b = 0; b < n2; ++b) h[b] = -plan.potential_target[B->point[b]];
+          detail::separableTransform<D>(*B, h, *A, out, arg);
+          const long cells = (long)n1;
+          DEBLAIS_OMP(parallel for schedule(static) reduction(max : worst))
+          for (long a = 0; a < cells; ++a) {
+            const std::size_t i = A->point[a], j = B->point[arg[a]];
+            worst = std::max(worst, plan.potential_source[i] + plan.potential_target[j] - cost(i, j));
+          }
+          for (int d = 0; d < D; ++d) {
+            const double e = std::max(std::abs(A->axis[d].back() - B->axis[d].front()),
+                                      std::abs(B->axis[d].back() - A->axis[d].front()));
+            largest += e * e;
+          }
+          r.dual_violation = largest > 0 ? worst / largest : worst;
+          return r;
+        }
+      }
     const long rows = (long)n1;
     DEBLAIS_OMP(parallel for schedule(static) reduction(max : worst, largest))
     for (long i = 0; i < rows; ++i)

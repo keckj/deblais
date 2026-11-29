@@ -126,16 +126,78 @@ namespace deblais::detail {
         for (int b = b0; b < b1; ++b) bv[b] = *std::max_element(v.begin() + b * FB, v.begin() + std::min(n, (b + 1) * FB));
         sv[g] = *std::max_element(bv.begin() + b0, bv.begin() + b1);
       }
+      affineBlocks();
     }
 
-    // lower bound of the cost from x to the box b of the family lo / hi
-    inline double boxDist2(const double *x, const std::vector<double> *lo, const std::vector<double> *hi, int b) {
+    // Squared cost: c(x, y) - v(y) = |x|^2 - 2 x.y + w(y) with w = |y|^2 - v.
+    // On every block, an affine minorant w(y_j) >= g.y_j + c (g: twice the
+    // mean of the sources that own the block), so that c - v >= |x|^2 +
+    // (g - 2x).y + c, bounded on the box. It is much tighter than the
+    // distance to the box minus the largest price when the prices of a block
+    // differ a lot, as they do after a price war. v only goes down: the
+    // minorants stay valid until the next refresh.
+    std::vector<double> bg[DIM], bc, sg[DIM], sc;
+    void affineBlocks() {
+      if constexpr (!decltype(cost.h)::squared) return;
+      for (int d = 0; d < DIM; ++d) bg[d].resize(nb), sg[d].resize(ns);
+      bc.resize(nb), sc.resize(ns);
+      DEBLAIS_OMP(parallel for schedule(static))
+      for (int g = 0; g < ns; ++g) {
+        const int b0 = g * SB, b1 = std::min(nb, b0 + SB);
+        double sm[DIM] = {};
+        int sk = 0;
+        for (int b = b0; b < b1; ++b) {
+          const int j0 = b * FB, j1 = std::min(n, j0 + FB);
+          double m[DIM] = {};
+          int k = 0;
+          for (int j = j0; j < j1; ++j) {
+            const int i = owner[j];
+            if (i < 0) continue;
+            for (int d = 0; d < DIM; ++d) m[d] += cost.xs[d][i];
+            ++k;
+          }
+          for (int d = 0; d < DIM; ++d) sm[d] += m[d], bg[d][b] = k ? 2 * m[d] / k : 0;
+          sk += k;
+          double c = std::numeric_limits<double>::infinity();
+          for (int j = j0; j < j1; ++j) {
+            double w = -v[j];
+            for (int d = 0; d < DIM; ++d) w += cost.ys[d][j] * (cost.ys[d][j] - bg[d][b]);
+            c = std::min(c, w);
+          }
+          bc[b] = c;
+        }
+        for (int d = 0; d < DIM; ++d) sg[d][g] = sk ? 2 * sm[d] / sk : 0;
+        double c = std::numeric_limits<double>::infinity();
+        for (int j = b0 * FB; j < std::min(n, b1 * FB); ++j) {
+          double w = -v[j];
+          for (int d = 0; d < DIM; ++d) w += cost.ys[d][j] * (cost.ys[d][j] - sg[d][g]);
+          c = std::min(c, w);
+        }
+        sc[g] = c;
+      }
+    }
+
+    // lower bound of c - v from x (|x|^2 = x2) over the box b of the family
+    // lo / hi: distance to the box minus the largest price, and the affine
+    // bound for the squared cost
+    inline double boxBound(const double *x, double x2, const std::vector<double> *lo, const std::vector<double> *hi,
+                           const std::vector<double> &vmax, const std::vector<double> *gg,
+                           const std::vector<double> &cc, int b) {
       double s = 0;
       for (int d = 0; d < DIM; ++d) {
         const double t = std::max(0.0, std::max(lo[d][b] - x[d], x[d] - hi[d][b]));
         s += t * t;
       }
-      return cost.h(s);
+      double r = cost.h(s) - vmax[b];
+      if constexpr (decltype(cost.h)::squared) {
+        double a = x2 + cc[b];
+        for (int d = 0; d < DIM; ++d) {
+          const double sl = gg[d][b] - 2 * x[d];
+          a += sl > 0 ? sl * lo[d][b] : sl * hi[d][b];
+        }
+        r = std::max(r, a);
+      }
+      return r;
     }
 
     // Pool of i := its (at most cap) best arcs with c - v < B; L[i] := bound of the others
@@ -145,16 +207,27 @@ namespace deblais::detail {
       double xi[DIM];
       const double *yp[DIM];
       for (int d = 0; d < DIM; ++d) xi[d] = cost.xs[d][i], yp[d] = cost.ys[d].data();
+      double x2 = 0;
+      for (int d = 0; d < DIM; ++d) x2 += xi[d] * xi[d];
       double wk[64];
       int jk[64], c = 0;
       double lim = B;   // nothing at or above lim is wanted
       double out = B;   // bound of what is left out
-      // blocks around the source first (targets in Hilbert order): tight limit early
-      for (int g = 0; g < ns; ++g) {
-        if (boxDist2(xi, slo, shi, g) - sv[g] >= lim) continue;
+      // groups of blocks around the current target of i first (targets in
+      // Hilbert order: g0, g0 + 1, g0 - 1, g0 + 2, ...): tight limit early
+      int g0 = 0;
+      if (const int hint = asg[i] >= 0 ? asg[i] : cnt[i] > 0 ? pj[base] : -1; hint >= 0) g0 = hint / (FB * SB);
+      const int below = g0, above = ns - 1 - g0, both = std::min(below, above);
+      for (int step = 0; step < ns; ++step) {
+        const int half = (step + 1) / 2;
+        const int g = step == 0       ? g0
+                      : half <= both  ? (step & 1 ? g0 + half : g0 - half)
+                      : below > above ? g0 - (step - both)
+                                      : g0 + (step - both);
+        if (boxBound(xi, x2, slo, shi, sv, sg, sc, g) >= lim) continue;
         const int b1 = std::min(nb, (g + 1) * SB);
         for (int b = g * SB; b < b1; ++b) {
-          if (boxDist2(xi, blo, bhi, b) - bv[b] >= lim) continue;
+          if (boxBound(xi, x2, blo, bhi, bv, bg, bc, b) >= lim) continue;
           const int j1 = std::min(n, (b + 1) * FB);
           for (int j = b * FB; j < j1; ++j) {
             double w = 0;
@@ -296,6 +369,7 @@ namespace deblais::detail {
       std::vector<std::vector<int>> loc(T);
 
       buildBlocks();
+      affineBlocks();
       DEBLAIS_OMP(parallel for schedule(dynamic, 256))
       for (int i = 0; i < n; ++i) rowScan(i, cost.cost(i, asg[i]) - v[asg[i]] + o.pool_thr);
 

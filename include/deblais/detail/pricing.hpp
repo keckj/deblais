@@ -34,6 +34,7 @@ namespace deblais::detail {
     double tol;              ///< keep an arc only if rc < -tol
     double max_abs;          ///< bound on |u|, |v| within a component (for float filters)
     int per_row;             ///< number of arcs wanted per row
+    double strict_tol = 0;   ///< an arc violates the optimality when rc < -strict_tol (tol can be looser)
   };
 
   /// A pricer appends the best arcs of every row (rc < -tol) to the list

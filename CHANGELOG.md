@@ -5,6 +5,45 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## 0.3.0 (2026-11-29)
+
+### Added
+
+- **Grids**: `deblais::solveGrid` and `deblais::Grid<D>` in C++,
+  `deblais.solve_grid` in Python, solve the transport between two grids of
+  masses (images, volumes), with their own shapes, spacings and origins. The
+  cells are indexed row-major (NumPy order), and empty cells are allowed.
+- **Separable c-transform on grids.** When both clouds fill a regular or
+  rectilinear grid (any order of the points) and the cost is the squared
+  distance, the potentials of the zero-mass points are completed and
+  `certify` checks all the pairs by lower envelopes of parabolas, one axis
+  after the other: linear in the number of cells instead of quadratic. On
+  two DOTmark images of 512 x 512 pixels, the completion goes from 6.6 s to
+  2 ms and `certify` from 10 s to 5 ms, so whole images cost the same as
+  their non zero pixels. The same transform skips the last pricing pass of
+  the simplex when it proves that no arc is violated.
+- **Orientation**: `Options::orientation` (`orientation=` in Python) chooses
+  which cloud the solver treats as the sources: `automatic`, `as_given`,
+  `swapped`. In automatic mode, assignment problems of 50 000 points and more
+  per cloud in dimension 2 and above are swapped when the sources are
+  concentrated, so that the auctions bid from the spread out cloud: 500 000
+  Gaussian points against a uniform cube are solved about 6 times faster.
+  The plan is always returned from `source` to `target`; `Stats::swapped`
+  (`stats["swapped"]`) tells how it ran. `tune` also tries both directions.
+
+### Changed
+
+- **Faster auctions after price wars.** The search of the best targets of a
+  bidder bounds whole blocks of targets with an affine minorant of the
+  prices, much tighter than the distance to the block when the prices of a
+  block differ a lot, and starts from the block of its current target.
+- **The auction is turned off later.** It now takes three failed auctions
+  *and* failures above 5 % of the auctions started (with a grace of a few
+  hundred auctions): a few price wars early on no longer turn it off for the
+  whole solve, which cost up to 4 times on concentrated clouds.
+- The domain decomposition splits up to three coordinates in dimension 3
+  and above, instead of two.
+
 ## 0.2.0 (2026-11-28)
 
 ### Added
