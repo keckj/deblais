@@ -233,7 +233,7 @@ two solvers for the two ways of computing discrete-discrete optimal transport.
 | Problem | exact optimal transport | entropic transport: Sinkhorn divergences, kernel norms (MMD), Hausdorff |
 | Algorithm | network simplex, domain decomposition | Sinkhorn iterations |
 | Result | optimal sparse plan, exact cost, certificate | a smooth loss, with a blur that trades accuracy for speed |
-| Runs on | CPUs | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, CPUs |
+| Runs on | single CPU | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, CPUs |
 | Interface | C++17 headers, NumPy, PyTorch | PyTorch, drop-in replacement of GeomLoss |
 
 Take deblais for a plan, an assignment or a reference value; take remblais for

@@ -9,7 +9,7 @@ name the two ends of the same transport, and two twin libraries:
 | Problem | exact optimal transport | entropic optimal transport: Sinkhorn divergences, and kernel norms (MMD), Hausdorff divergences |
 | Algorithm | network simplex, multiscale, domain decomposition | Sinkhorn iterations with \(\varepsilon\)-scaling, multiscale |
 | Result | an optimal vertex: sparse plan, exact cost, dual certificate | a smooth loss, with a blur parameter that trades accuracy for speed |
-| Runs on | CPUs (OpenMP) | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, and CPUs |
+| Runs on | single CPU (OpenMP) | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, and CPUs |
 | Cost functions | powers of the distance \(\lvert x - y \rvert^p\), squared Euclidean by default | any cost or kernel formula |
 | Data | point clouds, dimension \(1 \le d \le 8\) | point clouds in any dimension, images and volumes |
 | Interface | C++17 headers; Python for NumPy and PyTorch | Python for PyTorch, drop-in replacement of GeomLoss |
