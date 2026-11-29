@@ -214,6 +214,19 @@ The protocol, the fitted exponents, the three families of masses, the
 scaling with the number of threads and the command lines that reproduce
 these numbers are on the [Performance](https://keckj.github.io/deblais/performance/) page.
 
+### DOTmark
+
+On [DOTmark](https://arxiv.org/abs/1610.03368), the reference benchmark of
+optimal transport between images, deblais solves all 2 250 problems, from
+32 × 32 to 512 × 512 pixels, on a laptop (Intel Core Ultra 9 185H). At
+512 × 512 the median pair takes 17 s on 1 thread and 5.9 s on 16 threads,
+3 to 24 times less than GridOT, the fastest other exact solver at that size,
+on the pairs where both ran;
+the dense network simplex runs out of memory on most pairs at 256 × 256. The details,
+per class, and the comparison with GridOT, MatryoshkaIIO, the R shielding,
+BSP-OT and the GPU solvers HALO and HOT are on the
+[DOTmark](https://keckj.github.io/deblais/dotmark/) page.
+
 ## deblais and remblais
 
 deblais and [remblais](https://github.com/keckj/remblais) are twin projects:

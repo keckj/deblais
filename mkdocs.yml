@@ -82,6 +82,7 @@ nav:
   - 'Example: Paris to London': paris-london.md
   - deblais and remblais: remblais.md
   - Performance: performance.md
+  - 'Benchmark: DOTmark': dotmark.md
   - C++ API reference: cpp.md
   - Python API reference: python.md
   - References: references.md
