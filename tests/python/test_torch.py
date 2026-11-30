@@ -128,6 +128,20 @@ def test_gradient_of_other_costs(p):
     assert torch.isfinite(z.grad).all()
 
 
+def test_map_in_half_precision_keeps_finite_coordinates_and_native_masses():
+    x = torch.tensor([1000.], dtype=torch.float16)
+    a = torch.tensor([100.], dtype=x.dtype)
+    torch.testing.assert_close(deblais.solve(x, x, a, a).map(), x[:, None])
+
+    costs = torch.zeros(2, 2, dtype=torch.float16)
+    plan = deblais.solve_matrix(costs, [1e120, 0.], [2.5e119, 7.5e119])
+    labels = torch.tensor([1000., 2000.], dtype=torch.float64, requires_grad=True)
+    mapped = plan.map(labels)
+    torch.testing.assert_close(mapped, labels.new_tensor([1750., float("nan")]), equal_nan=True)
+    gradient, = torch.autograd.grad(mapped[0], labels)
+    torch.testing.assert_close(gradient, labels.new_tensor([.25, .75]))
+
+
 def test_high_power_of_a_unit_length_displacement():
     x = torch.zeros(1, 4, dtype=torch.float64, requires_grad=True)
     y = torch.full_like(x, 0.5)

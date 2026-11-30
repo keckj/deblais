@@ -45,6 +45,34 @@ def _masses(v: Any, n: int, name: str) -> np.ndarray | None:
     return np.ascontiguousarray(m, dtype=np.float64)
 
 
+
+def _numpy_barycenter(source, target, mass, values, n, *, with_weights=False):
+    # The product of two finite doubles and their row total fit in extended precision.
+    mass = np.asarray(mass, dtype=np.longdouble)
+    flat = np.asarray(values, dtype=np.longdouble).reshape(len(values), -1)
+    out = np.zeros((n, flat.shape[1]), dtype=np.longdouble)
+    row = np.zeros(n, dtype=np.longdouble)
+    np.add.at(row, source, mass)
+    moments = mass[:, None] * flat[target]
+    np.add.at(out, source, moments)
+    # Opposite moments can cancel even in extended precision. Recompute just
+    # the affected row/coordinate from the original binary floating values.
+    arcs, columns = np.nonzero(np.abs(moments) * np.finfo(float).eps > np.abs(out[source]))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        result = (out / row[:, None]).astype(np.float64)
+    if arcs.size:
+        from fractions import Fraction
+
+        for i, d in set(zip(source[arcs], columns)):
+            start, end = source.searchsorted([i, i + 1])
+            weights = [Fraction(float(m)) for m in mass[start:end]]
+            prices = (Fraction(float(flat[j, d])) for j in target[start:end])
+            result[i, d] = float(sum(w * v for w, v in zip(weights, prices)) / sum(weights))
+    if with_weights:
+        return result, (mass / row[source]).astype(np.float64)
+    return result
+
+
 class Plan:
     r"""An optimal transport plan and its dual certificate.
 
@@ -83,7 +111,7 @@ class Plan:
     """
 
     __slots__ = ("cost", "source", "target", "mass", "potential_source", "potential_target", "p", "status", "method",
-                 "shape", "stats", "_y")
+                 "shape", "stats", "_y", "_map_mass")
 
     def __init__(self, **fields: Any) -> None:
         for name, value in fields.items():
@@ -143,7 +171,8 @@ class Plan:
         :param y: values carried by the targets, of shape ``(m,)`` or
             ``(m, ...)``. Defaults to the target points when available. For a matrix plan, pass these values explicitly.
         :returns: an array of shape ``(n, ...)``; the rows of the sources of
-            zero mass are NaN.
+            zero mass are NaN. PyTorch uses the common floating dtype of the
+            plan and the target values.
         """
         y = self._y if y is None else y
         if y is None:
@@ -151,19 +180,36 @@ class Plan:
         if _is_torch(self.mass):
             import torch
 
-            y = torch.as_tensor(y, device=self.mass.device)
-            flat = y.reshape(y.shape[0], -1).to(self.mass.dtype)
-            out = torch.zeros((self.shape[0], flat.shape[1]), dtype=flat.dtype, device=flat.device)
-            out.index_add_(0, self.source, self.mass[:, None] * flat[self.target])
-            row = torch.zeros(self.shape[0], dtype=flat.dtype, device=flat.device).index_add_(0, self.source, self.mass)
-            return (out / row[:, None]).reshape((self.shape[0],) + tuple(y.shape[1:]))
+            y = torch.as_tensor(y if _is_torch(y) else np.asarray(y), device=self.mass.device)
+            if y.ndim < 1 or y.shape[0] != self.shape[1]:
+                raise ValueError("deblais: map needs one value per target")
+            dtype = torch.promote_types(self.mass.dtype, y.dtype) if y.is_floating_point() else self.mass.dtype
+            flat = y.reshape(y.shape[0], -1).double()
+            mass = torch.as_tensor(getattr(self, "_map_mass", self.mass), dtype=torch.float64, device=y.device)
+            row = mass.new_zeros(self.shape[0]).index_add_(0, self.source, mass)
+            weights = mass / row[self.source]
+            out = flat.new_zeros(self.shape[0], flat.shape[1])
+            moments = weights[:, None] * flat[self.target]
+            out.index_add_(0, self.source, moments)
+            precision = torch.finfo(weights.dtype)
+            cancellation = (moments.abs() * precision.eps > out[self.source].abs()).any()
+            # A weight may underflow before it multiplies a large value. Use
+            # the wider CPU accumulator for these rows or severe cancellation.
+            if bool(cancellation | (weights < precision.tiny).any()
+                    | (~torch.isfinite(out)).any() | (~torch.isfinite(row)).any()):
+                raw, normal = _numpy_barycenter(_numpy(self.source), _numpy(self.target), _numpy(mass),
+                                                 _numpy(flat), self.shape[0], with_weights=True)
+                out = torch.as_tensor(raw, device=y.device)
+                if flat.requires_grad:
+                    changes = flat - flat.detach()
+                    weights = torch.as_tensor(normal, device=y.device)
+                    out = out.index_add(0, self.source, weights[:, None] * changes[self.target])
+            out = out.masked_fill(row[:, None] == 0, float("nan"))
+            return out.to(dtype).reshape((self.shape[0],) + tuple(y.shape[1:]))
         y = np.asarray(y)
-        flat = y.reshape(y.shape[0], -1).astype(np.float64, copy=False)
-        out = np.zeros((self.shape[0], flat.shape[1]))
-        np.add.at(out, self.source, self.mass[:, None] * flat[self.target])
-        row = np.bincount(self.source, weights=self.mass, minlength=self.shape[0])
-        with np.errstate(invalid="ignore", divide="ignore"):
-            out = out / row[:, None]
+        if y.ndim < 1 or y.shape[0] != self.shape[1]:
+            raise ValueError("deblais: map needs one value per target")
+        out = _numpy_barycenter(self.source, self.target, self.mass, y, self.shape[0])
         return out.reshape((self.shape[0],) + y.shape[1:])
 
     def assignment(self):
@@ -444,8 +490,12 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
             if _is_torch(m) and m.requires_grad:
                 mm = m.to(**double)
                 cost = cost + ((mm - mm.detach()) * torch.as_tensor(grad, **double)).sum().to(dtype)
+    if dtype != torch.float64:
+        # A positive arc may round to zero (or infinity) in the public tensor.
+        fields["_map_mass"] = r["mass"]
+    target_values = y.detach().reshape(py.shape) if py is not None and _is_torch(y) else py
     return Plan(cost=cost, source=src, target=tgt, mass=mass, potential_source=f, potential_target=g,
-                _y=None if py is None else torch.as_tensor(y, **to).reshape(py.shape).detach(), **fields)
+                _y=target_values, **fields)
 
 
 def wasserstein2(x, y, a=None, b=None, **options):
