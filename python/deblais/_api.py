@@ -16,6 +16,17 @@ def _is_torch(v: Any) -> bool:
     return type(v).__module__.partition(".")[0] == "torch" and hasattr(v, "detach")
 
 
+def _torch_input(v: Any):
+    """Keep tensors and directly shareable NumPy views, adapting other NumPy layouts for PyTorch."""
+    if _is_torch(v):
+        return v
+    array = np.asarray(v)
+    itemsize = max(array.itemsize, 1)
+    if not array.dtype.isnative or any(stride < 0 or stride % itemsize for stride in array.strides):
+        return array.astype(array.dtype.newbyteorder("="), order="C", copy=True)
+    return array
+
+
 def _numpy(v: Any) -> np.ndarray:
     """Bring real floating tensors to the solver's dtype before crossing the NumPy boundary."""
     if _is_torch(v):
@@ -180,7 +191,7 @@ class Plan:
         if _is_torch(self.mass):
             import torch
 
-            y = torch.as_tensor(y if _is_torch(y) else np.asarray(y), device=self.mass.device)
+            y = torch.as_tensor(_torch_input(y), device=self.mass.device)
             if y.ndim < 1 or y.shape[0] != self.shape[1]:
                 raise ValueError("deblais: map needs one value per target")
             dtype = torch.promote_types(self.mass.dtype, y.dtype) if y.is_floating_point() else self.mass.dtype
@@ -471,8 +482,8 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
         if p is None:  # dense cost entries
             prices = x[src, tgt].to(**double)
         else:
-            tx = torch.as_tensor(x, **double).reshape(shape[0], -1)
-            ty = torch.as_tensor(y, **double).reshape(py.shape)
+            tx = torch.as_tensor(_torch_input(x), **double).reshape(shape[0], -1)
+            ty = torch.as_tensor(y if _is_torch(y) else py, **double).reshape(py.shape)
             delta = tx[src] - ty[tgt]
             if p == 2:
                 prices = delta.square().sum(-1)
