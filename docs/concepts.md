@@ -95,6 +95,8 @@ each marginal error is below \(10^{-15}\). The full check requires
 `feasible_gap + marginal_cost_bound <= tol`. It bounds the mass to be
 reassigned using row deficits and column surpluses. On a forest it can
 tighten the bound by solving for feasible flows on the existing arcs.
+A zero-cost plan passes the full check only when its marginals can be
+restored at zero extra cost.
 
 The objective diagnostics use absolute units for a zero primal objective. The verifier
 retains the rounding tails of sums and products before
