@@ -41,6 +41,26 @@ void lineFlows() {
   const deblais::Cloud source{x.data(), 2}, shifted{target, 2};
   const auto p = deblais::solve<1>(source, shifted);
   check(p.cost == 0.5 && deblais::certify<1>(source, shifted, p).optimal(), "nonoptimal line potentials");
+
+  // Anchoring the first (distant, light) source makes the unit costs on
+  // the two heavy arcs disappear from the dual in double precision.
+  const double far[] = {-R, 0, 1}, near[] = {0, 1, 2};
+  const double weights[] = {std::ldexp(1.0, -54), 1, 1};
+  const deblais::Cloud X{far, 3, weights}, Y{near, 3, weights};
+  const auto repaired = deblais::solve<1>(X, Y);
+  const auto certificate = deblais::certify<1>(X, Y, repaired);
+  check(repaired.status == deblais::Status::optimal && repaired.cost == 3, "line dual recovery status");
+  check(certificate.dual == 3 && certificate.optimal(), "line dual recovery value");
+
+  // Unit-cost arcs in both clusters and a positive cross-cluster shipment.
+  // A representable offset for one cluster loses units in the other.
+  const double H = std::ldexp(1.0, 30);
+  const double left[] = {0, 1, 1, H, H + 1}, right[] = {1, 2, H, H + 1, H + 2};
+  const double bridge[] = {1, 1, std::ldexp(1.0, -60), 1, 1};
+  const deblais::Cloud L{left, 5, bridge}, T{right, 5, bridge};
+  const auto stalled = deblais::solve<1>(L, T);
+  check(stalled.status == deblais::Status::stalled && stalled.stats.max_violation >= 1, "unresolved line dual");
+  check(!deblais::certify<1>(L, T, stalled).optimal(), "unresolved line certificate");
 }
 
 void euclideanNorm() {

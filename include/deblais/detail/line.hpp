@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numeric>
 #include <type_traits>
 #include <vector>
@@ -33,8 +34,9 @@
 namespace deblais::detail {
 
   struct SqDist1D {
-    double operator()(double x, double y) const {
-      const double d = x - y;
+    template <typename T>
+    T operator()(T x, T y) const {
+      const T d = x - y;
       return d * d;
     }
   };
@@ -84,11 +86,21 @@ namespace deblais::detail {
       _cost = 0;
       for (int b = 0; b < nb; ++b) _cost += part[b];
       _has_pot = potentials;
-      if (potentials) dual(c);
+      if (potentials) {
+        dual(c);
+        if (!checkDual(c)) {
+          anchoredDual(c);
+          _dual_valid = checkDual(c);
+        } else {
+          _dual_valid = true;
+        }
+      }
     }
     void run() { run(SqDist1D()); }
 
     double totalCost() const { return _cost; }
+    bool dualValid() const { return _dual_valid; }
+    double residualBound() const { return _residual; }
 
     /// Number of arcs of the plan (at most n1 + n2 - 1).
     size_t arcs() const {
@@ -144,12 +156,13 @@ namespace deblais::detail {
     // Grow an expansion of nonoverlapping doubles with error-free TwoSum.
     // Only the current source/target imbalance needs extra precision. Its
     // word count is bounded by the binary64 exponent range, independently of n.
-    static void addResidual(std::vector<double>& words, double x) {
+    template <typename T>
+    static void addResidual(std::vector<T>& words, T x) {
       size_t count = 0;
-      for (double y : words) {
-        const double sum = x + y;
-        const double b = sum - x;
-        const double error = (x - (sum - b)) + (y - b);
+      for (T y : words) {
+        const T sum = x + y;
+        const T b = sum - x;
+        const T error = (x - (sum - b)) + (y - b);
         if (error != 0) words[count++] = error;
         x = sum;
       }
@@ -328,10 +341,141 @@ namespace deblais::detail {
         }
     }
 
+    // Add the smallest term last so that cancellation of a large pair does
+    // not erase the cost of a short occupied arc.
+    static long double sum3(long double a, long double b, long double c) {
+      if (std::abs(a) < std::abs(b)) std::swap(a, b);
+      if (std::abs(b) < std::abs(c)) std::swap(b, c);
+      return (a + b) + c;
+    }
+
+    template <typename Cost>
+    long double sourceIncrement(Cost c, int i, int j) const {
+      const long double x = _sx[i].k, next = _sx[i + 1].k, y = _sy[j].k;
+      if constexpr (std::is_same_v<Cost, SqDist1D>)
+        return (x - next) * ((x - y) + (next - y));
+      return c(x, y) - c(next, y);
+    }
+
+    // Expand a squared difference of original double coordinates only when
+    // rounding of the wide cost could affect the verification threshold.
+    static void addSquare(std::vector<long double>& words, long double x, long double y, int sign) {
+      const long double d = x - y, b = x - d;
+      const long double tail = (x - (d + b)) + (b - y);
+      const auto product = [&](long double a, long double b) {
+        const long double hi = a * b;
+        addResidual(words, sign * hi);
+        addResidual(words, sign * std::fma(a, b, -hi));
+      };
+      product(d, d);
+      if (tail != 0) {
+        product(2 * d, tail);
+        product(tail, tail);
+      }
+    }
+
+    // For left <= j <= right, C(i,j)-C(i+1,j) is nondecreasing (Monge).
+    // For a target owned by a later row, its violation at i is bounded by
+    // its support violation plus the intervening du - upper increments.
+    // For an earlier owner the increments are lower - du. The maximum sum
+    // of a contiguous interval in either direction bounds every pair.
+    template <typename Cost>
+    bool checkDual(Cost c) {
+      long double left = 0, right = 0, path = 0, support_violation = 0, support_error = 0;
+      long double mass = 0, primal = 0, gap = 0;
+      _residual = std::numeric_limits<double>::infinity();
+      const long double total = std::accumulate(_s1, _s1 + _n1, 0.0L);
+      const long double threshold = 1e-12L * _cost / (total * _n1);
+      std::vector<long double> words;
+      // Reduced cost on a support arc, or its difference across adjacent
+      // sources. Return an absolute rounding allowance along with the value.
+      const auto residual = [&](int i, int j, long double arc, bool difference, long double& error) {
+        const long double x = _sx[i].k, y = _sy[j].k;
+        const long double next_arc = difference ? c((long double)_sx[i + 1].k, y) : 0;
+        const long double other = difference ? _u[i + 1] : _v[j];
+        const long double value = sum3(arc - next_arc, _u[i], -other);
+        error = 16 * std::numeric_limits<long double>::epsilon() *
+                (arc + next_arc + std::abs(_u[i]) + std::abs(other));
+        if constexpr (std::is_same_v<Cost, SqDist1D>) {
+          if (error > threshold && std::abs(value) <= 4 * error) {
+            words.clear();
+            addSquare(words, x, y, 1);
+            if (difference) addSquare(words, _sx[i + 1].k, y, -1);
+            addResidual(words, (long double)_u[i]);
+            addResidual(words, -other);
+            const long double precise = std::accumulate(words.begin(), words.end(), 0.0L);
+            error = 4 * std::numeric_limits<long double>::epsilon() * std::abs(precise);
+            return precise;
+          }
+        }
+        return value;
+      };
+      for (int i = 0; i < _n1; ++i) {
+        for (int j = _lo[i]; j <= _hi[i]; ++j) {
+          const long double arc = c((long double)_sx[i].k, (long double)_sy[j].k);
+          long double error;
+          const long double reduced = residual(i, j, arc, false, error);
+          if (!std::isfinite(reduced) || !std::isfinite(error)) return false;
+          support_violation = std::max(support_violation, error - reduced);
+          const long double f = flow(i, j);
+          if (f > 0) {
+            mass += f;
+            primal += f * arc;
+            gap += f * (std::abs(reduced) + error);
+            support_error = std::max(support_error, std::abs(reduced) + error);
+          }
+        }
+        if (i + 1 == _n1) continue;
+        long double error;
+        const auto boundary = [&](int j) {
+          return residual(i, j, c((long double)_sx[i].k, (long double)_sy[j].k), true, error);
+        };
+        const long double low = boundary(_hi[i]);
+        const long double over_left = low + error;
+        const long double high = _lo[i + 1] == _hi[i] ? low : boundary(_lo[i + 1]);
+        const long double over_right = error - high;
+        if (!std::isfinite(over_left) || !std::isfinite(over_right)) return false;
+        left = std::max(0.0L, left + over_left);
+        right = std::max(0.0L, right + over_right);
+        path = std::max({path, left, right});
+      }
+      const long double violation = support_violation + path;
+      _residual = (double)std::max(support_error, violation);
+      return gap + mass * violation <= 1e-9L * primal;
+    }
+
+    // Recover in a different gauge. Walk outwards from a source median by
+    // mass, so a distant light atom does not set the offset on the bulk of
+    // the plan. Subtracting a gauge from already rounded potentials would
+    // not recover increments which were lost in the original prefix sum.
+    template <typename Cost>
+    void anchoredDual(Cost c) {
+      long double total = 0, prefix = 0;
+      for (int i = 0; i < _n1; ++i) total += _s1[i];
+      int anchor = 0;
+      while (anchor + 1 < _n1 && (prefix += _s1[_sx[anchor].i]) < total / 2) ++anchor;
+      const auto step = [&](int i) {
+        const long double low = sourceIncrement(c, i, _hi[i]);
+        if (_hi[i] == _lo[i + 1] || low >= 0) return low;
+        return std::min(0.0L, sourceIncrement(c, i, _lo[i + 1]));
+      };
+      _u[anchor] = 0;
+      long double acc = 0;
+      for (int i = anchor - 1; i >= 0; --i) _u[i] = (double)(acc -= step(i));
+      acc = 0;
+      for (int i = anchor; i + 1 < _n1; ++i) _u[i + 1] = (double)(acc += step(i));
+      DEBLAIS_OMP(parallel for schedule(static))
+      for (int i = 0; i < _n1; ++i)
+        for (int j = _lo[i] + (i > 0 && _lo[i] == _hi[i - 1] ? 1 : 0); j <= _hi[i]; ++j)
+          _v[j] = (double)(c((long double)_sx[i].k, (long double)_sy[j].k) + _u[i]);
+    }
+
     const double *_x, *_y, *_s1 = nullptr, *_s2 = nullptr;
     int _n1, _n2;
     double _cost;
     bool _has_pot;
+    bool _dual_valid = true;
+    double _residual = 0;
     std::vector<Key> _sx, _sy;
     std::vector<Sum> _A, _B;
     std::vector<int> _lo, _hi;
