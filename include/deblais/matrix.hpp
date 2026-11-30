@@ -299,12 +299,9 @@ namespace deblais {
     template <class Cost>
     Plan matrixPlan(int rows, int cols, const Cost& cost, const Pricer& pricer, const double* a, const double* b,
                     const MatrixOptions& options, Clock::time_point start) {
-      if (!std::isfinite(options.mass_tolerance) || options.mass_tolerance < 0)
-        throw std::invalid_argument("deblais: mass_tolerance must be finite and nonnegative");
       const ThreadScope scope(options.threads);
       Side s = readMasses(rows, a, "source"), t = readMasses(cols, b, "target");
-      if (!std::isfinite(s.total) || !std::isfinite(t.total) ||
-          std::max(s.total, t.total) > std::numeric_limits<double>::max() / 4)
+      if (std::max(s.total, t.total) > std::numeric_limits<double>::max() / 4)
         throw std::invalid_argument("deblais: total mass exceeds the numeric range of the simplex");
       bool integer = false;
       const double unit = balance(s, t, options.flows, options.mass_tolerance,
