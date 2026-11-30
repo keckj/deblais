@@ -2,9 +2,9 @@
 
 Use `solve_jit` when you have a formula for the cost of moving one unit from
 one point to another. `u, v = deblais.symbols(d)` returns two NumPy
-object arrays of shape `(d,)` holding SymPy symbols. Use indexing, vector
+object arrays of shape `(d,)` holding [SymPy](https://www.sympy.org/) symbols. Use indexing, vector
 arithmetic and reductions to build one scalar cost and pass it directly as
-`cost=`. The solver infers the backend from the expression. To use Symox,
+`cost=`. The solver infers the backend from the expression. To use [Symox](https://github.com/keckj/symox),
 create the vectors with `deblais.symbols(d, backend="symox")`.
 
 Both examples use the [source installation](getting-started.md#installation)
