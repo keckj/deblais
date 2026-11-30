@@ -21,9 +21,19 @@ def _torch_input(v: Any):
     if _is_torch(v):
         return v
     array = np.asarray(v)
+    dtype = array.dtype.newbyteorder("=")
+    # The native solver accepts real values convertible to float64. PyTorch
+    # cannot import NumPy's extended precision, object or string storage.
+    if dtype.kind in "OUS" or (dtype.kind == "f" and dtype.itemsize > 8):
+        dtype = np.dtype(np.float64)
+    elif dtype.kind not in "biufc":
+        raise ValueError("deblais: expected real numeric values")
     itemsize = max(array.itemsize, 1)
-    if not array.dtype.isnative or any(stride < 0 or stride % itemsize for stride in array.strides):
-        return array.astype(array.dtype.newbyteorder("="), order="C", copy=True)
+    if dtype != array.dtype or any(stride < 0 or stride % itemsize for stride in array.strides):
+        try:
+            return array.astype(dtype, order="C", copy=True)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError("deblais: expected real numeric values") from error
     return array
 
 

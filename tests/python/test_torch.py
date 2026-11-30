@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """PyTorch interface: types, devices and gradients."""
 
+from decimal import Decimal
+
 import numpy as np
 import pytest
 
@@ -133,13 +135,22 @@ def test_gradient_of_other_costs(p):
 def test_mixed_tensor_gradients_and_numpy_views(solve, source_tensor):
     t = torch.tensor([.1, 1.2], dtype=torch.float64, requires_grad=True)
     swapped = np.array([0., 1.], dtype=np.dtype(np.float64).newbyteorder("S"))
-    for v in (np.array([1., 0.])[::-1], swapped):
+    extended = np.array([1, 0], dtype=np.dtype(np.longdouble).newbyteorder("S"))[::-1]
+    decimals = np.array([Decimal(1), Decimal(0)], dtype=object)[::-1]
+    for v in (np.array([1., 0.])[::-1], swapped, extended, decimals):
         x, y = (t, v) if source_tensor else (v, t)
         plan = solve(x, y)
         assert plan.cost.item() == pytest.approx(.025)
         grad, = torch.autograd.grad(plan.cost, t)
         torch.testing.assert_close(grad, torch.tensor([.1, .2], dtype=t.dtype))
         torch.testing.assert_close(plan.map(v), torch.tensor([0., 1.], dtype=t.dtype))
+
+
+def test_map_rejects_nonnumeric_object_values():
+    points = torch.tensor([0., 1.])
+    plan = deblais.solve(points, points)
+    with pytest.raises(ValueError, match="real numeric"):
+        plan.map(np.array([Decimal(0), object()], dtype=object))
 
 
 def test_map_in_half_precision_keeps_finite_coordinates_and_native_masses():
