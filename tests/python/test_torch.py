@@ -82,6 +82,16 @@ def test_gradient_preserves_native_cost(solve):
     torch.testing.assert_close(x.grad, torch.tensor([0.6], dtype=x.dtype))
 
 
+@pytest.mark.parametrize("distance", [1e-200, 1e200])
+def test_gradient_of_extreme_linear_cost(distance):
+    x = torch.zeros(1, dtype=torch.float64, requires_grad=True)
+    y = torch.tensor([distance], dtype=x.dtype)
+    plan = deblais.solve(x, y, p=1)
+    assert plan.cost.item() == deblais.solve(x.detach(), y, p=1).cost.item()
+    plan.cost.backward()
+    assert x.grad.item() == -1
+
+
 def test_gradient_of_the_points():
     x, y, a, b = problem()
     x.requires_grad_(True)

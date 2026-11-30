@@ -420,12 +420,19 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
         else:
             tx = torch.as_tensor(x, **double).reshape(shape[0], -1)
             ty = torch.as_tensor(y, **double).reshape(py.shape)
-            sq = ((tx[src] - ty[tgt]) ** 2).sum(-1)
-            prices = sq
-            if p != 2:
-                # The zero-distance arcs have zero gradient, including for p <= 1.
-                pos = sq > 0
-                prices = torch.where(pos, torch.where(pos, sq, torch.ones_like(sq)) ** (p / 2), torch.zeros_like(sq))
+            delta = tx[src] - ty[tgt]
+            if p == 2:
+                prices = delta.square().sum(-1)
+            else:
+                # Scale each arc before squaring: its requested cost can be finite
+                # even when its squared norm overflows or underflows in double.
+                scale = delta.detach().abs().amax(dim=-1)
+                nonzero = scale > 0
+                scale = torch.where(nonzero, scale, torch.ones_like(scale))
+                unit_sq = (delta / scale[:, None]).square().sum(-1)
+                # Select a finite derivative at coincident points, also for p <= 1.
+                unit_sq = torch.where(nonzero, unit_sq, torch.ones_like(unit_sq))
+                prices = torch.where(nonzero, scale.pow(p) * unit_sq.pow(p / 2), torch.zeros_like(scale))
         arc_mass = torch.as_tensor(r["mass"], **double)
         cost = cost + ((prices - prices.detach()) * arc_mass).sum().to(dtype)
     if any(_is_torch(v) and v.requires_grad for v in (a, b)):
