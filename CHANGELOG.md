@@ -23,12 +23,15 @@ the 1.2.0 section below.
 - The full certificate checks each site's marginal relative to its own mass.
   Its objective and marginal sums retain rounding residuals, including when
   the two input totals differ or the potentials share a large offset.
+  The new `marginal_cost_bound` accounts for the cost of restoring tiny
+  missing shipments across expensive routes.
 - Geometric simplex pricing tightens its final reduced-cost threshold when a
   distant point makes the usual threshold large relative to the cost shipped.
 - A geometric solve retries with exactly representable shifts when centering
   merges distinct points. The simplex checks small real marginal masses
   individually. On the line, the merge retains small positive flows and
-  checks the returned potentials in linear time after sorting.
+  checks the returned potentials in linear time after sorting. On unequal
+  totals, the monotone merge retains the original target mass ratios.
 - Local auctions can terminate on clouds with a constant first coordinate.
   Geometric distances with a positive power avoid overflow and underflow
   from squaring coordinates before taking the requested power.
@@ -42,12 +45,16 @@ the 1.2.0 section below.
 - Normalizing unequal mass totals preserves representable target masses,
   including when their scaling factor overflows or underflows in double
   precision. Swapped solves use the original source's mass units.
+- When a geometric unit cost lies outside the normal range of a double, the
+  solver retains representable weighted objectives and reports a range error
+  if the objective itself overflows or a positive objective rounds to zero.
 - PyTorch preserves the native objective with gradients enabled, including
   mixed input types, and differentiates the target mass normalization.
   Point clouds, masses and dense cost matrices accept bfloat16 tensors.
   `Plan.assignment()` checks both endpoints of the permutation.
   `Plan.map()` retains representable barycentres for half-precision inputs
-  and for rows with very different mass and coordinate scales.
+  and for rows with very different mass and coordinate scales. Mixed inputs
+  accept NumPy views with reversed strides or a non-native byte order.
 - Symox JIT costs support expressions containing named constants. SymPy
   periodic costs preserve the sign convention of `Mod`.
   Eviction and `clear_jit_cache()` release compiled libraries once the last

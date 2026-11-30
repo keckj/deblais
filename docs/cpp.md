@@ -245,6 +245,7 @@ solves: see [Automatic mode](automatic-mode.md#tuning-for-your-clouds).
 ```cpp
 struct Certificate {
   double primal, dual, gap, marginal_error, dual_violation, feasible_gap, local_marginal_error;
+  double marginal_cost_bound;
   bool optimal(double tol = 1e-9) const;
 };
 
@@ -256,8 +257,11 @@ An independent check of a plan with its potentials: see
 [Concepts](concepts.md#certificates). With `all_pairs`, the dual constraint is
 evaluated on the \(n\,m\) pairs, in parallel: keep it for tests and moderate
 sizes. The full check reports `feasible_gap`, the relative gap to a dual
-adjusted for the violations measured in each row. When `all_pairs=false`,
-`dual_violation` and `feasible_gap` are NaN. In that mode `optimal(tol)`
+adjusted for the violations measured in each row. It adds
+`marginal_cost_bound` when comparing that gap with the tolerance, to
+account for any cost of restoring the input marginals. With
+`all_pairs=false`, `dual_violation`, `feasible_gap` and
+`marginal_cost_bound` are NaN. In that mode `optimal(tol)`
 checks only the marginal errors and the gap to the supplied potentials.
 
 ## Version

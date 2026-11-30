@@ -251,7 +251,7 @@ To check a result independently of the solver:
 
 ```cpp
 const deblais::Certificate c = deblais::certify<3>(source, target, plan);
-// c.gap, c.marginal_error, c.dual_violation, c.feasible_gap; c.optimal()
+// c.optimal() checks the marginals and the cost bounds at relative tolerance 1e-9.
 ```
 
 For an image or a volume, `deblais::Grid` describes the masses on the cells,
