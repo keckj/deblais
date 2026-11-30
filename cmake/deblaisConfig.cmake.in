@@ -3,7 +3,7 @@
 
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
-if(@OpenMP_CXX_FOUND@)
+if(@_deblais_uses_openmp@)
   find_dependency(OpenMP COMPONENTS CXX)
 endif()
 

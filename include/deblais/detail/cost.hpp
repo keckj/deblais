@@ -38,29 +38,28 @@ namespace deblais::detail {
   /// Any other p > 0.
   struct Power {
     static constexpr bool squared = false;
-    double half_p = 1;
-    static Power of(double p) { return {p / 2}; }
-    double operator()(double s) const { return std::pow(s, half_p); }
+    double p = 2;
+    static Power of(double p) { return {p}; }
+    double operator()(double s) const { return std::pow(s, p / 2); }
   };
 
-  /// |x - y|^p for any p > 0, without the fast paths (summaries, potentials of the points of zero mass).
-  inline double powerOfSquared(double s, double p) { return p == 2 ? s : p == 1 ? std::sqrt(s) : std::pow(s, p / 2); }
-
-  // Preserve representable Euclidean norms at either end of the range of
-  // double. The squared cost and ordinary distances keep the vectorizable sum.
+  // The requested power can be representable even when the intermediate
+  // squared norm is not. Keep the vectorizable sum on ordinary coordinates.
   template <int D, typename H, typename Difference>
   inline double radialValue(H h, Difference delta) {
     if constexpr (D == 1 && std::is_same_v<H, Distance>) return std::abs(delta(0));
+    if constexpr (D == 1 && std::is_same_v<H, Power>) return std::pow(std::abs(delta(0)), h.p);
     double s = 0;
     for (int d = 0; d < D; ++d) {
       const double t = delta(d);
       s += t * t;
     }
-    if constexpr (std::is_same_v<H, Distance>) {
+    if constexpr (std::is_same_v<H, Distance> || std::is_same_v<H, Power>) {
       if (!(s >= std::numeric_limits<double>::min() && std::isfinite(s))) {
-        double norm = 0;
-        for (int d = 0; d < D; ++d) norm = std::hypot(norm, delta(d));
-        return norm;
+        long double norm = 0;
+        for (int d = 0; d < D; ++d) norm = std::hypot(norm, (long double)delta(d));
+        if constexpr (std::is_same_v<H, Power>) return (double)std::pow(norm, (long double)h.p);
+        return (double)norm;
       }
     }
     return h(s);
@@ -69,7 +68,9 @@ namespace deblais::detail {
   template <int D>
   inline double geometricCost(const double* x, const double* y, double p) {
     const auto delta = [&](int d) { return x[d] - y[d]; };
-    return p == 1 ? radialValue<D>(Distance{}, delta) : powerOfSquared(radialValue<D>(Squared{}, delta), p);
+    if (p == 2) return radialValue<D>(Squared{}, delta);
+    if (p == 1) return radialValue<D>(Distance{}, delta);
+    return radialValue<D>(Power::of(p), delta);
   }
 
   template <int D, typename H = Squared>

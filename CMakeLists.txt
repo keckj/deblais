@@ -36,10 +36,12 @@ target_include_directories(deblais INTERFACE
 find_package(Threads REQUIRED)
 target_link_libraries(deblais INTERFACE Threads::Threads)
 
+set(_deblais_uses_openmp OFF)
 if(DEBLAIS_OPENMP)
   find_package(OpenMP COMPONENTS CXX)
   if(OpenMP_CXX_FOUND)
     target_link_libraries(deblais INTERFACE OpenMP::OpenMP_CXX)
+    set(_deblais_uses_openmp ON)
   else()
     message(WARNING "deblais: OpenMP not found, the solvers will run on one thread")
   endif()
