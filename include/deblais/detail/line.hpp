@@ -7,9 +7,10 @@
 // sorted and the mass is shipped in order (north-west corner rule). The cost
 // of the run is two sorts, everything else is linear:
 //   - parallel sample sort of the two clouds;
-//   - cumulative masses A (sources) and B (targets) in sorted order;
+//   - integer flows use exact cumulative masses A and B in sorted order;
 //   - source i ships to the targets lo[i] .. hi[i], the flow of the arc (i, j)
 //     being min(A[i], B[j]) - max(A[i-1], B[j-1]);
+//   - real flows merge the two sorted lists with an exact running residual;
 //   - the staircase of these arcs is a spanning tree, optimal for any cost
 //     with the Monge property, which gives the potentials by a prefix sum.
 // The result does not depend on the number of threads (sums by fixed blocks).
@@ -24,6 +25,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <type_traits>
 #include <vector>
 #include "parallel.hpp"
@@ -60,9 +62,13 @@ namespace deblais::detail {
     void run(Cost c, bool potentials = true) {
       sortKeys(_x, _n1, _sx);
       sortKeys(_y, _n2, _sy);
-      cumulate(_s1, _sx, 1.0, _A);
-      cumulate(_s2, _sy, -1.0, _B);
-      staircase();
+      if constexpr (std::is_integral_v<Flow>) {
+        cumulate(_s1, _sx, 1.0, _A);
+        cumulate(_s2, _sy, -1.0, _B);
+        staircase();
+      } else {
+        realStaircase();
+      }
       const int nb = (_n1 + BLOCK - 1) / BLOCK;
       std::vector<double> part(nb, 0);
       DEBLAIS_OMP(parallel for schedule(dynamic, 1))
@@ -130,8 +136,65 @@ namespace deblais::detail {
     static Sum toSum(double m) { return std::is_integral<Flow>::value ? (Sum)std::llround(m) : (Sum)m; }
 
     Sum flow(int i, int j) const {
+      if constexpr (!std::is_integral_v<Flow>) return j == _hi[i] ? _A[i] : _B[j];
       const Sum a0 = i ? _A[i - 1] : Sum(0), b0 = j ? _B[j - 1] : Sum(0);
       return std::min(_A[i], _B[j]) - std::max(a0, b0);
+    }
+
+    // Grow an expansion of nonoverlapping doubles with error-free TwoSum.
+    // Only the current source/target imbalance needs extra precision. Its
+    // word count is bounded by the binary64 exponent range, independently of n.
+    static void addResidual(std::vector<double>& words, double x) {
+      size_t count = 0;
+      for (double y : words) {
+        const double sum = x + y;
+        const double b = sum - x;
+        const double error = (x - (sum - b)) + (y - b);
+        if (error != 0) words[count++] = error;
+        x = sum;
+      }
+      words.resize(count);
+      if (x != 0) words.push_back(x);
+    }
+
+    // Merge in sorted order. Each shipment exhausts a source or a target:
+    // store the last shipment of row i in A[i], and every earlier one in B[j]
+    // (unique, since it exhausts column j). No per-arc allocation is needed.
+    void realStaircase() {
+      _lo.resize(_n1);
+      _hi.resize(_n1);
+      _A.assign(_n1, 0);
+      _B.assign(_n2, 0);
+      std::vector<double> words;
+      int i = 0, j = 0;
+      double remaining = 0;
+      while (i < _n1 && j < _n2) {
+        const double a = remaining > 0 ? remaining : _s1[_sx[i].i];
+        const double b = remaining < 0 ? -remaining : -_s2[_sy[j].i];
+        if (remaining <= 0) {
+          _lo[i] = j;
+          addResidual(words, a);
+        }
+        if (remaining >= 0) addResidual(words, -b);
+        remaining = std::accumulate(words.begin(), words.end(), 0.0);
+        if (remaining <= 0) {
+          _A[i] = a;
+          _hi[i++] = j;
+        }
+        if (remaining >= 0) _B[j++] = b;
+      }
+      // Rescaling can leave a rounding discrepancy in the input totals.
+      // Complete the staircase with zero-flow arcs to define all potentials.
+      if (i == _n1 && _hi[_n1 - 1] + 1 < _n2) {
+        _B[_hi[_n1 - 1]] = _A[_n1 - 1];
+        _A[_n1 - 1] = 0;
+        _hi[_n1 - 1] = _n2 - 1;
+      }
+      if (j == _n2 && remaining > 0) {
+        _A[i] = _B[_n2 - 1];
+        _hi[i++] = _n2 - 1;
+      }
+      for (; i < _n1; ++i) _lo[i] = _hi[i] = _n2 - 1;
     }
 
     // Parallel sample sort of the points by coordinate (ties by index).
@@ -232,8 +295,10 @@ namespace deblais::detail {
       }
     }
 
-    // Potentials along the staircase: sources i and i + 1 are linked through
-    // the target hi[i] (by an arc of the plan or by a free arc with no flow).
+    // A shared target fixes the increment between adjacent source potentials.
+    // At a simultaneous exhaustion, Monge gives an interval between the two
+    // neighbouring targets. Choose its value closest to zero: a distant
+    // unused cross arc need not force enormous cancelling potentials.
     template <typename Cost>
     void dual(Cost c) {
       _u.resize(_n1), _v.resize(_n2);
@@ -244,7 +309,12 @@ namespace deblais::detail {
         double acc = 0;
         for (int i = b * BLOCK, e = std::min(_n1, i + BLOCK); i < e; ++i) {
           _u[i] = acc;  // potential of i relative to the first source of the block
-          if (i + 1 < _n1) acc += c(_sx[i].k, _sy[_hi[i]].k) - c(_sx[i + 1].k, _sy[_hi[i]].k);
+          if (i + 1 < _n1) {
+            const auto increment = [&](int j) { return c(_sx[i].k, _sy[j].k) - c(_sx[i + 1].k, _sy[j].k); };
+            double delta = increment(_hi[i]);
+            if (_hi[i] < _lo[i + 1] && delta < 0) delta = std::min(0.0, increment(_lo[i + 1]));
+            acc += delta;
+          }
         }
         tot[b + 1] = acc;
       }

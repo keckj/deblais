@@ -658,12 +658,8 @@ namespace deblais {
           double best = std::numeric_limits<double>::infinity();
           for (int k = 0; k < m; ++k) {
             const int j = others[k];
-            double c = 0;
-            for (int d = 0; d < D; ++d) {
-              const double e = A.points[(std::size_t)i * D + d] - B.points[(std::size_t)j * D + d];
-              c += e * e;
-            }
-            best = std::min(best, powerOfSquared(c, p) - fb[j]);
+            const double c = geometricCost<D>(A.points + (std::size_t)i * D, B.points + (std::size_t)j * D, p);
+            best = std::min(best, c - fb[j]);
           }
           fa[i] = best;
         }
@@ -952,12 +948,9 @@ namespace deblais {
       plan.source[k] = i;
       plan.target[k] = j;
       plan.mass[k] = raw.flow[order[k]] * unit;
-      double c = 0;
-      for (int d = 0; d < D; ++d) {
-        const double e = source.points[(std::size_t)i * D + d] - target.points[(std::size_t)j * D + d];
-        c += e * e;
-      }
-      cost += (long double)plan.mass[k] * detail::powerOfSquared(c, options.p);
+      const double c = detail::geometricCost<D>(source.points + (std::size_t)i * D,
+                                                 target.points + (std::size_t)j * D, options.p);
+      cost += (long double)plan.mass[k] * c;
     }
     plan.cost = (double)cost;
 

@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#include <deblais/deblais.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <numeric>
+#include <random>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+void check(bool passed, const char* message) {
+  if (!passed) throw std::runtime_error(message);
+}
+
+void lineFlows() {
+  const std::vector<double> x{0, std::ldexp(1.0, 27)}, y{0, 0};
+  for (double small : {std::ldexp(1.0, -54), std::ldexp(1.0, -180)}) {
+    const std::vector<double> a{1, small};
+    for (const std::vector<double>& b : {a, std::vector<double>{small, 1}}) {
+      const auto p = deblais::solve<1>({x.data(), 2, a.data()}, {y.data(), 2, b.data()});
+      check(p.cost == small * x[1] * x[1], "the last source must contribute its full cost");
+      check(p.source.back() == 1 && p.mass.back() == small, "lost positive source mass");
+      if (b[0] == small)
+        check(p.size() == 3 && p.target.front() == 0 && p.mass.front() == small, "lost positive target mass");
+    }
+  }
+
+  // The totals round to the same double but differ by one ulp of the
+  // final mass. Keep the last shipment from the partially exhausted row.
+  const double tiny = std::ldexp(1.0, -80);
+  const double a[] = {1, tiny};
+  for (double last : {std::nextafter(tiny, 0.0), std::nextafter(tiny, 1.0)}) {
+    const double b[] = {1, last};
+    const auto p = deblais::solve<1>({x.data(), 2, a}, {y.data(), 2, b});
+    check(p.size() == 2 && p.mass.back() == std::min(tiny, last), "lost terminal overlap");
+  }
+
+  const double R = x[1], target[] = {0, R + 1};
+  const deblais::Cloud source{x.data(), 2}, shifted{target, 2};
+  const auto p = deblais::solve<1>(source, shifted);
+  check(p.cost == 0.5 && deblais::certify<1>(source, shifted, p).optimal(), "nonoptimal line potentials");
+}
+
+void euclideanNorm() {
+  deblais::Options options;
+  options.p = 1;
+  const double origin[] = {0, 0}, mass[] = {1, 0};
+  for (double d : {1e-200, 1e200}) {
+    const double y[] = {d, d, 0, 0};
+    const auto line = deblais::solve<1>({origin, 1}, {y, 1}, options);
+    check(line.cost == d && line.potential_target[0] + line.potential_source[0] == d, "1D norm");
+    const auto plane = deblais::solve<2>({origin, 1}, {y, 2, mass}, options);
+    check(std::abs(plane.cost / std::hypot(d, d) - 1) < 1e-14, "2D norm");
+    check(plane.potential_target[1] + plane.potential_source[0] == 0, "inactive target potential");
+  }
+}
+
+void verticalAuction() {
+  const int n = 64;
+  std::mt19937 gen(4);
+  std::vector<double> x(2 * n), y(2 * n), xs(n), ys(n);
+  double expected = 0;
+  for (int i = 0; i < n; ++i) {
+    xs[i] = x[2 * i + 1] = gen() % 200;
+    y[2 * i] = gen() % 200;
+    ys[i] = y[2 * i + 1] = gen() % 200;
+    expected += y[2 * i] * y[2 * i];
+  }
+  std::sort(xs.begin(), xs.end());
+  std::sort(ys.begin(), ys.end());
+  for (int i = 0; i < n; ++i) expected += (xs[i] - ys[i]) * (xs[i] - ys[i]);
+
+  deblais::Options o;
+  o.method = deblais::Method::decomposition;
+  o.min_size = 16;
+  o.threads = 1;
+  const auto p = deblais::solve<2>({x.data(), (size_t)n}, {y.data(), (size_t)n}, o);
+  check(p.cost == expected / n && p.stats.auction_bids > 0, "vertical auction failed");
+
+  using Cost = deblais::detail::SqEuclideanCost<2>;
+  const Cost cost(x.data(), n, y.data(), n);
+  std::vector<int> assignment(n);
+  std::iota(assignment.begin(), assignment.end(), 0);
+  std::vector<double> offsets(n);
+  std::atomic<bool> stop(true);
+  deblais::detail::AuctionOptions ao;
+  ao.eps0 = ao.eps1 = ao.pool_thr = 1;
+  ao.stop = &stop;
+  deblais::detail::Auction<Cost> cancelled(cost, n, ao);
+  cancelled.run(assignment, offsets);
+  check(cancelled.aborted && cancelled.bids == 0, "cancelled auction kept bidding");
+  stop.store(false);
+  deblais::detail::Auction<Cost> rescan(cost, n, ao);
+  rescan.reload(assignment, assignment, std::vector<double>(n, -1e20));
+  // At this price, adding the pool width rounds back to the same threshold.
+  rescan.cnt[0] = 0;
+  rescan.L[0] = 1e20;
+  check(std::isfinite(rescan.bestValue(0)), "rounded pool threshold did not expand");
+  rescan.cnt[0] = 0;
+  stop.store(true);
+  check(std::isinf(rescan.bestValue(0)), "cancelled row rescan continued");
+  stop.store(false);
+  ao.eps0 = ao.eps1 = ao.pool_thr = 0;
+  deblais::detail::Auction<Cost> flat(cost, n, ao);
+  flat.run(assignment, offsets);
+  check(flat.aborted && flat.bids == 0, "zero-scale auction kept bidding");
+}
+}  // namespace
+
+int main() {
+  lineFlows();
+  euclideanNorm();
+  verticalAuction();
+}

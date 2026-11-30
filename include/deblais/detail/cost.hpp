@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
+#include <type_traits>
 #include <vector>
 
 #include "parallel.hpp"
@@ -44,6 +46,32 @@ namespace deblais::detail {
   /// |x - y|^p for any p > 0, without the fast paths (summaries, potentials of the points of zero mass).
   inline double powerOfSquared(double s, double p) { return p == 2 ? s : p == 1 ? std::sqrt(s) : std::pow(s, p / 2); }
 
+  // Preserve representable Euclidean norms at either end of the range of
+  // double. The squared cost and ordinary distances keep the vectorizable sum.
+  template <int D, typename H, typename Difference>
+  inline double radialValue(H h, Difference delta) {
+    if constexpr (D == 1 && std::is_same_v<H, Distance>) return std::abs(delta(0));
+    double s = 0;
+    for (int d = 0; d < D; ++d) {
+      const double t = delta(d);
+      s += t * t;
+    }
+    if constexpr (std::is_same_v<H, Distance>) {
+      if (!(s >= std::numeric_limits<double>::min() && std::isfinite(s))) {
+        double norm = 0;
+        for (int d = 0; d < D; ++d) norm = std::hypot(norm, delta(d));
+        return norm;
+      }
+    }
+    return h(s);
+  }
+
+  template <int D>
+  inline double geometricCost(const double* x, const double* y, double p) {
+    const auto delta = [&](int d) { return x[d] - y[d]; };
+    return p == 1 ? radialValue<D>(Distance{}, delta) : powerOfSquared(radialValue<D>(Squared{}, delta), p);
+  }
+
   template <int D, typename H = Squared>
   struct RadialCost {
     int n1, n2;
@@ -61,24 +89,16 @@ namespace deblais::detail {
     }
 
     double cost(int i, int j) const {
-      double s = 0;
-      for (int d = 0; d < D; ++d) {
-        const double t = xs[d][i] - ys[d][j];
-        s += t * t;
-      }
-      return h(s);
+      return radialValue<D>(h, [&](int d) { return xs[d][i] - ys[d][j]; });
     }
 
     /// Upper bound of the cost of any arc (from the bounding boxes)
     double maxCost() const {
-      double s = 0;
-      for (int d = 0; d < D; ++d) {
+      return radialValue<D>(h, [&](int d) {
         const auto [xmin, xmax] = std::minmax_element(xs[d].begin(), xs[d].end());
         const auto [ymin, ymax] = std::minmax_element(ys[d].begin(), ys[d].end());
-        const double t = std::max(std::abs(*xmax - *ymin), std::abs(*ymax - *xmin));
-        s += t * t;
-      }
-      return h(s);
+        return std::max(std::abs(*xmax - *ymin), std::abs(*ymax - *xmin));
+      });
     }
 
     /// Exact costs of the arcs (i, j0 .. j1 - 1), written to buf[0 .. j1 - j0 - 1]
@@ -92,12 +112,7 @@ namespace deblais::detail {
       const int len = j1 - j0;
       DEBLAIS_OMP(simd)
       for (int j = 0; j < len; ++j) {
-        double s = 0;
-        for (int d = 0; d < D; ++d) {
-          const double t = xi[d] - yp[d][j];
-          s += t * t;
-        }
-        buf[j] = h(s);
+        buf[j] = radialValue<D>(h, [&](int d) { return xi[d] - yp[d][j]; });
       }
       return buf;
     }
