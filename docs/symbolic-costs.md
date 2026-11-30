@@ -60,7 +60,9 @@ under `$XDG_CACHE_HOME/deblais/jit` (default `~/.cache/deblais/jit`).
 removed = deblais.clear_jit_cache()  # number of compiled libraries removed
 ```
 
-The purge clears this process's cache and the shared files. Running solves
-can finish. With PyTorch, custom costs support mass gradients when potentials
-are enabled. Coordinate gradients require the built-in squared cost.
+The purge clears this process's cache and the shared files. A running solve
+keeps its kernel loaded until it finishes. Clearing the cache or evicting an
+unused kernel releases that kernel's loader reference. With PyTorch, custom
+costs support mass gradients when potentials are enabled. Coordinate gradients
+require the built-in squared cost.
 [Python API](python.md) · [Native C++ callable costs](cpp.md#callable-costs)
