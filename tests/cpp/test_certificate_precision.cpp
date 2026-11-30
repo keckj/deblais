@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#include <deblais/certificate.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+void check(bool passed, const char* message) {
+  if (!passed) throw std::runtime_error(message);
+}
+
+void gaugeInvariance() {
+  const double u = 0x1p-65;
+  const double x[] = {0, 1}, y[] = {1, 1, 1, 1, 1, 0}, a[] = {1, 1};
+  const std::vector<double> b{0.5, u, u, 0.5 - 0x1p-53, 0x1p-53 - 2 * u, 1};
+  const deblais::Cloud source{x, 2, a}, target{y, b.size(), b.data()};
+  deblais::Plan p;
+  p.source = {0, 0, 0, 0, 0, 1};
+  p.target = {0, 1, 2, 3, 4, 5};
+  p.mass = b;
+  for (double h : {0., 0x1p65, -0x1p65}) {
+    p.potential_source.assign(2, h);
+    p.potential_target.assign(b.size(), -h);
+    const auto c = deblais::certify<1>(source, target, p);
+    check(c.primal == 2 && c.dual == 0 && c.gap == 1 && c.feasible_gap == 1, "gauge changed the objectives");
+    check(c.marginal_error == 0 && c.local_marginal_error == 0 && !c.optimal(), "inexact marginals or verdict");
+  }
+
+  // (A/B)b need not have a representable normalization factor. Here 1/3
+  // times the target mass is exactly one, independent of the dual gauge.
+  const double one[] = {1}, three[] = {3};
+  p.source = p.target = {0};
+  p.mass = {1};
+  p.potential_source = {0x1p100};
+  p.potential_target = {-0x1p100};
+  check(deblais::certify<1>({x, 1, one}, {x, 1, three}, p).optimal(0), "rounded target rescaling");
+}
+
+void objectiveTails() {
+  const double r = 0x1p40, x[] = {0, r}, y[] = {r + 1, 0}, a[] = {1, 1};
+  deblais::Plan p;
+  p.source = {0, 1};
+  p.target = {1, 0};
+  p.mass = {1, 1};
+  p.potential_source = {r * r, 0};
+  p.potential_target = {1, -r * r};
+  const auto unit = deblais::certify<1>({x, 2, a}, {y, 2, a}, p);
+  check(unit.dual == 1 && unit.primal == 1 && unit.optimal(0), "unit lost from the dual objective");
+
+  // The product (1+2^-52)^2 leaves 2^-104 after subtracting its two
+  // leading terms. This tail is smaller than one extended-precision ulp.
+  const double weight[] = {1 + 0x1p-52, 1}, zeros[] = {0, 0};
+  p.source = p.target = {0, 1};
+  p.mass = {weight[0], 1};
+  p.potential_source = {weight[0], 0};
+  p.potential_target = {0, -(1 + 0x1p-51)};
+  const auto product = deblais::certify<1>({zeros, 2, weight}, {zeros, 2, weight}, p, false);
+  check(product.dual == 0x1p-104 && product.gap == product.dual, "lost a dual product tail");
+
+  const double origin[] = {0, 0}, targets[] = {r, 1, r, 0}, b[] = {1, 0};
+  p.source = p.target = {0};
+  p.mass = {1};
+  p.potential_source = {2 * r * r};
+  p.potential_target = {0, 0};
+  // Subtracting the largest row violation leaves a feasible dual R². The
+  // only shipped arc costs R²+1, and its target is visited first.
+  const auto repaired = deblais::certify<2>({origin, 1}, {targets, 2, b}, p);
+  check(repaired.feasible_gap == 0x1p-80, "lost a unit in the row repair");
+
+  // (2^70-1)^2 differs from f+g by exactly one. The distance itself is
+  // already rounded on platforms with a 64-bit long-double significand.
+  const double far[] = {0x1p70}, near[] = {1};
+  p.potential_source = {0x1p140};
+  p.potential_target = {-0x1p71};
+  const auto square = deblais::certify<1>({far, 1}, {near, 1}, p);
+  check(square.gap == 0x1p-140 && square.feasible_gap == square.gap && !square.optimal(0),
+        "zero tolerance lost the tail of a squared distance");
+}
+
+void localMarginals() {
+  const double t = 0x1p-54, points[] = {0, 0}, masses[] = {t, 1};
+  deblais::Plan p;
+  p.source = {1, 1};
+  p.target = {0, 1};
+  p.mass = {t, 1};
+  p.potential_source = p.potential_target = {0, 0};
+  for (bool full : {false, true}) {
+    const auto c = deblais::certify<1>({points, 2, masses}, {points, 2, masses}, p, full);
+    check(c.gap == 0 && c.marginal_error <= t && c.local_marginal_error == 1 && !c.optimal(),
+          "a source with no flow passed the marginal check");
+  }
+  std::swap(p.source, p.target);
+  const auto c = deblais::certify<1>({points, 2, masses}, {points, 2, masses}, p);
+  check(c.local_marginal_error == 1 && !c.optimal(), "a target with no flow passed the marginal check");
+  const double zero[] = {0, 1};
+  std::swap(p.source, p.target);
+  const auto inactive = deblais::certify<1>({points, 2, zero}, {points, 2, zero}, p);
+  check(std::isinf(inactive.local_marginal_error) && !inactive.optimal(), "flow into a zero-mass target");
+}
+}  // namespace
+
+int main() {
+  gaugeInvariance();
+  objectiveTails();
+  localMarginals();
+}

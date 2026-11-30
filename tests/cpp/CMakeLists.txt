@@ -20,3 +20,8 @@ set_tests_properties(deblais_geometric_edges PROPERTIES TIMEOUT 30 ENVIRONMENT "
 add_test(NAME deblais_serial_package COMMAND ${CMAKE_COMMAND}
   "-Dsource_dir=${PROJECT_SOURCE_DIR}" "-Dtest_dir=${CMAKE_CURRENT_BINARY_DIR}/serial-package"
   "-Dcxx_compiler=${CMAKE_CXX_COMPILER}" -P ${CMAKE_CURRENT_SOURCE_DIR}/serial_package.cmake)
+
+add_executable(deblais_certificate_precision test_certificate_precision.cpp)
+target_link_libraries(deblais_certificate_precision PRIVATE deblais::deblais)
+add_test(NAME deblais_certificate_precision COMMAND deblais_certificate_precision)
+set_tests_properties(deblais_certificate_precision PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=2")
