@@ -2,19 +2,22 @@
 
 ## The problem
 
-Given source points \(x_1, \dots, x_n\) of \(\mathbb{R}^d\) with masses
-\(a_i \ge 0\), and target points \(y_1, \dots, y_m\) with masses
-\(b_j \ge 0\) of the same total, deblais solves the discrete
-Monge-Kantorovich problem for the cost \(|x - y|^p\), the squared Euclidean
-cost \(p = 2\) by default:
+Each source supplies mass \(a_i\), each target needs mass \(b_j\), and the
+two totals agree. A route \((i,j)\) in the allowed set \(E\) costs \(C_{ij}\)
+per unit shipped. Deblais computes shipped masses \(P_{ij}\) that minimize
 
 \[
-\min_{P \ge 0} \; \sum_{i,j} P_{ij} \, |x_i - y_j|^p
-\quad \text{subject to} \quad
-\sum_j P_{ij} = a_i, \qquad \sum_i P_{ij} = b_j .
+\min_{P\ge0} \sum_{(i,j)\in E} P_{ij}C_{ij}
+\quad\text{subject to}\quad
+\sum_j P_{ij}=a_i,\qquad \sum_i P_{ij}=b_j,\qquad P_{ij}=0\text{ outside }E.
 \]
 
-With probability masses the optimal value is \(W_2^2\), the squared
+A [dense matrix](dense-costs.md) sets the price for every pair. A
+[sparse matrix](sparse-costs.md) lists the allowed pairs and their prices.
+A [symbolic formula](symbolic-costs.md) evaluates each pair from its coordinates.
+For the geometric solver, all pairs are allowed and \(C_{ij}=|x_i-y_j|^p\).
+
+With geometric costs and probability masses the optimal value is \(W_2^2\), the squared
 Wasserstein-2 distance between the two measures, and \(W_p^p\) for another
 exponent. Any \(p > 0\) is accepted (option `p`); the automatic mode is tuned
 for \(p = 2\), see [Other costs](automatic-mode.md#other-costs).
@@ -38,15 +41,15 @@ The dual problem maximizes \(\sum_i a_i f_i + \sum_j b_j g_j\) over the
 potentials that satisfy
 
 \[
-f_i + g_j \le |x_i - y_j|^p \quad \text{for all } i, j .
+f_i + g_j \le C_{ij} \quad \text{for all } (i,j)\in E .
 \]
 
 deblais returns an optimal pair \((f, g)\): the inequality holds for every
-pair, with equality on the arcs of the plan, and the dual value equals the
+allowed pair, with equality on the arcs of the plan, and the dual value equals the
 cost. The potentials are defined up to a constant (\(f + t\), \(g - t\)), and
 they are the gradient of the cost with respect to the masses.
 
-Points of zero mass take no part in the solve. Their potentials are completed
+In the geometric solver, points of zero mass take no part in the solve. Their potentials are completed
 afterwards by a \(c\)-transform,
 \(f_i = \min_j \bigl(|x_i - y_j|^p - g_j\bigr)\) (and symmetrically for \(g\)),
 so that the pair stays feasible on all the points. When the points of each
@@ -60,7 +63,7 @@ its empty pixels then costs the same as its non zero pixels alone.
 
 A plan with the right marginals and a feasible pair of potentials with the
 same value prove each other optimal: this is linear programming duality, and
-it does not depend on how they were computed. `deblais::certify` (C++)
+it does not depend on how they were computed. For geometric costs, `deblais::certify` (C++)
 measures the three quantities:
 
 | Field | Meaning |
@@ -77,7 +80,7 @@ pairs (with pruning) that finds no arc of negative reduced cost; that is what
 
 ## Integer and real flows
 
-For balanced integer masses within the supported range, automatic mode
+For the geometric solver with balanced integer masses within the supported range, automatic mode
 returns flows in exact integer units. Many partial sums of integer masses
 coincide, so the simplex can spend pivots moving zero mass. For nonuniform
 integer masses it breaks these ties by adding a deterministic perturbation

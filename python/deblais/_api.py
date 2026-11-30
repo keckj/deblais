@@ -43,20 +43,21 @@ class Plan:
     ``x`` to the point ``target[k]`` of ``y``; the arcs are sorted by source,
     then by target.
 
-    The arrays have the type of the inputs of `solve`: NumPy arrays, or
-    PyTorch tensors on the device of ``x``.
+    Results are NumPy arrays for NumPy or SciPy inputs, or PyTorch tensors
+    on the device of the input points or dense cost tensor.
 
-    :ivar cost: transport cost \(\sum_k \mathrm{mass}_k \, |x_{\mathrm{source}_k} - y_{\mathrm{target}_k}|^p\).
-        With PyTorch inputs it is a tensor that can be differentiated with
-        respect to ``x``, ``y``, ``a`` and ``b``.
+    :ivar cost: transport objective \(\sum_k \mathrm{mass}_k C_{\mathrm{source}_k,\mathrm{target}_k}\).
+        For PyTorch the supported gradients depend on the input. Geometric
+        costs support point gradients, dense costs support cost-entry gradients,
+        and mass gradients require potentials.
     :ivar source: indices of the source points of the arcs (int64).
     :ivar target: indices of the target points of the arcs (int64).
     :ivar mass: masses shipped by the arcs.
     :ivar potential_source: Kantorovich potential \(f\) of the sources, or None.
     :ivar potential_target: Kantorovich potential \(g\) of the targets, or None.
-        \(f_i + g_j \le |x_i - y_j|^p\) for every pair, with equality on
+        \(f_i + g_j \le C_{ij}\) for every allowed pair, with equality on
         the arcs, and \(\mathrm{cost} = \sum_i a_i f_i + \sum_j b_j g_j\).
-    :ivar p: geometric cost exponent, or None for `solve_matrix`.
+    :ivar p: geometric cost exponent, or None for a matrix or custom JIT cost.
     :ivar status: ``"optimal"``, or ``"stalled"`` when optimality is only
         certified up to ``stats["max_violation"]`` (rounding).
     :ivar method: the method that ran: ``"line"``, ``"simplex"``,
@@ -128,7 +129,7 @@ class Plan:
         many targets as sources, uniform masses) it is the optimal map itself.
 
         :param y: values carried by the targets, of shape ``(m,)`` or
-            ``(m, ...)``. By default the target points given to `solve`.
+            ``(m, ...)``. Defaults to the target points when available. For a matrix plan, pass these values explicitly.
         :returns: an array of shape ``(n, ...)``; the rows of the sources of
             zero mass are NaN.
         """
@@ -252,7 +253,8 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
 
     Pass a dense real array, a dense PyTorch tensor, or a SciPy sparse matrix
     or sparse array. Costs may be negative and must be finite. For sparse
-    inputs only stored entries are allowed arcs, including explicit zeros.
+    inputs the coordinates list the allowed routes. A route listed with
+    price zero is free. An omitted route cannot carry mass.
     Duplicate entries are summed following SciPy convention. The network
     simplex prices the stored arcs directly. An infeasible support raises ValueError.
 

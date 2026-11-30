@@ -57,11 +57,11 @@ namespace deblais {
    * The potentials @f$f@f$ (sources) and @f$g@f$ (targets) solve the dual
    * problem:
    * @f[
-   *   f_i + g_j \le |x_i - y_j|^p \ \text{for every pair,} \qquad
+   *   f_i + g_j \le C_{ij} \ \text{for every allowed pair,} \qquad
    *   \text{cost} = \sum_i a_i f_i + \sum_j b_j g_j ,
    * @f]
-   * with equality in the constraint on the arcs of the plan. They are what
-   * certify() checks.
+   * with equality on the arcs of an optimal plan. For geometric costs,
+   * certify() checks these conditions independently.
    */
   struct Plan {
     /** @brief Outcome of the solve. */
@@ -69,13 +69,13 @@ namespace deblais {
     /** @brief Method that ran, never Method::automatic. */
     Method method = Method::simplex;
     /**
-     * @brief Transport cost @f$\sum_k \text{mass}_k\,|x_{\text{source}_k} - y_{\text{target}_k}|^p@f$.
+     * @brief Transport cost @f$\sum_k \text{mass}_k\,C_{\text{source}_k,\text{target}_k}@f$.
      *
-     * For probability measures, this is the Wasserstein-p distance to the
+     * For geometric costs and probability measures, this is the Wasserstein-p distance to the
      * power p: the squared Wasserstein-2 distance for the default p = 2.
      */
     double cost = 0;
-    /** @brief Geometric cost exponent. NaN for precomputed matrix costs. */
+    /** @brief Geometric cost exponent. NaN for precomputed and callable costs. */
     double p = 2;
 
     /** @brief Index of the source point of every arc. */

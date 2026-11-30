@@ -5,12 +5,15 @@
   </picture>
 </h1>
 
-deblais computes **exact optimal transport** between point clouds: the
-optimal plan, its cost (the squared Wasserstein-2 distance) and the
-Kantorovich potentials, for the squared Euclidean cost or any power of the
-distance, |x - y|<sup>p</sup>. It is a header-only
-C++17 library with no dependency, and a Python package on top of it that takes
-NumPy arrays and PyTorch tensors.
+deblais solves **exact optimal transport** for point clouds, symbolic cost
+functions, and dense or sparse cost matrices. It returns a sparse transport
+plan, the total cost of the mass shipped, and the source and target dual
+potentials. For probability measures with squared Euclidean cost, that total
+is the squared Wasserstein-2 distance.
+
+Use the header-only C++17 library directly or call it from Python with NumPy,
+SciPy sparse matrices or PyTorch tensors. Python can compile a cost generated
+by SymPy or Symox for the dimension of your points.
 
 The geometric solver is a network simplex that computes distances on demand, started by
 a multiscale scheme and by parallel sweeps of a domain decomposition. It
@@ -53,7 +56,7 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
 - **Exact.** The result is an optimal vertex of the transport polytope: no
   regularization, no tolerance to tune. Integer masses, or uniform ones on
   clouds of the same size, give integer flows. The dual potentials prove the
-  optimality, and `deblais::certify` checks them independently of the solver.
+  optimality, and `deblais::certify` checks geometric plans independently.
 - **Fast.** Wall time grows almost linearly with the number of points in
   dimensions 1 to 4: a million points against a million take 13 to 31 s in
   the plane on 8 threads. At 100 000 points, deblais is 450 times faster than
@@ -73,8 +76,8 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   512 × 512.
 - **C++, NumPy and PyTorch.** Header-only C++17 with no dependency (CMake
   target `deblais::deblais`, or just `-I include`). Tensors go in on any
-  device and come back on it, with a cost differentiable in the points and
-  the masses.
+  device and come back on it. PyTorch can differentiate geometric costs
+  in the points and dense matrix costs in the supplied prices.
 - **Permissive license.** MIT or Apache-2.0, no GPL code.
 
 ## Installation
@@ -123,35 +126,54 @@ Two images, empty pixels included:
 plan = deblais.solve_grid(image_a, image_b)  # same total mass, any shapes
 ```
 
-For precomputed costs, pass a dense array or a SciPy sparse matrix to
-`solve_matrix`. In a sparse matrix each stored entry allows transport,
-including an explicitly stored zero. The result is optimal on that support.
-For a dense squared-distance matrix in any point dimension:
+### Custom costs with SymPy
+
+The matrix and JIT examples use the current source checkout. Install it with
+`python -m pip install .` from the repository root. For this example also install
+SymPy and have a C++17 compiler available on Linux.
+
+Charge four times as much for a horizontal move as for a vertical one.
+SymPy generates the cost from the formula, and deblais compiles it on the first call.
 
 ```python
-x, y = rng.random((300, 1024)), rng.random((400, 1024))
-C = (x * x).sum(1)[:, None] + (y * y).sum(1) - 2 * (x @ y.T)
-plan = deblais.solve_matrix(C)  # uniform marginals by default
+import deblais
+import numpy as np
+import sympy as sp
+
+x0, x1, y0, y1 = sp.symbols("x[0] x[1] y[0] y[1]")
+expr = 4 * (x0 - y0)**2 + (x1 - y1)**2
+cost = f"[](const double* x, const double* y) {{ return {sp.cxxcode(expr)}; }}"
+
+x = np.array([[0., 0.], [1., 1.]])
+y = np.array([[0., 1.], [1., 0.]])
+plan = deblais.solve_jit(x, y, cost=cost)
+print(plan.cost)  # 1.0
 ```
 
-Storing dense float64 costs takes `8 * n * m` bytes (800 MB for
-10,000 by 10,000). The sparse solver scans the stored arcs directly.
+With half the mass at each source, both points move vertically and the total
+cost is one. Later calls reuse the compiled kernel for the same dimension
+and formula. [SymPy and Symox examples, compilation and cache](https://keckj.github.io/deblais/symbolic-costs/)
 
-For a custom cost, pass a trusted C++17 lambda in one line. This one minimizes
-the negative dot product. `D` is the point dimension, inferred from the arrays.
+### Sparse transport on allowed routes
+
+List the routes by source and target. Here source 0 can ship to target 0
+for free. Source 1 can ship only to target 1.
 
 ```python
-plan = deblais.solve_jit(x, y, cost="[](auto x, auto y) { return -std::inner_product(x, x + D, y, 0.0); }")
+from scipy.sparse import csr_matrix
+
+C = csr_matrix(([0., 5., 2.], ([0, 0, 1], [0, 1, 1])), shape=(2, 2))
+plan = deblais.solve_matrix(C, a=[3, 1], b=[2, 2])
+print(plan.dense())  # [[2., 1.], [0., 1.]] units shipped
+print(plan.cost)     # 2*0 + 1*5 + 1*2 = 7
 ```
 
-On Linux the first call compiles the kernel with `$CXX` (default `c++`).
-Later calls with the same dimension and source reuse it, even across Python
-sessions. `deblais.clear_jit_cache()` clears the current process's kernel cache
-and the compiled files on disk. The lambda sees the original coordinates in
-float64. Symbolic examples generate the same kind of lambda with optional
-packages. [SymPy example](examples/jit_sympy.py) · [Symox example](examples/jit_symox.py)
+Building CSR from a dense array would discard the zero and remove the free
+route. [Sparse example and construction from a mask](https://keckj.github.io/deblais/sparse-costs/)
 
-**Dense transport in 10,000 dimensions with PyTorch on GPU.** The example
+### Dense transport in 10,000 dimensions with PyTorch on GPU
+
+The example
 uses 1,024 sources and 768 targets. A single GPU matrix multiplication
 computes the dot products for all squared Euclidean distances.
 
@@ -169,9 +191,9 @@ plan = deblais.solve_matrix(C)  # uniform marginals, plan tensors on CUDA
 
 PyTorch builds `C` on the GPU. Deblais copies the 1,024 × 768 matrix (6 MiB)
 to the CPU for the network simplex. For repeated solves with new masses,
-`C_cpu = C.cpu()` lets you transfer the costs once and reuse the CPU tensor.
+`C_cpu = C.cpu()` lets you transfer the costs once and reuse the CPU tensor. [Runnable CUDA example](https://keckj.github.io/deblais/dense-costs/)
 
-With PyTorch, as a loss:
+### PyTorch loss
 
 ```python
 import torch
@@ -306,9 +328,8 @@ two solvers for the two ways of computing discrete-discrete optimal transport.
 | Runs on | single CPU | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, CPUs |
 | Interface | C++17 headers, NumPy, PyTorch | PyTorch, drop-in replacement of GeomLoss |
 
-Take deblais for a plan, an assignment or a reference value; take remblais for
-a loss to minimize, for other costs, unbalanced measures, images and
-volumes. The page [deblais and remblais](https://keckj.github.io/deblais/remblais/) compares them in
+Use deblais for an exact plan, assignment or reference value. Use remblais
+for a smooth entropic loss or for unbalanced transport. The page [deblais and remblais](https://keckj.github.io/deblais/remblais/) compares them in
 detail and shows how to use them together.
 
 ## About the name

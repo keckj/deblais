@@ -1,5 +1,5 @@
 site_name: deblais
-site_description: Exact optimal transport between point clouds, a header-only C++17 network simplex with multiscale starts and domain decomposition, for NumPy and PyTorch
+site_description: Exact optimal transport with geometric, custom, dense and sparse costs in C++17 and Python
 site_url: https://keckj.github.io/deblais/
 repo_url: https://github.com/keckj/deblais
 repo_name: keckj/deblais
@@ -78,7 +78,11 @@ nav:
   - Getting started: getting-started.md
   - Concepts: concepts.md
   - Automatic mode: automatic-mode.md
-  - Examples: examples.md
+  - Examples:
+      - Overview: examples.md
+      - Symbolic costs with SymPy and Symox: symbolic-costs.md
+      - Sparse routes with SciPy: sparse-costs.md
+      - Dense costs with PyTorch on GPU: dense-costs.md
   - 'Example: Paris to London': paris-london.md
   - deblais and remblais: remblais.md
   - Performance: performance.md

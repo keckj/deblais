@@ -6,8 +6,8 @@ deblais is two things in one repository:
   library (OpenMP is used when the compiler has it);
 - a **Python package** built on it, for NumPy arrays and PyTorch tensors.
 
-Both solve the same problem: the optimal transport plan between two weighted
-point clouds for the squared Euclidean cost, or any power \(|x - y|^p\), exactly.
+Both compute balanced optimal transport. You can supply point coordinates,
+a formula for the unit cost, or a matrix of route prices.
 
 ## Python
 
@@ -19,7 +19,8 @@ pip install deblais
 
 The wheels cover x86-64 Linux and Python 3.10 to 3.13. On other platforms pip
 builds the package from its source distribution, which needs a C++17 compiler
-and CMake. To build from a checkout, tuned for your machine:
+and CMake. The matrix and JIT interfaces are available on `main`, after
+release 1.1.1. To run their examples, install the current checkout:
 
 ```sh
 git clone https://github.com/keckj/deblais.git
@@ -74,28 +75,13 @@ plan.assignment()   # sigma with x[i] -> y[sigma[i]], when the plan is a matchin
 | Point clouds with a Euclidean distance raised to a power | `solve(x, y, p=...)` | Geometric solver with dimension-specific optimizations |
 | Point clouds with a custom formula or a dimension beyond `deblais.max_dim` | `solve_jit(x, y, cost=...)` | C++17 kernel specialized for the dimension, evaluated in blocks on the CPU |
 | Dense cost array or tensor | `solve_matrix(C, a, b)` | CPU network simplex using the supplied matrix entries |
-| SciPy sparse cost matrix | `solve_matrix(C, a, b)` | Only stored arcs are allowed. An explicit zero permits free transport. An infeasible support raises `ValueError`. |
+| SciPy sparse cost matrix | `solve_matrix(C, a, b)` | A route listed at price zero is free. An omitted route is forbidden. |
 
-For JIT costs, pass a trusted C++ lambda accepting two pointers to the
-original float64 coordinates. The compile-time constant `D` gives the length
-of each point. Return a deterministic, finite cost for every pair. The
-kernel can be called concurrently. Omitting `cost` selects squared Euclidean
-distance. With a custom kernel, PyTorch supports gradients with respect to
-the masses when potentials are enabled. Coordinate gradients are available
-for the default squared cost.
+Work through a complete example for the input you have:
 
-The compiled kernel is cached in memory and under `$XDG_CACHE_HOME/deblais/jit`
-(default `~/.cache/deblais/jit`). Changing point values, cloud sizes or masses
-reuses the kernel. A different dimension or lambda source gets a separate
-entry. To clear the current process's cache and the shared disk cache:
-
-```python
-removed = deblais.clear_jit_cache()  # number of compiled libraries removed
-```
-
-The purge waits for active compilations. Running solves and kernels already
-loaded by other processes remain usable. For native C++ callers, see the
-[callable cost overloads](cpp.md#callable-costs).
+- [Generate a cost with SymPy or Symox](symbolic-costs.md), compile it for the dimension of your arrays and reuse or clear the compiled kernel.
+- [Build dense costs with PyTorch on GPU](dense-costs.md) for points in 10,000 dimensions.
+- [Specify allowed routes with SciPy CSR](sparse-costs.md), including a route that costs zero.
 
 ### Images and volumes
 
@@ -199,6 +185,9 @@ FetchContent_MakeAvailable(deblais)
 target_link_libraries(my_program PRIVATE deblais::deblais)
 ```
 
+For `solveMatrix` and `solveCost`, use the headers from the current checkout
+or set `GIT_TAG` to a commit on `main` that contains these interfaces.
+
 `deblais::deblais` brings the include path, C++17, threads and OpenMP when it
 is found. An installed copy (`cmake --install`) is found by
 `find_package(deblais)`. Without CMake:
@@ -267,7 +256,7 @@ const deblais::Plan plan = deblais::solveGrid<2>(A, B);  // arcs index the cells
 uses; for two grids and the squared distance `certify` checks all the pairs
 in linear time.
 
-The [examples](../examples/) folder has complete programs, and the
+The [examples](https://github.com/keckj/deblais/tree/main/examples) folder has complete programs, and the
 [C++ API reference](cpp.md) lists everything.
 
 ## Next steps

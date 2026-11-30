@@ -1,5 +1,8 @@
 # Automatic mode
 
+This page describes the geometric point-cloud and grid solvers. Matrix
+and JIT costs use the network simplex directly.
+
 With `method="auto"` (`Method::automatic`, the default), deblais chooses the
 method and its parameters from the dimension and the sizes of the problem.
 Every method is exact: the choice only changes the running time.

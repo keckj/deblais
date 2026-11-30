@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""deblais: exact optimal transport between point clouds.
+"""Exact optimal transport with geometric, custom, dense and sparse costs.
 
     import deblais
     plan = deblais.solve(x, y)          # NumPy arrays or PyTorch tensors

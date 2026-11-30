@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+/// @file custom_cost.hpp
+/// @brief Matrix-free transport with callable unit costs.
 #ifndef DEBLAIS_CUSTOM_COST_HPP
 #define DEBLAIS_CUSTOM_COST_HPP
 
@@ -55,6 +57,14 @@ namespace deblais {
   }  // namespace detail
 
   /// Matrix-free simplex with a deterministic, thread-safe, finite cost(i,j).
+  /// @tparam Cost Callable accepting two integer indices and returning a unit price.
+  /// @param rows Number of sources.
+  /// @param cols Number of targets.
+  /// @param cost Unit price for a zero-based source and target index.
+  /// @param a Source masses, or nullptr for uniform probabilities.
+  /// @param b Target masses, or nullptr for uniform probabilities.
+  /// @param options Flow arithmetic, threads, mass tolerance and potential output.
+  /// @return Sparse transport plan and its objective for the callable cost.
   template <class Cost>
   Plan solveCost(int rows, int cols, const Cost& cost, const double* a = nullptr,
                  const double* b = nullptr, const MatrixOptions& options = {}) {
@@ -70,7 +80,14 @@ namespace deblais {
     return detail::solveCostRows(rows, cols, fill, a, b, options);
   }
 
-  /// As above, passing pointers to D coordinates to the cost instead of indices.
+  /// Solve with a finite, deterministic, thread-safe cost on point coordinates.
+  /// @tparam D Number of coordinates per point.
+  /// @tparam Cost Callable accepting two pointers to D original double coordinates.
+  /// @param x Source cloud and its optional masses.
+  /// @param y Target cloud and its optional masses.
+  /// @param cost Unit price for one source point and one target point.
+  /// @param options Flow arithmetic, threads, mass tolerance and potential output.
+  /// @return Sparse transport plan and its objective for the callable cost.
   template <int D, class Cost>
   Plan solveCost(const Cloud& x, const Cloud& y, const Cost& cost, const MatrixOptions& options = {}) {
     static_assert(D > 0, "the dimension must be positive");

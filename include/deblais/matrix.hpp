@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+/// @file matrix.hpp
+/// @brief Balanced transport with dense or CSR unit costs.
 #ifndef DEBLAIS_MATRIX_HPP
 #define DEBLAIS_MATRIX_HPP
 
@@ -8,25 +10,27 @@ namespace deblais {
 
   /// Non-owning row-major rows-by-cols array of finite transport costs.
   struct DenseMatrix {
-    const double* values;
-    int rows, cols;
+    const double* values;  ///< Row-major array of rows * cols finite unit prices.
+    int rows;              ///< Number of sources.
+    int cols;              ///< Number of targets.
   };
 
-  /// Non-owning CSR view. offsets has rows+1 entries. Each row has distinct
-  /// column indices in increasing order. Missing entries are forbidden arcs.
+  /// Non-owning CSR view. Only the listed source-target pairs allow transport.
   struct CsrMatrix {
-    const double* values;
-    const std::int64_t* offsets;
-    const std::int64_t* indices;
-    std::size_t nnz;
-    int rows, cols;
+    const double* values;         ///< Unit price per allowed route. Zero means free.
+    const std::int64_t* offsets;  ///< Array of rows + 1 offsets, starting at zero and ending at nnz.
+    const std::int64_t* indices;  ///< Target indices, strictly increasing within each row.
+    std::size_t nnz;              ///< Number of allowed routes, including free routes.
+    int rows;                     ///< Number of sources.
+    int cols;                     ///< Number of targets.
   };
 
+  /// Network simplex options shared by solveMatrix() and solveCost().
   struct MatrixOptions {
-    Flows flows = Flows::automatic;
-    int threads = 0;
-    bool potentials = true;
-    double mass_tolerance = 1e-6;
+    Flows flows = Flows::automatic;  ///< Flow arithmetic for the supplied marginals.
+    int threads = 0;                 ///< Worker threads, zero for the OpenMP default.
+    bool potentials = true;          ///< Return source and target dual potentials.
+    double mass_tolerance = 1e-6;    ///< Maximum relative difference between marginal totals.
   };
 
   namespace detail {
@@ -165,6 +169,11 @@ namespace deblais {
   }  // namespace detail
 
   /// Solve balanced transport with precomputed costs. Omitted marginals are uniform probabilities.
+  /// @param matrix Dense view of finite unit prices for every source-target pair. Keep its arrays alive during the call.
+  /// @param a Source masses, or nullptr for uniform probabilities.
+  /// @param b Target masses, or nullptr for uniform probabilities.
+  /// @param options Flow arithmetic, thread count, mass tolerance and potential output.
+  /// @return Sparse plan in the input mass units, with the supplied-cost objective.
   inline Plan solveMatrix(DenseMatrix matrix, const double* a = nullptr, const double* b = nullptr,
                           const MatrixOptions& options = {}) {
     const auto start = detail::Clock::now();
@@ -176,6 +185,11 @@ namespace deblais {
   }
 
   /// Solve transport restricted to the stored arcs. Infeasible marginals raise std::invalid_argument.
+  /// @param matrix CSR view listing each allowed route and its finite unit price. Keep its arrays alive during the call.
+  /// @param a Source masses, or nullptr for uniform probabilities.
+  /// @param b Target masses, or nullptr for uniform probabilities.
+  /// @param options Flow arithmetic, thread count, mass tolerance and potential output.
+  /// @return Sparse plan in the input mass units, with the supplied-cost objective.
   inline Plan solveMatrix(CsrMatrix matrix, const double* a = nullptr, const double* b = nullptr,
                           const MatrixOptions& options = {}) {
     const auto start = detail::Clock::now();
