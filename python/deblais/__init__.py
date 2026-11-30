@@ -28,6 +28,6 @@ except ImportError as error:  # pragma: no cover
 
 from ._api import Plan, openmp_info, recipe, solve, solve_grid, solve_matrix, tune, wasserstein2  # noqa: E402
 
-from ._jit import clear_jit_cache, solve_jit  # noqa: E402
+from ._jit import clear_jit_cache, solve_jit, symbols  # noqa: E402
 
-__all__ = ["Plan", "solve", "solve_grid", "solve_jit", "clear_jit_cache", "solve_matrix", "wasserstein2", "tune", "recipe", "openmp_info", "max_dim", "__version__"]
+__all__ = ["Plan", "solve", "solve_grid", "solve_jit", "symbols", "clear_jit_cache", "solve_matrix", "wasserstein2", "tune", "recipe", "openmp_info", "max_dim", "__version__"]

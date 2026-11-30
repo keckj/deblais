@@ -7,6 +7,8 @@ start with [Getting started](getting-started.md) and [Concepts](concepts.md).
 
 ::: deblais.solve
 
+::: deblais.symbols
+
 ::: deblais.solve_jit
 
 The JIT kernel receives the original coordinates as float64. Both the custom

@@ -56,4 +56,7 @@ jobs:
       - if: matrix.torch
         run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install ".[test]"
+      - name: Exercise both optional symbolic backends
+        if: matrix.python == '3.12'
+        run: pip install sympy symox
       - run: pytest -q
