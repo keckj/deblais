@@ -16,3 +16,7 @@ add_executable(deblais_geometric_edges test_geometric_edges.cpp)
 target_link_libraries(deblais_geometric_edges PRIVATE deblais::deblais)
 add_test(NAME deblais_geometric_edges COMMAND deblais_geometric_edges)
 set_tests_properties(deblais_geometric_edges PROPERTIES TIMEOUT 30 ENVIRONMENT "OMP_NUM_THREADS=2")
+
+add_test(NAME deblais_serial_package COMMAND ${CMAKE_COMMAND}
+  "-Dsource_dir=${PROJECT_SOURCE_DIR}" "-Dtest_dir=${CMAKE_CURRENT_BINARY_DIR}/serial-package"
+  "-Dcxx_compiler=${CMAKE_CXX_COMPILER}" -P ${CMAKE_CURRENT_SOURCE_DIR}/serial_package.cmake)

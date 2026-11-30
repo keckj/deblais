@@ -342,7 +342,8 @@ namespace deblais::detail {
           width = std::max(width, *bounds.second - *bounds.first);
         }
       }
-      if constexpr (std::is_same_v<Tr, Distance>) return width / std::pow((double)sites, 1.0 / D);
+      if constexpr (!Tr::squared)
+        return radialValue<1>(cost.h, [&](int) { return width / std::pow((double)sites, 1.0 / D); });
       return cost.h(width * width / std::pow((double)sites, 2.0 / D));
     }
 

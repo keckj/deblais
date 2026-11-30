@@ -57,6 +57,23 @@ void euclideanNorm() {
   }
 }
 
+void poweredNorm() {
+  const double origin[] = {0, 0}, mass[] = {1, 0};
+  for (double p : {0.5, 1.5}) {
+    deblais::Options options;
+    options.p = p;
+    for (double d : {1e-200, 1e200}) {
+      const double target[] = {d, d, 0, 0};
+      const auto line = deblais::solve<1>({origin, 1}, {target, 1}, options);
+      check(line.cost == std::pow(d, p), "powered distance on the line");
+      const auto plane = deblais::solve<2>({origin, 1}, {target, 2, mass}, options);
+      const double expected = std::pow(std::hypot(d, d), p);
+      check(std::abs(plane.cost / expected - 1) < 1e-14, "powered distance in the plane");
+      check(plane.potential_target[1] + plane.potential_source[0] == 0, "inactive target at zero distance");
+    }
+  }
+}
+
 void verticalAuction() {
   const int n = 64;
   std::mt19937 gen(4);
@@ -112,5 +129,6 @@ void verticalAuction() {
 int main() {
   lineFlows();
   euclideanNorm();
+  poweredNorm();
   verticalAuction();
 }
