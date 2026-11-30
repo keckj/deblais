@@ -563,15 +563,16 @@ namespace deblais {
     /// |x - y|^p on the line
     struct PowDist1D {
       double p;
-      double operator()(double x, double y) const {
-        const double d = std::abs(x - y);
-        return p == 2 ? d * d : p == 1 ? d : std::pow(d, p);
+      template <typename T>
+      T operator()(T x, T y) const {
+        const T d = std::abs(x - y);
+        return p == 2 ? d * d : p == 1 ? d : std::pow(d, (T)p);
       }
     };
 
     template <typename Fl>
     void runLine(const std::vector<double>& x, const Side& s, const std::vector<double>& y, const Side& t,
-                 const Options& o, Raw& raw) {
+                 const Options& o, Raw& raw, Plan& plan) {
       const int n1 = (int)s.mass.size(), n2 = (int)t.mass.size();
       std::vector<double> demand(t.mass.size());
       for (int j = 0; j < n2; ++j) demand[j] = -t.mass[j];
@@ -589,6 +590,10 @@ namespace deblais {
       if (o.potentials) {
         solver.sourcePotentials(raw.u);
         solver.targetPotentials(raw.v);
+        if (!solver.dualValid()) {
+          plan.status = Status::stalled;
+          plan.stats.max_violation = solver.residualBound();
+        }
       }
     }
 
@@ -954,9 +959,9 @@ namespace deblais {
     if (line) {
       const std::vector<double> x = detail::gather<D>(source, s.index), y = detail::gather<D>(target, t.index);
       if (integer)
-        detail::runLine<std::int64_t>(x, s, y, t, options, raw);
+        detail::runLine<std::int64_t>(x, s, y, t, options, raw, plan);
       else
-        detail::runLine<double>(x, s, y, t, options, raw);
+        detail::runLine<double>(x, s, y, t, options, raw, plan);
     } else {
       const auto t1 = detail::Clock::now();
       // Each cloud is translated to its centre of mass. For the squared

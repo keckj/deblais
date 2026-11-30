@@ -217,7 +217,8 @@ namespace deblais {
     bool integer_flows = false;
     /** @brief True when the solver ran on the swapped problem (see Orientation). */
     bool swapped = false;
-    /** @brief Largest pricing violation or occupied-arc slack recorded before a numerical stall. */
+    /** @brief Largest pricing violation or occupied-arc slack recorded before a numerical stall.
+     * On the line, this is an upper bound on both residuals. */
     double max_violation = 0;
     /** @brief Winning auction setting, empty when only one solve ran. */
     std::optional<bool> auction_won;
