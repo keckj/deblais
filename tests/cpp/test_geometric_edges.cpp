@@ -63,6 +63,30 @@ void lineFlows() {
   check(!deblais::certify<1>(L, T, stalled).optimal(), "unresolved line certificate");
 }
 
+void lineDualRounding() {
+  // Moving a small surplus from the first source to the last target makes
+  // adjacent rows share a target. Costs stay small along the staircase,
+  // while absolute prices grow through hundreds of spacing increments.
+  constexpr int n = 512;
+  const double surplus = std::ldexp(1.0, -12);
+  std::vector<double> x(n), a(n, 1), b(n, 1);
+  a.front() += surplus;
+  a.back() -= surplus;
+  double expected = 0;
+  for (int i = 0; i < n; ++i) {
+    x[i] = i + (i % 7) * 0.07;
+    if (i > 0) {
+      const double dx = x[i] - x[i - 1];
+      expected += surplus * dx * dx;
+    }
+  }
+  const deblais::Cloud X{x.data(), n, a.data()}, Y{x.data(), n, b.data()};
+  const auto plan = deblais::solve<1>(X, Y);
+  check(plan.status == deblais::Status::optimal, "rounded staircase dual status");
+  check(std::abs(plan.cost - expected) <= 1e-14 * expected, "adjacent shipment cost");
+  check(deblais::certify<1>(X, Y, plan).optimal(), "rounded staircase dual certificate");
+}
+
 void euclideanNorm() {
   deblais::Options options;
   options.p = 1;
@@ -148,6 +172,7 @@ void verticalAuction() {
 
 int main() {
   lineFlows();
+  lineDualRounding();
   euclideanNorm();
   poweredNorm();
   verticalAuction();

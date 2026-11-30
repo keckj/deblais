@@ -325,14 +325,6 @@ namespace deblais::detail {
         }
     }
 
-    // Add the smallest term last so that cancellation of a large pair does
-    // not erase the cost of a short occupied arc.
-    static long double sum3(long double a, long double b, long double c) {
-      if (std::abs(a) < std::abs(b)) std::swap(a, b);
-      if (std::abs(b) < std::abs(c)) std::swap(b, c);
-      return (a + b) + c;
-    }
-
     template <typename Cost>
     long double sourceIncrement(Cost c, int i, int j) const {
       const long double x = _sx[i].k, next = _sx[i + 1].k, y = _sy[j].k;
@@ -358,11 +350,27 @@ namespace deblais::detail {
       // sources. Return an absolute rounding allowance along with the value.
       const auto residual = [&](int i, int j, long double arc, bool difference, long double& error) {
         const long double x = _sx[i].k, y = _sy[j].k;
-        const long double next_arc = difference ? c((long double)_sx[i + 1].k, y) : 0;
         const long double other = difference ? _u[i + 1] : _v[j];
-        const long double value = sum3(arc - next_arc, _u[i], -other);
+        const long double price_delta = (long double)_u[i] - other;
+        long double cost_delta = arc, cost_scale = arc;
+        if (difference) {
+          const long double next = _sx[i + 1].k;
+          if constexpr (std::is_same_v<Cost, SqDist1D>) {
+            // Difference of squares. Bound the rounding of the sum even
+            // when the two offsets from the shared target have opposite signs.
+            cost_delta = sourceIncrement(c, i, j);
+            cost_scale = std::abs(x - next) * (std::abs(x - y) + std::abs(next - y));
+          } else {
+            const long double next_arc = c(next, y);
+            cost_delta -= next_arc;
+            cost_scale += next_arc;
+          }
+        }
+        // Subtract the stored prices first. Rounding is relative to their
+        // difference, even when both prices carry a large common gauge.
+        const long double value = cost_delta + price_delta;
         error = 16 * std::numeric_limits<long double>::epsilon() *
-                (arc + next_arc + std::abs(_u[i]) + std::abs(other));
+                (cost_scale + std::abs(price_delta));
         if constexpr (std::is_same_v<Cost, SqDist1D>) {
           if (error > threshold && std::abs(value) <= 4 * error) {
             words.clear();
