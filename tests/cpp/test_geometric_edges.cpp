@@ -28,13 +28,16 @@ void lineFlows() {
   }
 
   // The totals round to the same double but differ by one ulp of the
-  // final mass. Keep the last shipment from the partially exhausted row.
+  // final mass. Normalization introduces a cross shipment of magnitude
+  // |tiny-last|/(1+last), which rounds to |tiny-last| at this scale.
   const double tiny = std::ldexp(1.0, -80);
   const double a[] = {1, tiny};
   for (double last : {std::nextafter(tiny, 0.0), std::nextafter(tiny, 1.0)}) {
     const double b[] = {1, last};
     const auto p = deblais::solve<1>({x.data(), 2, a}, {y.data(), 2, b});
-    check(p.size() == 2 && p.mass.back() == std::min(tiny, last), "lost terminal overlap");
+    check(p.size() == 3 && p.mass.back() == std::min(tiny, last), "lost terminal overlap");
+    check(p.source[1] == (last < tiny ? 1 : 0) && p.target[1] == (last < tiny ? 0 : 1)
+          && p.mass[1] == std::abs(tiny - last), "incorrect normalized cross shipment");
   }
 
   const double R = x[1], target[] = {0, R + 1};
@@ -174,6 +177,24 @@ void underflowedSimplexPrices() {
   }
 }
 
+void strictMassTolerance() {
+  const double positions[] = {0, 0, 0, 0}, a[] = {1, 0x1p-53, 0x1p-64, 0x1p-64};
+  const double b[] = {a[3], a[2], a[1], a[0]}, high[] = {1, 0x1p-60};
+  for (double tol : {0., 1e-20}) {
+    deblais::Options o;
+    o.mass_tolerance = tol;
+    const auto exact = deblais::solve<1>({positions, 4, a}, {positions, 4, b}, o);
+    check(exact.cost == 0 && exact.status == deblais::Status::optimal, "equal totals depend on atom order");
+    bool rejected = false;
+    try {
+      deblais::solve<1>({positions, 1}, {positions, 2, high}, o);
+    } catch (const std::invalid_argument&) {
+      rejected = true;
+    }
+    check(rejected, "explicit mass tolerance lost an excess of 2^-60");
+  }
+}
+
 void costlyMarginalCut() {
   const double t = 0x1p-54, far = 0x1p27;
   const double x[] = {0, 0, 0, 0, far, 0}, y[] = {0, 0, far, 0, far, 0};
@@ -254,6 +275,7 @@ int main() {
   geometricCostRange<1>();
   geometricCostRange<2>();
   underflowedSimplexPrices();
+  strictMassTolerance();
   costlyMarginalCut();
   verticalAuction();
 }
