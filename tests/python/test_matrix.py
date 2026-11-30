@@ -99,3 +99,23 @@ def test_signed_tensor_cost_keeps_native_objective():
     assert plan.cost.item() == 0
     plan.cost.backward()
     torch.testing.assert_close(c.grad, torch.full_like(c, 300))
+
+
+@pytest.mark.parametrize("backend", ["numpy", "torch"])
+def test_map_extreme_masses_and_empty_sources(backend):
+    costs = np.zeros((2, 2))
+    if backend == "torch":
+        torch = pytest.importorskip("torch")
+        costs = torch.as_tensor(costs)
+    # The smaller normalized weight is 1e-600, but its contribution is representable.
+    plan = deblais.solve_matrix(costs, [1e300, 0.], [1e-300, 1e300])
+    values = np.array([[1e300, 0.], [0., 1e300]])
+    result = np.asarray(plan.map(values))
+    np.testing.assert_allclose(result[0], [1e-300, 1e300], atol=0, rtol=2e-15)
+    assert np.isnan(result[1]).all()
+    with pytest.raises(ValueError, match="one value per target"):
+        plan.map([1.])
+
+    costs = np.zeros((1, 3)) if backend == "numpy" else torch.zeros(1, 3, dtype=torch.float64)
+    equal = deblais.solve_matrix(costs, [3.], [1., 1., 1.])
+    assert float(equal.map([-1e300, 1., 1e300])[0]) == 1 / 3
