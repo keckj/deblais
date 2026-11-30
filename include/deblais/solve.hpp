@@ -621,7 +621,7 @@ namespace deblais {
       Options project;
       project.potentials = false;
       Raw seed, retry;
-      runLine<double>(sx, s, ty, t, project, seed);
+      runLine<double>(sx, s, ty, t, project, seed, plan);
       if (!rawMarginalsAgree(seed, s, t))
         throw std::runtime_error("deblais: could not represent a geometric plan with the required marginal masses");
       if (runSimplexFor<D, double>(x, s.mass, y, t.mass, r, o, retry, plan, stop, &seed) &&
