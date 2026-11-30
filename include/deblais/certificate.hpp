@@ -301,7 +301,7 @@ namespace deblais {
           return lower_scale > 0 ? relative(delta, lower_scale) : std::numeric_limits<double>::infinity();
         };
         r.marginal_cost_bound = relative_repair(worst_repair.value());
-        if (r.marginal_cost_bound > 1e-12) {
+        if (r.marginal_cost_bound > 1e-12 || (r.primal == 0 && r.marginal_cost_bound > 0)) {
           // A forest often needs only a rounding adjustment on its existing
           // arcs. Bound the exact cost change using each arc's price interval.
           Sum corrected;
