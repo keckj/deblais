@@ -7,12 +7,32 @@
 
 namespace deblais::detail {
 
+  // A transpose exchanges the indices but preserves the public source's
+  // mass units. Verify against the original inputs, including their totals.
+  template <int D>
+  Certificate originalCertificate(const Cloud& x, const Cloud& y, Plan& plan, bool transposed, bool full = true) {
+    if (!transposed) return certify<D>(x, y, plan, full);
+    const auto flip = [&] {
+      std::swap(plan.source, plan.target);
+      std::swap(plan.potential_source, plan.potential_target);
+    };
+    flip();
+    try {
+      const auto result = certify<D>(y, x, plan, full);
+      flip();
+      return result;
+    } catch (...) {
+      flip();
+      throw;
+    }
+  }
+
   // On an occupied arc (i,k), tightness requires f[i] = C(i,k) - g[k].
   // Every other target then gives a difference constraint
   // g[j] <= g[k] + C(i,j) - C(i,k). Starting from zero avoids carrying
   // large arbitrary offsets from zero-flow edges of the simplex tree.
   template <int D>
-  bool repairGeometricDual(const Cloud& x, const Cloud& y, Plan& plan, bool require_full = false) {
+  bool repairGeometricDual(const Cloud& x, const Cloud& y, Plan& plan, bool require_full = false, bool transposed = false) {
     const auto cost = [&](std::size_t i, std::size_t j) {
       return certificateCost<D>(x.points + i * D, y.points + j * D, plan.p);
     };
@@ -32,7 +52,7 @@ namespace deblais::detail {
     // dual with small support residuals.
     std::size_t budget = std::max<std::size_t>(1000000, 64 * (x.size + y.size));
     const bool full_scan = x.size <= budget / y.size;
-    if (error <= 1e-10L * plan.cost && ((!require_full && !full_scan) || (full_scan && certify<D>(x, y, plan).optimal()))) return true;
+    if (error <= 1e-10L * plan.cost && ((!require_full && !full_scan) || (full_scan && originalCertificate<D>(x, y, plan, transposed).optimal()))) return true;
     plan.stats.max_violation = (double)max_slack;
     if (!full_scan) return false;
     std::vector<std::vector<std::size_t>> incoming(y.size);
@@ -68,7 +88,7 @@ namespace deblais::detail {
         best = std::min(best, cost(i, j) - plan.potential_target[j]);
       plan.potential_source[i] = (double)best;
     }
-    const bool valid = certify<D>(x, y, plan).optimal();
+    const bool valid = originalCertificate<D>(x, y, plan, transposed).optimal();
     if (valid) plan.stats.max_violation = 0;
     return valid;
   }

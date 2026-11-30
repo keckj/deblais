@@ -387,7 +387,7 @@ namespace deblais {
       std::vector<int> i, j;
       std::vector<double> flow, u, v;
       bool tightened_pricing = false;
-      double mean_transport_cost = 0;
+      double mean_transport_cost = 0, price_bound = 0;
       bool recovered_marginals = false;
     };
 
@@ -467,6 +467,7 @@ namespace deblais {
       plan.stats.max_violation = solver.stats().max_violation;
       raw.tightened_pricing = solver.stats().tightened_pricing;
       raw.mean_transport_cost = solver.stats().mean_transport_cost;
+      raw.price_bound = solver.priceBound();
 
       solver.forEachFlow([&](int i, int j, double f) {
         raw.i.push_back(i);
@@ -606,15 +607,62 @@ namespace deblais {
       }
     }
 
-    inline bool rawMarginalsAgree(const Raw& raw, const Side& s, const Side& t) {
-      auto agrees = [&](const std::vector<int>& index, const std::vector<double>& mass) {
+    inline bool rawMarginalsAgree(const Raw& raw, const Side& s, const Side& t, long double* relative_error = nullptr) {
+      const auto agrees = [&](const std::vector<int>& index, const std::vector<double>& mass) {
         std::vector<long double> sums(mass.size());
         for (std::size_t k = 0; k < index.size(); ++k) sums[index[k]] += raw.flow[k];
-        for (std::size_t i = 0; i < mass.size(); ++i)
-          if (std::abs(sums[i] - mass[i]) > 1e-9L * mass[i]) return false;
+        long double error = 0, total = 0;
+        for (std::size_t i = 0; i < mass.size(); ++i) {
+          const long double diff = std::abs(sums[i] - mass[i]);
+          if (diff > 1e-9L * mass[i]) return false;
+          error += diff;
+          total += mass[i];
+        }
+        if (relative_error) *relative_error += error / total;
         return true;
       };
       return agrees(raw.i, s.mass) && agrees(raw.j, t.mass);
+    }
+
+    // A small residual on a large atom can require a shipment at a price
+    // many orders above the mean. Check whether the candidate support can
+    // carry the original marginals before accepting it in that regime.
+    inline bool restoreGeometricFlows(Raw& raw, const Side& s, const Side& t,
+                                      const Cloud& original_target, bool transposed) {
+      long double error = 0;
+      const bool local = rawMarginalsAgree(raw, s, t, &error);
+      const long double roundoff = 4 * std::numeric_limits<double>::epsilon();
+      if (local && ((error + roundoff) * raw.price_bound <= 1e-9L * raw.mean_transport_cost)) return true;
+      const auto targetMass = [&](int index) {
+        return original_target.masses ? original_target.masses[index] : 1.0 / original_target.size;
+      };
+      const auto a = [&](std::size_t i) { return transposed ? targetMass(s.index[i]) : s.mass[i]; };
+      const auto b = [&](std::size_t j) { return transposed ? t.mass[j] : targetMass(t.index[j]); };
+      std::vector<double> flows(raw.flow.size());
+      bool representable = true;
+      const bool feasible = normalizedForestFlows(s.mass.size(), t.mass.size(), raw.i, raw.j, a, b, transposed,
+          [&](std::size_t k, const Expansion<long double>& numerator, long double denominator) {
+            const long double f = numerator.value() / denominator;
+            flows[k] = (double)f;
+            if (std::abs(flows[k] - f) > 1e-9L * f) representable = false;
+          });
+      if (!feasible || !representable) {
+        if (!local) return false;
+        const long double missing = marginalRepairFraction(s.mass.size(), t.mass.size(), raw.i, raw.j,
+                                                            raw.flow, a, b, transposed);
+        return missing * raw.price_bound <= 1e-9L * raw.mean_transport_cost;
+      }
+      std::size_t kept = 0;
+      for (std::size_t k = 0; k < flows.size(); ++k) {
+        if (flows[k] == 0) continue;
+        raw.i[kept] = raw.i[k];
+        raw.j[kept] = raw.j[k];
+        raw.flow[kept++] = flows[k];
+      }
+      raw.i.resize(kept);
+      raw.j.resize(kept);
+      raw.flow.resize(kept);
+      return true;
     }
 
     // Rebuild a feasible coupling before retrying an ill-conditioned real
@@ -623,7 +671,7 @@ namespace deblais {
     template <int D>
     void recoverGeometricMasses(const std::vector<double>& x, const Side& s, const std::vector<double>& y,
                                 const Side& t, const Recipe& r, const Options& o, Raw& raw, Plan& plan,
-                                const std::atomic<bool>* stop) {
+                                const std::atomic<bool>* stop, const Cloud& original_target, bool transposed) {
       std::vector<double> sx(s.mass.size()), ty(t.mass.size());
       for (std::size_t i = 0; i < sx.size(); ++i) sx[i] = x[i * D];
       for (std::size_t j = 0; j < ty.size(); ++j) ty[j] = y[j * D];
@@ -634,7 +682,7 @@ namespace deblais {
       if (!rawMarginalsAgree(seed, s, t))
         throw std::runtime_error("deblais: could not represent a geometric plan with the required marginal masses");
       if (runSimplexFor<D, double>(x, s.mass, y, t.mass, r, o, retry, plan, stop, &seed) &&
-          rawMarginalsAgree(retry, s, t)) {
+          restoreGeometricFlows(retry, s, t, original_target, transposed)) {
         raw = std::move(retry);
       } else {
         raw = std::move(seed);
@@ -1010,8 +1058,9 @@ namespace deblais {
       }
       if (!feasible)
         throw std::runtime_error("deblais: the simplex did not reach a feasible plan, please report this problem");
-      if (!integer && !detail::rawMarginalsAgree(raw, s, t))
-        detail::recoverGeometricMasses<D>(x, s, y, t, r, options, raw, plan, stop);
+      const Cloud& original_target = transposed ? source : target;
+      if (!integer && !detail::restoreGeometricFlows(raw, s, t, original_target, transposed))
+        detail::recoverGeometricMasses<D>(x, s, y, t, r, options, raw, plan, stop, original_target, transposed);
       if (!lossless_shifts && options.p == 2 &&
           (raw.tightened_pricing || raw.mean_transport_cost == 0 || plan.status == Status::stalled)) {
         long double displacement = 0;
@@ -1095,28 +1144,21 @@ namespace deblais {
       };
       const bool finite_potentials = finite(plan.potential_source) && finite(plan.potential_target);
       if (!finite_potentials || check_price_range || raw.recovered_marginals || raw.tightened_pricing) {
-        Cloud adjusted = source;
-        std::vector<double> masses;
-        if (transposed && s.total != t.total) {
-          masses.resize(source.size);
-          for (std::size_t k = 0; k < s.index.size(); ++k) masses[s.index[k]] = s.mass[k] * unit;
-          adjusted.masses = masses.data();
-        }
         if (!finite_potentials) {
           // Zero potentials are feasible for every geometric cost.
           std::fill(plan.potential_source.begin(), plan.potential_source.end(), 0);
           std::fill(plan.potential_target.begin(), plan.potential_target.end(), 0);
-          plan.status = cost == 0 && certify<D>(adjusted, target, plan, false).optimal() ? Status::optimal : Status::stalled;
+          plan.status = cost == 0 && detail::originalCertificate<D>(source, target, plan, transposed, false).optimal() ? Status::optimal : Status::stalled;
         } else if (check_price_range) {
           // Rounded unit prices can hide improving arcs. Confirm against the
           // original coordinates when a full independent check fits.
           if (source.size <= 1000000 / target.size) {
-            const auto certificate = certify<D>(adjusted, target, plan);
+            const auto certificate = detail::originalCertificate<D>(source, target, plan, transposed);
             if (certificate.optimal() && std::abs((long double)certificate.primal - plan.cost) <= 1e-12L * plan.cost)
               plan.status = Status::optimal;
           }
         } else {
-          const bool valid = detail::repairGeometricDual<D>(adjusted, target, plan, raw.recovered_marginals);
+          const bool valid = detail::repairGeometricDual<D>(source, target, plan, raw.recovered_marginals, transposed);
           if (!valid) plan.status = Status::stalled;
           else if (raw.recovered_marginals) plan.status = Status::optimal;
         }
