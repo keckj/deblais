@@ -29,6 +29,7 @@
 #include <numeric>
 #include <type_traits>
 #include <vector>
+#include "expansion.hpp"
 #include "parallel.hpp"
 
 namespace deblais::detail {
@@ -154,22 +155,6 @@ namespace deblais::detail {
     }
 
     // Grow an expansion of nonoverlapping doubles with error-free TwoSum.
-    // Only the current source/target imbalance needs extra precision. Its
-    // word count is bounded by the binary64 exponent range, independently of n.
-    template <typename T>
-    static void addResidual(std::vector<T>& words, T x) {
-      size_t count = 0;
-      for (T y : words) {
-        const T sum = x + y;
-        const T b = sum - x;
-        const T error = (x - (sum - b)) + (y - b);
-        if (error != 0) words[count++] = error;
-        x = sum;
-      }
-      words.resize(count);
-      if (x != 0) words.push_back(x);
-    }
-
     // Merge in sorted order. Each shipment exhausts a source or a target:
     // store the last shipment of row i in A[i], and every earlier one in B[j]
     // (unique, since it exhausts column j). No per-arc allocation is needed.
@@ -178,7 +163,7 @@ namespace deblais::detail {
       _hi.resize(_n1);
       _A.assign(_n1, 0);
       _B.assign(_n2, 0);
-      std::vector<double> words;
+      Expansion<double> residual;
       int i = 0, j = 0;
       double remaining = 0;
       while (i < _n1 && j < _n2) {
@@ -186,10 +171,10 @@ namespace deblais::detail {
         const double b = remaining < 0 ? -remaining : -_s2[_sy[j].i];
         if (remaining <= 0) {
           _lo[i] = j;
-          addResidual(words, a);
+          residual.add(a);
         }
-        if (remaining >= 0) addResidual(words, -b);
-        remaining = std::accumulate(words.begin(), words.end(), 0.0);
+        if (remaining >= 0) residual.add(-b);
+        remaining = residual.value();
         if (remaining <= 0) {
           _A[i] = a;
           _hi[i++] = j;
@@ -357,23 +342,6 @@ namespace deblais::detail {
       return c(x, y) - c(next, y);
     }
 
-    // Expand a squared difference of original double coordinates only when
-    // rounding of the wide cost could affect the verification threshold.
-    static void addSquare(std::vector<long double>& words, long double x, long double y, int sign) {
-      const long double d = x - y, b = x - d;
-      const long double tail = (x - (d + b)) + (b - y);
-      const auto product = [&](long double a, long double b) {
-        const long double hi = a * b;
-        addResidual(words, sign * hi);
-        addResidual(words, sign * std::fma(a, b, -hi));
-      };
-      product(d, d);
-      if (tail != 0) {
-        product(2 * d, tail);
-        product(tail, tail);
-      }
-    }
-
     // For left <= j <= right, C(i,j)-C(i+1,j) is nondecreasing (Monge).
     // For a target owned by a later row, its violation at i is bounded by
     // its support violation plus the intervening du - upper increments.
@@ -386,7 +354,7 @@ namespace deblais::detail {
       _residual = std::numeric_limits<double>::infinity();
       const long double total = std::accumulate(_s1, _s1 + _n1, 0.0L);
       const long double threshold = 1e-12L * _cost / (total * _n1);
-      std::vector<long double> words;
+      Expansion<long double> words;
       // Reduced cost on a support arc, or its difference across adjacent
       // sources. Return an absolute rounding allowance along with the value.
       const auto residual = [&](int i, int j, long double arc, bool difference, long double& error) {
@@ -399,11 +367,11 @@ namespace deblais::detail {
         if constexpr (std::is_same_v<Cost, SqDist1D>) {
           if (error > threshold && std::abs(value) <= 4 * error) {
             words.clear();
-            addSquare(words, x, y, 1);
-            if (difference) addSquare(words, _sx[i + 1].k, y, -1);
-            addResidual(words, (long double)_u[i]);
-            addResidual(words, -other);
-            const long double precise = std::accumulate(words.begin(), words.end(), 0.0L);
+            addSquaredDifference(words, x, y, 1);
+            if (difference) addSquaredDifference(words, _sx[i + 1].k, y, -1);
+            words.add(_u[i]);
+            words.add(-other);
+            const long double precise = words.value();
             error = 4 * std::numeric_limits<long double>::epsilon() * std::abs(precise);
             return precise;
           }
