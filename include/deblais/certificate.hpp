@@ -18,22 +18,32 @@
 #include <vector>
 
 #include "detail/certificate_blocks.hpp"
+#include "detail/expansion.hpp"
 #include "detail/parallel.hpp"
 #include "plan.hpp"
 
 namespace deblais {
 
   namespace detail {
-    // Preserve small terms when geometric costs and potentials nearly cancel.
-    struct CertificateSum {
-      long double sum = 0, correction = 0;
-      void add(long double x) {
-        const long double next = sum + x;
-        correction += std::abs(sum) >= std::abs(x) ? (sum - next) + x : (x - next) + sum;
-        sum = next;
+    using CertificateSum = Expansion<long double>;
+
+    // Split each coordinate difference and square both words. Even if its
+    // rounded squared distance is huge, an arc may contribute a unit gap.
+    template <int D>
+    CertificateSum squaredCertificateCost(const double* x, const double* y) {
+      CertificateSum sum;
+      for (int d = 0; d < D; ++d) {
+        const long double a = x[d], b = y[d], e = a - b, v = a - e;
+        const long double tail = (a - (e + v)) + (v - b);
+        sum.product(e, e);
+        if (tail != 0) {
+          sum.product(2 * e, tail);
+          sum.product(tail, tail);
+        }
       }
-      long double value() const { return sum + correction; }
-    };
+      return sum;
+    }
+
     template <int D>
     long double certificateCost(const double* x, const double* y, double p) {
       long double c = 0;
@@ -48,9 +58,9 @@ namespace deblais {
   /**
    * @brief Measured optimality of a plan, as returned by certify().
    *
-   * All the errors are relative: to the total mass for the marginals, to the
-   * cost for the gap, and to the largest cost of an arc for the dual
-   * violation.
+   * Marginal errors use the total mass and each site's requested mass.
+   * Gaps use the primal objective when positive. Dual violations use the
+   * largest arc cost when positive.
    */
   struct Certificate {
     /** @brief Primal value: sum of `mass * |x - y|^p` over the arcs of the plan. */
@@ -73,15 +83,19 @@ namespace deblais {
      * by its largest positive violation. Relative to the primal when positive,
      * absolute otherwise. NaN when the pair check was skipped. */
     double feasible_gap = 0;
+    /** @brief Largest marginal error relative to that site's requested mass.
+     * A nonzero residual at a zero-mass site gives infinity. */
+    double local_marginal_error = 0;
 
     /**
      * @brief Tells whether every measured error is below a tolerance.
      * @param tol Relative tolerance.
-     * @return True when the marginal error and every measured dual diagnostic
+     * @return True when both marginal errors and every measured dual diagnostic
      *         are at most @p tol.
      */
     bool optimal(double tol = 1e-9) const {
       return std::isfinite(primal) && std::isfinite(dual) && gap <= tol && marginal_error <= tol &&
+             local_marginal_error <= tol &&
              ((std::isnan(dual_violation) && std::isnan(feasible_gap)) ||
               (dual_violation <= tol && feasible_gap <= tol));
     }
@@ -131,35 +145,16 @@ namespace deblais {
     const auto cost = [&](std::size_t i, std::size_t j) {
       return detail::certificateCost<D>(source.points + i * D, target.points + j * D, plan.p);
     };
-    const auto slack = [&](std::size_t i, std::size_t j, long double c) {
-      const long double f = plan.potential_source[i], g = plan.potential_target[j];
-      const long double reduced = (c - f) - g;
-      const long double scale = std::max({c, std::abs(f), std::abs(g)});
-      if (std::abs(reduced) > (D + 3) * std::numeric_limits<long double>::epsilon() * scale)
-        return reduced;
-      detail::CertificateSum sum;
-      if (plan.p == 2) {
-        for (int d = 0; d < D; ++d) {
-          const long double e = (long double)source.points[i * D + d] - target.points[j * D + d];
-          const long double x = source.points[i * D + d], y = target.points[j * D + d];
-          // Error-free difference and square on platforms with the exponent
-          // range of extended precision. Include the small terms in the slack.
-          const long double v = x - e;
-          const long double tail = (x - (e + v)) + (v - y);
-          const long double square = e * e;
-          sum.add(square);
-          sum.add(std::fma(e, e, -square));
-          if (tail != 0) {
-            sum.add(2 * e * tail);
-            sum.add(tail * tail);
-          }
-        }
-      } else {
-        sum.add(c);
-      }
-      sum.add(-f);
-      sum.add(-g);
-      return sum.value();
+    using Sum = detail::CertificateSum;
+    const auto expandedCost = [&](std::size_t i, std::size_t j) {
+      return plan.p == 2 ? detail::squaredCertificateCost<D>(source.points + i * D, target.points + j * D)
+                         : Sum(cost(i, j));
+    };
+    const auto exactViolation = [&](std::size_t i, std::size_t j) {
+      Sum v(plan.potential_source[i]);
+      v.add(plan.potential_target[j]);
+      v.addScaled(expandedCost(i, j), -1);
+      return v;
     };
     const auto mass = [](const Cloud& c, std::size_t i) { return c.masses ? c.masses[i] : 1.0 / (double)c.size; };
 
@@ -170,51 +165,108 @@ namespace deblais {
     };
 
     Certificate r;
-    long double total_a = 0, total_b = 0;
-    for (std::size_t i = 0; i < n1; ++i) total_a += mass(source, i);
-    for (std::size_t j = 0; j < n2; ++j) total_b += mass(target, j);
-    if (!(total_a > 0 && total_b > 0))
+    Sum total_a, total_b;
+    for (std::size_t i = 0; i < n1; ++i) total_a.add(mass(source, i));
+    for (std::size_t j = 0; j < n2; ++j) total_b.add(mass(target, j));
+    if (!(total_a.value() > 0 && total_b.value() > 0))
       throw std::invalid_argument("deblais: certify() requires a positive total mass on both sides");
-    const double ratio = (double)(total_a / total_b);  // solve() rescales the targets
 
-    std::vector<long double> row(n1, 0), col(n2, 0);
-    long double primal = 0, dual = 0;
-    detail::CertificateSum difference;
+    // The target marginal is b_j A/B. Work with numerators over B, so a
+    // rounded ratio cannot break gauge invariance. Cancel B for equal totals.
+    Sum imbalance = total_a;
+    imbalance.addScaled(total_b, -1);
+    const bool balanced = imbalance.value() == 0;
+    const Sum source_scale = balanced ? Sum(1) : total_b;
+    const Sum target_scale = balanced ? Sum(1) : total_a;
+    const auto marginal = [&](long double error, long double expected, long double total) {
+      r.marginal_error = std::max(r.marginal_error, relative(error, total));
+      if (error > 0)
+        r.local_marginal_error = std::max(r.local_marginal_error,
+            expected > 0 ? relative(error, expected) : std::numeric_limits<double>::infinity());
+    };
+
+    std::vector<Sum> row(n1), col(n2);
+    Sum primal, source_dual, target_dual;
     for (std::size_t k = 0; k < plan.size(); ++k) {
       const std::size_t i = plan.source[k], j = plan.target[k];
       if (i >= n1 || j >= n2 || !std::isfinite(plan.mass[k]))
         throw std::invalid_argument("deblais: certify() requires valid arc indices and finite flows");
-      row[i] += plan.mass[k];
-      col[j] += plan.mass[k];
-      const long double c = cost(i, j);
-      primal += plan.mass[k] * c;
-      difference.add(plan.mass[k] * slack(i, j, c));
+      row[i].add(plan.mass[k]);
+      col[j].add(plan.mass[k]);
+      primal.addScaled(expandedCost(i, j), plan.mass[k]);
       if (plan.mass[k] < 0) r.marginal_error = std::numeric_limits<double>::infinity();
     }
+    const long double total = total_a.value(), denominator = source_scale.value();
     for (std::size_t i = 0; i < n1; ++i) {
-      difference.add((row[i] - mass(source, i)) * plan.potential_source[i]);
-      dual += (long double)mass(source, i) * plan.potential_source[i];
-      r.marginal_error = std::max(r.marginal_error, relative(std::abs(row[i] - mass(source, i)), total_a));
+      const double a = mass(source, i);
+      row[i].add(-a);
+      marginal(std::abs(row[i].value()), a, total);
+      source_dual.product(a, plan.potential_source[i]);
     }
     for (std::size_t j = 0; j < n2; ++j) {
-      difference.add((col[j] - (long double)mass(target, j) * ratio) * plan.potential_target[j]);
-      dual += (long double)mass(target, j) * ratio * plan.potential_target[j];
-      r.marginal_error = std::max(r.marginal_error, relative(std::abs(col[j] - (long double)mass(target, j) * ratio), total_a));
+      const double b = mass(target, j);
+      Sum residual;
+      residual.addProduct(col[j], source_scale);
+      residual.addScaled(target_scale, -b);
+      marginal(std::abs(residual.value()), b * target_scale.value(), total * denominator);
+      target_dual.product(b, plan.potential_target[j]);
     }
-    r.primal = (double)primal;
-    r.dual = (double)dual;
-    const long double scale = primal > 0 ? primal : 1;
+    Sum dual, difference;
+    dual.addProduct(source_dual, source_scale);
+    dual.addProduct(target_dual, target_scale);
+    difference.addProduct(primal, source_scale);
+    const long double scaled_primal = difference.value();
+    const long double scale = scaled_primal > 0 ? scaled_primal : denominator;
+    difference.addScaled(dual, -1);
+    r.primal = (double)primal.value();
+    r.dual = (double)(dual.value() / denominator);
     r.gap = relative(std::abs(difference.value()), scale);
 
     if (!all_pairs) {
       r.dual_violation = r.feasible_gap = std::numeric_limits<double>::quiet_NaN();
       return r;
     }
-    long double worst = -std::numeric_limits<long double>::infinity(), largest = 0, repair = 0;
-    // Subtracting each row's positive violation from f makes the dual feasible.
+    long double worst = -std::numeric_limits<long double>::infinity(), largest = 0;
+    std::vector<Sum> repairs(n1);
+    // Find each row's true largest violation. Disjoint error intervals
+    // decide most comparisons without constructing either expansion.
+    const auto checkRow = [&](std::size_t i, const auto& visit) {
+      const long double f = plan.potential_source[i];
+      std::size_t best = n2;
+      long double lower = -std::numeric_limits<long double>::infinity(), upper = lower;
+      const auto consider = [&](std::size_t j, long double c) {
+        const long double g = plan.potential_target[j], v = (f - c) + g;
+        if (!std::isfinite(c)) return lower;
+        const long double err = (8.L * D + 16) * std::numeric_limits<long double>::epsilon() *
+                                std::max({std::abs(f), std::abs(g), c});
+        if (best == n2 || v + err >= lower) {
+          bool better = best == n2 || v - err > upper;
+          if (!better) {
+            Sum diff = exactViolation(i, j);
+            diff.addScaled(exactViolation(i, best), -1);
+            better = diff.value() > 0;
+          }
+          if (better) {
+            best = j;
+            lower = v - err;
+            upper = v + err;
+          }
+        }
+        return lower;
+      };
+      visit(consider);
+      if (best == n2) return -std::numeric_limits<long double>::infinity();
+      const Sum violation = exactViolation(i, best);
+      const long double value = violation.value();
+      if (value > 0) repairs[i].addScaled(violation, mass(source, i));
+      return value;
+    };
     const auto finish = [&]() {
+      Sum repair;
+      for (const auto& v : repairs) repair.addScaled(v, 1);
+      difference.addProduct(repair, source_scale);
       r.dual_violation = relative(worst, largest > 0 ? largest : 1);
-      r.feasible_gap = relative(std::abs(difference.value() + repair), scale);
+      r.feasible_gap = relative(std::abs(difference.value()), scale);
       return r;
     };
     // On lattices, bound groups of targets independently of the solver's
@@ -223,13 +275,13 @@ namespace deblais {
       if (const auto A = detail::findLattice<D>(source)) {
         if (const auto B = detail::findLattice<D>(target)) {
           const detail::CertificateBlocks<D> blocks(target, *B, plan.potential_target);
-          DEBLAIS_OMP(parallel for schedule(static) reduction(max : worst) reduction(+ : repair))
+          DEBLAIS_OMP(parallel for schedule(static) reduction(max : worst))
           for (long i = 0; i < (long)n1; ++i) {
-            const long double violation = blocks.largestViolation(
-                source.points + i * D, plan.potential_source[i],
-                [&](std::size_t j) { return -slack(i, j, cost(i, j)); });
-            worst = std::max(worst, violation);
-            repair += mass(source, i) * std::max(0.L, violation);
+            const long double v = checkRow(i, [&](const auto& consider) {
+              blocks.largestViolation(source.points + i * D, plan.potential_source[i],
+                                      [&](std::size_t j) { return consider(j, cost(i, j)); });
+            });
+            worst = std::max(worst, v);
           }
           for (int d = 0; d < D; ++d) {
             const long double e = std::max(std::abs((long double)A->axis[d].back() - B->axis[d].front()),
@@ -240,16 +292,18 @@ namespace deblais {
         }
       }
     const long rows = (long)n1;
-    DEBLAIS_OMP(parallel for schedule(static) reduction(max : worst, largest) reduction(+ : repair))
+    DEBLAIS_OMP(parallel for schedule(static) reduction(max : worst, largest))
     for (long i = 0; i < rows; ++i) {
-      long double row_worst = -std::numeric_limits<long double>::infinity();
-      for (std::size_t j = 0; j < n2; ++j) {
-        const long double c = cost((std::size_t)i, j);
-        row_worst = std::max(row_worst, -slack(i, j, c));
-        largest = std::max(largest, c);
-      }
-      repair += mass(source, i) * std::max(0.L, row_worst);
-      worst = std::max(worst, row_worst);
+      long double row_largest = 0;
+      const long double v = checkRow(i, [&](const auto& consider) {
+        for (std::size_t j = 0; j < n2; ++j) {
+          const long double c = cost(i, j);
+          row_largest = std::max(row_largest, c);
+          consider(j, c);
+        }
+      });
+      largest = std::max(largest, row_largest);
+      worst = std::max(worst, v);
     }
     return finish();
   }

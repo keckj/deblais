@@ -244,7 +244,7 @@ solves: see [Automatic mode](automatic-mode.md#tuning-for-your-clouds).
 
 ```cpp
 struct Certificate {
-  double primal, dual, gap, marginal_error, dual_violation, feasible_gap;
+  double primal, dual, gap, marginal_error, dual_violation, feasible_gap, local_marginal_error;
   bool optimal(double tol = 1e-9) const;
 };
 

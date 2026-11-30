@@ -79,6 +79,7 @@ reports the following floating-point diagnostics.
 | Field | Meaning |
 | --- | --- |
 | `marginal_error` | largest error on a row or column sum, relative to the total mass |
+| `local_marginal_error` | largest row or column error relative to that site’s requested mass, infinite for a nonzero residual at a zero-mass site |
 | `gap` | \(\lvert \text{primal} - \text{dual} \rvert / \text{primal}\) |
 | `dual_violation` | largest \(f_i + g_j - \lvert x_i - y_j \rvert^p\), relative to the largest cost |
 | `feasible_gap` | gap to the dual after subtracting each row's largest positive violation from its source potential, relative to the primal objective |
@@ -87,8 +88,10 @@ For a plan with exact marginals, the adjusted dual is a lower bound in exact
 arithmetic. Thus `feasible_gap` measures possible excess cost on the scale of
 the plan itself, even when a distant pair makes the largest arc cost enormous.
 Both gap fields use absolute units for a zero primal objective. The verifier
-accumulates reduced costs on the occupied arcs to retain small differences
-between large objectives. A tolerance of zero still uses floating-point
+retains the rounding tails of sums and products before
+subtracting the objectives. For squared distance this includes the rounding
+tails of coordinate differences and squares. Both the total-mass and local
+marginal errors enter `optimal(tol)`. A tolerance of zero still uses floating-point
 arithmetic.
 
 The full check covers all point pairs. On grids with the squared cost,

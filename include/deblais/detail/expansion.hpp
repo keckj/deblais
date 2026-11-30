@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#ifndef DEBLAIS_DETAIL_EXPANSION_HPP
+#define DEBLAIS_DETAIL_EXPANSION_HPP
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+namespace deblais::detail {
+
+  // A nonoverlapping expansion, ordered by magnitude. FastTwoSum retains
+  // the rounding tail of every addition and fma that of every product.
+  // Exact for finite operations within the exponent range of T.
+  template <class T>
+  class Expansion {
+    T leading_ = 0;
+    std::vector<T> tails_;  // no allocation for a single representable value
+
+    static T merge(T& x, T y) {
+      if (std::abs(x) < std::abs(y)) std::swap(x, y);
+      const T hi = x + y, lo = y - (hi - x);
+      x = hi;
+      return lo;
+    }
+
+   public:
+    explicit Expansion(T initial = 0) : leading_(initial) {}
+
+    void add(T x) {
+      if (x == 0) return;
+      if (!std::isfinite(x) || !std::isfinite(leading_)) {
+        leading_ += x;
+        tails_.clear();
+        return;
+      }
+      std::size_t kept = 0;
+      for (T y : tails_) {
+        const T lo = merge(x, y);
+        if (lo != 0) tails_[kept++] = lo;
+      }
+      tails_.resize(kept);
+      const T lo = merge(x, leading_);
+      if (lo != 0 && std::isfinite(x)) tails_.push_back(lo);
+      leading_ = x;
+    }
+
+    void product(T a, T b) {
+      if (a == 0 || b == 0) return;
+      const T hi = a * b;
+      add(hi);
+      if (std::isfinite(hi)) add(std::fma(a, b, -hi));
+    }
+
+    void addScaled(const Expansion& other, T scale) {
+      if (scale == 1 || scale == -1) {
+        for (T x : other.tails_) add(scale * x);
+        add(scale * other.leading_);
+      } else {
+        for (T x : other.tails_) product(x, scale);
+        product(other.leading_, scale);
+      }
+    }
+
+    void addProduct(const Expansion& a, const Expansion& b) {
+      for (T x : b.tails_) addScaled(a, x);
+      addScaled(a, b.leading_);
+    }
+
+    T value() const {
+      T result = 0;
+      for (T x : tails_) result += x;
+      return result + leading_;
+    }
+  };
+
+}  // namespace deblais::detail
+#endif
