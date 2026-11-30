@@ -83,11 +83,20 @@ reports the following floating-point diagnostics.
 | `gap` | \(\lvert \text{primal} - \text{dual} \rvert / \text{primal}\) |
 | `dual_violation` | largest \(f_i + g_j - \lvert x_i - y_j \rvert^p\), relative to the largest cost |
 | `feasible_gap` | gap to the dual after subtracting each row's largest positive violation from its source potential, relative to the primal objective |
+| `marginal_cost_bound` | upper bound on the extra cost of restoring the requested marginals, in the same units as `feasible_gap` |
 
 For a plan with exact marginals, the adjusted dual is a lower bound in exact
 arithmetic. Thus `feasible_gap` measures possible excess cost on the scale of
 the plan itself, even when a distant pair makes the largest arc cost enormous.
-Both gap fields use absolute units for a zero primal objective. The verifier
+When marginals are approximate, restoring them can change the cost. For
+example, moving a missing mass of \(2^{-54}\) across an arc priced at
+\(2^{54}\) costs one unit, even if the submitted plan has zero cost and
+each marginal error is below \(10^{-15}\). The full check requires
+`feasible_gap + marginal_cost_bound <= tol`. It bounds the mass to be
+reassigned using row deficits and column surpluses. On a forest it can
+tighten the bound by solving for feasible flows on the existing arcs.
+
+The objective diagnostics use absolute units for a zero primal objective. The verifier
 retains the rounding tails of sums and products before
 subtracting the objectives. For squared distance this includes the rounding
 tails of coordinate differences and squares. Both the total-mass and local

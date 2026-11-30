@@ -186,6 +186,11 @@ void costlyMarginalCut() {
     const auto p = deblais::solve<2>(source, target, o);
     check(p.cost == 1 && p.status == deblais::Status::optimal, "geometric cut lost an expensive small shipment");
     check(deblais::certify<2>(source, target, p).optimal(), "repaired geometric cut was not certified");
+    const double points[] = {0, 0, 0x1p30, 0}, wa[] = {1, 1}, wb[] = {1, std::nextafter(1., 2.)};
+    const deblais::Cloud X{points, 2, wa}, Y{points, 2, wb};
+    const auto normalized = deblais::solve<2>(X, Y, o);
+    check(normalized.cost == std::nextafter(128., 0.) && deblais::certify<2>(X, Y, normalized).optimal(),
+          "rescaling the original target lost a cross-component shipment");
   }
 }
 
