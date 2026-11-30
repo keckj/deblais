@@ -47,7 +47,10 @@ the 1.2.0 section below.
   when ordinary arithmetic loses a positive marginal.
 - Normalizing unequal mass totals preserves representable target masses,
   including when their scaling factor overflows or underflows in double
-  precision. Swapped solves use the original source's mass units.
+  precision. The balance check resolves differences near the requested mass
+  tolerance before rounding either total. Swapped solves use the original
+  source's mass units. In 1D, a normalized subnormal shipment that loses
+  significant relative precision raises a range error.
 - When a geometric unit cost lies outside the normal range of a double, the
   solver retains representable weighted objectives and reports a range error
   if the objective itself overflows or a positive objective rounds to zero.
@@ -57,7 +60,8 @@ the 1.2.0 section below.
   `Plan.assignment()` checks both endpoints of the permutation.
   `Plan.map()` retains representable barycentres for half-precision inputs
   and for rows with very different mass and coordinate scales. Mixed inputs
-  accept NumPy views with reversed strides or a non-native byte order.
+  accept NumPy views with reversed strides or a non-native byte order,
+  extended-precision floats and arrays of decimal numbers.
 - Symox JIT costs support expressions containing named constants. SymPy
   periodic costs preserve the sign convention of `Mod`.
   Eviction and `clear_jit_cache()` release compiled libraries once the last
