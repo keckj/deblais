@@ -165,6 +165,32 @@ namespace {
     return result(plan);
   }
 
+  py::dict solveJit(const Array& x, const Array& y, const py::object& a, const py::object& b,
+                    int dim, std::uintptr_t address, const std::string& flow_mode, int threads,
+                    bool potentials, double mass_tolerance) {
+    Array ka, kb;
+    const auto source = cloud(x, a, ka, "source"), target = cloud(y, b, kb, "target");
+    if (dim <= 0 || x.shape(1) != dim || y.shape(1) != dim || !address)
+      throw py::value_error("deblais: point dimensions must match the JIT kernel");
+    // The Python caller holds the shared library alive until this call returns.
+    using Kernel = void (*)(const double*, const double*, int, double*) noexcept;
+    const auto kernel = reinterpret_cast<Kernel>(address);
+    const deblais::MatrixOptions opts{flows(flow_mode), threads, potentials, mass_tolerance};
+    deblais::Plan plan;
+    {
+      py::gil_scoped_release release;
+      const deblais::detail::ThreadScope scope(threads);
+      deblais::detail::checkPoints(source, dim, "source");
+      deblais::detail::checkPoints(target, dim, "target");
+      auto fill = [&](int i, int j, int count, double* out) {
+        kernel(source.points + (std::size_t)i * dim, target.points + (std::size_t)j * dim, count, out);
+      };
+      plan = deblais::detail::solveCostRows((int)source.size, (int)target.size, fill,
+                                            source.masses, target.masses, opts);
+    }
+    return result(plan);
+  }
+
   py::dict solveDense(const Array& c, const py::object& a, const py::object& b, const std::string& flow_mode,
                       int threads, bool potentials, double mass_tolerance) {
     if (c.ndim() != 2 || c.shape(0) >= (1 << 29) || c.shape(1) >= (1 << 29))
@@ -260,6 +286,7 @@ PYBIND11_MODULE(_core, m) {
 #else
   m.attr("openmp") = false;
 #endif
+  m.def("solve_jit", &solveJit);
   m.def("solve_dense", &solveDense);
   m.def("solve_csr", &solveCsr);
   m.def("solve", &solve, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("method"), py::arg("flows"),

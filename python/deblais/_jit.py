@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Compile a dimension-specialized cost kernel with the system C++ compiler."""
+
+from __future__ import annotations
+
+import ctypes
+import functools
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from . import _core
+from ._api import Plan, _is_torch, _masses, _plan, _points
+
+
+_SQUARED = """[](const double* x, const double* y) {
+    double sum = 0;
+    for (int d = 0; d < D; ++d) {
+        const double delta = x[d] - y[d];
+        sum += delta * delta;
+    }
+    return sum;
+}"""
+
+_TEMPLATE = """#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numeric>
+static constexpr int D = DIMENSION;
+extern "C" void deblais_cost_row(const double* x, const double* y, int count, double* out) noexcept {
+    const auto cost = (
+#line 1 "deblais_user_cost"
+LAMBDA
+#line 1 "deblais_cost_row"
+    );
+    try {
+        for (int k = 0; k < count; ++k)
+            out[k] = cost(x, y + static_cast<std::size_t>(k) * D);
+    } catch (...) {
+        std::fill_n(out, count, std::numeric_limits<double>::quiet_NaN());
+    }
+}
+"""
+
+
+@functools.lru_cache(maxsize=64)
+def _load(dim: int, source: str, cxx: str, cache: Path):
+    # The kernel uses only a C ABI with double pointers and a block length.
+    # It can be reused across Python processes and deblais wheels.
+    if not sys.platform.startswith("linux"):
+        raise RuntimeError("deblais: JIT compilation currently supports Linux")
+    import fcntl
+
+    command = shlex.split(cxx)
+    executable = shutil.which(command[0]) if command else None
+    if not executable:
+        raise RuntimeError(f"deblais: C++17 compiler {cxx!r} not found (set CXX)")
+    command[0] = executable
+    code = _TEMPLATE.replace("DIMENSION", str(dim)).replace("LAMBDA", source)
+    flags = ["-std=c++17", "-O3", "-shared", "-fPIC"]
+    key = hashlib.sha256(json.dumps([code, command, flags, os.stat(executable).st_mtime_ns,
+                                     platform.machine(), sys.platform]).encode()).hexdigest()
+    cache.mkdir(parents=True, mode=0o700, exist_ok=True)
+    library = cache / (key + ".so")
+    with (cache / (key + ".lock")).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if library.exists():
+            try:
+                return ctypes.CDLL(str(library))
+            except OSError:
+                # A truncated binary or a cache copied from another system.
+                pass
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            output = Path(tmp) / "kernel.so"
+            build = subprocess.run([*command, *flags, "-x", "c++", "-", "-o", str(output)],
+                                   input=code, capture_output=True, text=True)
+            if build.returncode:
+                raise ValueError(f"deblais: C++ cost compilation failed\n{build.stderr}")
+            os.replace(output, library)
+        return ctypes.CDLL(str(library))
+
+
+def solve_jit(x, y, a=None, b=None, *, cost: str | None = None, threads: int = 0,
+              flows: str = "auto", potentials: bool = True, mass_tolerance: float = 1e-6) -> Plan:
+    """Solve using a native C++17 cost specialized for the input point dimension.
+
+    Pass a trusted C++ lambda as a string, e.g.
+    ``cost="[](const double* x, const double* y) { return std::abs(x[0]-y[0]); }"``.
+    The compile-time constant ``D`` is the number of coordinates in each point.
+    The default cost is squared Euclidean distance. The matrix-free network
+    simplex supports dimensions beyond ``deblais.max_dim``. It scans every
+    pair for a cost bound, then evaluates blocks on demand during pricing.
+
+    The lambda must be deterministic, thread-safe and return finite costs.
+    Its source runs as native code in the calling process. Linux and a C++17
+    compiler (``CXX``, default ``c++``) are required. Compiled kernels are
+    cached under ``$XDG_CACHE_HOME/deblais/jit`` (default ``~/.cache/deblais/jit``).
+    Marginals and return values follow `solve`. Custom native costs support
+    PyTorch mass gradients; coordinate gradients require the default cost.
+    """
+    px, py = _points(x, "x"), _points(y, "y")
+    n, dim = px.shape
+    m = py.shape[0]
+    if dim < 1 or dim != py.shape[1] or n == 0 or m == 0:
+        raise ValueError("deblais: JIT needs nonempty point clouds of the same positive dimension")
+    if cost is not None:
+        if not isinstance(cost, str) or not cost.strip():
+            raise ValueError("deblais: cost must be a nonempty C++ lambda string")
+        if any(_is_torch(v) and v.requires_grad for v in (x, y)):
+            raise ValueError("deblais: coordinate gradients are unavailable for a custom C++ cost")
+    ma, mb = _masses(a, n, "a"), _masses(b, m, "b")
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "deblais" / "jit"
+    kernel = _load(dim, _SQUARED if cost is None else cost, os.environ.get("CXX", "c++"), cache)
+    address = ctypes.cast(kernel.deblais_cost_row, ctypes.c_void_p).value
+    r = _core.solve_jit(px, py, ma, mb, dim, address, flows, int(threads), bool(potentials), float(mass_tolerance))
+    return _plan(r, x, y, a, b, (n, m), py, 2.0 if cost is None else None)

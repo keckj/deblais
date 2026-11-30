@@ -25,6 +25,7 @@
 #define DEBLAIS_DEBLAIS_HPP
 
 #include "certificate.hpp"
+#include "custom_cost.hpp"
 #include "matrix.hpp"
 #include "options.hpp"
 #include "plan.hpp"
