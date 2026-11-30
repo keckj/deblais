@@ -128,6 +128,20 @@ def test_gradient_of_other_costs(p):
     assert torch.isfinite(z.grad).all()
 
 
+@pytest.mark.parametrize("solve", [deblais.solve, deblais.solve_jit])
+@pytest.mark.parametrize("source_tensor", [False, True])
+def test_mixed_tensor_gradients_and_numpy_views(solve, source_tensor):
+    t = torch.tensor([.1, 1.2], dtype=torch.float64, requires_grad=True)
+    swapped = np.array([0., 1.], dtype=np.dtype(np.float64).newbyteorder("S"))
+    for v in (np.array([1., 0.])[::-1], swapped):
+        x, y = (t, v) if source_tensor else (v, t)
+        plan = solve(x, y)
+        assert plan.cost.item() == pytest.approx(.025)
+        grad, = torch.autograd.grad(plan.cost, t)
+        torch.testing.assert_close(grad, torch.tensor([.1, .2], dtype=t.dtype))
+        torch.testing.assert_close(plan.map(v), torch.tensor([0., 1.], dtype=t.dtype))
+
+
 def test_map_in_half_precision_keeps_finite_coordinates_and_native_masses():
     x = torch.tensor([1000.], dtype=torch.float16)
     a = torch.tensor([100.], dtype=x.dtype)
