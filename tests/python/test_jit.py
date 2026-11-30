@@ -106,3 +106,42 @@ def test_torch_jit():
     q = deblais.solve_jit(x.detach(), y, a, torch.ones(1), cost=COST)
     q.cost.backward()
     torch.testing.assert_close(a.grad, q.f)
+
+
+@pytest.mark.parametrize("backend", ["sympy", "symox"])
+def test_symbolic_coordinate_cost(backend):
+    symbolic = pytest.importorskip(backend)
+    u, v = deblais.symbols(2) if backend == "sympy" else deblais.symbols(2, backend=backend)
+    assert u.shape == v.shape == (2,) and u.dtype == v.dtype == object
+    cost = np.array([4, 1]) @ (u - v)**2 + symbolic.Max(0, u[0] - v[0])
+    x = np.array([[0., 0.], [1., 1.]])
+    y = np.array([[0., 1.], [1., 0.]])
+    plan = deblais.solve_jit(x, y, cost=cost)
+    np.testing.assert_array_equal(plan.assignment(), [0, 1])
+    assert plan.cost == pytest.approx(1.0) and plan.p is None
+
+    with pytest.raises(ValueError, match="unexpected cost symbol"):
+        deblais.solve_jit([0.], [1.], cost=u[1])
+    with pytest.raises(ValueError, match="unexpected cost symbol"):
+        deblais.solve_jit(x, y, cost=cost + symbolic.Symbol("weight"))
+    with pytest.raises(ValueError, match="scalar"):
+        deblais.solve_jit(x, y, cost=(u - v)**2)
+
+
+def test_missing_symbolic_backends(tmp_path):
+    script = """
+import sys
+sys.modules.update(sympy=None, symox=None)
+import deblais
+for name in ('sympy', 'symox'):
+    try:
+        deblais.symbols(2, backend=name)
+    except ImportError as error:
+        assert 'pip install ' + name in str(error), error
+    else:
+        raise AssertionError(name)
+assert deblais.solve_jit([0.], [2.]).cost == 4
+assert deblais.solve_jit([0.], [2.], cost='[](auto x, auto y) { return y[0]; }').cost == 2
+"""
+    subprocess.run([sys.executable, "-c", script], check=True,
+                   env=dict(os.environ, XDG_CACHE_HOME=str(tmp_path), OMP_NUM_THREADS="1"))

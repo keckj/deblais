@@ -133,22 +133,24 @@ The matrix and JIT examples use the current source checkout. Install it with
 SymPy and have a C++17 compiler available on Linux.
 
 Charge four times as much for a horizontal move as for a vertical one.
-SymPy generates the cost from the formula, and deblais compiles it on the first call.
+The coordinate vectors are NumPy arrays of SymPy symbols. A weighted dot
+product gives the unit cost. Pass it directly to the solver.
 
 ```python
 import deblais
 import numpy as np
-import sympy as sp
-
-x0, x1, y0, y1 = sp.symbols("x[0] x[1] y[0] y[1]")
-expr = 4 * (x0 - y0)**2 + (x1 - y1)**2
-cost = f"[](const double* x, const double* y) {{ return {sp.cxxcode(expr)}; }}"
 
 x = np.array([[0., 0.], [1., 1.]])
 y = np.array([[0., 1.], [1., 0.]])
+
+u, v = deblais.symbols(2)
+cost = np.array([4, 1]) @ (u - v)**2
 plan = deblais.solve_jit(x, y, cost=cost)
 print(plan.cost)  # 1.0
 ```
+
+Use `deblais.symbols(2, backend="symox")` for Symox. Install only the symbolic
+backend you choose.
 
 With half the mass at each source, both points move vertically and the total
 cost is one. Later calls reuse the compiled kernel for the same dimension

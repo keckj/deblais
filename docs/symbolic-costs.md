@@ -1,21 +1,25 @@
 # JIT costs with SymPy and Symox
 
 Use `solve_jit` when you have a formula for the cost of moving one unit from
-one point to another. SymPy or Symox turns the formula into C++ with
-`cxxcode`. Deblais compiles it for the dimension of your arrays and runs
-the network simplex on the CPU. You can change the formula in Python.
+one point to another. `u, v = deblais.symbols(d)` returns two NumPy
+object arrays of shape `(d,)` holding SymPy symbols. Use indexing, vector
+arithmetic and reductions to build one scalar cost and pass it directly as
+`cost=`. The solver infers the backend from the expression. To use Symox,
+create the vectors with `deblais.symbols(d, backend="symox")`.
 
 Both examples use the [source installation](getting-started.md#installation)
-on Linux and a C++17 compiler (`$CXX`, default `c++`). Install the symbolic
-package used by your example. Deblais itself requires neither package.
+on Linux and a C++17 compiler (`$CXX`, default `c++`). Install your chosen
+backend with `python -m pip install sympy` or `python -m pip install symox`.
+Calling `symbols` with a missing backend raises `ImportError`. The built-in
+squared JIT cost and C++ lambda strings work independently of these packages.
 
 ## SymPy · different prices for horizontal and vertical motion
 
 Consider the two diagonals of a unit square. Each source supplies half the
 total mass. A horizontal move costs four per unit and a vertical move costs
 one. The optimal assignment therefore moves both sources vertically, for a
-total cost of one. The symbol names `x[0]` and `y[1]`, for example, tell the
-code printer how to refer to coordinates in the compiled expression.
+total cost of one. Squaring the coordinate differences gives a vector of two prices. The dot
+product with `[4, 1]` turns it into the scalar price for a route.
 
 ```python
 --8<-- "examples/jit_sympy.py"
@@ -26,9 +30,8 @@ code printer how to refer to coordinates in the compiled expression.
 ## Symox · a weighted quartic in any dimension
 
 For coordinate difference \(\delta_d=x_d-y_d\), charge
-\((d+1)(\delta_d^2+\delta_d^4/4)\), with axes numbered from zero. Symox
-generates the formula for a single axis. The loop sums it over the
-compile-time dimension `D`, inferred here from the 12 columns of the arrays.
+\((d+1)(\delta_d^2+\delta_d^4/4)\), with axes numbered from zero. The Symox arrays represent the 12 axes. The dot product with
+`weights` sums their contributions to the price.
 The example checks the result against the same formula evaluated independently
 with NumPy and passed to the dense matrix solver.
 

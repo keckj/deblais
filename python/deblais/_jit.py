@@ -7,7 +7,9 @@ import ctypes
 from contextlib import contextmanager
 import functools
 import hashlib
+import importlib
 import json
+import operator
 import os
 from pathlib import Path
 import platform
@@ -17,6 +19,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+import numpy as np
 
 from . import _core
 from ._api import Plan, _is_torch, _masses, _plan, _points
@@ -50,6 +54,60 @@ LAMBDA
     }
 }
 """
+
+
+def symbols(dim: int, backend: str = "sympy") -> tuple[np.ndarray, np.ndarray]:
+    """Return source and target coordinate vectors for a symbolic JIT cost.
+
+    Each vector is a NumPy object array of shape ``(dim,)`` containing real
+    symbols from the selected backend (``"sympy"`` or ``"symox"``). Install
+    the selected package to use this function. Pass a scalar expression of
+    these symbols directly to `solve_jit`, for example
+    ``cost=((u - v)**2).sum()`` after ``u, v = deblais.symbols(2)``.
+    """
+    if isinstance(dim, (bool, np.bool_)) or operator.index(dim) < 1:
+        raise ValueError("deblais: dim must be a positive integer")
+    if backend not in ("sympy", "symox"):
+        raise ValueError("deblais: backend must be 'sympy' or 'symox'")
+    try:
+        symbolic = importlib.import_module(backend)
+    except ModuleNotFoundError as error:
+        if error.name != backend:
+            raise
+        raise ImportError(f"deblais.symbols needs {backend!r} for this backend. "
+                          f"Install it with: python -m pip install {backend}") from error
+
+    def coordinates(name):
+        return np.array([symbolic.Symbol(f"{name}[{i}]", real=True) for i in range(dim)], dtype=object)
+
+    return coordinates("x"), coordinates("y")
+
+
+def _symbolic_source(cost, dim: int) -> str:
+    # An expression's backend is already loaded. Leave the other backend optional.
+    for name in ("sympy", "symox"):
+        backend = sys.modules.get(name)
+        if backend is not None and isinstance(cost, backend.Expr):
+            break
+    else:
+        raise ValueError("deblais: cost must be a scalar SymPy or Symox expression or a C++ lambda string")
+
+    if getattr(cost, "is_scalar", True) is False or cost.is_real is False:
+        raise ValueError("deblais: the symbolic cost must be a real scalar")
+    for symbol in cost.free_symbols:
+        coord = re.fullmatch(r"[xy]\[(0|[1-9][0-9]*)\]", str(symbol))
+        if not symbol.is_Symbol or coord is None or int(coord[1]) >= dim:
+            raise ValueError(f"deblais: unexpected cost symbol {symbol!s} for dimension {dim}. "
+                             "Use deblais.symbols(dim) and substitute any other parameters.")
+
+    if name == "sympy":
+        # The assignment printer also emits definitions for named constants.
+        body = "double result;\n" + backend.cxxcode(cost, assign_to="result", standard="c++17") + "\nreturn result;"
+    else:
+        body = "return " + backend.cxxcode(cost) + ";"
+    # Both printers can mix integer literals and double coordinates in Min/Max.
+    body = body.replace("std::min(", "std::min<double>(").replace("std::max(", "std::max<double>(")
+    return "[](const double* x, const double* y) {\n" + body + "\n}"
 
 
 def _cache_dir() -> Path:
@@ -124,13 +182,14 @@ def _load(dim: int, source: str, cxx: str, cache: Path):
         return ctypes.CDLL(str(library))
 
 
-def solve_jit(x, y, a=None, b=None, *, cost: str | None = None, threads: int = 0,
+def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
               flows: str = "auto", potentials: bool = True, mass_tolerance: float = 1e-6) -> Plan:
     """Solve using a native C++17 cost specialized for the input point dimension.
 
-    Pass a trusted C++ lambda as a string, e.g.
-    ``cost="[](const double* x, const double* y) { return std::abs(x[0]-y[0]); }"``.
-    The compile-time constant ``D`` is the number of coordinates in each point.
+    Pass a scalar expression built from `deblais.symbols`. For example,
+    with ``u, v = deblais.symbols(2)``, use ``cost=4*(u[0]-v[0])**2 + (u[1]-v[1])**2``.
+    A trusted C++ lambda string is also accepted. Its arguments are pointers
+    to the two points and ``D`` is their compile-time dimension.
     The default cost is squared Euclidean distance. The matrix-free network
     simplex supports dimensions beyond ``deblais.max_dim``. It scans every
     pair for a cost bound, then evaluates blocks on demand during pricing.
@@ -147,15 +206,17 @@ def solve_jit(x, y, a=None, b=None, *, cost: str | None = None, threads: int = 0
     m = py.shape[0]
     if dim < 1 or dim != py.shape[1] or n == 0 or m == 0:
         raise ValueError("deblais: JIT needs nonempty point clouds of the same positive dimension")
+    source = _SQUARED
     if cost is not None:
-        if not isinstance(cost, str) or not cost.strip():
+        source = cost if isinstance(cost, str) else _symbolic_source(cost, dim)
+        if not source.strip():
             raise ValueError("deblais: cost must be a nonempty C++ lambda string")
         if any(_is_torch(v) and v.requires_grad for v in (x, y)):
             raise ValueError("deblais: coordinate gradients are unavailable for a custom C++ cost")
     ma, mb = _masses(a, n, "a"), _masses(b, m, "b")
     cache = _cache_dir()
     with _locked_cache(cache, exclusive=False):
-        kernel = _load(dim, _SQUARED if cost is None else cost, os.environ.get("CXX", "c++"), cache)
+        kernel = _load(dim, source, os.environ.get("CXX", "c++"), cache)
     address = ctypes.cast(kernel.deblais_cost_row, ctypes.c_void_p).value
     r = _core.solve_jit(px, py, ma, mb, dim, address, flows, int(threads), bool(potentials), float(mass_tolerance))
     return _plan(r, x, y, a, b, (n, m), py, 2.0 if cost is None else None)
