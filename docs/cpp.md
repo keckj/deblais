@@ -70,8 +70,10 @@ The optional marginals default to uniform probabilities. A final
 `MatrixOptions` argument controls `threads`, `flows`, `mass_tolerance` and
 `potentials`. The returned `Plan` uses the caller's indices and mass units.
 The matrix solver checks the returned marginals and verifies the dual on the allowed routes. A `stalled` status means it could not confirm optimality.
-Its objective is the sum of mass times arc cost and its geometric exponent
-`p` is NaN. On every allowed arc the potentials satisfy
+Its objective sums each arc's price times its shipment at the normalized
+marginals, before the individual shipments are rounded to the doubles in
+`plan.mass`. This preserves cancellation between positive and negative
+prices. Its geometric exponent `p` is NaN. On every allowed arc the potentials satisfy
 `potential_source[i] + potential_target[j] <= cost[i,j]` up to rounding.
 
 For example, the following CSR data allow three routes. The free route
