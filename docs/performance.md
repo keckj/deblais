@@ -229,9 +229,15 @@ Rectangular problems follow the larger side: 100 000 sources against
 
 The pricing passes prune the pairs with bounding boxes of points that are
 consecutive along a Hilbert curve. The pruning weakens as the dimension
-grows, and the plans of the multiscale start are further from the optimum:
-deblais is built for dimensions 2 to 4. Beyond, expect the cost to drift
-towards that of a dense solver.
+grows, and the plans of the multiscale start are further from the optimum.
+
+In high dimensions, the geometric simplex shows nearly quadratic runtime
+in the number of points per cloud. At fixed dimension 10,000, we timed the
+simplex with squared Euclidean costs on two independent uniform clouds of
+\(n\) points each. Across five sizes from 1,000 to 10,000 points, the fitted
+runtime grew as \(n^{2.04}\) for assignment and \(n^{1.97}\) for random real
+masses. Each fit uses median timings over three seeds on 16 CPU cores with
+the simplex method forced. [Benchmark and timings](https://github.com/keckj/deblais/tree/main/reports/d10000-simplex)
 
 The same instance generator in every dimension (uniform points in the unit
 cube), 192 threads:
