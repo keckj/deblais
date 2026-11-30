@@ -123,6 +123,21 @@ namespace deblais::detail {
     return std::ldexp((1 + 0.69L * (e - whole)) * (1 - eps), (int)whole);
   }
 
+  // At large exponents even a normal binary64 distance near one can lose
+  // significant cost before the power is taken. Through p=1024, one
+  // binary64 ulp at unit distance contributes at most about 2.3e-13.
+  inline bool sensitivePower(double p) { return p > 1024; }
+
+  inline long double poweredSquareEstimate(const CertificateSum& squared, long double half_p) {
+    const long double s = squared.value();
+    if (s >= 0.5L && s <= 2.L) {
+      CertificateSum delta = squared;
+      delta.add(-1);
+      return std::exp(half_p * std::log1p(delta.value()));
+    }
+    return std::pow(s, half_p);
+  }
+
   struct CostInterval {
     long double low, high;
   };
@@ -147,11 +162,12 @@ namespace deblais::detail {
   // Read its fractional bits from low to high. Each square root damps
   // the preceding error, even for an exponent with many fractional bits.
   class CertificatePower {
+    double p_;
     int exponent_;
     std::uint64_t significand_;
 
    public:
-    explicit CertificatePower(double p) {
+    explicit CertificatePower(double p) : p_(p) {
       const double fraction = std::frexp(p, &exponent_);
       const int digits = std::numeric_limits<double>::digits;
       significand_ = static_cast<std::uint64_t>(std::ldexp(fraction, digits));
@@ -183,6 +199,24 @@ namespace deblais::detail {
         }
       }
       int exponent = exponent_;
+      const long double half_p = 0.5L * p_;
+      const bool near_one = sensitivePower(p_) && s >= 0.5L && s <= 2.L;
+      if (near_one) {
+        // Squaring the rounded norm near one magnifies an absolute ulp
+        // at every step. Instead square 1+d by updating d to 2d+d².
+        // fma rounds each monotone endpoint once, before widening it.
+        CertificateSum residual = squared;
+        residual.add(-1);
+        const long double d = residual.value();
+        const auto infinity = std::numeric_limits<long double>::infinity();
+        long double low = std::nextafter(d, -infinity), high = std::nextafter(d, infinity);
+        for (long double remaining = half_p; remaining > 2 && low > -0.25L && high < 0.25L; remaining *= 0.5L) {
+          low = std::nextafter(std::fma(low, low, 2 * low), -infinity);
+          high = std::nextafter(std::fma(high, high, 2 * high), infinity);
+          --exponent;
+        }
+        base = widenPower(1 + low, 1 + high);
+      }
       auto bits = significand_;
       CostInterval result{1, 1};
       if (exponent < 0) {
@@ -201,7 +235,12 @@ namespace deblais::detail {
       }
       const long double width = std::nextafter(result.high - result.low,
                                                std::numeric_limits<long double>::infinity());
-      return {CertificateSum(result.low), width, std::isfinite(width) ? width / 2 : 0};
+      long double offset = std::isfinite(width) ? width / 2 : 0;
+      if (near_one) {
+        const long double estimate = poweredSquareEstimate(squared, half_p);
+        offset = std::clamp(estimate, result.low, result.high) - result.low;
+      }
+      return {CertificateSum(result.low), width, offset};
     }
   };
 

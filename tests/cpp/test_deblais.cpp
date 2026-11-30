@@ -729,6 +729,40 @@ namespace {
     CHECK(deblais::certify<2>(a, b, plan).optimal());
   }
 
+  void largePoweredCosts() {
+    Options o;
+    o.p = 0x1p68;
+    o.threads = 1;
+    const double one[] = {1}, near[] = {0x1p-68}, skew[] = {1, 0x1p-34}, zero[] = {0, 0};
+    for (bool potentials : {false, true}) {
+      o.potentials = potentials;
+      const auto line = deblais::solve<1>({one, 1}, {near, 1}, o);
+      const auto plane = deblais::solve<2>({skew, 1}, {zero, 1}, o);
+      CHECK_NEAR(line.cost, std::exp(-1.), 2e-15);
+      CHECK_NEAR(plane.cost, std::exp(.5), 2e-15);
+      if (potentials) {
+        const auto c = deblais::certify<2>({skew, 1}, {zero, 1}, plane);
+        CHECK(c.primal == plane.cost && c.optimal() && plane.status == deblais::Status::optimal);
+        CHECK(deblais::certify<1>({one, 1}, {near, 1}, line).optimal());
+      }
+    }
+
+    // Internal prices can all round to one. Either crossed edge actually
+    // costs exp(1/2), so only the matching at equal heights is optimal.
+    const double x[] = {0, 0, 0, 0x1p-34};
+    for (bool flipped : {true, false}) {
+      const double y[] = {1, flipped ? 0x1p-34 : 0, 1, flipped ? 0 : 0x1p-34};
+      const auto plan = deblais::solve<2>({x, 2}, {y, 2}, o);
+      double expected = 0;
+      for (std::size_t k = 0; k < plan.size(); ++k) {
+        const bool same = x[2 * plan.source[k] + 1] == y[2 * plan.target[k] + 1];
+        expected += plan.mass[k] * (same ? 1 : std::exp(.5));
+      }
+      CHECK_NEAR(plan.cost, expected, 2e-15);
+      CHECK(plan.status != deblais::Status::optimal || expected == 1);
+    }
+  }
+
   void translatedSmallAtoms() {
     Options o;
     o.threads = 1;
@@ -1081,7 +1115,7 @@ int main() {
       {"other costs", otherCosts},        {"orientation", orientation},       {"grids", grids},
       {"translated grid certificate", translatedGridCertificate}, {"certificate cost scales", certificateCostScale},
       {"grid certificate range", certificateGridRange}, {"geometric cost scales", geometricCostScales},
-      {"translated and small atoms", translatedSmallAtoms},
+      {"large powered costs", largePoweredCosts}, {"translated and small atoms", translatedSmallAtoms},
       {"invalid inputs", invalidInputs},   {"interfaces", interfaces},       {"tuning", tuning}};
   for (const auto& [name, test] : tests) {
     const int before = failures;

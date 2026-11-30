@@ -1146,7 +1146,10 @@ namespace deblais {
     plan.target.resize(m);
     plan.mass.resize(m);
     long double cost = 0;
-    bool check_price_range = false;
+    // A large power can magnify a lost distance bit on an unused route
+    // as well. Verify the original prices before accepting the basis.
+    const bool sensitive_power = detail::sensitivePower(options.p);
+    bool check_price_range = sensitive_power;
     for (std::size_t k = 0; k < m; ++k) {
       const int i = s.index[raw.i[order[k]]], j = t.index[raw.j[order[k]]];
       plan.source[k] = i;
@@ -1155,6 +1158,14 @@ namespace deblais {
       if (plan.mass[k] == 0) continue;
       const double* x = source.points + (std::size_t)i * D;
       const double* y = target.points + (std::size_t)j * D;
+      if (sensitive_power && detail::canExpandSquares<D>(x, y)) {
+        const long double price = detail::poweredSquareEstimate(detail::squaredCertificateCost<D>(x, y),
+                                                                  0.5L * options.p);
+        if (price == 0 && !std::equal(x, x + D, y))
+          throw std::underflow_error("deblais: positive geometric shipment cost is below the working range");
+        cost += plan.mass[k] * price;
+        continue;
+      }
       const double c = detail::geometricCost<D>(x, y, options.p);
       if (!(c >= std::numeric_limits<double>::min() && std::isfinite(c)) &&
           (c != 0 || !std::equal(x, x + D, y))) {
@@ -1177,6 +1188,15 @@ namespace deblais {
       throw std::underflow_error("deblais: positive geometric transport cost rounds to zero in double");
     if (check_price_range) plan.status = Status::stalled;
 
+    // A singleton has one forced route. Its measured price gives its
+    // dual even if the internal distance initially rounded to one.
+    if (sensitive_power && source.size == 1 && target.size == 1 && plan.size() == 1) {
+      const double price = (double)(cost / plan.mass[0]);
+      if (std::isfinite(price)) {
+        raw.u.assign(1, 0);
+        raw.v.assign(1, price);
+      }
+    }
     if (!raw.u.empty()) {
       plan.potential_source.assign(source.size, 0.0);
       plan.potential_target.assign(target.size, 0.0);
