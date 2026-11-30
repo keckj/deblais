@@ -64,17 +64,26 @@ its empty pixels then costs the same as its non zero pixels alone.
 A plan with the right marginals and a feasible pair of potentials with the
 same value prove each other optimal: this is linear programming duality, and
 it does not depend on how they were computed. For geometric costs, `deblais::certify` (C++)
-measures the three quantities:
+reports the following floating-point diagnostics.
 
 | Field | Meaning |
 | --- | --- |
 | `marginal_error` | largest error on a row or column sum, relative to the total mass |
 | `gap` | \(\lvert \text{primal} - \text{dual} \rvert / \text{primal}\) |
 | `dual_violation` | largest \(f_i + g_j - \lvert x_i - y_j \rvert^p\), relative to the largest cost |
+| `feasible_gap` | gap to the dual after subtracting each row's largest positive violation from its source potential, relative to the primal objective |
 
-The last one looks at all the \(n\,m\) pairs: it is meant for tests and for
-problems of moderate size, except on grids with the squared cost, where the
-separable transform above checks all the pairs in linear time. The solver itself ends with a pass over all the
+For a plan with exact marginals, the adjusted dual is a lower bound in exact
+arithmetic. Thus `feasible_gap` measures possible excess cost on the scale of
+the plan itself, even when a distant pair makes the largest arc cost enormous.
+Both gap fields use absolute units for a zero primal objective. The verifier
+accumulates reduced costs on the occupied arcs to retain small differences
+between large objectives. A tolerance of zero still uses floating-point
+arithmetic.
+
+The full check covers all point pairs. On grids with the squared cost,
+it skips groups of target cells using bounds on their distances and
+potentials. In the worst case it visits every pair. The solver itself ends with a pass over all the
 pairs (with pruning) that finds no arc of negative reduced cost; that is what
 `status == optimal` reports.
 
