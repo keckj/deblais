@@ -898,6 +898,8 @@ namespace deblais {
    *         is not finite, a mass is negative, the total masses differ,
    *         Options::p is not positive, or the options do not apply to the
    *         problem.
+   * @throws std::overflow_error if the transport objective exceeds the double range.
+   * @throws std::underflow_error if a positive objective rounds to zero.
    *
    * @par Example
    * @code{.cpp}
@@ -1030,16 +1032,36 @@ namespace deblais {
     plan.target.resize(m);
     plan.mass.resize(m);
     long double cost = 0;
+    bool check_price_range = false;
     for (std::size_t k = 0; k < m; ++k) {
       const int i = s.index[raw.i[order[k]]], j = t.index[raw.j[order[k]]];
       plan.source[k] = i;
       plan.target[k] = j;
       plan.mass[k] = raw.flow[order[k]] * unit;
-      const double c = detail::geometricCost<D>(source.points + (std::size_t)i * D,
-                                                 target.points + (std::size_t)j * D, options.p);
-      cost += (long double)plan.mass[k] * c;
+      if (plan.mass[k] == 0) continue;
+      const double* x = source.points + (std::size_t)i * D;
+      const double* y = target.points + (std::size_t)j * D;
+      const double c = detail::geometricCost<D>(x, y, options.p);
+      if (!(c >= std::numeric_limits<double>::min() && std::isfinite(c)) &&
+          (c != 0 || !std::equal(x, x + D, y))) {
+        // A rounded unit price can be zero or infinite even when the
+        // shipment makes a representable contribution to the objective.
+        const long double shipment = options.p == 2 ? detail::weightedSquaredDistance<D>(x, y, plan.mass[k])
+            : plan.mass[k] * detail::certificateCost<D>(x, y, options.p);
+        if (!(shipment > 0))
+          throw std::underflow_error("deblais: positive geometric shipment cost is below the working range");
+        cost += shipment;
+        check_price_range = true;
+      } else {
+        cost += (long double)plan.mass[k] * c;
+      }
     }
+    if (!std::isfinite(cost) || cost > std::numeric_limits<double>::max())
+      throw std::overflow_error("deblais: geometric transport cost exceeds the double range");
     plan.cost = (double)cost;
+    if (cost > 0 && plan.cost == 0)
+      throw std::underflow_error("deblais: positive geometric transport cost rounds to zero in double");
+    if (check_price_range) plan.status = Status::stalled;
 
     if (!raw.u.empty()) {
       plan.potential_source.assign(source.size, 0.0);
@@ -1064,7 +1086,11 @@ namespace deblais {
         }
       }
       detail::completePotentials<D>(source, target, s, t, plan);
-      if (raw.recovered_marginals || raw.tightened_pricing) {
+      const auto finite = [](const std::vector<double>& v) {
+        return std::all_of(v.begin(), v.end(), [](double value) { return std::isfinite(value); });
+      };
+      const bool finite_potentials = finite(plan.potential_source) && finite(plan.potential_target);
+      if (!finite_potentials || check_price_range || raw.recovered_marginals || raw.tightened_pricing) {
         Cloud adjusted = source;
         std::vector<double> masses;
         if (transposed && s.total != t.total) {
@@ -1072,9 +1098,24 @@ namespace deblais {
           for (std::size_t k = 0; k < s.index.size(); ++k) masses[s.index[k]] = s.mass[k] * unit;
           adjusted.masses = masses.data();
         }
-        const bool valid = detail::repairGeometricDual<D>(adjusted, target, plan, raw.recovered_marginals);
-        if (!valid) plan.status = Status::stalled;
-        else if (raw.recovered_marginals) plan.status = Status::optimal;
+        if (!finite_potentials) {
+          // Zero potentials are feasible for every geometric cost.
+          std::fill(plan.potential_source.begin(), plan.potential_source.end(), 0);
+          std::fill(plan.potential_target.begin(), plan.potential_target.end(), 0);
+          plan.status = cost == 0 && certify<D>(adjusted, target, plan, false).optimal() ? Status::optimal : Status::stalled;
+        } else if (check_price_range) {
+          // Rounded unit prices can hide improving arcs. Confirm against the
+          // original coordinates when a full independent check fits.
+          if (source.size <= 1000000 / target.size) {
+            const auto certificate = certify<D>(adjusted, target, plan);
+            if (certificate.optimal() && std::abs((long double)certificate.primal - plan.cost) <= 1e-12L * plan.cost)
+              plan.status = Status::optimal;
+          }
+        } else {
+          const bool valid = detail::repairGeometricDual<D>(adjusted, target, plan, raw.recovered_marginals);
+          if (!valid) plan.status = Status::stalled;
+          else if (raw.recovered_marginals) plan.status = Status::optimal;
+        }
       }
       if (!options.potentials) {
         plan.potential_source.clear();
