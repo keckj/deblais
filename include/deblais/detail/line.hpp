@@ -154,7 +154,6 @@ namespace deblais::detail {
       return std::min(_A[i], _B[j]) - std::max(a0, b0);
     }
 
-    // Grow an expansion of nonoverlapping doubles with error-free TwoSum.
     // Merge in sorted order. Each shipment exhausts a source or a target:
     // store the last shipment of row i in A[i], and every earlier one in B[j]
     // (unique, since it exhausts column j). No per-arc allocation is needed.
