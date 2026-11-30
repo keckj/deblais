@@ -91,7 +91,7 @@ C++, with CMake:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v1.2.0)
+FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v1.2.1)
 FetchContent_MakeAvailable(deblais)
 target_link_libraries(my_program PRIVATE deblais::deblais)
 ```
@@ -125,7 +125,7 @@ plan = deblais.solve_jit(x, y, cost=abs(u - v).sum())
 ```
 
 Check `deblais.max_dim` for the precompiled limit of your installation.
-The JIT and matrix interfaces are available starting with deblais 1.2.0.
+The first PyPI release with the JIT and matrix interfaces is deblais 1.2.1.
 The JIT requires Linux and a C++17 compiler and caches each kernel on first use.
 [Installation and examples](https://keckj.github.io/deblais/getting-started/#choosing-a-cost)
 
@@ -154,9 +154,9 @@ plan = deblais.solve_grid(image_a, image_b)  # same total mass, any shapes
 
 ### Custom costs with SymPy
 
-This example uses deblais 1.2.0 or later, [SymPy](https://www.sympy.org/)
+This example uses deblais 1.2.1 or later, [SymPy](https://www.sympy.org/)
 and a C++17 compiler on Linux. Install the Python packages with
-`python -m pip install "deblais>=1.2.0" sympy`.
+`python -m pip install "deblais>=1.2.1" sympy`.
 
 Charge four times as much for a horizontal move as for a vertical one.
 The coordinate vectors are NumPy arrays of SymPy symbols. A weighted dot
@@ -259,6 +259,10 @@ for (std::size_t k = 0; k < plan.size(); ++k)
 const deblais::Certificate proof = deblais::certify<3>(source, target, plan);
 assert(proof.optimal());
 ```
+
+For geometric plans, the full verifier checks the marginals, the supplied dual
+potentials and the gap to a feasible dual on the scale of the transported cost.
+The default relative tolerance is `1e-9`. [Certificate diagnostics](https://keckj.github.io/deblais/concepts/#certificates)
 
 ## Performance
 

@@ -15,6 +15,19 @@ of the corresponding [GitHub release](https://github.com/keckj/deblais/releases)
 - The verifier accumulates reduced costs before rounding the gap for display.
   On two clouds separated by `2^28`, it now detects the two extra units
   of squared cost in the swapped plan at zero tolerance.
+- Geometric simplex pricing tightens its final reduced-cost threshold when a
+  distant point makes the usual threshold large relative to the cost shipped.
+- PyTorch preserves the native objective with gradients enabled, including
+  mixed input types, and differentiates the target mass normalization.
+  Point clouds, masses and dense cost matrices accept bfloat16 tensors.
+  `Plan.assignment()` checks both endpoints of the permutation.
+- Symox JIT costs support expressions containing named constants.
+  Eviction and `clear_jit_cache()` release compiled libraries once the last
+  call using each library has returned.
+
+The 1.2.0 source tag is available on GitHub. Its PyPI publication was
+cancelled after the two geometric certificate regressions were reproduced.
+The feature list under 1.2.0 also applies to the 1.2.1 packages.
 
 ## 1.2.0 (2026-11-30)
 

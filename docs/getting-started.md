@@ -19,7 +19,7 @@ pip install deblais
 
 The wheels cover x86-64 Linux and Python 3.10 to 3.13. On other platforms pip
 builds the package from its source distribution, which needs a C++17 compiler
-and CMake. The matrix and JIT interfaces require deblais 1.2.0 or later.
+and CMake. The matrix and JIT interfaces require deblais 1.2.1 or later.
 To build a copy tuned for your machine from a source checkout:
 
 ```sh
@@ -198,7 +198,7 @@ The library is the `include/` folder: copy it, or let CMake fetch it.
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v1.2.0)
+FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v1.2.1)
 FetchContent_MakeAvailable(deblais)
 
 target_link_libraries(my_program PRIVATE deblais::deblais)
