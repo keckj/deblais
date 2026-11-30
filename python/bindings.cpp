@@ -77,7 +77,7 @@ namespace {
 
   deblais::Options options(const std::string& method_, const std::string& flows_, int threads, bool potentials,
                            double mass_tolerance, int sweeps, int cell, bool auction, bool reverse_bids, int pool,
-                           int helpers, int min_size, const std::string& orientation_, double p) {
+                           int helpers, int min_size, const std::string& orientation_, double p, bool race_auction) {
     deblais::Options o;
     o.p = p;
     o.method = method(method_);
@@ -89,6 +89,7 @@ namespace {
     o.cell = cell;
     o.auction = auction;
     o.reverse_bids = reverse_bids;
+    o.race_auction = race_auction;
     o.pool = pool;
     o.helpers = helpers;
     o.min_size = min_size;
@@ -106,6 +107,7 @@ namespace {
     d["min_size"] = o.min_size;
     d["auction"] = o.auction;
     d["reverse_bids"] = o.reverse_bids;
+    if (o.race_auction) d["race_auction"] = true;
     d["orientation"] = name(o.orientation);
     if (o.p != 2) d["p"] = o.p;  // the cost, so that solve(**options) solves the same problem
     return d;
@@ -120,6 +122,7 @@ namespace {
     stats["levels"] = plan.stats.levels;
     stats["local_problems"] = plan.stats.local_problems;
     stats["auction_bids"] = plan.stats.auction_bids;
+    stats["auction_won"] = plan.stats.auction_won;
     stats["threads"] = plan.stats.threads;
     stats["integer_flows"] = plan.stats.integer_flows;
     stats["swapped"] = plan.stats.swapped;
@@ -145,12 +148,13 @@ namespace {
 
   py::dict solve(const Array& x, const Array& y, const py::object& a, const py::object& b, const std::string& method_,
                  const std::string& flows_, int threads, bool potentials, double mass_tolerance, int sweeps, int cell,
-                 bool auction, bool reverse_bids, int pool, int helpers, int min_size, const std::string& orientation_, double p) {
+                 bool auction, bool reverse_bids, int pool, int helpers, int min_size, const std::string& orientation_,
+                 double p, bool race_auction) {
     Array ka, kb;
     const deblais::Cloud source = cloud(x, a, ka, "source"), target = cloud(y, b, kb, "target");
     if (x.shape(1) != y.shape(1)) throw py::value_error("deblais: the two clouds must have the same dimension");
     const deblais::Options o = options(method_, flows_, threads, potentials, mass_tolerance, sweeps, cell, auction,
-                                       reverse_bids, pool, helpers, min_size, orientation_, p);
+                                       reverse_bids, pool, helpers, min_size, orientation_, p, race_auction);
     deblais::Plan plan;
     {
       py::gil_scoped_release release;
@@ -161,12 +165,13 @@ namespace {
 
   py::dict tune(const Array& x, const Array& y, const py::object& a, const py::object& b, const std::string& method_,
                 const std::string& flows_, int threads, bool potentials, double mass_tolerance, int sweeps, int cell,
-                bool auction, bool reverse_bids, int pool, int helpers, int min_size, const std::string& orientation_, double p, double max_seconds, double margin) {
+                bool auction, bool reverse_bids, int pool, int helpers, int min_size, const std::string& orientation_,
+                double p, double max_seconds, double margin, bool race_auction) {
     Array ka, kb;
     const deblais::Cloud source = cloud(x, a, ka, "source"), target = cloud(y, b, kb, "target");
     if (x.shape(1) != y.shape(1)) throw py::value_error("deblais: the two clouds must have the same dimension");
     const deblais::Options o = options(method_, flows_, threads, potentials, mass_tolerance, sweeps, cell, auction,
-                                       reverse_bids, pool, helpers, min_size, orientation_, p);
+                                       reverse_bids, pool, helpers, min_size, orientation_, p, race_auction);
     deblais::TuneOptions bounds;
     bounds.max_seconds = max_seconds;
     bounds.margin = margin;
@@ -217,11 +222,12 @@ PYBIND11_MODULE(_core, m) {
 #endif
   m.def("solve", &solve, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("method"), py::arg("flows"),
         py::arg("threads"), py::arg("potentials"), py::arg("mass_tolerance"), py::arg("sweeps"), py::arg("cell"),
-        py::arg("auction"), py::arg("reverse_bids"), py::arg("pool"), py::arg("helpers"), py::arg("min_size"), py::arg("orientation"), py::arg("p"));
+        py::arg("auction"), py::arg("reverse_bids"), py::arg("pool"), py::arg("helpers"), py::arg("min_size"),
+        py::arg("orientation"), py::arg("p"), py::arg("race_auction") = false);
   m.def("tune", &tune, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("method"), py::arg("flows"),
         py::arg("threads"), py::arg("potentials"), py::arg("mass_tolerance"), py::arg("sweeps"), py::arg("cell"),
-        py::arg("auction"), py::arg("reverse_bids"), py::arg("pool"), py::arg("helpers"), py::arg("min_size"), py::arg("orientation"), py::arg("p"), py::arg("max_seconds"),
-        py::arg("margin"));
+        py::arg("auction"), py::arg("reverse_bids"), py::arg("pool"), py::arg("helpers"), py::arg("min_size"),
+        py::arg("orientation"), py::arg("p"), py::arg("max_seconds"), py::arg("margin"), py::arg("race_auction") = false);
   m.def("recipe", &recipe, py::arg("dim"), py::arg("n1"), py::arg("n2"), py::arg("p"));
   m.def("max_threads", [] { return deblais::detail::maxThreads(); });
 }

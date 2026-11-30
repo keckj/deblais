@@ -5,11 +5,17 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
-## Unreleased
+## 1.1.0 (2026-11-30)
 
 - Automatic mode perturbs nonuniform integer masses to reduce degenerate
   simplex pivots and recovers exact flows for the original masses.
   `flows="integer"` selects integer arithmetic throughout.
+- Optional `race_auction` in C++ and Python splits the thread budget between
+  two assignment decompositions, with and without auctions. The first optimal
+  plan stops the other solve. The auction branch can try a final auction after
+  repeated local aborts. `auction_won` identifies the returned branch.
+  The mode is off by default. Concurrent solves each allocate working memory,
+  and peak memory can exceed twice that of the faster single solve.
 
 ## 1.0.0 (2026-11-29)
 

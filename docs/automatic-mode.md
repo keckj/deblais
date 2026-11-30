@@ -139,6 +139,40 @@ deblais.solve(x, y, sweeps=3, cell=1024)           # tune the decomposition
 deblais.solve(x, y, auction=False, flows="real")   # switch off the special cases
 ```
 
+## Racing the auction and simplex starts
+
+On an assignment with unknown geometry, `race_auction=True` launches two
+domain decompositions. One uses auctions to construct its starting plan and
+the other uses the simplex. Both finish with the same exact simplex solver.
+The first branch to return an optimal plan stops the other.
+
+In the auction branch, local auctions can stop early when bids make little
+progress. If their cumulative abort rate closes the usual auction gate, this
+branch can still try one auction on the full assignment. The bid limits apply
+to that trial. Set `reverse_bids=True` to allow reverse bids as well.
+
+```python
+plan = deblais.solve(x, y, race_auction=True, threads=32)
+plan.stats["auction_won"]  # True for the auction branch, False for the simplex-only branch
+```
+
+Here each branch has a budget of 16 threads. Running both requires memory
+for two solves. On a benchmark of nine assignment geometries with 100,000
+points per cloud and 32 threads, the median peak resident memory was 1.7
+times that of the faster single solve on the same input. Individual cases
+can exceed twice that peak. The option applies when the selected method is decomposition
+and auctions are enabled. Each side must have uniform positive masses and the
+same number of active points. That number must be at least 64 and exceed the
+coarsest level size.
+
+With a single thread, a serial build, an active outer OpenMP region or an
+ineligible problem, deblais runs the usual solve and returns `None` in
+`auction_won`. In a race, `stats["seconds"]`
+measures elapsed time through shutdown of both branches. The thread count is
+the total budget. The start time, pivot count and bid count describe the branch
+that returned the plan. A stalled branch leaves the other running so it can
+still reach optimality. The C++ benchmark accepts `--race-auction=1`.
+
 ## Tuning for your clouds
 
 The automatic mode decides from the dimension and the sizes only. Its

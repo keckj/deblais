@@ -201,6 +201,141 @@ namespace {
     CHECK_NEAR(with.cost, without.cost, 1e-11);
   }
 
+  void cancelledPricing() {
+    // An empty candidate list from an interrupted pass cannot certify the basis.
+    using Cost = deblais::detail::RadialCost<1>;
+    using Solver = deblais::detail::PoolSimplex<Cost>;
+    const double x[] = {0, 1}, a[] = {1, 1}, b[] = {-1, -1};
+    const Cost cost(x, 2, x, 2);
+    Solver solver(cost, 2, 2);
+    solver.supply(a, b);
+    solver.initialArcs({0, 1}, {1, 0});
+    std::atomic<bool> stop{false};
+    Solver::Options options;
+    options.stop = &stop;
+    const auto interrupted = [&](const auto& input, auto&) {
+      CHECK(input.stop == &stop);
+      stop.store(true);
+    };
+    CHECK(solver.run(interrupted, options) == Solver::CANCELLED);
+  }
+
+  void finestAuction() {
+    // An abort history closes the gate at every level. Only the finest trial may override it.
+    constexpr int n = 4096;
+    std::vector<double> xy(2 * n), a(n, 1), b(n, -1);
+    for (int i = 0; i < n; ++i) {
+      xy[2 * i] = i % 64;
+      xy[2 * i + 1] = i / 64;
+    }
+    deblais::detail::MultiscaleOptions options;
+    options.sweeps = 1;
+    options.min_size = 64;
+    options.auc_min = 128;  // coarser 256- and 1024-point levels also meet the size condition
+    auto check = [&](bool auctions, bool try_finest, bool expected) {
+      options.auction = auctions;
+      deblais::detail::MultiscaleStats stats;
+      stats.auc_tries = stats.auc_aborts = 50;
+      std::vector<int> sources, targets;
+      std::vector<double> potentials;
+      deblais::detail::multiscaleStart<2, int>(xy.data(), a.data(), n, xy.data(), b.data(), n, options, {}, stats,
+                                               sources, targets, &potentials, try_finest);
+      CHECK(stats.auc_tries == 50 + int(expected));
+      CHECK(stats.auc_aborts == 50);
+      CHECK(potentials.size() == (expected ? n : 0));
+    };
+    check(true, false, false);
+    check(true, true, true);
+    check(false, true, false);
+    a[0] = 2;
+    b[0] = -2;
+    check(true, true, false);
+  }
+
+  void auctionRace() {
+    // The positive supports have the same size although the input clouds do not.
+    Problem p = random(2, 2201, 2202, uniform, 17);
+    p.a.assign(2201, 1.0 / 2200);
+    p.b.assign(2202, 1.0 / 2200);
+    p.a[66] = p.b[78] = p.b[450] = 0;
+
+    Options o;
+    o.threads = 3;
+    o.orientation = deblais::Orientation::swapped;
+    const Plan with = solveChecked(p, o);
+    CHECK(!with.stats.auction_won.has_value() && with.stats.auction_bids > 0);
+    o.auction = false;
+    o.race_auction = true;
+    const Plan without = solveChecked(p, o);
+    CHECK(!without.stats.auction_won.has_value() && without.stats.auction_bids == 0);
+    o.auction = true;
+#ifdef _OPENMP
+    const int before_threads = omp_get_max_threads(), before_levels = omp_get_max_active_levels();
+#endif
+    const Plan raced = solveChecked(p, o);
+    CHECK(raced.status == deblais::Status::optimal && raced.stats.swapped);
+    CHECK_NEAR(raced.cost, with.cost, 1e-12);
+    CHECK_NEAR(raced.cost, without.cost, 1e-12);
+#ifdef _OPENMP
+    CHECK(omp_get_max_threads() == before_threads && omp_get_max_active_levels() == before_levels);
+    if (!omp_get_dynamic() && before_levels > 0 && omp_get_thread_limit() >= 2) {
+      CHECK(raced.stats.auction_won.has_value());
+      CHECK(raced.stats.threads == std::min(o.threads, omp_get_thread_limit()));
+    }
+#else
+    CHECK(!raced.stats.auction_won.has_value());
+#endif
+    if (raced.stats.auction_won.has_value())
+      CHECK(*raced.stats.auction_won == (raced.stats.auction_bids > 0));
+
+    o.threads = 1;
+    const Plan serial = solveChecked(p, o);
+    CHECK(!serial.stats.auction_won.has_value() && serial.stats.threads == 1);
+    CHECK_NEAR(serial.cost, with.cost, 1e-12);
+
+    o.threads = 3;
+    CHECK(!solveChecked(random(2, 1100, 1100, real, 21), o).stats.auction_won.has_value());
+    CHECK(!solveChecked(random(2, 1100, 1101, uniform, 22), o).stats.auction_won.has_value());
+    o.method = Method::multiscale;
+    CHECK(!solveChecked(p, o).stats.auction_won.has_value());
+
+    // Preserve the public exception even when both competitors see the invalid coordinate.
+    o.method = Method::automatic;
+    p.x[0] = std::numeric_limits<double>::infinity();
+    CHECK(throws<std::invalid_argument>([&] { deblais::solve<2>(p.source(), p.target(), o); }));
+  }
+
+#ifdef _OPENMP
+  void restrictedTeamSweep() {
+    // The counting sort switches to per-thread chunks at 200,000 arcs.
+    // A serialized nested region must process every chunk of the plan.
+    constexpr int n = 200000;
+    std::vector<double> x(n);
+    std::vector<deblais::detail::PlanArc> plan(n);
+    for (int i = 0; i < n; ++i) {
+      x[i] = i;
+      plan[i] = {i, 0, 1};
+    }
+    const double y = 0, bbox[] = {0, n - 1};
+    deblais::detail::MultiscaleStats stats;
+#pragma omp parallel num_threads(2)
+    {
+#pragma omp single
+      {
+        omp_set_num_threads(4);
+        omp_set_max_active_levels(omp_get_active_level());
+        deblais::detail::ddSweep<1, int, deblais::detail::Squared>(x.data(), n, &y, 1, plan, 2, 0, bbox, {}, {}, stats,
+                                                                   nullptr);
+      }
+    }
+    CHECK(plan.size() == n);
+    bool all_arcs = true;
+    for (std::size_t i = 0; i < plan.size(); ++i)
+      all_arcs &= plan[i].i == static_cast<int>(i) && plan[i].j == 0 && plan[i].f == 1;
+    CHECK(all_arcs);
+  }
+#endif
+
   void automaticMode() {
     CHECK(deblais::recipe(1, 10, 10).method == Method::line);
     CHECK(deblais::recipe(1, 10000000, 10000000).method == Method::line);
@@ -584,6 +719,10 @@ namespace {
 int main() {
   const std::pair<const char*, std::function<void()>> tests[] = {
       {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
+      {"auction race", auctionRace},       {"cancelled pricing", cancelledPricing}, {"finest auction", finestAuction},
+#ifdef _OPENMP
+      {"restricted team", restrictedTeamSweep},
+#endif
       {"integer recovery", integerRecovery}, {"known solutions", knownSolutions}, {"degenerate inputs", degenerateInputs},
       {"other costs", otherCosts},        {"orientation", orientation},       {"grids", grids},
       {"invalid inputs", invalidInputs},   {"interfaces", interfaces},       {"tuning", tuning}};

@@ -28,6 +28,7 @@
 namespace deblais::detail {
 
   struct AuctionOptions {
+    const std::atomic<bool>* stop = nullptr;
     double eps0, eps1, theta;  // first and last eps, division factor between two phases
     double pool_thr;           // first pool: arcs within this of the arc of the source
     int cap;                   // arcs per pool (at most 64)
@@ -329,11 +330,11 @@ namespace deblais::detail {
       const int T = threads();
       std::vector<std::vector<int>> next(T);
       while (!U.empty()) {
-        if (bids > limit) return false;
+        if (bids > limit || stopRequested(o.stop)) return false;
         const long m = (long)U.size();
         if (m < o.serial_below || T == 1) {
           while (!U.empty()) {
-            if (bids > limit) return false;
+            if (bids > limit || stopRequested(o.stop)) return false;
             const int i = U.back();
             U.pop_back();
             double price;
@@ -412,7 +413,7 @@ namespace deblais::detail {
           scans += rev->scans - s0;
           bids = rev->bids;
         }
-        if (!done && bids > limit) return false;
+        if (!done && (bids > limit || stopRequested(o.stop))) return false;
         if (done && fwd) return true;
         used = true;
         if (fwd) {
@@ -474,9 +475,14 @@ namespace deblais::detail {
       affineBlocks();
       blocks_built = true;
       DEBLAIS_OMP(parallel for schedule(dynamic, 256))
-      for (int i = 0; i < n; ++i) rowScan(i, cost.cost(i, asg[i]) - v[asg[i]] + o.pool_thr);
+      for (int i = 0; i < n; ++i)
+        if (!stopRequested(o.stop)) rowScan(i, cost.cost(i, asg[i]) - v[asg[i]] + o.pool_thr);
 
       for (double eps = o.eps0;; eps = std::max(o.eps1, eps / o.theta)) {
+        if (stopRequested(o.stop)) {
+          aborted = true;
+          return;
+        }
         refreshBlocks();
         for (int t = 0; t < T; ++t) loc[t].clear();
         DEBLAIS_OMP(parallel)
