@@ -204,6 +204,7 @@ namespace deblais {
       std::vector<int> index;    ///< position in the cloud of the caller
       std::vector<double> mass;  ///< masses in flow units (see Masses::unit)
       double total = 0;          ///< total mass, in the units of the caller
+      bool implicit = false;     ///< the caller supplied a uniform probability measure
       bool uniform = true;       ///< all the positive masses are equal
       bool integral = true;      ///< all the masses are integers
     };
@@ -215,6 +216,7 @@ namespace deblais {
         std::iota(s.index.begin(), s.index.end(), 0);
         s.mass.assign(n, 1.0 / (double)n);
         s.total = 1;
+        s.implicit = true;
         s.integral = false;
         return s;
       }
@@ -270,8 +272,36 @@ namespace deblais {
     inline double balance(Side& s, Side& t, Flows flows, double mass_tolerance, double limit, bool& integer) {
       if (!std::isfinite(mass_tolerance) || mass_tolerance < 0)
         throw std::invalid_argument("deblais: mass_tolerance must be finite and nonnegative");
-      const double gap = std::abs(s.total - t.total), scale = std::max(s.total, t.total);
-      if (gap > mass_tolerance * scale)
+      const long double scale = std::max(s.total, t.total);
+      const long double gap = std::abs((long double)s.total - t.total);
+      bool unbalanced = gap > mass_tolerance * scale;
+      // Away from the threshold the rounded totals decide the comparison.
+      // Near it, sum the original inputs exactly and compare before rounding
+      // either total. This also makes a zero tolerance independent of order.
+      const long double uncertainty = 4 * (std::numeric_limits<double>::epsilon() +
+          std::numeric_limits<long double>::epsilon() * std::max(s.mass.size(), t.mass.size())) * scale;
+      if (mass_tolerance < 1 && std::abs(gap - mass_tolerance * scale) <= uncertainty) {
+        const auto exactTotal = [](const Side& side) {
+          Expansion<long double> sum;
+          if (side.implicit) sum.add(1);
+          else for (double m : side.mass) sum.add(m);
+          return sum;
+        };
+        auto a = exactTotal(s), b = exactTotal(t);
+        s.total = (double)a.value();
+        t.total = (double)b.value();
+        auto difference = a;
+        difference.addScaled(b, -1);
+        if (difference.value() < 0) {
+          difference = b;
+          difference.addScaled(a, -1);
+          difference.addScaled(b, -mass_tolerance);
+        } else {
+          difference.addScaled(a, -mass_tolerance);
+        }
+        unbalanced = difference.value() > 0;
+      }
+      if (unbalanced)
         throw std::invalid_argument("deblais: the total masses differ (" + std::to_string(s.total) + " and " +
                                     std::to_string(t.total) + "): the problem must be balanced");
       // Uniform masses on clouds of different sizes: real flows by default. The

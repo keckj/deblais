@@ -53,6 +53,10 @@ totals agree up to double-precision roundoff.
 
 When the supplied totals differ within `mass_tolerance`, the solver transports
 the target masses \(\tilde b = (A/B)b\), with \(A=\sum_i a_i\) and \(B=\sum_j b_j\).
+The acceptance test is \(|A-B|\leq\texttt{mass_tolerance}\max(A,B)\).
+A tolerance of zero requires equal totals, even when the difference is
+smaller than one rounding unit of either total. An omitted mass array
+represents a uniform probability measure of total mass one.
 Autograd differentiates this normalization. Writing
 \(\bar g=\sum_j (b_j/B)g_j\), the source gradient is \(f+\bar g\) and the target
 gradient is \((A/B)(g-\bar g)\). Rescaling every target mass by the same
