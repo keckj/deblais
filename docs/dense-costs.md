@@ -4,8 +4,8 @@ For 1,024 sources and 768 targets in 10,000 dimensions, the cost matrix
 contains only 1,024 × 768 prices. Compute them with a single GPU matrix
 multiplication using \(\|x-y\|^2=\|x\|^2+\|y\|^2-2x^Ty\).
 This avoids building a 1,024 × 768 × 10,000 array of coordinate differences.
-Run the example with CUDA-enabled PyTorch and the
-[source installation of deblais](getting-started.md#installation).
+Run the example with CUDA-enabled PyTorch and
+[deblais 1.2.0 or later](getting-started.md#installation).
 
 ```python
 --8<-- "examples/dense_costs_torch.py"
