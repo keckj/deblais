@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#ifndef DEBLAIS_DETAIL_CERTIFICATE_POWER_HPP
+#define DEBLAIS_DETAIL_CERTIFICATE_POWER_HPP
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+#include "expansion.hpp"
+
+namespace deblais::detail {
+
+  using CertificateSum = Expansion<long double>;
+
+  template <int D>
+  CertificateSum squaredCertificateCost(const double* x, const double* y) {
+    CertificateSum sum;
+    for (int d = 0; d < D; ++d) addSquaredDifference(sum, x[d], y[d]);
+    return sum;
+  }
+
+  // The actual cost lies between lower and lower + width. Adding offset
+  // to lower gives the estimate used for the displayed primal.
+  struct EnclosedCost {
+    CertificateSum lower;
+    long double width = 0, offset = 0;
+  };
+
+  // On platforms where long double has the exponent range of double,
+  // products in the squared expansion can underflow or overflow. Retain
+  // a scalar estimate for display and leave the certificate unresolved.
+  template <int D>
+  bool canExpandSquares(const double* x, const double* y) {
+    using Wide = std::numeric_limits<long double>;
+    using Input = std::numeric_limits<double>;
+    if constexpr (Wide::max_exponent > 2 * Input::max_exponent + 64 &&
+                  Wide::min_exponent < 2 * (Input::min_exponent - Input::digits) - 128) return true;
+    for (int d = 0; d < D; ++d) {
+      if (x[d] == y[d]) continue;
+      for (double v : {x[d], y[d]}) {
+        if (v == 0) continue;
+        const int e = std::ilogb(v);
+        if (e < Wide::min_exponent / 2 + Wide::digits + 2 || e > Wide::max_exponent / 2 - 32) return false;
+      }
+    }
+    return true;
+  }
+
+  template <int D>
+  EnclosedCost unresolvedPower(const double* x, const double* y, double p) {
+    long double norm = 0;
+    for (int d = 0; d < D; ++d) norm = std::hypot(norm, (long double)x[d] - y[d]);
+    return {CertificateSum(0), std::numeric_limits<long double>::infinity(), std::pow(norm, (long double)p)};
+  }
+
+  inline EnclosedCost enclosedNorm(const CertificateSum& squared) {
+    const long double h = std::sqrt(squared.value());
+    if (h == 0) return {CertificateSum(0)};
+    if (!std::isfinite(h)) return {CertificateSum(0), h};
+    CertificateSum root(h);
+    for (int k = 0;; ++k) {
+      CertificateSum negative;
+      negative.addScaled(root, -1);
+      CertificateSum residual = squared;
+      residual.addProduct(root, negative);
+      const long double r = residual.value();
+      if (r == 0) return {root};
+      if (k == 2) {
+        // |sqrt(S)-root| = |S-root²|/(sqrt(S)+root). Using only
+        // root in the denominator and a factor of two covers rounding.
+        const long double error = std::nextafter(2 * std::abs(r) / root.value(),
+                                                std::numeric_limits<long double>::infinity());
+        root.add(-error);
+        return {root, 2 * error, error};
+      }
+      root.add((r / root.value()) / 2);
+    }
+  }
+
+  template <int D>
+  EnclosedCost certificateNorm(const double* x, const double* y) {
+    int axis = -1;
+    for (int d = 0; d < D; ++d) {
+      if (x[d] == y[d]) continue;
+      if (axis >= 0) {
+        if (!canExpandSquares<D>(x, y)) return unresolvedPower<D>(x, y, 1);
+        return enclosedNorm(squaredCertificateCost<D>(x, y));
+      }
+      axis = d;
+    }
+    CertificateSum norm;
+    if (axis >= 0) {
+      norm.add(std::max(x[axis], y[axis]));
+      norm.add(-std::min(x[axis], y[axis]));
+    }
+    return {norm};
+  }
+
+  // Conservative scalar bounds screen most pairs before the expansion
+  // calculation. Half-integer powers only need square roots and products.
+  inline long double powerCostFloor(long double squared, double p, long double eps) {
+    const long double lower = squared * (1 - eps);
+    if (!(lower >= std::numeric_limits<long double>::min()) || !std::isfinite(lower)) return 0;
+    if (p == 1 || p == 0.5 || p == 1.5 || p == 3) {
+      const long double norm = std::sqrt(lower);
+      long double cost = norm;
+      if (p == 0.5) cost = std::sqrt(norm);
+      if (p == 1.5) cost = norm * std::sqrt(norm);
+      if (p == 3) cost = lower * norm;
+      if (std::isfinite(cost)) return std::nextafter(cost * (1 - eps), 0.L);
+    }
+    // For 0 <= t <= 1, concavity gives log2(1+t) >= t, and the
+    // tangent of the exponential gives 2^t >= 1 + 0.69*t.
+    int exponent;
+    const long double mantissa = 2 * std::frexp(lower, &exponent);
+    const long double log_floor = (exponent - 1.L) + (mantissa - 1);
+    const long double e = std::nextafter((log_floor - eps * (1 + std::abs(log_floor))) * (0.5L * p),
+                                         -std::numeric_limits<long double>::infinity());
+    if (e >= std::numeric_limits<long double>::max_exponent) return std::numeric_limits<long double>::max();
+    if (e < std::numeric_limits<long double>::min_exponent) return 0;
+    const long double whole = std::floor(e);
+    return std::ldexp((1 + 0.69L * (e - whole)) * (1 - eps), (int)whole);
+  }
+
+  struct CostInterval {
+    long double low, high;
+  };
+
+  // Expand rounded endpoints outwards. All bases and factors are nonnegative.
+  inline CostInterval widenPower(long double low, long double high) {
+    return {std::nextafter(low, 0.L), std::nextafter(high, std::numeric_limits<long double>::infinity())};
+  }
+
+  inline CostInterval multiplyPower(CostInterval a, CostInterval b) {
+    if (a.low == 1 && a.high == 1) return b;
+    if (b.low == 1 && b.high == 1) return a;
+    return widenPower(a.low * b.low, a.high * b.high);
+  }
+
+  inline CostInterval rootPower(CostInterval a) {
+    if (a.low == 1 && a.high == 1) return a;
+    return widenPower(std::sqrt(a.low), std::sqrt(a.high));
+  }
+
+  // A finite positive double exponent is significand * 2^exponent.
+  // Read its fractional bits from low to high. Each square root damps
+  // the preceding error, even for an exponent with many fractional bits.
+  class CertificatePower {
+    int exponent_;
+    std::uint64_t significand_;
+
+   public:
+    explicit CertificatePower(double p) {
+      const double fraction = std::frexp(p, &exponent_);
+      const int digits = std::numeric_limits<double>::digits;
+      significand_ = static_cast<std::uint64_t>(std::ldexp(fraction, digits));
+      exponent_ -= digits + 1;  // the base is the squared norm
+      while ((significand_ & 1) == 0) {
+        significand_ >>= 1;
+        ++exponent_;
+      }
+    }
+
+    EnclosedCost operator()(const CertificateSum& squared) const {
+      const long double s = squared.value();
+      if (!std::isfinite(s)) return {CertificateSum(0), std::numeric_limits<long double>::infinity()};
+      if (s == 0) return {CertificateSum(0)};
+      CertificateSum tail = squared;
+      tail.add(-s);
+      CostInterval base{s, s};
+      if (tail.value() != 0) base = widenPower(s, s);
+      if (base.low == base.high) {
+        int base_exponent;
+        if (std::frexp(s, &base_exponent) == 0.5L) {
+          const long double k = base_exponent - 1;
+          const long double product = k * significand_;
+          const long double e = std::ldexp(product, exponent_);
+          if (std::fma(k, (long double)significand_, -product) == 0 && (e != 0 || k == 0) &&
+              e == std::floor(e) && e >= std::numeric_limits<long double>::min_exponent &&
+              e < std::numeric_limits<long double>::max_exponent)
+            return {CertificateSum(std::ldexp(1.L, (int)e))};
+        }
+      }
+      int exponent = exponent_;
+      auto bits = significand_;
+      CostInterval result{1, 1};
+      if (exponent < 0) {
+        const CostInterval root_base = rootPower(base);
+        // sqrt(result)*sqrt(base) avoids overflowing the intermediate product.
+        for (; exponent < 0; ++exponent, bits >>= 1) {
+          result = rootPower(result);
+          if (bits & 1) result = multiplyPower(result, root_base);
+        }
+      }
+      for (; exponent > 0; --exponent) base = multiplyPower(base, base);
+      while (bits) {
+        if (bits & 1) result = multiplyPower(result, base);
+        bits >>= 1;
+        if (bits) base = multiplyPower(base, base);
+      }
+      const long double width = std::nextafter(result.high - result.low,
+                                               std::numeric_limits<long double>::infinity());
+      return {CertificateSum(result.low), width, std::isfinite(width) ? width / 2 : 0};
+    }
+  };
+
+}  // namespace deblais::detail
+
+#endif

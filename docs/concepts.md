@@ -99,7 +99,11 @@ tighten the bound by solving for feasible flows on the existing arcs.
 The objective diagnostics use absolute units for a zero primal objective. The verifier
 retains the rounding tails of sums and products before
 subtracting the objectives. For squared distance this includes the rounding
-tails of coordinate differences and squares. Both the total-mass and local
+tails of coordinate differences and squares. For Euclidean distance it refines the
+norm using the residual of its square. For other powers it encloses ambiguous
+costs with bounds on roots and products. Any unresolved width on shipped arcs
+enters the reported gaps, and row repairs use lower cost bounds, so an uncertain
+cost can give a conservative gap. Both the total-mass and local
 marginal errors enter `optimal(tol)`. A tolerance of zero still uses floating-point
 arithmetic.
 

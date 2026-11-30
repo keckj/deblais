@@ -15,10 +15,11 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "detail/certificate_blocks.hpp"
-#include "detail/expansion.hpp"
+#include "detail/certificate_power.hpp"
 #include "detail/forest_marginals.hpp"
 #include "detail/parallel.hpp"
 #include "plan.hpp"
@@ -26,17 +27,6 @@
 namespace deblais {
 
   namespace detail {
-    using CertificateSum = Expansion<long double>;
-
-    // Split each coordinate difference and square both words. Even if its
-    // rounded squared distance is huge, an arc may contribute a unit gap.
-    template <int D>
-    CertificateSum squaredCertificateCost(const double* x, const double* y) {
-      CertificateSum sum;
-      for (int d = 0; d < D; ++d) addSquaredDifference(sum, x[d], y[d]);
-      return sum;
-    }
-
     template <int D>
     long double certificateCost(const double* x, const double* y, double p) {
       long double c = 0;
@@ -53,7 +43,9 @@ namespace deblais {
    *
    * Marginal errors use the total mass and each site's requested mass.
    * Gaps use the primal objective when positive. Dual violations use the
-   * largest arc cost when positive.
+   * largest arc cost when positive. For nonsquared powered distances,
+   * gaps include unresolved rounding uncertainty and dual repairs use
+   * lower bounds on the arc costs.
    */
   struct Certificate {
     /** @brief Primal value: sum of `mass * |x - y|^p` over the arcs of the plan. */
@@ -90,7 +82,7 @@ namespace deblais {
      *         are at most @p tol.
      */
     bool optimal(double tol = 1e-9) const {
-      return std::isfinite(primal) && std::isfinite(dual) && gap <= tol && marginal_error <= tol &&
+      return std::isfinite(tol) && tol >= 0 && std::isfinite(primal) && std::isfinite(dual) && gap <= tol && marginal_error <= tol &&
              local_marginal_error <= tol &&
              ((std::isnan(dual_violation) && std::isnan(feasible_gap) && std::isnan(marginal_cost_bound)) ||
               (dual_violation <= tol && feasible_gap + marginal_cost_bound <= tol));
@@ -142,14 +134,21 @@ namespace deblais {
       return detail::certificateCost<D>(source.points + i * D, target.points + j * D, plan.p);
     };
     using Sum = detail::CertificateSum;
-    const auto expandedCost = [&](std::size_t i, std::size_t j) {
-      return plan.p == 2 ? detail::squaredCertificateCost<D>(source.points + i * D, target.points + j * D)
-                         : Sum(cost(i, j));
+    const detail::CertificatePower power(plan.p);
+    const auto enclose = [&](const double* x, const double* y) -> detail::EnclosedCost {
+      if (plan.p == 1) return detail::certificateNorm<D>(x, y);
+      if (!detail::canExpandSquares<D>(x, y)) return detail::unresolvedPower<D>(x, y, plan.p);
+      auto squared = detail::squaredCertificateCost<D>(x, y);
+      if (plan.p == 2) return {std::move(squared)};
+      return power(squared);
+    };
+    const auto enclosedCost = [&](std::size_t i, std::size_t j) {
+      return enclose(source.points + i * D, target.points + j * D);
     };
     const auto exactViolation = [&](std::size_t i, std::size_t j) {
       Sum v(plan.potential_source[i]);
       v.add(plan.potential_target[j]);
-      v.addScaled(expandedCost(i, j), -1);
+      v.addScaled(enclosedCost(i, j).lower, -1);
       return v;
     };
     const auto mass = [](const Cloud& c, std::size_t i) { return c.masses ? c.masses[i] : 1.0 / (double)c.size; };
@@ -182,14 +181,17 @@ namespace deblais {
     };
 
     std::vector<Sum> row(n1), col(n2);
-    Sum primal, source_dual, target_dual, row_deficit, col_surplus;
+    Sum primal, primal_uncertainty, source_dual, target_dual, row_deficit, col_surplus;
     for (std::size_t k = 0; k < plan.size(); ++k) {
       const std::size_t i = plan.source[k], j = plan.target[k];
       if (i >= n1 || j >= n2 || !std::isfinite(plan.mass[k]))
         throw std::invalid_argument("deblais: certify() requires valid arc indices and finite flows");
       row[i].add(plan.mass[k]);
       col[j].add(plan.mass[k]);
-      primal.addScaled(expandedCost(i, j), plan.mass[k]);
+      const auto arc = enclosedCost(i, j);
+      primal.addScaled(arc.lower, plan.mass[k]);
+      primal.product(arc.offset, plan.mass[k]);
+      primal_uncertainty.product(arc.width, std::abs(plan.mass[k]));
       if (plan.mass[k] < 0) r.marginal_error = std::numeric_limits<double>::infinity();
     }
     const long double total = total_a.value(), denominator = source_scale.value();
@@ -218,7 +220,13 @@ namespace deblais {
     difference.addScaled(dual, -1);
     r.primal = (double)primal.value();
     r.dual = (double)(dual.value() / denominator);
-    r.gap = relative(std::abs(difference.value()), scale);
+    const auto gap = [&](long double delta) {
+      const long double uncertainty = primal_uncertainty.value() * denominator;
+      if (uncertainty == 0) return relative(std::abs(delta), scale);
+      if (!(scaled_primal > uncertainty)) return std::numeric_limits<double>::infinity();
+      return relative(std::abs(delta) + uncertainty, scaled_primal - uncertainty);
+    };
+    r.gap = gap(difference.value());
 
     if (!all_pairs) {
       r.dual_violation = r.feasible_gap = r.marginal_cost_bound = std::numeric_limits<double>::quiet_NaN();
@@ -264,33 +272,97 @@ namespace deblais {
       for (const auto& v : repairs) repair.addScaled(v, 1);
       difference.addProduct(repair, source_scale);
       r.dual_violation = relative(worst, largest > 0 ? largest : 1);
-      r.feasible_gap = relative(std::abs(difference.value()), scale);
+      r.feasible_gap = gap(difference.value());
       // Trim overfull rows, then overfull columns. Filling the resulting
       // deficits moves at most the initial row deficit plus the initial
-      // column surplus, each unit at a cost bounded by the largest price.
+      // column surplus. The diagonal of the joint bounding box bounds
+      // every unit price from above, also for a non-integral power.
       Sum missing = col_surplus;
       missing.addProduct(row_deficit, source_scale);
       if (missing.value() > 0) {
-        r.marginal_cost_bound = relative(missing.value() * largest, scale);
+        double lo[D], hi[D];
+        std::copy_n(source.points, D, lo);
+        std::copy_n(source.points, D, hi);
+        for (const Cloud* side : {&source, &target})
+          for (std::size_t k = 0; k < side->size; ++k)
+            for (int d = 0; d < D; ++d) {
+              lo[d] = std::min(lo[d], side->points[k * D + d]);
+              hi[d] = std::max(hi[d], side->points[k * D + d]);
+            }
+        const auto bound = enclose(lo, hi);
+        Sum worst_repair;
+        worst_repair.addProduct(missing, bound.lower);
+        worst_repair.addScaled(missing, bound.width);
+        const long double lower_scale = scaled_primal > 0 ?
+            std::max(0.L, scaled_primal - primal_uncertainty.value() * denominator) : denominator;
+        const auto relative_repair = [&](long double delta) {
+          if (!(delta > 0)) return delta == 0 ? 0. : std::numeric_limits<double>::infinity();
+          return lower_scale > 0 ? relative(delta, lower_scale) : std::numeric_limits<double>::infinity();
+        };
+        r.marginal_cost_bound = relative_repair(worst_repair.value());
         if (r.marginal_cost_bound > 1e-12) {
           // A forest often needs only a rounding adjustment on its existing
-          // arcs. Compute the objective with the exact feasible flows there.
+          // arcs. Bound the exact cost change using each arc's price interval.
           Sum corrected;
           const bool feasible = detail::normalizedForestFlows(n1, n2, plan.source, plan.target,
               [&](std::size_t i) { return mass(source, i); }, [&](std::size_t j) { return mass(target, j); },
               false, [&](std::size_t k, const Sum& flow, long double) {
-                corrected.addProduct(expandedCost(plan.source[k], plan.target[k]), flow);
+                Sum delta = flow;
+                delta.addScaled(source_scale, -plan.mass[k]);
+                const auto arc = enclosedCost(plan.source[k], plan.target[k]);
+                corrected.addProduct(arc.lower, delta);
+                if (delta.value() > 0) corrected.addScaled(delta, arc.width);
               });
-          if (feasible) {
-            Sum nominal;
-            nominal.addProduct(primal, source_scale);
-            corrected.addScaled(nominal, -1);
-            r.marginal_cost_bound = relative(std::max(0.L, corrected.value()), scale);
-          }
+          if (feasible) r.marginal_cost_bound = relative_repair(std::max(corrected.value(), 0.L));
         }
       }
       return r;
     };
+    if (plan.p != 2) {
+      // A lower bound on each cost suffices to construct a feasible dual.
+      // Screen pairs with cheap bounds before enclosing the powered norm.
+      const long double eps = (8.L * D + 16) * std::numeric_limits<long double>::epsilon();
+      DEBLAIS_OMP(parallel for schedule(static) reduction(max : worst, largest))
+      for (long i = 0; i < (long)n1; ++i) {
+        const double* x = source.points + i * D;
+        const long double f = plan.potential_source[i];
+        long double best_value = -std::numeric_limits<long double>::infinity(), farthest = -1;
+        Sum best;
+        std::size_t far = 0;
+        for (std::size_t j = 0; j < n2; ++j) {
+          const long double s = detail::certificateCost<D>(x, target.points + j * D, 2);
+          if (s > farthest) {
+            farthest = s;
+            far = j;
+          }
+          const long double floor = detail::powerCostFloor(s, plan.p, eps);
+          const long double g = plan.potential_target[j];
+          const long double prices = f + g;
+          const long double upper = prices - floor;
+          const long double error = eps * std::max({std::abs(prices), floor, std::abs(best_value)});
+          if (upper + error < best_value) continue;
+          Sum candidate = exactViolation(i, j);
+          Sum delta = candidate;
+          delta.addScaled(best, -1);
+          if (j == 0 || delta.value() > 0) {
+            best = std::move(candidate);
+            best_value = best.value();
+          }
+        }
+        if (best_value > 0) repairs[i].addScaled(best, mass(source, i));
+        worst = std::max(worst, best_value);
+        largest = std::max(largest, enclosedCost(i, far).lower.value());
+      }
+      // A positive but unresolved largest cost cannot normalize a violation.
+      // The absolute-unit fallback applies only if all points coincide.
+      if (largest == 0 && worst > 0) {
+        for (const Cloud* side : {&source, &target})
+          for (std::size_t k = 0; k < side->size; ++k)
+            for (int d = 0; d < D; ++d)
+              if (side->points[k * D + d] != target.points[d]) worst = std::numeric_limits<long double>::infinity();
+      }
+      return finish();
+    }
     // On lattices, bound groups of targets independently of the solver's
     // envelope calculations. All unpruned pairs use the same reduced cost.
     if (plan.p == 2 && (double)n1 * (double)n2 > 64.0 * D * (double)(n1 + n2))
