@@ -70,12 +70,31 @@ plan.assignment()   # sigma with x[i] -> y[sigma[i]], when the plan is a matchin
 
 ### Choosing a cost
 
-| Input | Python entry point | How costs are evaluated |
+For point arrays of shape `(n, d)` and `(m, d)`, the point dimension is
+`d`. The precompiled geometric solver supports
+\(c(x,y)=(\sum_k (x_k-y_k)^2)^{p/2}\) for every finite \(p>0\).
+
+| Python entry point | Unit cost | Supported point dimensions |
 |---|---|---|
-| Point clouds with a Euclidean distance raised to a power | `solve(x, y, p=...)` | Geometric solver with dimension-specific optimizations |
-| Point clouds with a custom formula or a dimension beyond `deblais.max_dim` | `solve_jit(x, y, cost=...)` | C++17 kernel specialized for the dimension, evaluated in blocks on the CPU |
-| Dense cost array or tensor | `solve_matrix(C, a, b)` | CPU network simplex using the supplied matrix entries |
-| SciPy sparse cost matrix | `solve_matrix(C, a, b)` | A route listed at price zero is free. An omitted route is forbidden. |
+| `solve(x, y, p=...)` or `solve_grid(a, b, p=...)` | Euclidean distance raised to `p`. The default is squared distance. | 1 through `deblais.max_dim` inclusive (8 in the wheels). For grids, count the grid axes. |
+| `solve_jit(x, y)` | Squared Euclidean distance. | Any positive `d`, including dimensions above `deblais.max_dim`. |
+| `solve_jit(x, y, cost=expr)` | A SymPy or Symox scalar expression or a trusted C++17 lambda returning a finite unit cost. | Any positive `d`, including dimensions within the precompiled range. |
+| `solve_matrix(C, a, b)` | Dense array or tensor of finite costs, or a SciPy sparse matrix listing the allowed routes and their prices. | No point coordinates are required. The matrix shape is `(n, m)`. |
+
+For example, `solve(x, y, p=1)` gives Euclidean distance in 2D. To charge
+Manhattan distance (the sum of absolute coordinate differences), or to
+compute ordinary Euclidean distance in 32D, pass the desired formula to the JIT:
+
+```python
+u, v = deblais.symbols(x.shape[1])  # optional SymPy backend
+manhattan = deblais.solve_jit(x, y, cost=abs(u - v).sum())
+euclidean = deblais.solve_jit(x, y, cost=((u - v)**2).sum()**0.5)
+```
+
+Both expressions work in either dimension. The JIT requires Linux and a
+C++17 compiler and caches the compiled kernel for each dimension and cost.
+To change the precompiled range when building the Python module, set the
+CMake option `DEBLAIS_PYTHON_MAX_DIM`.
 
 Work through a complete example for the input you have:
 

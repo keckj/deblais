@@ -5,6 +5,10 @@ start with [Getting started](getting-started.md) and [Concepts](concepts.md).
 
 ## Solving
 
+The [cost and dimension table](getting-started.md#choosing-a-cost) lists
+the precompiled Euclidean powers, the JIT defaults and custom formulas,
+and the matrix interface.
+
 ::: deblais.solve
 
 ::: deblais.symbols

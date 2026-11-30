@@ -15,6 +15,17 @@ Use the header-only C++17 library directly or call it from Python with NumPy,
 SciPy sparse matrices or PyTorch tensors. Python can compile a cost generated
 by SymPy or Symox for the dimension of your points.
 
+| Python call | Cost of moving one unit from `x` to `y` | Point dimension |
+|---|---|---|
+| `solve(x, y, p=2)` | Euclidean distance raised to any finite power `p > 0`. Use `p=1` for Euclidean distance or the default `p=2` for squared distance. | **1 to 8** in the wheels. Check `deblais.max_dim` for your build. |
+| `solve_jit(x, y)` | Squared Euclidean distance. | **Any positive dimension**, inferred from the points. |
+| `solve_jit(x, y, cost=expr)` | A finite scalar cost given by a SymPy or Symox expression or a C++17 lambda string. | **Any positive dimension**, including 1 to 8. |
+| `solve_matrix(C)` | Precomputed finite prices in a dense matrix or on the routes listed in a SciPy sparse matrix. | Only the numbers of sources and targets matter. |
+
+`solve` uses precompiled kernels. The JIT compiles on first use and requires
+Linux and a C++17 compiler. The JIT and matrix interfaces are available in
+the current source checkout. [Installation and cost examples](https://keckj.github.io/deblais/getting-started/#choosing-a-cost)
+
 The geometric solver is a network simplex that computes distances on demand, started by
 a multiscale scheme and by parallel sweeps of a domain decomposition. It
 solves a million points against a million in the plane in 13 to 31 seconds
