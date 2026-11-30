@@ -99,7 +99,7 @@ namespace deblais {
 
     /// Lower envelope on one line: out[q] = min_r (x_q - c_r)^2 + h[r * hs],
     /// with arg[q] = the minimising r (-1 when every h is infinite). c and x
-    /// sorted increasing. v, z: scratch of sizes nc and nc + 1.
+    /// sorted increasing. z[k] is the start of parabola v[k] relative to its centre.
     inline void envelope1(const double* c, const double* h, std::size_t hs, std::size_t nc, const double* x,
                           std::size_t nx, double* out, std::size_t os, std::int64_t* arg, std::vector<int>& v,
                           std::vector<double>& z) {
@@ -108,13 +108,16 @@ namespace deblais {
       for (std::size_t r = 0; r < nc; ++r) {
         const double hr = h[r * hs];
         if (!(hr < inf)) continue;
-        const double fr = hr + c[r] * c[r];
         while (k >= 0) {
           const int p = v[k];
-          const double s = (fr - (h[p * hs] + c[p] * c[p])) / (2 * (c[r] - c[p]));
-          if (s > z[k]) {
+          // The crossing lies at the midpoint plus the height difference divided
+          // by twice the spacing. Compare it relative to p, then store it relative
+          // to r so a large common translation cannot round away the breakpoint.
+          const double spacing = c[r] - c[p];
+          const double shift = (hr - h[p * hs]) / (2 * spacing);
+          if (shift + 0.5 * spacing > z[k]) {
             v[++k] = (int)r;
-            z[k] = s;
+            z[k] = shift - 0.5 * spacing;
             break;
           }
           --k;
@@ -129,10 +132,9 @@ namespace deblais {
         for (std::size_t q = 0; q < nx; ++q) out[q * os] = inf, arg[q] = -1;
         return;
       }
-      z[k + 1] = inf;
       int j = 0;
       for (std::size_t q = 0; q < nx; ++q) {
-        while (z[j + 1] < x[q]) ++j;
+        while (j < k && z[j + 1] < x[q] - c[v[j + 1]]) ++j;
         const int r = v[j];
         const double e = x[q] - c[r];
         out[q * os] = e * e + h[r * hs];
@@ -166,7 +168,7 @@ namespace deblais {
         DEBLAIS_OMP(parallel if (lines * (long long)(na + nb) >= 200000))
         {
           std::vector<int> v(nb);
-          std::vector<double> z(nb + 1);
+          std::vector<double> z(nb);
           std::vector<std::int64_t> la(na);
           DEBLAIS_OMP(for schedule(static))
           for (long long L = 0; L < lines; ++L) {

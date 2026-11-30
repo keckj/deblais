@@ -626,6 +626,35 @@ namespace {
   }
 
 
+  // Equal objectives and exact marginals, but the dual constraint on the
+  // diagonal at (1, 0) is violated by 2. The grid check must see it at any origin.
+  void translatedGridCertificate() {
+    constexpr int nx = 32, ny = 16, n = nx * ny;
+    deblais::Grid<2> grid;
+    grid.shape = {nx, ny};
+    Plan identity;
+    for (int i = 0; i < n; ++i) {
+      identity.source.push_back(i);
+      identity.target.push_back(i);
+    }
+    identity.mass.assign(n, 1.0 / n);
+    identity.potential_source.assign(n, 0.0);
+    identity.potential_target.assign(n, 0.0);
+    Plan swapped = identity;
+    std::swap(swapped.target[ny], swapped.target[2 * ny]);
+    swapped.potential_source[ny] = 2;
+    for (double shift : {0.0, 0x1p40, -0x1p40, 0x1p52}) {
+      grid.origin = {shift, 0};
+      const auto xy = grid.points();
+      const Cloud cloud(xy.data(), n);
+      CHECK(deblais::certify<2>(cloud, cloud, identity).optimal());
+      const Certificate c = deblais::certify<2>(cloud, cloud, swapped);
+      CHECK(c.primal == 2.0 / n && c.dual == c.primal && c.marginal_error == 0);
+      CHECK_NEAR(c.dual_violation, 2.0 / ((nx - 1) * (nx - 1) + (ny - 1) * (ny - 1)), 1e-15);
+      CHECK(!c.optimal());
+    }
+  }
+
   // Grids: separable c-transform against brute force, solveGrid, and the
   // grid paths of the completion of the potentials and of certify().
   void grids() {
@@ -725,6 +754,7 @@ int main() {
 #endif
       {"integer recovery", integerRecovery}, {"known solutions", knownSolutions}, {"degenerate inputs", degenerateInputs},
       {"other costs", otherCosts},        {"orientation", orientation},       {"grids", grids},
+      {"translated grid certificate", translatedGridCertificate},
       {"invalid inputs", invalidInputs},   {"interfaces", interfaces},       {"tuning", tuning}};
   for (const auto& [name, test] : tests) {
     const int before = failures;
