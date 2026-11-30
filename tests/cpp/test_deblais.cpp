@@ -1004,6 +1004,41 @@ namespace {
     }));
   }
 
+  void signedNormalizedObjectives() {
+    // All shipments from row 0 cost +1 and those from row 1 cost -1.
+    // The exact row sums cancel even when their individual arcs round.
+    const double a[] = {1, 1}, b[] = {1, std::nextafter(1., 2.)};
+    const double prices[] = {1, 1, -1, -1};
+    const std::int64_t offsets[] = {0, 2, 4}, columns[] = {0, 1, 0, 1};
+    for (const Plan& p : {deblais::solveMatrix(deblais::DenseMatrix{prices, 2, 2}, a, b),
+                          deblais::solveMatrix(deblais::CsrMatrix{prices, offsets, columns, 4, 2, 2}, a, b),
+                          deblais::solveCost(2, 2, [&](int i, int j) { return prices[2*i+j]; }, a, b)}) {
+      CHECK(p.status == deblais::Status::optimal);
+      CHECK(p.cost == 0 && p.stats.max_violation == 0);
+    }
+    // A unit surcharge on the necessary cross shipment leaves just its
+    // normalized mass in the objective.
+    const double surcharge[] = {1, 2, -1, -1};
+    const Plan small = deblais::solveMatrix(deblais::DenseMatrix{surcharge, 2, 2}, a, b);
+    CHECK(small.status == deblais::Status::optimal);
+    CHECK(small.cost == std::nextafter(0x1p-53, 0.));
+
+    // The last atom puts the exact objective just beyond the midpoint
+    // between adjacent doubles, for either sign of the unit price.
+    const double tiny[] = {1, 0x1p-53, 0x1p-100};
+    const std::int64_t diagonal[] = {0, 1, 2}, begin[] = {0, 1, 2, 3};
+    for (double sign : {-1., 1.}) {
+      const double diagonal_prices[] = {sign, sign, sign};
+      const Plan midpoint = deblais::solveMatrix(deblais::CsrMatrix{diagonal_prices, begin, diagonal, 3, 3, 3}, tiny, tiny);
+      CHECK(midpoint.status == deblais::Status::optimal);
+      CHECK(midpoint.cost == sign * std::nextafter(1., 2.));
+    }
+
+    const double additive[] = {6, -2, 5, -1, 1, -7, 0, -6, 5, -3, 4, -2};
+    const Plan uniform = deblais::solveMatrix(deblais::DenseMatrix{additive, 3, 4});
+    CHECK(uniform.status == deblais::Status::optimal && uniform.cost == 0);
+  }
+
   void weightedLocalAuction() {
     constexpr int n = 64;
     std::vector<double> xy(2 * n);
@@ -1038,7 +1073,7 @@ namespace {
 int main() {
   const std::pair<const char*, std::function<void()>> tests[] = {
       {"custom costs", customCosts}, {"matrix costs", matrixCosts}, {"mixed-scale matrix costs", mixedScaleMatrixCosts}, {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
-      {"matrix marginal cuts", matrixMarginalCuts}, {"weighted local auction", weightedLocalAuction}, {"auction race", auctionRace},       {"cancelled pricing", cancelledPricing}, {"finest auction", finestAuction},
+      {"matrix marginal cuts", matrixMarginalCuts}, {"signed normalized objectives", signedNormalizedObjectives}, {"weighted local auction", weightedLocalAuction}, {"auction race", auctionRace},       {"cancelled pricing", cancelledPricing}, {"finest auction", finestAuction},
 #ifdef _OPENMP
       {"restricted team", restrictedTeamSweep},
 #endif
