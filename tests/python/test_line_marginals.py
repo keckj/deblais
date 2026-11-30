@@ -29,3 +29,28 @@ def test_nearly_equal_cumulative_masses(factor, orientation):
     assert p.status == "optimal"
     assert p.dense()[1, 1] == pytest.approx(float(crossing), rel=3e-15, abs=0)
     assert p.cost == pytest.approx(float(crossing * 2**60), rel=3e-15, abs=0)
+
+
+@pytest.mark.parametrize("orientation", ["as_given", "swapped"])
+@pytest.mark.parametrize("potentials", [False, True])
+def test_inaccurate_nonzero_subnormal_shipment(orientation, potentials):
+    # The crossing is almost 1.5 times denorm_min. Rounding to one quantum
+    # would reduce the positive, normal objective by one third.
+    t = np.ldexp(1.5, -1022)
+    x = [0., 2.**30]
+    with pytest.raises(RuntimeError, match="line shipment loses precision"):
+        deblais.solve(x, x, [t, 1.], [t, np.nextafter(1., 2.)], method="line",
+                      orientation=orientation, potentials=potentials, threads=1)
+
+
+@pytest.mark.parametrize("orientation", ["as_given", "swapped"])
+@pytest.mark.parametrize("distance", [0., 1.])
+def test_exact_subnormal_shipment(orientation, distance):
+    # Target normalization halves its original weights. Both shipments
+    # are exactly representable, including the smallest positive double.
+    h = np.nextafter(0., 1.)
+    p = deblais.solve([0., 0.], [0., distance], [1., h], [2., 2*h], method="line",
+                      orientation=orientation, mass_tolerance=1., threads=1)
+    assert p.status == "optimal"
+    assert p.cost == distance*h
+    assert min(p.mass) == h

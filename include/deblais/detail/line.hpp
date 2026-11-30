@@ -202,12 +202,23 @@ namespace deblais::detail {
       Wide a_total, b_total;
       for (int i = 0; i < _n1; ++i) a_total.add(scaled(source(i), -ea));
       for (int j = 0; j < _n2; ++j) b_total.add(scaled(target(j), -eb));
-      const int output_exponent = _normalize_source ? eb : ea;
+      const int mass_exponent = _normalize_source ? eb : ea;
+      // On platforms where long double has the exponent range of double,
+      // lift the numerators when possible so that rounding a subnormal
+      // shipment can be checked before its significand is lost.
+      const int guard = std::numeric_limits<long double>::min_exponent < std::numeric_limits<double>::min_exponent
+          ? 0 : std::clamp(std::numeric_limits<long double>::max_exponent - 4 - mass_exponent,
+                           0, std::numeric_limits<double>::digits + 1);
+      const int output_exponent = mass_exponent + guard;
       const long double denominator = _normalize_source ? a_total.value() : b_total.value();
-      auto shipment = [denominator](long double numerator) {
-        const double mass = (double)(numerator / denominator);
+      auto shipment = [denominator, guard](long double numerator) {
+        const long double wide = numerator / denominator;
+        const double mass = (double)(guard ? std::scalbn(wide, -guard) : wide);
         if (numerator > 0 && mass == 0)
           throw std::underflow_error("deblais: positive normalized line shipment is below the floating-point range");
+        if (std::fpclassify(mass) == FP_SUBNORMAL &&
+            std::abs(std::scalbn((long double)mass, guard) / wide - 1) > 1e-9L)
+          throw std::underflow_error("deblais: a normalized line shipment loses precision in the subnormal range");
         return mass;
       };
 
