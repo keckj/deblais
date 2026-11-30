@@ -9,6 +9,12 @@ start with [Getting started](getting-started.md) and [Concepts](concepts.md).
 
 ::: deblais.solve_jit
 
+The JIT kernel receives the original coordinates as float64. Both the custom
+and default JIT costs use double-precision pricing over the full support.
+W₂ centering, float32 filtering and bounding-box pruning belong to the
+geometric `solve` path. The JIT path uses the network simplex arc pool and
+parallel row pricing.
+
 ::: deblais.solve_matrix
 
 ::: deblais.solve_grid
