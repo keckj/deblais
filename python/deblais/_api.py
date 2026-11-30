@@ -64,7 +64,9 @@ class Plan:
     :ivar shape: ``(n, m)``, the numbers \(n\) and \(m\) of source and target points.
     :ivar stats: counters of the solve (``seconds``, ``pivots``, ``passes``,
         ``levels``, ``local_problems``, ``auction_bids``, ``threads``,
-        ``integer_flows``, ``swapped``, ``max_violation``).
+        ``integer_flows``, ``swapped``, ``max_violation``). In an auction race,
+        ``auction_won`` is True when the returned plan used the auction branch
+        and False when it used the simplex-only branch. It is None for a single solve.
     """
 
     __slots__ = ("cost", "source", "target", "mass", "potential_source", "potential_target", "p", "status", "method",
@@ -164,7 +166,8 @@ class Plan:
 
 def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: int = 0, potentials: bool = True,
           flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
-          reverse_bids: bool = False, pool: int = 0, helpers: int = -1, min_size: int = 0, orientation: str = "auto") -> Plan:
+          reverse_bids: bool = False, pool: int = 0, helpers: int = -1, min_size: int = 0, orientation: str = "auto",
+          race_auction: bool = False) -> Plan:
     r"""Exact optimal transport between two weighted point clouds, cost \(|x - y|^p\).
 
     Solves
@@ -224,14 +227,20 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
         masses, dimension 2 and above) when the sources are the more
         concentrated cloud; ``"as_given"`` or ``"swapped"`` force one. The
         plan is always returned for the problem as given.
+    :param race_auction: run two decompositions concurrently on an assignment,
+        one with auctions and one without. The first optimal plan stops the other
+        solve. The branches split the OpenMP thread budget and each needs its own
+        working memory. Requires enabled auctions, two or more available threads,
+        and at least 64 positive masses per side. Their number must exceed the
+        coarsest level size for the decomposition. The auction branch can try
+        the finest-level auction even after repeated local auction aborts.
     :returns: the optimal `Plan`.
     :raises ValueError: on invalid shapes, masses or options.
     """
     px, py, ma, mb = _inputs(x, y, a, b)
     r = _core.solve(px, py, ma, mb, method, flows, int(threads), bool(potentials), float(mass_tolerance),
                     int(sweeps), int(cell), bool(auction), bool(reverse_bids), int(pool), int(helpers),
-                    int(min_size), orientation,
-                    float(p))
+                    int(min_size), orientation, float(p), bool(race_auction))
     return _plan(r, x, y, a, b, px, py, float(p))
 
 
@@ -403,7 +412,7 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
         ``seconds``) and ``plan`` (the `Plan` of the clouds).
     """
     o = dict(p=2, method="auto", flows="auto", threads=0, potentials=True, mass_tolerance=1e-6, sweeps=-1, cell=0,
-             auction=True, reverse_bids=False, pool=0, helpers=-1, min_size=0, orientation="auto")
+             auction=True, reverse_bids=False, pool=0, helpers=-1, min_size=0, orientation="auto", race_auction=False)
     unknown = set(options) - set(o)
     if unknown:
         raise TypeError(f"deblais: unknown options {sorted(unknown)}")
@@ -413,7 +422,7 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
                    float(o["mass_tolerance"]), int(o["sweeps"]), int(o["cell"]), bool(o["auction"]),
                    bool(o["reverse_bids"]), int(o["pool"]),
                    int(o["helpers"]), int(o["min_size"]), o["orientation"], float(o["p"]), float(max_seconds),
-                   float(margin))
+                   float(margin), bool(o["race_auction"]))
     return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
                 trials=r["trials"], plan=_plan(r["result"], x, y, a, b, px, py, float(o["p"])))
 

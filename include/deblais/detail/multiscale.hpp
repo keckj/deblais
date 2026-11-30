@@ -375,7 +375,7 @@ namespace deblais::detail {
 #else
         const int T = 1;
 #endif
-        const size_t m = plan.size(), chunk = (m + T - 1) / T;
+        const size_t m = plan.size();
         std::vector<int> hist((size_t)T * ncell, 0);
         DEBLAIS_OMP(parallel num_threads(T))
         {
@@ -384,6 +384,8 @@ namespace deblais::detail {
 #else
           const int t = 0;
 #endif
+          const int active = omp_get_num_threads();
+          const size_t chunk = (m + active - 1) / active;
           const size_t e0 = std::min(m, t * chunk), e1 = std::min(m, e0 + chunk);
           int *h = &hist[(size_t)t * ncell];
           for (size_t e = e0; e < e1; ++e) ++h[cell[plan[e].i]];
@@ -430,10 +432,11 @@ DEBLAIS_OMP(barrier)
         int nonempty = 0;
         for (int c = 0; c < ncell; ++c) nonempty += start[c + 1] > start[c];
         outer = std::max(1, std::min(threads, nonempty));
-        if (nonempty < threads && !omp_in_parallel()) {
+        if (nonempty < threads && (!omp_in_parallel() || opt.stop)) {
+          const int spare = threads - nonempty;
           for (int c = 0; c < ncell; ++c)
-            inner[c] = std::max(1, (int)((double)threads * (start[c + 1] - start[c]) / std::max<size_t>(1, plan.size())));
-          omp_set_max_active_levels(std::max(levels, 2));
+            inner[c] += (int)((long long)spare * (start[c + 1] - start[c]) / std::max<size_t>(1, plan.size()));
+          omp_set_max_active_levels(std::max(levels, omp_get_active_level() + 2));
         }
       }
 #endif
@@ -448,7 +451,7 @@ DEBLAIS_OMP(barrier)
         DEBLAIS_OMP(for schedule(dynamic, 1))
         for (int c = 0; c < ncell; ++c) {
           const int e0 = start[c], e1 = start[c + 1];
-          if (e0 == e1) continue;
+          if (e0 == e1 || stopRequested(opt.stop)) continue;
           gs.clear();
           gt.clear();
           larcs.clear();
@@ -504,6 +507,7 @@ DEBLAIS_OMP(barrier)
                 }
                 const double h2 = (bbox[1] - bbox[0]) * (bbox[1] - bbox[0]) / std::pow((double)n1, 2.0 / D);
                 AuctionOptions ao;
+                ao.stop = opt.stop;
                 const double hc = Tr::of(mo.p)(h2);  // cost of the mean spacing
                 ao.eps0 = mo.auc_e0 * hc, ao.eps1 = mo.auc_e1 * hc, ao.theta = mo.auc_theta, ao.pool_thr = mo.auc_thr * hc;
                 ao.fr_first = mo.auc_fr_first, ao.fr_stage = mo.auc_fr_stage;
@@ -513,6 +517,7 @@ DEBLAIS_OMP(barrier)
                 const RadialCost<D, Tr> cost(lx.data(), ns, ly.data(), nt, Tr::of(mo.p));
                 Auction<RadialCost<D, Tr>> A(cost, ns, ao);
                 A.run(asg, lu);
+                if (stopRequested(opt.stop)) continue;
                 DEBLAIS_OMP(atomic update)
                 ++ms.auc_tries;
                 DEBLAIS_OMP(atomic update)
@@ -603,6 +608,7 @@ DEBLAIS_OMP(barrier)
 #ifdef _OPENMP
       omp_set_max_active_levels(levels);
 #endif
+      if (stopRequested(opt.stop)) return;
       plan.clear();
       if (par_glue) {
         std::vector<size_t> po(ncell + 1, 0);
@@ -654,9 +660,13 @@ DEBLAIS_OMP(barrier)
                                          : (double)n1 / cell;
         const int G = std::max(2, (int)std::floor(per_dir + 0.5));
         if (lvl > 0 && (cell > cell_max || G < mo.grid_min)) break;
-        for (int s = 0; s < mo.sweeps; ++s) ddSweep<D, Fl, Tr>(x, n1, y, n2, cur, G, s & 1, bbox, opt, mo, ms, gu);
+        for (int s = 0; s < mo.sweeps; ++s) {
+          if (stopRequested(opt.stop)) return;
+          ddSweep<D, Fl, Tr>(x, n1, y, n2, cur, G, s & 1, bbox, opt, mo, ms, gu);
+        }
         if (mo.cell_growth <= 1) break;
       }
+      if (stopRequested(opt.stop)) return;
       ForestBuilder<D, Tr> fb;
       fb.cost_h = Tr::of(mo.p);
       fb.build(x, n1, y, n2, cur, ai, aj);
@@ -670,7 +680,8 @@ DEBLAIS_OMP(barrier)
     template <int D, typename Fl, typename Tr>
     void multiscaleRec(const double *x, const double *a, int n1, const double *y, const double *b, int n2,
                          const MultiscaleOptions &mo, const SimplexOptions &opt,
-                         MultiscaleStats &ms, std::vector<int> &ai, std::vector<int> &aj, std::vector<double> &pot) {
+                         MultiscaleStats &ms, std::vector<int> &ai, std::vector<int> &aj, std::vector<double> &pot,
+                         bool try_finest_auction = false) {
       ai.clear();
       aj.clear();
       pot.clear();
@@ -714,6 +725,7 @@ DEBLAIS_OMP(barrier)
         std::vector<int> ci, cj;
         std::vector<double> coff;
         multiscaleRec<D, Fl, Tr>(cx.data(), ca.data(), c1, cy.data(), cb.data(), c2, mo, opt, ms, ci, cj, coff);
+        if (stopRequested(opt.stop)) return;
         const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
         const RadialCost<D, Tr> cost(cx.data(), c1, cy.data(), c2, Tr::of(mo.p));
         PoolSimplex<RadialCost<D, Tr>, Fl> solver(cost, c1, c2);
@@ -735,7 +747,7 @@ DEBLAIS_OMP(barrier)
             plan.push_back(fl);
           }
         } else {
-          solver.run(pr ? pr : makeCpuPricer(cost), opt);
+          if (solver.run(pr ? pr : makeCpuPricer(cost), opt) == decltype(solver)::CANCELLED) return;
           solver.forEachFlow([&](int i, int j, double f) {
             PlanArc fl = {i, j, f};
             plan.push_back(fl);
@@ -844,8 +856,9 @@ DEBLAIS_OMP(barrier)
         greedyShip(a, n1, b, n2, ai, aj, cur);
         ddCascade<D, Fl, Tr>(x, n1, y, n2, cur, mo, opt, ms, ai, aj, gu.empty() ? 0 : &gu);
         {
+          if (stopRequested(opt.stop)) return;
           // equal masses and a plan that is a permutation: auction on the whole level
-          bool ok = mo.auction && ms.aucOn(mo) && n1 == n2 &&
+          bool ok = mo.auction && (ms.aucOn(mo) || try_finest_auction) && n1 == n2 &&
                     n1 >= mo.auc_min && (int)gu.size() == n1;
           for (int i = 0; ok && i < n1; ++i) ok = a[i] == a[0] && b[i] == -a[0];
           std::vector<int> asg;
@@ -868,6 +881,7 @@ DEBLAIS_OMP(barrier)
             }
             const double h2 = (hi - lo) * (hi - lo) / std::pow((double)n1, 2.0 / D);
             AuctionOptions ao;
+            ao.stop = opt.stop;
             const double hc = Tr::of(mo.p)(h2);  // cost of the mean spacing
             ao.eps0 = mo.auc_e0 * hc, ao.eps1 = mo.auc_e1 * hc, ao.theta = mo.auc_theta, ao.pool_thr = mo.auc_thr * hc;
             ao.fr_first = mo.auc_fr_first, ao.fr_stage = mo.auc_fr_stage;
@@ -919,9 +933,11 @@ DEBLAIS_OMP(barrier)
   template <int D, typename Fl = double, typename Tr = Squared>
   void multiscaleStart(const double *x, const double *a, int n1, const double *y, const double *b, int n2,
                        const MultiscaleOptions &mo, const SimplexOptions &opt,
-                       MultiscaleStats &ms, std::vector<int> &ai, std::vector<int> &aj, std::vector<double> *offsets = 0) {
+                       MultiscaleStats &ms, std::vector<int> &ai, std::vector<int> &aj, std::vector<double> *offsets = 0,
+                       bool try_finest_auction = false) {
     std::vector<double> off;
-    multiscaleRec<D, Fl, Tr>(x, a, n1, y, b, n2, mo, opt, ms, ai, aj, off);
+    // The recursive calls use the default guard on every coarser level.
+    multiscaleRec<D, Fl, Tr>(x, a, n1, y, b, n2, mo, opt, ms, ai, aj, off, try_finest_auction);
     if (offsets) offsets->swap(off);
   }
 

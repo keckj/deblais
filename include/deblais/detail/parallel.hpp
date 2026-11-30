@@ -6,6 +6,8 @@
 #ifndef DEBLAIS_DETAIL_PARALLEL_HPP
 #define DEBLAIS_DETAIL_PARALLEL_HPP
 
+#include <atomic>
+
 /// OpenMP directive that vanishes without OpenMP, so that a serial build
 /// stays free of unknown pragma warnings: DEBLAIS_OMP(parallel for) is
 /// `#pragma omp parallel for`.
@@ -31,6 +33,10 @@ namespace deblais::detail {
 #endif
 
 namespace deblais::detail {
+
+  inline bool stopRequested(const std::atomic<bool>* stop) {
+    return stop && stop->load(std::memory_order_relaxed);
+  }
 
   /// Threads of the next parallel region.
   inline int maxThreads() { return omp_get_max_threads(); }

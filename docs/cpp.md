@@ -115,13 +115,14 @@ target masses are rescaled to the total of the source masses.
 | `int sweeps` | -1 | sweeps of the domain decomposition per level, < 0: automatic (2). 0 turns `decomposition` into `multiscale` |
 | `int cell` | 0 | sources per basic cell of the domain decomposition, 0: automatic (384 below 300 000 points, 512 above) |
 | `bool auction` | `true` | use an auction on the levels of assignment problems |
+| `bool race_auction` | `false` | split the OpenMP thread budget between two assignment decompositions, with and without auctions, and return the first optimal plan. See [Racing the auction and simplex starts](automatic-mode.md#racing-the-auction-and-simplex-starts) |
 | `bool reverse_bids` | `false` | alternate forward and reverse bids in the auctions: much faster on a concentrated cloud against a spread out one, slower on clusters, tried by `tune` |
 | `Orientation orientation` | `automatic` | which cloud the solver treats as the sources: `automatic` (swapped on assignment problems whose sources are concentrated, see [Automatic mode](automatic-mode.md)), `as_given`, `swapped`. The plan is always returned from `source` to `target` |
 | `int pool` | 0 | arcs kept per source by the simplex, 0: automatic |
 | `int helpers` | -1 | pricing helper threads of the simplex, < 0: automatic |
 | `int min_size` | 0 | size of the coarsest level of the multiscale start, 0: automatic (100 to 3000, a sixth of the points at most) |
 
-The last seven are tuning knobs. The defaults are the measured best on the
+The decomposition and simplex options are tuning knobs. The defaults are the measured best on the
 problems of the [Performance](performance.md) page; none of them changes the
 result. `tune` measures them on your clouds: see [Tuning](#tuning).
 
@@ -150,7 +151,9 @@ the rescaled \(b\)).
 (ordering of the points and multiscale start), `pivots` and `passes` of the
 final simplex, `levels`, `local_problems`, `auction_bids`, `threads`,
 `integer_flows`, `max_violation`, and `swapped` (the solver ran on the
-transposed problem, see `Options::orientation`).
+transposed problem, see `Options::orientation`). For a race, `auction_won`
+holds `true` for the branch with auctions and `false` for the branch without
+auctions. It holds `std::nullopt` for a single solve.
 
 ## Automatic mode
 

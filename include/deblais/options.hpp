@@ -8,6 +8,7 @@
 #define DEBLAIS_OPTIONS_HPP
 
 #include <cstddef>
+#include <optional>
 
 namespace deblais {
 
@@ -187,6 +188,9 @@ namespace deblais {
      * of points; that level is solved by the simplex from scratch.
      */
     int min_size = 0;
+    /** @brief Split the thread budget between two assignment solves, with and without auctions.
+     * The first optimal plan wins. Applies to decomposition with auctions enabled. */
+    bool race_auction = false;
 
     /** @} */
   };
@@ -215,6 +219,8 @@ namespace deblais {
     bool swapped = false;
     /** @brief Largest violation of the reduced costs when the status is Status::stalled, 0 otherwise. */
     double max_violation = 0;
+    /** @brief Winning auction setting, empty when only one solve ran. */
+    std::optional<bool> auction_won;
   };
 
 }  // namespace deblais

@@ -19,14 +19,17 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -356,12 +359,14 @@ namespace deblais {
 
     template <int D, typename Fl, typename H>
     bool runSimplex(const std::vector<double>& x, const std::vector<double>& supply, const std::vector<double>& y,
-                    const std::vector<double>& target_mass, const Recipe& r, const Options& o, Raw& raw, Plan& plan) {
+                    const std::vector<double>& target_mass, const Recipe& r, const Options& o, Raw& raw, Plan& plan,
+                    const std::atomic<bool>* stop = nullptr) {
       const int n1 = (int)supply.size(), n2 = (int)target_mass.size();
       std::vector<double> demand(target_mass.size());
       for (int j = 0; j < n2; ++j) demand[j] = -target_mass[j];
 
       SimplexOptions so;
+      so.stop = stop;
       if (o.pool > 0) so.pool_cap = o.pool;
       if (o.helpers >= 0) so.pricing_helpers = o.helpers;
       if ((std::size_t)std::max(n1, n2) < AutoThresholds::medium) so.pricing_helpers_min = 20000;
@@ -383,7 +388,11 @@ namespace deblais {
         MultiscaleStats ms;
         std::vector<int> ai, aj;
         std::vector<double> offsets;
-        multiscaleStart<D, Fl, H>(x.data(), supply.data(), n1, y.data(), demand.data(), n2, mo, so, ms, ai, aj, &offsets);
+        // Only a running race supplies a stop flag. Its other branch covers a costly final auction.
+        const bool try_finest_auction = o.race_auction && o.auction && stop;
+        multiscaleStart<D, Fl, H>(x.data(), supply.data(), n1, y.data(), demand.data(), n2, mo, so, ms, ai, aj, &offsets,
+                                  try_finest_auction);
+        if (stopRequested(stop)) return false;
         if ((int)offsets.size() == n1) solver.rootOffsets(offsets.data());
         solver.initialArcs(ai, aj);
         plan.stats.levels = (int)ms.n1.size();
@@ -413,7 +422,7 @@ namespace deblais {
       std::fprintf(stderr, "  final %dx%d: %.3fs (pricing %.3f, potentials %.3f, insert %.3f, pool %.3f), %zu pivots, %zu passes, grid skipped %lld, rows scanned %.3gM skipped %.3gM\n", n1, n2, seconds(tf), solver.stats().t_full, solver.stats().t_potentials, solver.stats().t_insert, solver.stats().t_inner,
                    solver.stats().pivots, solver.stats().passes, grid ? grid->skipped() : -1LL, solver.stats().rows_scanned / 1e6, solver.stats().rows_skipped / 1e6);
 #endif
-      if (status == Solver::INFEASIBLE || status == Solver::UNBOUNDED)
+      if (status == Solver::INFEASIBLE || status == Solver::UNBOUNDED || status == Solver::CANCELLED)
         return false;
       plan.status = status == Solver::STALLED ? Status::stalled : Status::optimal;
       plan.stats.pivots = solver.stats().pivots;
@@ -435,13 +444,14 @@ namespace deblais {
     /// runSimplex() with the fast cost transform of Options::p (see cost.hpp)
     template <int D, typename Fl>
     bool runSimplexFor(const std::vector<double>& x, const std::vector<double>& supply, const std::vector<double>& y,
-                       const std::vector<double>& target_mass, const Recipe& r, const Options& o, Raw& raw, Plan& plan) {
+                       const std::vector<double>& target_mass, const Recipe& r, const Options& o, Raw& raw, Plan& plan,
+                       const std::atomic<bool>* stop = nullptr) {
       if (o.p == 2)
-        return runSimplex<D, Fl, Squared>(x, supply, y, target_mass, r, o, raw, plan);
+        return runSimplex<D, Fl, Squared>(x, supply, y, target_mass, r, o, raw, plan, stop);
       else if (o.p == 1)
-        return runSimplex<D, Fl, Distance>(x, supply, y, target_mass, r, o, raw, plan);
+        return runSimplex<D, Fl, Distance>(x, supply, y, target_mass, r, o, raw, plan, stop);
       else
-        return runSimplex<D, Fl, Power>(x, supply, y, target_mass, r, o, raw, plan);
+        return runSimplex<D, Fl, Power>(x, supply, y, target_mass, r, o, raw, plan, stop);
     }
 
     /// Recompute the flows on the simplex forest for the original integer masses.
@@ -700,7 +710,101 @@ namespace deblais {
 
     /// solve() on the problem as given, whatever Options::orientation.
     template <int D>
-    Plan solveAsGiven(const Cloud& source, const Cloud& target, const Options& options);
+    Plan solveAsGiven(const Cloud& source, const Cloud& target, const Options& options, const std::atomic<bool>* stop);
+
+    template <int D>
+    Plan solveOriented(const Cloud& source, const Cloud& target, const Options& options, const std::atomic<bool>* stop) {
+      if (!swapClouds<D>(source, target, options)) return solveAsGiven<D>(source, target, options, stop);
+      // The swapped problem, then its plan transposed. Its target masses were
+      // rescaled to the total of its sources (our targets): back to ours.
+      Plan plan = solveAsGiven<D>(target, source, options, stop);
+      std::swap(plan.source, plan.target);
+      std::swap(plan.potential_source, plan.potential_target);
+      long double ta = 0, tb = 0;
+      for (std::size_t i = 0; i < source.size; ++i) ta += source.masses ? source.masses[i] : 1.0 / source.size;
+      for (std::size_t j = 0; j < target.size; ++j) tb += target.masses ? target.masses[j] : 1.0 / target.size;
+      const double scale = (double)(ta / tb);
+      const std::size_t m = plan.mass.size();
+      std::vector<std::size_t> order(m);
+      std::iota(order.begin(), order.end(), (std::size_t)0);
+      std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        return plan.source[a] != plan.source[b] ? plan.source[a] < plan.source[b] : plan.target[a] < plan.target[b];
+      });
+      std::vector<std::int32_t> si(m), ti(m);
+      std::vector<double> mass(m);
+      for (std::size_t k = 0; k < m; ++k)
+        si[k] = plan.source[order[k]], ti[k] = plan.target[order[k]], mass[k] = plan.mass[order[k]] * scale;
+      plan.source = std::move(si);
+      plan.target = std::move(ti);
+      plan.mass = std::move(mass);
+      plan.cost *= scale;
+      plan.stats.swapped = true;
+      return plan;
+    }
+
+#ifdef _OPENMP
+    // Count the active atoms, as readSide does. Invalid inputs are handled by the ordinary solve.
+    inline std::size_t uniformSupport(const Cloud& c) {
+      if (!c.points || c.size >= (std::size_t{1} << 29)) return 0;
+      if (!c.masses) return c.size;
+      double mass = 0;
+      std::size_t count = 0;
+      for (std::size_t i = 0; i < c.size; ++i) {
+        const double m = c.masses[i];
+        if (m == 0) continue;
+        if (!(m > 0) || !std::isfinite(m) || (count && m != mass)) return 0;
+        mass = m;
+        ++count;
+      }
+      return count;
+    }
+
+    template <int D>
+    bool auctionRaceApplies(const Cloud& s, const Cloud& t, const Options& o) {
+      const auto n = uniformSupport(s);
+      const MultiscaleOptions mo;
+      if (n < static_cast<std::size_t>(mo.auc_local) || n != uniformSupport(t)) return false;
+      const Recipe r = recipe(D, n, n, o);
+      return r.method == Method::decomposition && n > static_cast<std::size_t>(r.min_size);
+    }
+
+    template <class Run>
+    Plan raceAuction(const Run& run, const Options& options, int budget) {
+      std::atomic<bool> stop{false};
+      std::optional<Plan> plans[2];
+      std::exception_ptr errors[2];
+      int winner = -1;
+      // OpenMP partitions its places between the two teams when binding is enabled.
+#pragma omp parallel num_threads(2) proc_bind(spread)
+      {
+        if (omp_get_num_threads() == 2) {
+          const int branch = omp_get_thread_num();
+          const ThreadScope threads((budget + branch) / 2);
+          omp_set_max_active_levels(std::max(omp_get_max_active_levels(), omp_get_active_level() + 1));
+          Options o = options;
+          o.auction = branch == 1;
+          o.threads = maxThreads();
+          try {
+            plans[branch] = run(o, &stop);
+            if (plans[branch]->status == Status::optimal && !stop.exchange(true)) winner = branch;
+          } catch (...) {
+            errors[branch] = std::current_exception();
+          }
+        }
+      }
+      if (winner < 0) {
+        // A stalled plan is usable after both attempts have finished.
+        if (plans[1]) winner = 1;
+        else if (plans[0]) winner = 0;
+        else if (errors[1]) std::rethrow_exception(errors[1]);
+        else return run(options, nullptr);  // runtime serialized the outer region
+      }
+      Plan plan = std::move(*plans[winner]);
+      plan.stats.auction_won = winner == 1;
+      plan.stats.threads = budget;
+      return plan;
+    }
+#endif
 
   }  // namespace detail
 
@@ -734,41 +838,24 @@ namespace deblais {
     static_assert(D >= 1, "the dimension must be positive");
     const auto t0 = detail::Clock::now();
     const detail::ThreadScope scope(options.threads);
-    if (!detail::swapClouds<D>(source, target, options)) {
-      Plan plan = detail::solveAsGiven<D>(source, target, options);
-      plan.stats.seconds = detail::seconds(t0);
-      return plan;
-    }
-    // The swapped problem, then its plan transposed. Its target masses were
-    // rescaled to the total of its sources (our targets): back to ours.
-    Plan plan = detail::solveAsGiven<D>(target, source, options);
-    std::swap(plan.source, plan.target);
-    std::swap(plan.potential_source, plan.potential_target);
-    long double ta = 0, tb = 0;
-    for (std::size_t i = 0; i < source.size; ++i) ta += source.masses ? source.masses[i] : 1.0 / source.size;
-    for (std::size_t j = 0; j < target.size; ++j) tb += target.masses ? target.masses[j] : 1.0 / target.size;
-    const double scale = (double)(ta / tb);
-    const std::size_t m = plan.mass.size();
-    std::vector<std::size_t> order(m);
-    std::iota(order.begin(), order.end(), (std::size_t)0);
-    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-      return plan.source[a] != plan.source[b] ? plan.source[a] < plan.source[b] : plan.target[a] < plan.target[b];
-    });
-    std::vector<std::int32_t> si(m), ti(m);
-    std::vector<double> mass(m);
-    for (std::size_t k = 0; k < m; ++k)
-      si[k] = plan.source[order[k]], ti[k] = plan.target[order[k]], mass[k] = plan.mass[order[k]] * scale;
-    plan.source = std::move(si);
-    plan.target = std::move(ti);
-    plan.mass = std::move(mass);
-    plan.cost *= scale;
-    plan.stats.swapped = true;
+    auto run = [&](const Options& o, const std::atomic<bool>* stop) {
+      return detail::solveOriented<D>(source, target, o, stop);
+    };
+    Plan plan;
+#ifdef _OPENMP
+    const int budget = std::min(detail::maxThreads(), omp_get_thread_limit());
+    if (options.race_auction && options.auction && budget >= 2 && !omp_in_parallel() &&
+        detail::auctionRaceApplies<D>(source, target, options)) {
+      plan = detail::raceAuction(run, options, budget);
+    } else
+#endif
+      plan = run(options, nullptr);
     plan.stats.seconds = detail::seconds(t0);
     return plan;
   }
 
   template <int D>
-  Plan detail::solveAsGiven(const Cloud& source, const Cloud& target, const Options& options) {
+  Plan detail::solveAsGiven(const Cloud& source, const Cloud& target, const Options& options, const std::atomic<bool>* stop) {
     const auto t0 = detail::Clock::now();
     if (!(options.p > 0) || !std::isfinite(options.p))
       throw std::invalid_argument("deblais: the exponent p of the cost must be positive and finite");
@@ -818,13 +905,13 @@ namespace deblais {
       plan.stats.seconds_start = detail::seconds(t1);
       bool feasible;
       if (!integer) {
-        feasible = detail::runSimplexFor<D, double>(x, s.mass, y, t.mass, r, options, raw, plan);
+        feasible = detail::runSimplexFor<D, double>(x, s.mass, y, t.mass, r, options, raw, plan, stop);
       } else {
         const bool perturb = options.flows == Flows::automatic && !(s.uniform && t.uniform);
         feasible = perturb && detail::runPerturbed<D>(x, s, y, t, r, options, raw, plan);
         if (!feasible) {
           raw = detail::Raw();
-          feasible = detail::runSimplexFor<D, std::int32_t>(x, s.mass, y, t.mass, r, options, raw, plan);
+          feasible = detail::runSimplexFor<D, std::int32_t>(x, s.mass, y, t.mass, r, options, raw, plan, stop);
         }
       }
       if (!feasible)

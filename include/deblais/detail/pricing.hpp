@@ -35,6 +35,7 @@ namespace deblais::detail {
     double max_abs;          ///< bound on |u|, |v| within a component (for float filters)
     int per_row;             ///< number of arcs wanted per row
     double strict_tol = 0;   ///< an arc violates the optimality when rc < -strict_tol (tol can be looser)
+    const std::atomic<bool>* stop = nullptr;  ///< a cancelled pass is discarded by the simplex
   };
 
   /// A pricer appends the best arcs of every row (rc < -tol) to the list
@@ -123,6 +124,7 @@ namespace deblais::detail {
         double cb[PRICE_BLOCK], rb[PRICE_BLOCK];
         DEBLAIS_OMP(for schedule(dynamic, 16))
         for (int i = 0; i < n1; ++i) {
+          if (stopRequested(in.stop)) continue;
           const double ui = in.u[i];
           const double *v = in.ku[i] ? in.v1 : in.v0;
           TopK top(K, -in.tol);
@@ -251,6 +253,7 @@ DEBLAIS_OMP(parallel num_threads(passThreads(n1)))
         double lb[SB];
         DEBLAIS_OMP(for schedule(dynamic, 16))
         for (int i = 0; i < n1; ++i) {
+          if (stopRequested(in.stop)) continue;
           const double ui = in.u[i];
           const double *v = in.ku[i] ? in.v1 : in.v0;
           const float *vf = in.ku[i] ? v1f.data() : v0f.data();

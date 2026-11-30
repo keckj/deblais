@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """NumPy interface, checked against the solvers of SciPy."""
 
-import numpy as np
-import pytest
+import os
 
 import deblais
+import numpy as np
+import pytest
 
 scipy_optimize = pytest.importorskip("scipy.optimize")
 
@@ -205,6 +206,42 @@ def test_tune():
     assert deblais.tune(x, y, a, b, method="multiscale", max_seconds=5)["options"]["method"] == "multiscale"
     with pytest.raises(TypeError, match="unknown options"):
         deblais.tune(x, y, sweep=2)
+
+
+def test_auction_race():
+    rng = np.random.default_rng(27)
+    n = 600
+    x, y = rng.random((n + 1, 2)), rng.random((n, 2))
+    a, b = np.full(n + 1, 1 / n), np.full(n, 1 / n)
+    a[10] = 0
+    plan = deblais.solve(x, y, a, b, race_auction=True, threads=3)
+    assert plan.status == "optimal"
+    check(plan, x, y, a, b)
+    budget = min(3, int(os.getenv("OMP_THREAD_LIMIT", "3")))
+    if not deblais.openmp_info()["enabled"] or budget < 2:
+        assert plan.stats["auction_won"] is None
+    elif os.getenv("OMP_DYNAMIC", "FALSE").upper() == "FALSE" and int(os.getenv("OMP_MAX_ACTIVE_LEVELS", "1")) >= 1:
+        assert isinstance(plan.stats["auction_won"], bool)
+        assert plan.stats["threads"] == budget
+    for options in ({"threads": 1}, {"auction": False}, {"sweeps": 0}, {"race_auction": False}):
+        solo = deblais.solve(x, y, a, b, **({"race_auction": True, "threads": 3} | options))
+        assert solo.stats["auction_won"] is None
+        assert solo.cost == pytest.approx(plan.cost, rel=1e-11)
+    b[0] *= 1.5
+    b[1] *= 0.5
+    weighted = deblais.solve(x, y, a, b, race_auction=True, threads=3)
+    assert weighted.stats["auction_won"] is None
+    check(weighted, x, y, a, b)
+
+
+def test_tune_preserves_auction_race():
+    rng = np.random.default_rng(7)
+    x, y = rng.random((600, 2)), rng.random((600, 2))
+    tuned = deblais.tune(x, y, race_auction=True, threads=2, max_seconds=1e-6)
+    assert tuned["options"]["race_auction"]
+    assert all(trial["options"]["race_auction"] for trial in tuned["trials"])
+    plan = deblais.solve(x, y, **tuned["options"])
+    assert plan.cost == pytest.approx(tuned["plan"].cost, rel=1e-11)
 
 
 def test_threads():

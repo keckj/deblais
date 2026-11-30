@@ -72,6 +72,7 @@
 
 namespace deblais::detail {
   struct SimplexOptions {
+    const std::atomic<bool>* stop = nullptr;
     int per_row;     ///< arcs asked per row at each full pass (0: 32, or 8 from 20000 rows on, where the passes weigh more than the pivots they save)
     int pool_cap;    ///< maximal number of pool arcs per row
     int block_rows;  ///< rows priced per pivot, the best arc of the block enters (0: 4, or 8 from 1000000 rows on)
@@ -118,7 +119,7 @@ namespace deblais::detail {
     /// arcs with a reduced cost below -tol that the simplex could not use
     /// (rounding noise): the optimality is only certified up to
     /// stats().max_violation on the reduced costs.
-    enum Status { INFEASIBLE, OPTIMAL, UNBOUNDED, STALLED };
+    enum Status { INFEASIBLE, OPTIMAL, UNBOUNDED, STALLED, CANCELLED };
 
     using Options = SimplexOptions;
     using Pass = SimplexPass;
@@ -186,6 +187,7 @@ namespace deblais::detail {
     }
 
     Status run(const Pricer &pricer, const Options &opt = Options()) {
+      if (stopRequested(opt.stop)) return CANCELLED;
       _stats = Stats();
       _ptour_min = opt.parallel_tour_min;
       init(opt, _init_i.empty());
@@ -424,20 +426,26 @@ namespace deblais::detail {
         s._hstop = 0;
         s._hmain = seq;
         s._hon = true;
-#ifdef __linux__
-        // next to the pivoting thread if it is bound to one CPU (shared cache)
-        cpu_set_t self;
-        const bool bound = !pthread_getaffinity_np(pthread_self(), sizeof(self), &self) && CPU_COUNT(&self) == 1;
-        const int cpu = sched_getcpu();
+#if defined(__linux__) && defined(_OPENMP) && _OPENMP >= 201511
+        // std::thread inherits the pivoting thread's affinity. Put helpers on
+        // neighbouring OpenMP places in this team's partition, including when
+        // the process was assigned a noncontiguous set of CPUs.
+        std::vector<int> places(omp_get_partition_num_places());
+        if (!places.empty()) omp_get_partition_place_nums(places.data());
+        const auto current = std::find(places.begin(), places.end(), omp_get_place_num());
 #endif
         for (int h = 0; h < H; ++h) {
           th.push_back(std::thread(&PoolSimplex::helpRun, &s, h, H, dyn));
-#ifdef __linux__
-          if (bound && cpu >= 0 && cpu + 1 + h < CPU_SETSIZE) {
-            cpu_set_t cs;
-            CPU_ZERO(&cs);
-            CPU_SET(cpu + 1 + h, &cs);
-            pthread_setaffinity_np(th.back().native_handle(), sizeof(cs), &cs);  // may fail outside the cpuset: then unbound
+#if defined(__linux__) && defined(_OPENMP) && _OPENMP >= 201511
+          if (current != places.end()) {
+            const int place = places[(current - places.begin() + h + 1) % places.size()];
+            std::vector<int> cpus(omp_get_place_num_procs(place));
+            omp_get_place_proc_ids(place, cpus.data());
+            cpu_set_t mask;
+            CPU_ZERO(&mask);
+            for (int cpu : cpus)
+              if (cpu >= 0 && cpu < CPU_SETSIZE) CPU_SET(cpu, &mask);
+            if (CPU_COUNT(&mask)) pthread_setaffinity_np(th.back().native_handle(), sizeof(mask), &mask);
           }
 #endif
         }
@@ -511,12 +519,14 @@ namespace deblais::detail {
       const int BR = std::max(1, std::min<int>(opt.block_rows > 0 ? opt.block_rows : (_n1 >= 1000000 ? 8 : 4), MAX_BLOCK_ROWS));
       const double eps = std::numeric_limits<double>::epsilon();
       while (true) {
+        if (stopRequested(opt.stop)) return CANCELLED;
         // ---- full pass: every arc, potentials rebuilt from the tree
         clk::time_point t0 = clk::now();
         const double max_lo = rebuildPotentials();
         clk::time_point t1 = clk::now();
         _stats.t_potentials += sec(t0, t1);
         PricingInput in;
+        in.stop = opt.stop;
         in.u = _pu.data();
         in.ku = _pk.data();
         in.v0 = _v0.data();
@@ -537,6 +547,7 @@ namespace deblais::detail {
         in.per_row = opt.per_row > 0 ? opt.per_row : (large ? 8 : 32);
         cands.clear();
         pricer(in, cands);
+        if (stopRequested(opt.stop)) return CANCELLED;
         clk::time_point t2 = clk::now();
         _stats.t_full += sec(t1, t2);
         ++_stats.passes;
@@ -578,6 +589,7 @@ namespace deblais::detail {
         // out again: the pass ends early before the tour runs out of block
         // ids (16 bits, newBlock()).
         while (idle < _n1 && (pass_pivots == 0 || _bsize.size() - _bfree.size() + 1024 < (size_t)MAX_BLOCKS)) {
+          if (stopRequested(opt.stop)) return CANCELLED;
           DEBLAIS_TICK(4)
           if (hg.on) __atomic_store_n(&_hmain, seq, __ATOMIC_RELAXED);
           double best = -_tol;
