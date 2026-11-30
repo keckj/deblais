@@ -73,6 +73,22 @@ Its objective is the sum of mass times arc cost and its geometric exponent
 `p` is NaN. On every allowed arc the potentials satisfy
 `potential_source[i] + potential_target[j] <= cost[i,j]` up to rounding.
 
+## Callable costs
+
+```cpp
+auto indexed = deblais::solveCost(n, m, [&](int i, int j) { return cost(i, j); }, a, b);
+auto spatial = deblais::solveCost<3>(source, target, [](const double* x, const double* y) {
+  return 2 * std::abs(x[0] - y[0]) + std::hypot(x[1] - y[1], x[2] - y[2]);
+});
+```
+
+The callback must produce the same finite value each time a given arc is
+evaluated and support concurrent calls. The simplex scans all pairs once
+to bound the cost, then evaluates blocks on demand. Costs may be signed.
+Both overloads accept a final `MatrixOptions` and return a sparse `Plan` in
+the original index and mass units. The point overload reads the masses from
+each `Cloud`.
+
 ## Grids
 
 ```cpp

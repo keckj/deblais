@@ -743,6 +743,25 @@ namespace {
     CHECK(thrown);
   }
 
+  void customCosts() {
+    // All four costs are negative. The optimum uses the off-diagonal arcs.
+    const std::array<double, 4> c = {-1, -6, -4, -2};
+    const auto indexed = deblais::solveCost(2, 2, [&](int i, int j) { return c[2 * i + j]; });
+    CHECK(indexed.status == deblais::Status::optimal);
+    CHECK(indexed.cost == -5);
+    CHECK(indexed.target == std::vector<std::int32_t>({1, 0}));
+    // The point dimension is independent of the runtime dispatch ceiling.
+    constexpr int d = DEBLAIS_MAX_DIM + 2;
+    std::array<double, 2 * d> x{}, y{};
+    x[d - 1] = y[2 * d - 1] = 4;
+    const auto points = deblais::solveCost<d>(Cloud(x.data(), 2), Cloud(y.data(), 2),
+        [](const double* a, const double* b) { return std::abs(a[d - 1] - b[d - 1]); });
+    CHECK(points.cost == 0 && points.target == indexed.target);
+    CHECK(throws<std::invalid_argument>([&] {
+      deblais::solveCost(1, 1, [](int, int) -> double { throw std::domain_error("undefined cost"); });
+    }));
+  }
+
   void matrixCosts() {
     const double dense[] = {7, -2, 0, 3, 5, 0};
     const double a[] = {2, 1}, b[] = {0, 1, 2};
@@ -804,7 +823,7 @@ namespace {
 
 int main() {
   const std::pair<const char*, std::function<void()>> tests[] = {
-      {"matrix costs", matrixCosts}, {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
+      {"custom costs", customCosts}, {"matrix costs", matrixCosts}, {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
       {"weighted local auction", weightedLocalAuction}, {"auction race", auctionRace},       {"cancelled pricing", cancelledPricing}, {"finest auction", finestAuction},
 #ifdef _OPENMP
       {"restricted team", restrictedTeamSweep},

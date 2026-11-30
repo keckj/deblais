@@ -36,6 +36,12 @@ namespace deblais {
         throw std::invalid_argument("deblais: matrix dimensions must be positive and below 2^29");
     }
 
+    inline double checkCostBound(double bound, int nodes) {
+      if (bound > std::numeric_limits<double>::max() / (4.0 * nodes))
+        throw std::invalid_argument("deblais: costs exceed the numeric range of the simplex");
+      return bound;
+    }
+
     inline double matrixCostBound(const double* values, std::size_t count, int nodes) {
       if (count && !values) throw std::invalid_argument("deblais: null matrix values");
       double bound = 0;
@@ -43,9 +49,7 @@ namespace deblais {
         if (!std::isfinite(values[k])) throw std::invalid_argument("deblais: matrix costs must be finite");
         bound = std::max(bound, std::abs(values[k]));
       }
-      if (bound > std::numeric_limits<double>::max() / (4.0 * nodes))
-        throw std::invalid_argument("deblais: matrix costs exceed the numeric range of the simplex");
-      return bound;
+      return checkCostBound(bound, nodes);
     }
 
     struct DenseMatrixCost {
@@ -133,13 +137,12 @@ namespace deblais {
     }
 
     template <class Cost>
-    Plan matrixPlan(const Cost& cost, const Pricer& pricer, const double* a, const double* b,
+    Plan matrixPlan(int rows, int cols, const Cost& cost, const Pricer& pricer, const double* a, const double* b,
                     const MatrixOptions& options, Clock::time_point start) {
-      const auto& m = cost.matrix;
       if (!std::isfinite(options.mass_tolerance) || options.mass_tolerance < 0)
         throw std::invalid_argument("deblais: mass_tolerance must be finite and nonnegative");
       const ThreadScope scope(options.threads);
-      Side s = readMasses(m.rows, a, "source"), t = readMasses(m.cols, b, "target");
+      Side s = readMasses(rows, a, "source"), t = readMasses(cols, b, "target");
       if (!std::isfinite(s.total) || !std::isfinite(t.total) ||
           std::max(s.total, t.total) > std::numeric_limits<double>::max() / 4)
         throw std::invalid_argument("deblais: total mass exceeds the numeric range of the simplex");
@@ -149,7 +152,7 @@ namespace deblais {
       const double unit = balance(s, t, options.flows, options.mass_tolerance,
                                   std::numeric_limits<std::int32_t>::max() / 4, plan.stats.integer_flows);
       // Keep zero-mass vertices: their dual constraints still apply, including on a sparse support.
-      std::vector<double> supply(m.rows), demand(m.cols);
+      std::vector<double> supply(rows), demand(cols);
       for (std::size_t k = 0; k < s.index.size(); ++k) supply[s.index[k]] = s.mass[k];
       for (std::size_t k = 0; k < t.index.size(); ++k) demand[t.index[k]] = -t.mass[k];
       if (plan.stats.integer_flows)
@@ -169,7 +172,7 @@ namespace deblais {
     const double bound = detail::matrixCostBound(matrix.values, (std::size_t)matrix.rows * matrix.cols,
                                                  matrix.rows + matrix.cols);
     const detail::DenseMatrixCost cost{matrix, matrix.rows, matrix.cols, bound};
-    return detail::matrixPlan(cost, detail::makeCpuPricer(cost), a, b, options, start);
+    return detail::matrixPlan(matrix.rows, matrix.cols, cost, detail::makeCpuPricer(cost), a, b, options, start);
   }
 
   /// Solve transport restricted to the stored arcs. Infeasible marginals raise std::invalid_argument.
@@ -191,7 +194,7 @@ namespace deblais {
     }
     const double bound = detail::matrixCostBound(matrix.values, matrix.nnz, matrix.rows + matrix.cols);
     const detail::CsrMatrixCost cost{matrix, bound};
-    return detail::matrixPlan(cost, detail::makeCsrPricer(matrix), a, b, options, start);
+    return detail::matrixPlan(matrix.rows, matrix.cols, cost, detail::makeCsrPricer(matrix), a, b, options, start);
   }
 
 }  // namespace deblais

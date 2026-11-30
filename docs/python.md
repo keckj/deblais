@@ -7,6 +7,8 @@ start with [Getting started](getting-started.md) and [Concepts](concepts.md).
 
 ::: deblais.solve
 
+::: deblais.solve_jit
+
 ::: deblais.solve_matrix
 
 ::: deblais.solve_grid
@@ -29,5 +31,5 @@ start with [Getting started](getting-started.md) and [Concepts](concepts.md).
 
 - `deblais.__version__`: version of the package.
 - `deblais.max_dim`: largest dimension of the points the compiled module
-  accepts (8 in the wheels; `DEBLAIS_PYTHON_MAX_DIM` when building from
+  accepts through `solve` (8 in the wheels; `DEBLAIS_PYTHON_MAX_DIM` when building from
   source).

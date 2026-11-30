@@ -345,7 +345,8 @@ def _inputs(x, y, a, b):
     if px.shape[1] != py.shape[1]:
         raise ValueError(f"deblais: x and y must have the same dimension, got {px.shape[1]} and {py.shape[1]}")
     if not 1 <= px.shape[1] <= _core.max_dim:
-        raise ValueError(f"deblais: the dimension must be between 1 and {_core.max_dim}, got {px.shape[1]}")
+        raise ValueError(f"deblais: solve supports dimensions 1 to {_core.max_dim}, got {px.shape[1]}. "
+                         "Use solve_jit for larger dimensions.")
     return px, py, _masses(a, px.shape[0], "a"), _masses(b, py.shape[0], "b")
 
 

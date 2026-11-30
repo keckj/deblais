@@ -235,8 +235,7 @@ namespace deblais {
       return s;
     }
 
-    template <int D>
-    Side readSide(const Cloud& c, const char* name) {
+    inline void checkPoints(const Cloud& c, int dim, const char* name) {
       const std::string who(name);
       if (c.size == 0) throw std::invalid_argument("deblais: the " + who + " cloud is empty");
       if (c.size >= (std::size_t)1 << 29) throw std::invalid_argument("deblais: the " + who + " cloud has 2^29 points or more");
@@ -245,10 +244,14 @@ namespace deblais {
       bool finite = true;
       DEBLAIS_OMP(parallel for schedule(static) reduction(&& : finite) if (n >= 100000))
       for (int i = 0; i < n; ++i)
-        for (int d = 0; d < D; ++d) finite = finite && std::isfinite(c.points[(std::size_t)i * D + d]);
+        for (int d = 0; d < dim; ++d) finite = finite && std::isfinite(c.points[(std::size_t)i * dim + d]);
       if (!finite) throw std::invalid_argument("deblais: the " + who + " points contain a NaN or an infinite coordinate");
+    }
 
-      return readMasses(n, c.masses, who);
+    template <int D>
+    Side readSide(const Cloud& c, const char* name) {
+      checkPoints(c, D, name);
+      return readMasses((int)c.size, c.masses, name);
     }
 
     /// Brings the masses of both sides to the flow units of the solver.
