@@ -19,6 +19,7 @@
 
 #include "detail/certificate_blocks.hpp"
 #include "detail/expansion.hpp"
+#include "detail/forest_marginals.hpp"
 #include "detail/parallel.hpp"
 #include "plan.hpp"
 
@@ -78,6 +79,9 @@ namespace deblais {
     /** @brief Largest marginal error relative to that site's requested mass.
      * A nonzero residual at a zero-mass site gives infinity. */
     double local_marginal_error = 0;
+    /** @brief Upper bound on the extra cost needed to restore the requested
+     * marginals. Uses the same units as feasible_gap. NaN for a partial check. */
+    double marginal_cost_bound = 0;
 
     /**
      * @brief Tells whether every measured error is below a tolerance.
@@ -88,8 +92,8 @@ namespace deblais {
     bool optimal(double tol = 1e-9) const {
       return std::isfinite(primal) && std::isfinite(dual) && gap <= tol && marginal_error <= tol &&
              local_marginal_error <= tol &&
-             ((std::isnan(dual_violation) && std::isnan(feasible_gap)) ||
-              (dual_violation <= tol && feasible_gap <= tol));
+             ((std::isnan(dual_violation) && std::isnan(feasible_gap) && std::isnan(marginal_cost_bound)) ||
+              (dual_violation <= tol && feasible_gap + marginal_cost_bound <= tol));
     }
   };
 
@@ -178,7 +182,7 @@ namespace deblais {
     };
 
     std::vector<Sum> row(n1), col(n2);
-    Sum primal, source_dual, target_dual;
+    Sum primal, source_dual, target_dual, row_deficit, col_surplus;
     for (std::size_t k = 0; k < plan.size(); ++k) {
       const std::size_t i = plan.source[k], j = plan.target[k];
       if (i >= n1 || j >= n2 || !std::isfinite(plan.mass[k]))
@@ -192,6 +196,7 @@ namespace deblais {
     for (std::size_t i = 0; i < n1; ++i) {
       const double a = mass(source, i);
       row[i].add(-a);
+      if (row[i].value() < 0) row_deficit.addScaled(row[i], -1);
       marginal(std::abs(row[i].value()), a, total);
       source_dual.product(a, plan.potential_source[i]);
     }
@@ -200,6 +205,7 @@ namespace deblais {
       Sum residual;
       residual.addProduct(col[j], source_scale);
       residual.addScaled(target_scale, -b);
+      if (residual.value() > 0) col_surplus.addScaled(residual, 1);
       marginal(std::abs(residual.value()), b * target_scale.value(), total * denominator);
       target_dual.product(b, plan.potential_target[j]);
     }
@@ -215,7 +221,7 @@ namespace deblais {
     r.gap = relative(std::abs(difference.value()), scale);
 
     if (!all_pairs) {
-      r.dual_violation = r.feasible_gap = std::numeric_limits<double>::quiet_NaN();
+      r.dual_violation = r.feasible_gap = r.marginal_cost_bound = std::numeric_limits<double>::quiet_NaN();
       return r;
     }
     long double worst = -std::numeric_limits<long double>::infinity(), largest = 0;
@@ -259,6 +265,30 @@ namespace deblais {
       difference.addProduct(repair, source_scale);
       r.dual_violation = relative(worst, largest > 0 ? largest : 1);
       r.feasible_gap = relative(std::abs(difference.value()), scale);
+      // Trim overfull rows, then overfull columns. Filling the resulting
+      // deficits moves at most the initial row deficit plus the initial
+      // column surplus, each unit at a cost bounded by the largest price.
+      Sum missing = col_surplus;
+      missing.addProduct(row_deficit, source_scale);
+      if (missing.value() > 0) {
+        r.marginal_cost_bound = relative(missing.value() * largest, scale);
+        if (r.marginal_cost_bound > 1e-12) {
+          // A forest often needs only a rounding adjustment on its existing
+          // arcs. Compute the objective with the exact feasible flows there.
+          Sum corrected;
+          const bool feasible = detail::normalizedForestFlows(n1, n2, plan.source, plan.target,
+              [&](std::size_t i) { return mass(source, i); }, [&](std::size_t j) { return mass(target, j); },
+              false, [&](std::size_t k, const Sum& flow, long double) {
+                corrected.addProduct(expandedCost(plan.source[k], plan.target[k]), flow);
+              });
+          if (feasible) {
+            Sum nominal;
+            nominal.addProduct(primal, source_scale);
+            corrected.addScaled(nominal, -1);
+            r.marginal_cost_bound = relative(std::max(0.L, corrected.value()), scale);
+          }
+        }
+      }
       return r;
     };
     // On lattices, bound groups of targets independently of the solver's
