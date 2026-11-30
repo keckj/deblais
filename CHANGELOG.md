@@ -17,13 +17,26 @@ of the corresponding [GitHub release](https://github.com/keckj/deblais/releases)
   of squared cost in the swapped plan at zero tolerance.
 - Geometric simplex pricing tightens its final reduced-cost threshold when a
   distant point makes the usual threshold large relative to the cost shipped.
+- A geometric solve retries with exactly representable shifts when centering
+  merges distinct points. The simplex checks small real marginal masses
+  individually. On the line, the merge retains small positive flows.
+- Local auctions can terminate on clouds with a constant first coordinate.
+  Geometric distances with a positive power avoid overflow and underflow
+  from squaring coordinates before taking the requested power.
+- Dense, CSR and callable solvers check their duals in the original cost
+  units. They can refine an uncertain solution and report `stalled` when
+  the objective remains numerically unresolved.
 - PyTorch preserves the native objective with gradients enabled, including
   mixed input types, and differentiates the target mass normalization.
   Point clouds, masses and dense cost matrices accept bfloat16 tensors.
   `Plan.assignment()` checks both endpoints of the permutation.
-- Symox JIT costs support expressions containing named constants.
+- Symox JIT costs support expressions containing named constants. SymPy
+  periodic costs preserve the sign convention of `Mod`.
   Eviction and `clear_jit_cache()` release compiled libraries once the last
-  call using each library has returned.
+  call using each library has returned. A rebuild after a purge can coexist
+  with calls still using the previous kernel.
+- A CMake package built with OpenMP disabled can be consumed without OpenMP,
+  including when its parent project discovers OpenMP independently.
 
 The 1.2.0 source tag is available on GitHub. Its PyPI publication was
 cancelled after the two geometric certificate regressions were reproduced.

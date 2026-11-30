@@ -122,13 +122,12 @@ Uniform masses on clouds of different sizes could take integer flows too
 are then degenerate: from 200 000 to 800 000 points, real flows are 1.3 to 2.6
 times faster, so the automatic mode chooses them.
 
-The reduced costs are always doubles. The final status is `stalled` instead of
-`optimal` in the rare case where the last pass still sees violations that are
-below what double precision can resolve; `max_violation` gives their size.
+The simplex prices arcs in double precision. Check `plan.status` before using
+its objective as an optimum. A `stalled` result supplies a feasible plan whose
+optimality the solver could not confirm at the available precision. This can
+occur when distinct transport costs span many orders of magnitude.
 
 ## The methods
-
-All the methods return an optimal plan. They differ in speed.
 
 ### `line`: closed form in dimension 1
 
