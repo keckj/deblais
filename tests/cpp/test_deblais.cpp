@@ -552,6 +552,11 @@ namespace {
     o = Options();
     o.flows = deblais::Flows::integer;
     CHECK(throws<Bad>([&] { deblais::solve(2, x, {0.5, 1.5}, y, {1.25, 0.75}, o); }));
+    const double h = std::numeric_limits<double>::denorm_min();
+    o.mass_tolerance = 0.2;
+    CHECK(throws<Bad>([&] { deblais::solve(1, {0, 1, 2}, {3*h, 3*h, 3*h}, {0, 1}, {4*h, 4*h}, o); }));
+    o.flows = deblais::Flows::real;
+    CHECK(throws<Bad>([&] { deblais::solve(1, {0, 1, 2}, {3*h, 3*h, 3*h}, {0, 1}, {4*h, 4*h}, o); }));
   }
 
   void interfaces() {

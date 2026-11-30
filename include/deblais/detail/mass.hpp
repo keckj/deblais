@@ -23,6 +23,13 @@ namespace deblais {
       }
       if (scaled == 0)
         throw std::invalid_argument("deblais: a positive normalized target mass is below the floating-point range");
+      if (std::fpclassify(scaled) == FP_SUBNORMAL) {
+        int em, es, et;
+        const double m = std::frexp(mass, &em), s = std::frexp(source_total, &es), t = std::frexp(target_total, &et);
+        const double relative = std::scalbn(scaled, et - em - es) * t / (m * s);
+        if (std::abs(relative - 1) > 1e-9)
+          throw std::invalid_argument("deblais: a normalized target mass loses precision in the subnormal range");
+      }
       return scaled;
     }
 
