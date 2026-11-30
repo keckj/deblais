@@ -743,12 +743,41 @@ namespace {
     CHECK(thrown);
   }
 
+  void weightedLocalAuction() {
+    constexpr int n = 64;
+    std::vector<double> xy(2 * n);
+    for (int i = 0; i < n; ++i) xy[2 * i] = i;
+    const double bbox[] = {0, n - 1, 0, 0};
+    for (bool uniform : {false, true}) {
+      std::vector<double> potentials(n), mass(n);
+      std::vector<deblais::detail::PlanArc> arcs;
+      for (int i = 0; i < n; ++i) {
+        mass[i] = uniform ? 2 : 1 + i % 2;
+        arcs.push_back({i, i, mass[i]});
+      }
+      deblais::detail::MultiscaleOptions options;
+      options.auction = true;
+      deblais::detail::MultiscaleStats stats;
+      deblais::detail::ddSweep<2, double, deblais::detail::Squared>(
+          xy.data(), n, xy.data(), n, arcs, 2, 0, bbox, {}, options, stats, &potentials);
+      CHECK(stats.auc_tries == (uniform ? 1 : 0));
+      std::vector<double> row(n), col(n);
+      for (const auto& arc : arcs) {
+        CHECK(arc.i == arc.j);
+        row[arc.i] += arc.f;
+        col[arc.j] += arc.f;
+      }
+      CHECK(row == mass);
+      CHECK(col == mass);
+    }
+  }
+
 }  // namespace
 
 int main() {
   const std::pair<const char*, std::function<void()>> tests[] = {
       {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
-      {"auction race", auctionRace},       {"cancelled pricing", cancelledPricing}, {"finest auction", finestAuction},
+      {"weighted local auction", weightedLocalAuction}, {"auction race", auctionRace},       {"cancelled pricing", cancelledPricing}, {"finest auction", finestAuction},
 #ifdef _OPENMP
       {"restricted team", restrictedTeamSweep},
 #endif

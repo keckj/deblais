@@ -491,10 +491,12 @@ DEBLAIS_OMP(barrier)
             }
             bool by_auction = false;
             {
-              // unit masses and a local plan that is a permutation: auction, no simplex
+              // Each source and target occurs once when ns == nt == larcs.size().
+              // Reassigning these arcs preserves the marginals only if their masses agree.
               const bool auc_on = ms.aucOn(mo);
               if (mo.auction && auc_on && mo.auc_local > 0 && gu && ns == nt && ns >= mo.auc_local &&
-                  (int)larcs.size() == ns) {
+                  (int)larcs.size() == ns &&
+                  std::all_of(larcs.begin(), larcs.end(), [&](const PlanArc &a) { return a.f == larcs.front().f; })) {
                 const std::chrono::steady_clock::time_point q0 = std::chrono::steady_clock::now();
                 std::vector<int> asg(ns);
                 for (int e = 0; e < ns; ++e) asg[larcs[e].i] = larcs[e].j;
