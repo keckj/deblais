@@ -158,6 +158,10 @@ void costlyMarginalRepair() {
   const auto invalid = deblais::certify<1>({x, 3, a}, {y, 3, b}, p);
   check(invalid.local_marginal_error == t && invalid.primal == 0, "tiny imbalance hidden by a zero price");
   check(invalid.marginal_cost_bound == 1 && !invalid.optimal(), "cost of restoring a disconnected marginal");
+  const double close_x[] = {0, 0, 1}, close_y[] = {0, 1, 1};
+  const auto small = deblais::certify<1>({close_x, 3, a}, {close_y, 3, b}, p);
+  check(small.primal == 0 && small.marginal_cost_bound == t && !small.optimal(),
+        "zero objective requires a zero-cost marginal repair");
   // The same rounding error on a feasible forest can be removed at zero cost.
   p.source = {0, 1, 1, 2};
   p.target = {0, 0, 1, 2};

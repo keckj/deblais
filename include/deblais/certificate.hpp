@@ -85,7 +85,8 @@ namespace deblais {
       return std::isfinite(tol) && tol >= 0 && std::isfinite(primal) && std::isfinite(dual) && gap <= tol && marginal_error <= tol &&
              local_marginal_error <= tol &&
              ((std::isnan(dual_violation) && std::isnan(feasible_gap) && std::isnan(marginal_cost_bound)) ||
-              (dual_violation <= tol && feasible_gap + marginal_cost_bound <= tol));
+              (dual_violation <= tol && feasible_gap + marginal_cost_bound <= tol &&
+               (primal > 0 || marginal_cost_bound == 0)));
     }
   };
 
