@@ -100,8 +100,28 @@ def _symbolic_source(cost, dim: int) -> str:
             raise ValueError(f"deblais: unexpected cost symbol {symbol!s} for dimension {dim}. "
                              "Use deblais.symbols(dim) and substitute any other parameters.")
 
+    # SymPy's Mod follows the divisor's sign, including for nonintegral coordinates.
+    # Its C++ printer otherwise emits fmod or the integer-only % operator.
+    prelude = ""
+    if name == "sympy" and cost.has(backend.Mod):
+        from sympy.printing.cxx import CXX17CodePrinter
+
+        class ModPrinter(CXX17CodePrinter):
+            def _print_Mod(self, expr):
+                a, b = map(self._print, expr.args)
+                return f"deblais_floor_mod({a}, {b})"
+
+        code = ModPrinter().doprint(cost, assign_to="result")
+        prelude = """const auto deblais_floor_mod = [](double a, double b) {
+    const double r = std::fmod(a, b);
+    if (r == 0) return std::copysign(0.0, b);
+    return std::signbit(r) == std::signbit(b) ? r : r + b;
+};
+"""
+    else:
+        code = backend.cxxcode(cost, assign_to="result", standard="c++17")
     # Assignment mode places declarations for named constants before the assignment.
-    body = "double result;\n" + backend.cxxcode(cost, assign_to="result", standard="c++17") + "\nreturn result;"
+    body = prelude + "double result;\n" + code + "\nreturn result;"
     # Both printers can mix integer literals and double coordinates in Min/Max.
     body = body.replace("std::min(", "std::min<double>(").replace("std::max(", "std::max<double>(")
     return "[](const double* x, const double* y) {\n" + body + "\n}"
@@ -140,7 +160,7 @@ def clear_jit_cache() -> int:
         _load.cache_clear()
         removed = 0
         for path in cache.iterdir():
-            if re.fullmatch(r"[0-9a-f]{64}\.(so|lock)", path.name) and not path.is_dir():
+            if re.fullmatch(r"[0-9a-f]{64}(?:\.lock|(?:\.[0-9]+)?\.so)", path.name) and not path.is_dir():
                 path.unlink()
                 removed += path.suffix == ".so"
         return removed
@@ -178,21 +198,24 @@ def _load(dim: int, source: str, cxx: str, cache: Path):
     flags = ["-std=c++17", "-O3", "-shared", "-fPIC"]
     key = hashlib.sha256(json.dumps([code, command, flags, os.stat(executable).st_mtime_ns,
                                      platform.machine(), sys.platform]).encode()).hexdigest()
-    library = cache / (key + ".so")
     with (cache / (key + ".lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        # Keep older disk caches readable. Each new generation gets a distinct
+        # loader pathname while an unlinked, previously loaded inode is alive.
+        library = next(cache.glob(key + ".[0-9]*.so"), cache / (key + ".so"))
         if library.exists():
             try:
                 return _Kernel(library)
             except OSError:
                 # A truncated binary or a cache copied from another system.
-                pass
+                library.unlink()
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             output = Path(tmp) / "kernel.so"
             build = subprocess.run([*command, *flags, "-x", "c++", "-", "-o", str(output)],
                                    input=code, capture_output=True, text=True)
             if build.returncode:
                 raise ValueError(f"deblais: C++ cost compilation failed\n{build.stderr}")
+            library = cache / f"{key}.{output.stat().st_ino}.so"
             os.replace(output, library)
         return _Kernel(library)
 
