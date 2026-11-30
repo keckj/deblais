@@ -869,6 +869,43 @@ namespace {
     }));
   }
 
+  void mixedScaleMatrixCosts() {
+    const std::int64_t offsets[] = {0, 3, 6, 9}, columns[] = {0, 1, 2, 0, 1, 2, 0, 1, 2};
+    const double masses[] = {1, 1, 1};
+    for (double scale : {1e-80, 1., 1e80}) {
+      // The large, unused arc used to hide a full unit of error in the
+      // objective of the first case, and in a returned dual of the second.
+      for (bool signed_cost : {false, true}) {
+        const double prices[] = {signed_cost ? -scale : 0, signed_cost ? -scale : 0, 0,
+                                 signed_cost ? -scale : 0, 0, 0, signed_cost ? 0 : scale, 0, scale * 1e17};
+        for (const auto& plan : {
+                 deblais::solveMatrix(deblais::DenseMatrix{prices, 3, 3}, masses, masses),
+                 deblais::solveMatrix(deblais::CsrMatrix{prices, offsets, columns, 9, 3, 3}, masses, masses),
+                 deblais::solveCost(3, 3, [&](int i, int j) { return prices[3 * i + j]; }, masses, masses)}) {
+          CHECK(plan.status == deblais::Status::optimal);
+          CHECK(plan.cost == (signed_cost ? -scale : 0));
+          for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+              CHECK((long double)plan.potential_source[i] + plan.potential_target[j] <= prices[3 * i + j]);
+        }
+      }
+    }
+    // The total objective rounds to -1e17 for either plan. Only complementary
+    // slackness on the cheap component distinguishes the correct assignment.
+    const std::int64_t block_begin[] = {0, 3, 6, 9, 10}, block_cols[] = {0, 1, 2, 0, 1, 2, 0, 1, 2, 3};
+    const double block_costs[] = {0, 0, 0, 0, 0, 0, 1, 0, 1e17, -1e17};
+    const auto block = deblais::solveMatrix(deblais::CsrMatrix{block_costs, block_begin, block_cols, 10, 4, 4});
+    CHECK(block.status == deblais::Status::optimal);
+    for (std::size_t k = 0; k < block.size(); ++k)
+      if (block.source[k] == 2) CHECK(block.target[k] == 1);
+
+    const double prices[] = {1e200, 1e100, 1, -1e100, -1e200};
+    const double ones[] = {1, 1, 1, 1, 1};
+    const std::int64_t diagonal[] = {0, 1, 2, 3, 4}, begin[] = {0, 1, 2, 3, 4, 5};
+    const auto plan = deblais::solveMatrix(deblais::CsrMatrix{prices, begin, diagonal, 5, 5, 5}, ones, ones);
+    CHECK(plan.status == deblais::Status::optimal && plan.cost == 1);
+  }
+
   void weightedLocalAuction() {
     constexpr int n = 64;
     std::vector<double> xy(2 * n);
@@ -902,7 +939,7 @@ namespace {
 
 int main() {
   const std::pair<const char*, std::function<void()>> tests[] = {
-      {"custom costs", customCosts}, {"matrix costs", matrixCosts}, {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
+      {"custom costs", customCosts}, {"matrix costs", matrixCosts}, {"mixed-scale matrix costs", mixedScaleMatrixCosts}, {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
       {"weighted local auction", weightedLocalAuction}, {"auction race", auctionRace},       {"cancelled pricing", cancelledPricing}, {"finest auction", finestAuction},
 #ifdef _OPENMP
       {"restricted team", restrictedTeamSweep},
