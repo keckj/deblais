@@ -7,6 +7,11 @@ of the corresponding [GitHub release](https://github.com/keckj/deblais/releases)
 
 ## 1.2.1 (unreleased)
 
+This is the first 1.2 release on PyPI. It includes dense and CSR cost matrices,
+C++ callable costs and Python JIT costs for arbitrary dimensions, including
+symbolic expressions written in SymPy or Symox. The full feature list is in
+the 1.2.0 section below.
+
 ### Fixed
 
 - A geometric plan could pass `certify().optimal()` when an expensive,
@@ -40,7 +45,6 @@ of the corresponding [GitHub release](https://github.com/keckj/deblais/releases)
 
 The 1.2.0 source tag is available on GitHub. Its PyPI publication was
 cancelled after the two geometric certificate regressions were reproduced.
-The feature list under 1.2.0 also applies to the 1.2.1 packages.
 
 ## 1.2.0 (2026-11-30)
 
