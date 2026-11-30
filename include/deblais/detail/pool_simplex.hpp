@@ -159,17 +159,11 @@ namespace deblais::detail {
       _supply_dirty = true;
     }
 
-    // Rounded input totals can still differ by a few ulps after the caller
-    // normalizes them. An expansion-flow solve can absorb this remainder in
-    // its largest marginal before attempting any shipments.
-    void balanceRoundoff() {
-      Flow net = 0;
-      int largest = 0;
-      for (int u = 0; u < _n; ++u) {
-        net += _mass[u];
-        if (std::abs((long double)_mass[u]) > std::abs((long double)_mass[largest])) largest = u;
-      }
-      _mass[largest] -= net;
+    // Supply values already expressed exactly in the solver's flow type.
+    template <class Mass>
+    void supplyInFlowUnits(Mass mass) {
+      for (int u = 0; u < _n; ++u) _mass[u] = mass(u);
+      _supply_dirty = true;
     }
 
     /// Arcs of a starting basis, replacing the artificial star: they are taken
@@ -841,8 +835,8 @@ namespace deblais::detail {
     void forEachFlow(F f) const {
       for (int u = 0; u < _n; ++u)
         if (_nd[u].parent != _tree_root && _nd[u].nflow != 0) {
-          if (u < _n1) f(u, _nd[u].parent - _n1, (double)_nd[u].nflow);
-          else f(_nd[u].parent, u - _n1, (double)_nd[u].nflow);
+          if (u < _n1) f(u, _nd[u].parent - _n1, _nd[u].nflow);
+          else f(_nd[u].parent, u - _n1, _nd[u].nflow);
         }
     }
 
@@ -850,27 +844,14 @@ namespace deblais::detail {
     double potentialSource(int i) const { return lo(i) + (kk(i) - _kmin) * _big; }
     double potentialTarget(int j) const { return lo(_n1 + j) + (kk(_n1 + j) - _kmin) * _big; }
 
-    /// After full pricing, the vertices behind costly artificial arcs form
-    /// a cut: a real arc entering it would have negative reduced cost. Sum
-    /// the original supplies on that cut to distinguish a shortage from
-    /// roundoff accumulated by subtracting flows during many pivots.
-    bool hasDeficientCut(const double* original_supply = nullptr, const double* original_demand = nullptr) const {
-      if constexpr (IFLOW)
-        if (_stats.max_artificial_flow == 0) return false;
-      Expansion<long double> supply[2], demand[2];
-      for (int i = 0; i < _n1; ++i) supply[kk(i)].add(original_supply ? original_supply[i] : (long double)_mass[i]);
-      for (int j = 0; j < _n2; ++j)
-        demand[kk(_n1 + j)].add(original_demand ? -original_demand[j] : -(long double)_mass[_n1 + j]);
-      // The complement can expose a small surplus of supply which disappears
-      // in the rounding allowance on a much larger deficient demand cut.
-      auto shortage = demand[1];
-      shortage.addScaled(supply[1], -1);
-      auto surplus = supply[0];
-      surplus.addScaled(demand[0], -1);
-      auto imbalance = shortage;
-      imbalance.addScaled(surplus, -1);
-      const long double rel = imbalance.value() == 0 ? 0 : 8 * std::numeric_limits<double>::epsilon();
-      return shortage.value() > rel * demand[1].value() || surplus.value() > rel * supply[0].value();
+    // After pricing, a real arc entering the expensive artificial side
+    // would improve the basis. A net shortage there proves infeasibility
+    // when the original supplies are exactly balanced.
+    bool hasDeficientCut() const {
+      Flow balance = 0;
+      for (int u = 0; u < _n; ++u)
+        if (kk(u) == 1) balance += _mass[u];
+      return balance < 0;
     }
 
     const Stats &stats() const { return _stats; }
