@@ -12,25 +12,28 @@ namespace deblais::detail {
   // g[j] <= g[k] + C(i,j) - C(i,k). Starting from zero avoids carrying
   // large arbitrary offsets from zero-flow edges of the simplex tree.
   template <int D>
-  bool repairGeometricDual(const Cloud& x, const Cloud& y, Plan& plan) {
+  bool repairGeometricDual(const Cloud& x, const Cloud& y, Plan& plan, bool require_full = false) {
     const auto cost = [&](std::size_t i, std::size_t j) {
       return certificateCost<D>(x.points + i * D, y.points + j * D, plan.p);
     };
-    long double error = 0;
+    long double error = 0, max_slack = 0;
     for (std::size_t k = 0; k < plan.size(); ++k) {
       const auto i = plan.source[k], j = plan.target[k];
       CertificateSum slack;
       slack.add(cost(i, j));
       slack.add(-plan.potential_source[i]);
       slack.add(-plan.potential_target[j]);
-      error += plan.mass[k] * std::abs(slack.value());
+      const auto residual = std::abs(slack.value());
+      error += plan.mass[k] * residual;
+      max_slack = std::max(max_slack, residual);
     }
     // Keep numerical recovery bounded on large ill-conditioned inputs. For
     // moderate problems check even the unoccupied arcs before accepting a
     // dual with small support residuals.
     std::size_t budget = std::max<std::size_t>(1000000, 64 * (x.size + y.size));
     const bool full_scan = x.size <= budget / y.size;
-    if (error <= 1e-10L * plan.cost && (!full_scan || certify<D>(x, y, plan).optimal())) return true;
+    if (error <= 1e-10L * plan.cost && ((!require_full && !full_scan) || (full_scan && certify<D>(x, y, plan).optimal()))) return true;
+    plan.stats.max_violation = (double)max_slack;
     if (!full_scan) return false;
     std::vector<std::vector<std::size_t>> incoming(y.size);
     for (std::size_t k = 0; k < plan.size(); ++k) incoming[plan.target[k]].push_back(k);
@@ -65,7 +68,9 @@ namespace deblais::detail {
         best = std::min(best, cost(i, j) - plan.potential_target[j]);
       plan.potential_source[i] = (double)best;
     }
-    return certify<D>(x, y, plan).optimal();
+    const bool valid = certify<D>(x, y, plan).optimal();
+    if (valid) plan.stats.max_violation = 0;
+    return valid;
   }
 
 }  // namespace deblais::detail

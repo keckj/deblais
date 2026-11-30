@@ -326,6 +326,20 @@ namespace deblais {
       return r;
     }
 
+    // Largest rounding tail when translating an axis. TwoDiff recovers the
+    // residual even when a small coordinate disappears in a large shift.
+    template <int D>
+    double shiftError(const Cloud& cloud, const Side& side, int d, double shift) {
+      if (shift == 0) return 0;
+      double worst = 0;
+      for (int i : side.index) {
+        const double x = cloud.points[(std::size_t)i * D + d], e = x - shift;
+        const double v = x - e;
+        worst = std::max(worst, std::abs((x - (e + v)) + (v - shift)));
+      }
+      return worst;
+    }
+
     template <typename T>
     std::vector<T> permuted(const std::vector<T>& v, const std::vector<int>& order) {
       std::vector<T> r(v.size());
@@ -364,12 +378,14 @@ namespace deblais {
       std::vector<int> i, j;
       std::vector<double> flow, u, v;
       bool tightened_pricing = false;
+      double mean_transport_cost = 0;
+      bool recovered_marginals = false;
     };
 
     template <int D, typename Fl, typename H>
     bool runSimplex(const std::vector<double>& x, const std::vector<double>& supply, const std::vector<double>& y,
                     const std::vector<double>& target_mass, const Recipe& r, const Options& o, Raw& raw, Plan& plan,
-                    const std::atomic<bool>* stop = nullptr) {
+                    const std::atomic<bool>* stop = nullptr, const Raw* start = nullptr) {
       const int n1 = (int)supply.size(), n2 = (int)target_mass.size();
       std::vector<double> demand(target_mass.size());
       for (int j = 0; j < n2; ++j) demand[j] = -target_mass[j];
@@ -386,7 +402,9 @@ namespace deblais {
       solver.supply(supply.data(), demand.data());
 
       const auto t0 = Clock::now();
-      if (r.method != Method::simplex) {
+      if (start) {
+        solver.initialArcs(start->i, start->j);
+      } else if (r.method != Method::simplex) {
         MultiscaleOptions mo;
         mo.sweeps = r.sweeps;
         mo.cell = r.cell;
@@ -439,6 +457,7 @@ namespace deblais {
       plan.stats.passes = solver.stats().passes;
       plan.stats.max_violation = solver.stats().max_violation;
       raw.tightened_pricing = solver.stats().tightened_pricing;
+      raw.mean_transport_cost = solver.stats().mean_transport_cost;
 
       solver.forEachFlow([&](int i, int j, double f) {
         raw.i.push_back(i);
@@ -456,13 +475,13 @@ namespace deblais {
     template <int D, typename Fl>
     bool runSimplexFor(const std::vector<double>& x, const std::vector<double>& supply, const std::vector<double>& y,
                        const std::vector<double>& target_mass, const Recipe& r, const Options& o, Raw& raw, Plan& plan,
-                       const std::atomic<bool>* stop = nullptr) {
+                       const std::atomic<bool>* stop = nullptr, const Raw* start = nullptr) {
       if (o.p == 2)
-        return runSimplex<D, Fl, Squared>(x, supply, y, target_mass, r, o, raw, plan, stop);
+        return runSimplex<D, Fl, Squared>(x, supply, y, target_mass, r, o, raw, plan, stop, start);
       else if (o.p == 1)
-        return runSimplex<D, Fl, Distance>(x, supply, y, target_mass, r, o, raw, plan, stop);
+        return runSimplex<D, Fl, Distance>(x, supply, y, target_mass, r, o, raw, plan, stop, start);
       else
-        return runSimplex<D, Fl, Power>(x, supply, y, target_mass, r, o, raw, plan, stop);
+        return runSimplex<D, Fl, Power>(x, supply, y, target_mass, r, o, raw, plan, stop, start);
     }
 
     /// Recompute the flows on the simplex forest for the original integer masses.
@@ -571,6 +590,44 @@ namespace deblais {
         solver.sourcePotentials(raw.u);
         solver.targetPotentials(raw.v);
       }
+    }
+
+    inline bool rawMarginalsAgree(const Raw& raw, const Side& s, const Side& t) {
+      auto agrees = [&](const std::vector<int>& index, const std::vector<double>& mass) {
+        std::vector<long double> sums(mass.size());
+        for (std::size_t k = 0; k < index.size(); ++k) sums[index[k]] += raw.flow[k];
+        for (std::size_t i = 0; i < mass.size(); ++i)
+          if (std::abs(sums[i] - mass[i]) > 1e-9L * mass[i]) return false;
+        return true;
+      };
+      return agrees(raw.i, s.mass) && agrees(raw.j, t.mass);
+    }
+
+    // Rebuild a feasible coupling before retrying an ill-conditioned real
+    // problem. A one-dimensional projection supplies a sparse starting plan
+    // for the original cost and preserves tiny atoms during mass allocation.
+    template <int D>
+    void recoverGeometricMasses(const std::vector<double>& x, const Side& s, const std::vector<double>& y,
+                                const Side& t, const Recipe& r, const Options& o, Raw& raw, Plan& plan,
+                                const std::atomic<bool>* stop) {
+      std::vector<double> sx(s.mass.size()), ty(t.mass.size());
+      for (std::size_t i = 0; i < sx.size(); ++i) sx[i] = x[i * D];
+      for (std::size_t j = 0; j < ty.size(); ++j) ty[j] = y[j * D];
+      Options project;
+      project.potentials = false;
+      Raw seed, retry;
+      runLine<double>(sx, s, ty, t, project, seed);
+      if (!rawMarginalsAgree(seed, s, t))
+        throw std::runtime_error("deblais: could not represent a geometric plan with the required marginal masses");
+      if (runSimplexFor<D, double>(x, s.mass, y, t.mass, r, o, retry, plan, stop, &seed) &&
+          rawMarginalsAgree(retry, s, t)) {
+        raw = std::move(retry);
+      } else {
+        raw = std::move(seed);
+        raw.u.assign(s.mass.size(), 0);
+        raw.v.assign(t.mass.size(), 0);
+      }
+      raw.recovered_marginals = true;
     }
 
     /// completePotentials() on two clouds that fill grids (p = 2): each
@@ -719,7 +776,8 @@ namespace deblais {
 
     /// solve() on the problem as given, whatever Options::orientation.
     template <int D>
-    Plan solveAsGiven(const Cloud& source, const Cloud& target, const Options& options, const std::atomic<bool>* stop);
+    Plan solveAsGiven(const Cloud& source, const Cloud& target, const Options& options, const std::atomic<bool>* stop,
+                      bool lossless_shifts = false);
 
     template <int D>
     Plan solveOriented(const Cloud& source, const Cloud& target, const Options& options, const std::atomic<bool>* stop) {
@@ -864,7 +922,8 @@ namespace deblais {
   }
 
   template <int D>
-  Plan detail::solveAsGiven(const Cloud& source, const Cloud& target, const Options& options, const std::atomic<bool>* stop) {
+  Plan detail::solveAsGiven(const Cloud& source, const Cloud& target, const Options& options, const std::atomic<bool>* stop,
+                            bool lossless_shifts) {
     const auto t0 = detail::Clock::now();
     if (!(options.p > 0) || !std::isfinite(options.p))
       throw std::invalid_argument("deblais: the exponent p of the cost must be positive and finite");
@@ -912,6 +971,16 @@ namespace deblais {
       // centroid from both sides can merge distinct coordinates near zero.
       for (int d = 0; d < D; ++d)
         if (shift_s[d] == shift_t[d]) shift_s[d] = shift_t[d] = 0;
+      if (lossless_shifts) {
+        for (int d = 0; d < D; ++d) {
+          if (!detail::shiftError<D>(source, s, d, shift_s[d]) && !detail::shiftError<D>(target, t, d, shift_t[d]))
+            continue;
+          const double delta = shift_t[d] - shift_s[d];
+          shift_s[d] = shift_t[d] = 0;
+          if (!detail::shiftError<D>(target, t, d, delta)) shift_t[d] = delta;
+          else if (!detail::shiftError<D>(source, s, d, -delta)) shift_s[d] = -delta;
+        }
+      }
       detail::sortAlongCurve<D>(source, target, s, t, shift_s.data(), shift_t.data());
       const std::vector<double> x = detail::gather<D>(source, s.index, shift_s.data()),
                                 y = detail::gather<D>(target, t.index, shift_t.data());
@@ -929,6 +998,18 @@ namespace deblais {
       }
       if (!feasible)
         throw std::runtime_error("deblais: the simplex did not reach a feasible plan, please report this problem");
+      if (!integer && !detail::rawMarginalsAgree(raw, s, t))
+        detail::recoverGeometricMasses<D>(x, s, y, t, r, options, raw, plan, stop);
+      if (!lossless_shifts && options.p == 2 &&
+          (raw.tightened_pricing || raw.mean_transport_cost == 0 || plan.status == Status::stalled)) {
+        long double displacement = 0;
+        for (int d = 0; d < D; ++d)
+          displacement += detail::shiftError<D>(source, s, d, shift_s[d]) + detail::shiftError<D>(target, t, d, shift_t[d]);
+        // An error e in displacement changes a mean squared distance m by
+        // at most 2 e sqrt(m) + e^2. Retry once when it affects the solve.
+        if (displacement > 1e-10L * std::sqrt(raw.mean_transport_cost))
+          return detail::solveAsGiven<D>(source, target, options, stop, true);
+      }
     }
 
     // Back to the indices and to the mass units of the caller, sorted by source then target
@@ -977,8 +1058,14 @@ namespace deblais {
         }
       }
       detail::completePotentials<D>(source, target, s, t, plan);
-      if (raw.tightened_pricing && !detail::repairGeometricDual<D>(source, target, plan))
+      if (raw.recovered_marginals)
+        plan.status = detail::repairGeometricDual<D>(source, target, plan, true) ? Status::optimal : Status::stalled;
+      else if (raw.tightened_pricing && !detail::repairGeometricDual<D>(source, target, plan))
         plan.status = Status::stalled;
+      if (!options.potentials) {
+        plan.potential_source.clear();
+        plan.potential_target.clear();
+      }
     }
     plan.stats.seconds = detail::seconds(t0);
     return plan;
