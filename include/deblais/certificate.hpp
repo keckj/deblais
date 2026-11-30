@@ -32,15 +32,7 @@ namespace deblais {
     template <int D>
     CertificateSum squaredCertificateCost(const double* x, const double* y) {
       CertificateSum sum;
-      for (int d = 0; d < D; ++d) {
-        const long double a = x[d], b = y[d], e = a - b, v = a - e;
-        const long double tail = (a - (e + v)) + (v - b);
-        sum.product(e, e);
-        if (tail != 0) {
-          sum.product(2 * e, tail);
-          sum.product(tail, tail);
-        }
-      }
+      for (int d = 0; d < D; ++d) addSquaredDifference(sum, x[d], y[d]);
       return sum;
     }
 

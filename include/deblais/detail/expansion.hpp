@@ -27,6 +27,11 @@ namespace deblais::detail {
    public:
     explicit Expansion(T initial = 0) : leading_(initial) {}
 
+    void clear() {
+      leading_ = 0;
+      tails_.clear();
+    }
+
     void add(T x) {
       if (x == 0) return;
       if (!std::isfinite(x) || !std::isfinite(leading_)) {
@@ -73,6 +78,18 @@ namespace deblais::detail {
       return result + leading_;
     }
   };
+
+  // Split the coordinate difference as well as its square. The residual
+  // can determine a reduced cost when two large costs nearly cancel.
+  inline void addSquaredDifference(Expansion<long double>& sum, long double x, long double y, int sign = 1) {
+    const long double d = x - y, b = x - d;
+    const long double tail = (x - (d + b)) + (b - y);
+    sum.product(sign * d, d);
+    if (tail != 0) {
+      sum.product(sign * 2 * d, tail);
+      sum.product(sign * tail, tail);
+    }
+  }
 
 }  // namespace deblais::detail
 #endif
