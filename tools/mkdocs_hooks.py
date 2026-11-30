@@ -24,10 +24,12 @@ def on_page_markdown(markdown, page, config, **kwargs):
         # links to the site from the README stay inside the site, checked by --strict
         markdown = re.sub(r"\(https://keckj\.github\.io/deblais/([a-z-]+)/(#[^)]*)?\)",
                           lambda m: f"({m.group(1)}.md{m.group(2) or ''})", markdown)
-        # the logo follows the light or dark scheme of the site
+        # Keep each figure's description when mapping its sources to the site themes.
         markdown = re.sub(
-            r"<picture>.*?srcset=\"docs/([^\"]+)\".*?src=\"(?:docs/)?([^\"]+)\"([^>]*)>\s*</picture>",
-            lambda m: f'<img alt="deblais" src="{m.group(2)}#only-light"{m.group(3)}><img alt="deblais" src="{m.group(1)}#only-dark"{m.group(3)}>',
+            r'<picture>\s*<source\b[^>]*\bsrcset="docs/([^"]+)"[^>]*>\s*'
+            r'<img\b([^>]*?)\bsrc="([^"]+)"([^>]*)>\s*</picture>',
+            lambda m: (f'<img{m[2]}src="{m[3]}#only-light"{m[4]}>'
+                       f'<img{m[2]}src="{m[1]}#only-dark"{m[4]}>'),
             markdown, flags=re.S)
     else:
         prefix = r"\.\./"
