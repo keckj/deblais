@@ -5,6 +5,13 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## 1.1.1 (2026-11-30)
+
+- Fix a false positive in `certify<D>` on translated grids with squared
+  Euclidean cost. The shared grid transform now computes parabola crossings
+  relative to their centres. On the reported 32 × 16 grid shifted by
+  `2^40`, the verifier detects the dual violation of 2 and rejects the plan.
+
 ## 1.1.0 (2026-11-30)
 
 - Automatic mode perturbs nonuniform integer masses to reduce degenerate
