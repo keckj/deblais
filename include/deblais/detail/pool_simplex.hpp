@@ -47,6 +47,7 @@
 #include <pthread.h>
 #include <sched.h>
 #endif
+#include "expansion.hpp"
 #include "parallel.hpp"
 #if defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>
@@ -73,6 +74,7 @@
 namespace deblais::detail {
   struct SimplexOptions {
     const std::atomic<bool>* stop = nullptr;
+    bool keep_greedy_residuals = false;  ///< preserve small deficits for a restricted matrix support
     bool check_objective_scale = false;  ///< tighten final pricing for nonnegative geometric costs
     int per_row;     ///< arcs asked per row at each full pass (0: 32, or 8 from 20000 rows on, where the passes weigh more than the pivots they save)
     int pool_cap;    ///< maximal number of pool arcs per row
@@ -130,12 +132,13 @@ namespace deblais::detail {
 
     PoolSimplex(const CostPolicy &cost, int n1, int n2)
       : _cost_fn(cost), _n1(n1), _n2(n2), _n(n1 + n2), _tree_root(n1 + n2), _m((int64_t)n1 * n2),
-        MAX(std::numeric_limits<double>::max()), FMAX(std::numeric_limits<Flow>::max()) {
+        MAX(std::numeric_limits<double>::max()), FMAX(std::numeric_limits<Flow>::is_specialized
+                  ? std::numeric_limits<Flow>::max() : Flow(std::numeric_limits<double>::max())) {
       const int all = _n + 1;
       _mass.assign(all, 0);
       // 64-byte nodes aligned on the cache lines
-      _nd_store.resize(all + 1);
-      _nd = reinterpret_cast<TreeNode *>((reinterpret_cast<uintptr_t>(_nd_store.data()) + 63) & ~(uintptr_t)63);
+      _nd_store.resize(all);
+      _nd = _nd_store.data();
       for (int u = 0; u < all; ++u) _nd[u].hint = n1 + n2;
       _rh_store.resize(n1 + 1);
       _rh = reinterpret_cast<RowHead *>((reinterpret_cast<uintptr_t>(_rh_store.data()) + 63) & ~(uintptr_t)63);
@@ -154,6 +157,19 @@ namespace deblais::detail {
       for (int i = 0; i < _n1; ++i) _mass[i] = toFlow(s1[i]);
       for (int j = 0; j < _n2; ++j) _mass[_n1 + j] = toFlow(s2[j]);
       _supply_dirty = true;
+    }
+
+    // Rounded input totals can still differ by a few ulps after the caller
+    // normalizes them. An expansion-flow solve can absorb this remainder in
+    // its largest marginal before attempting any shipments.
+    void balanceRoundoff() {
+      Flow net = 0;
+      int largest = 0;
+      for (int u = 0; u < _n; ++u) {
+        net += _mass[u];
+        if (std::abs((long double)_mass[u]) > std::abs((long double)_mass[largest])) largest = u;
+      }
+      _mass[largest] -= net;
     }
 
     /// Arcs of a starting basis, replacing the artificial star: they are taken
@@ -239,7 +255,7 @@ namespace deblais::detail {
       std::vector<Flow> net(_n + 1, 0);
       for (int u = 0; u < _n; ++u) {
         net[u] = _mass[u];
-        total += std::abs(_mass[u]);
+        total += (_mass[u] < 0 ? -_mass[u] : _mass[u]);
       }
       const Flow ftol = flowTol(total);
       std::vector<int> stack;
@@ -567,7 +583,7 @@ namespace deblais::detail {
             long double objective = 0, shipped = 0;
             for (int u = 0; u < _n; ++u) {
               if (_nd[u].parent == _tree_root || _nd[u].nflow <= 0) continue;
-              shipped += _nd[u].nflow;
+              shipped += (long double)_nd[u].nflow;
               objective += (long double)_nd[u].nflow * _nd[u].pcost;
             }
             if (shipped > 0) _stats.mean_transport_cost = (double)(objective / shipped);
@@ -585,7 +601,7 @@ namespace deblais::detail {
         clk::time_point t3 = clk::now();
         _stats.t_insert += sec(t2, t3);
         _stats.added += added;
-        if (opt.greedy_start && _stats.passes == 1) greedyStart(CAP);
+        if (opt.greedy_start && _stats.passes == 1) greedyStart(CAP, opt.keep_greedy_residuals);
 
         syncRowHeads();
 #ifdef DEBLAIS_CHECK
@@ -800,10 +816,10 @@ namespace deblais::detail {
       // Feasibility: no flow may remain on the costly artificial arcs
       Flow total = 0, residual = 0;
       for (int u = 0; u < _n; ++u) {
-        total += std::abs(_mass[u]);
+        total += (_mass[u] < 0 ? -_mass[u] : _mass[u]);
         if (_nd[u].parent == _tree_root && !_nd[u].points_up && _nd[u].nflow > residual) residual = _nd[u].nflow;
       }
-      _stats.max_artificial_flow = residual;
+      _stats.max_artificial_flow = (double)residual;
 #ifdef DEBLAIS_CHECK
       checkTree();
       checkFlows();
@@ -838,14 +854,23 @@ namespace deblais::detail {
     /// a cut: a real arc entering it would have negative reduced cost. Sum
     /// the original supplies on that cut to distinguish a shortage from
     /// roundoff accumulated by subtracting flows during many pivots.
-    bool hasDeficientCut() const {
-      if (_stats.max_artificial_flow == 0) return false;
-      long double supply = 0, demand = 0;
-      for (int i = 0; i < _n1; ++i)
-        if (kk(i) == 1) supply += _mass[i];
-      for (int j = _n1; j < _n; ++j)
-        if (kk(j) == 1) demand -= _mass[j];
-      return demand - supply > (IFLOW ? 0 : 8 * std::numeric_limits<double>::epsilon() * demand);
+    bool hasDeficientCut(const double* original_supply = nullptr, const double* original_demand = nullptr) const {
+      if constexpr (IFLOW)
+        if (_stats.max_artificial_flow == 0) return false;
+      Expansion<long double> supply[2], demand[2];
+      for (int i = 0; i < _n1; ++i) supply[kk(i)].add(original_supply ? original_supply[i] : (long double)_mass[i]);
+      for (int j = 0; j < _n2; ++j)
+        demand[kk(_n1 + j)].add(original_demand ? -original_demand[j] : -(long double)_mass[_n1 + j]);
+      // The complement can expose a small surplus of supply which disappears
+      // in the rounding allowance on a much larger deficient demand cut.
+      auto shortage = demand[1];
+      shortage.addScaled(supply[1], -1);
+      auto surplus = supply[0];
+      surplus.addScaled(demand[0], -1);
+      auto imbalance = shortage;
+      imbalance.addScaled(surplus, -1);
+      const long double rel = imbalance.value() == 0 ? 0 : 8 * std::numeric_limits<double>::epsilon();
+      return shortage.value() > rel * demand[1].value() || surplus.value() > rel * supply[0].value();
     }
 
     const Stats &stats() const { return _stats; }
@@ -876,7 +901,7 @@ namespace deblais::detail {
     // (the arc is artificial when the parent is the root)
     // One cache line per node: the tree walks, the pool pricing and the
     // Euler tour all read the same line.
-    struct TreeNode {
+    struct alignas(64) TreeNode {
       Flow nflow;
       double pcost;         // flow and cost of the arc
       double val;           // potential: lo = val + _blazy[blk[0]]
@@ -1117,7 +1142,7 @@ namespace deblais::detail {
       double c;
       int i, j;
     };
-    void greedyStart(int CAP) {
+    void greedyStart(int CAP, bool keep_residuals) {
       std::vector<GArc> arcs;
       for (int i = 0; i < _n1; ++i)
         for (int k = 0; k < _pool_cnt[i]; ++k) {
@@ -1127,7 +1152,7 @@ namespace deblais::detail {
       std::sort(arcs.begin(), arcs.end(), [](const GArc &a, const GArc &b) {
         return a.c < b.c || (a.c == b.c && (a.i < b.i || (a.i == b.i && a.j < b.j)));
       });
-      greedyTree(arcs);
+      greedyTree(arcs, keep_residuals);
     }
 
     // Euler tour of the greedy forest by list ranking (same tree as the depth
@@ -1257,7 +1282,7 @@ namespace deblais::detail {
     }
 
     // Greedy basis on a list of arcs, taken in the order of the list
-    void greedyTree(const std::vector<GArc> &arcs) {
+    void greedyTree(const std::vector<GArc> &arcs, bool keep_residuals = false) {
       std::vector<Flow> res(_n);
       std::vector<char> active(_n, 1);
       for (int u = 0; u < _n; ++u) res[u] = u < _n1 ? _mass[u] : -_mass[u];
@@ -1303,8 +1328,8 @@ namespace deblais::detail {
       }
       // depth first search from the unsaturated node of every component
       Flow total = 0;
-      for (int u = 0; u < _n1; ++u) total += std::abs(_mass[u]);
-      const Flow ftol = flowTol(total);
+      for (int u = 0; u < _n1; ++u) total += (_mass[u] < 0 ? -_mass[u] : _mass[u]);
+      const Flow ftol = keep_residuals ? Flow(0) : flowTol(total);
       if (_ptour_min > 0 && _n >= _ptour_min) {
         parallelTour(edges, start, adj, res, active, ftol);
       } else {
@@ -2633,9 +2658,9 @@ namespace deblais::detail {
       std::vector<double> bal(_n + 1, 0);
       double total = 0;
       for (int u = 0; u < _n; ++u) {
-        bal[u] += _mass[u];
-        total += std::abs(_mass[u]);
-        const double f = _nd[u].points_up ? _nd[u].nflow : -_nd[u].nflow;
+        bal[u] += (double)_mass[u];
+        total += std::abs((double)_mass[u]);
+        const double f = (double)(_nd[u].points_up ? _nd[u].nflow : -_nd[u].nflow);
         DEBLAIS_REQUIRE(_nd[u].nflow >= 0);
         bal[u] -= f;
         bal[_nd[u].parent] += f;

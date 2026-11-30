@@ -119,3 +119,63 @@ def test_map_extreme_masses_and_empty_sources(backend):
     costs = np.zeros((1, 3)) if backend == "numpy" else torch.zeros(1, 3, dtype=torch.float64)
     equal = deblais.solve_matrix(costs, [3.], [1., 1., 1.])
     assert float(equal.map([-1e300, 1., 1e300])[0]) == 1 / 3
+
+
+@pytest.mark.parametrize("exponent", [52, 200, 600])
+def test_small_positive_marginals_on_restricted_routes(exponent):
+    small = np.ldexp(1.0, -exponent)
+
+    def free_routes(rows, cols, shape):
+        return sparse.coo_array((np.zeros(len(rows)), (rows, cols)), shape=shape)
+
+    a = [1., small]
+    with pytest.raises(ValueError, match="infeasible"):
+        deblais.solve_matrix(free_routes([0, 0], [0, 1], (2, 2)), a, a)
+    # Target 2 can receive only half of its mass, although every vertex has a route.
+    connected = free_routes([0, 0, 1, 1, 2, 2], [0, 1, 0, 1, 1, 2], (3, 3))
+    with pytest.raises(ValueError, match="infeasible"):
+        deblais.solve_matrix(connected, [1., 2 * small, small], [small, 1., 2 * small])
+    feasible = free_routes([0, 0, 1], [0, 1, 0], (2, 2))
+    p = deblais.solve_matrix(feasible, a, a)
+    assert p.status == "optimal"
+    assert p.dense()[0, 1] == p.dense()[1, 0] == small
+
+
+def test_small_deficit_on_disconnected_components():
+    larger = np.nextafter(1., 2.)
+    with pytest.raises(ValueError, match="infeasible"):
+        deblais.solve_matrix(sparse.eye(2), [1., larger], [larger, 1.])
+
+
+def test_dual_gauge_on_low_price_arc():
+    p = deblais.solve_matrix([[1e-5, 1.], [.7, .5]], [1.25, .75], [1., 1.])
+    assert p.status == "optimal"
+    assert p.cost == pytest.approx(.62501)
+    np.testing.assert_array_equal(p.dense(), [[1., .25], [0., .75]])
+
+
+@pytest.mark.parametrize("exponent", [-600, 600])
+def test_normalized_marginals_outside_double_ratio(exponent):
+    a = np.ldexp([1., 2.], exponent)
+    b = np.ldexp([1., 2.], -exponent)
+    p = deblais.solve_matrix(np.zeros((2, 2)), a, b, mass_tolerance=1)
+    assert p.status == "optimal"
+    np.testing.assert_array_equal(p.dense().sum(axis=0), a)
+    np.testing.assert_array_equal(p.dense().sum(axis=1), a)
+
+
+@pytest.mark.parametrize("exponent", [-600, 600])
+def test_mass_gradient_outside_double_ratio(exponent):
+    torch = pytest.importorskip("torch")
+    a = torch.from_numpy(np.ldexp([1., 2.], exponent))
+    b = torch.from_numpy(np.ldexp([1., 2.], -exponent)).requires_grad_()
+    price = np.ldexp(1., -exponent)
+    plan = deblais.solve_matrix([[0., price], [0., price]], a, b, mass_tolerance=1)
+    plan.cost.backward()
+    assert plan.cost.item() == pytest.approx(2)
+    np.testing.assert_allclose(b.grad.numpy(), np.ldexp([-2 / 3, 1 / 3], exponent), rtol=2e-15, atol=0)
+
+
+def test_unrepresentable_positive_normalized_target_mass():
+    with pytest.raises(ValueError, match="positive normalized target mass"):
+        deblais.solve_matrix(np.zeros((2, 2)), [1e-250, 2e-250], [1e-250, 1e250], mass_tolerance=1)
