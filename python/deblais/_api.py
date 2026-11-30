@@ -16,9 +16,19 @@ def _is_torch(v: Any) -> bool:
     return type(v).__module__.partition(".")[0] == "torch" and hasattr(v, "detach")
 
 
+def _numpy(v: Any) -> np.ndarray:
+    """Bring real floating tensors to the solver's dtype before crossing the NumPy boundary."""
+    if _is_torch(v):
+        t = v.detach().cpu()
+        if t.is_floating_point():
+            t = t.double()  # NumPy cannot import torch.bfloat16 directly.
+        return t.resolve_conj().resolve_neg().numpy()
+    return np.asarray(v)
+
+
 def _points(v: Any, name: str) -> np.ndarray:
     """Points as a C-contiguous float64 array of shape (n, d)."""
-    p = v.detach().cpu().numpy() if _is_torch(v) else np.asarray(v)
+    p = _numpy(v)
     if p.ndim == 1:
         p = p[:, None]
     if p.ndim != 2:
@@ -29,7 +39,7 @@ def _points(v: Any, name: str) -> np.ndarray:
 def _masses(v: Any, n: int, name: str) -> np.ndarray | None:
     if v is None:
         return None
-    m = v.detach().cpu().numpy() if _is_torch(v) else np.asarray(v)
+    m = _numpy(v)
     if m.shape != (n,):
         raise ValueError(f"deblais: {name} must have shape ({n},), one mass per point, got {tuple(m.shape)}")
     return np.ascontiguousarray(m, dtype=np.float64)
@@ -160,13 +170,24 @@ class Plan:
         """The target of every source, when the plan is a one-to-one matching.
 
         :returns: ``sigma`` of shape ``(n,)`` with ``x[i]`` matched to ``y[sigma[i]]``.
-        :raises ValueError: if a source ships to several targets (the plan
-            splits mass: unequal sizes or non uniform masses).
+        :raises ValueError: if the positive arcs do not pair every source and
+            target exactly once.
         """
         n, m = self.shape
-        if n != m or len(self) != n:
-            raise ValueError("deblais: the plan is not an assignment (it splits mass)")
-        return self.target  # sorted by source: one arc per source
+        matched = n == m and len(self) == n
+        if matched:
+            if _is_torch(self.target):
+                import torch
+
+                seen = torch.zeros(m, dtype=torch.bool, device=self.target.device)
+            else:
+                seen = np.zeros(m, dtype=bool)
+            seen[self.target] = True
+            # The arcs are sorted by source. A repeated row is adjacent.
+            matched = bool((self.source[1:] != self.source[:-1]).all() & seen.all())
+        if not matched:
+            raise ValueError("deblais: the plan is not an assignment (each source and target must occur once)")
+        return self.target
 
 
 def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: int = 0, potentials: bool = True,
@@ -273,7 +294,7 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
             matrix.sum_duplicates()
         values = matrix.data
     else:
-        matrix = cost.detach().cpu().numpy() if _is_torch(cost) else np.asarray(cost)
+        matrix = _numpy(cost)
         values = matrix
     if len(matrix.shape) != 2 or np.iscomplexobj(values):
         raise ValueError("deblais: cost must be a two-dimensional real matrix")

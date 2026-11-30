@@ -32,6 +32,29 @@ def test_same_result_as_numpy():
     assert not plan.cost.requires_grad
 
 
+def test_bfloat16_inputs_and_assignment():
+    x = torch.tensor([0., 2.], dtype=torch.bfloat16, requires_grad=True)
+    y = torch.tensor([3., 1.], dtype=torch.bfloat16)
+    a = torch.tensor([.25, .75], dtype=torch.bfloat16)
+    b = a.flip(0)
+    for solve in (deblais.solve, deblais.solve_jit):
+        plan = solve(x, y, a, b)
+        assert plan.cost.dtype == torch.bfloat16 and plan.cost.item() == 1
+        torch.testing.assert_close(plan.assignment(), torch.tensor([1, 0]))
+        grad, = torch.autograd.grad(plan.cost, x)
+        torch.testing.assert_close(grad, -2 * a)
+
+    c = torch.tensor([[2., 1.], [1., 2.]], dtype=torch.bfloat16, requires_grad=True)
+    plan = deblais.solve_matrix(c, a, b)
+    assert plan.cost.dtype == torch.bfloat16 and plan.cost.item() == 1
+    grad, = torch.autograd.grad(plan.cost, c)
+    torch.testing.assert_close(grad, torch.tensor([[0, .25], [.75, 0]], dtype=c.dtype))
+
+    for supply, demand in (([1, 0], [.5, .5]), ([.5, .5], [1, 0])):
+        with pytest.raises(ValueError, match="not an assignment"):
+            deblais.solve(x.detach(), y, supply, demand).assignment()
+
+
 def test_dtype_follows_the_input():
     x, y, a, b = problem(dtype=torch.float32)
     plan = deblais.solve(x, y, a, b, mass_tolerance=1e-4)
