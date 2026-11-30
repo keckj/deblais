@@ -686,9 +686,26 @@ namespace deblais {
     void recoverGeometricMasses(const std::vector<double>& x, const Side& s, const std::vector<double>& y,
                                 const Side& t, const Recipe& r, const Options& o, Raw& raw, Plan& plan,
                                 const std::atomic<bool>* stop, const Cloud& original_target, bool transposed) {
+      int axis = 0;
+      if constexpr (D > 1) {
+        long double largest = -1;
+        for (int d = 0; d < D; ++d) {
+          double lo = x[d], hi = x[d];
+          for (const auto* points : {&x, &y})
+            for (std::size_t k = d; k < points->size(); k += D) {
+              lo = std::min(lo, (*points)[k]);
+              hi = std::max(hi, (*points)[k]);
+            }
+          const long double width = (long double)hi - lo;
+          if (width > largest) {
+            largest = width;
+            axis = d;
+          }
+        }
+      }
       std::vector<double> sx(s.mass.size()), ty(t.mass.size());
-      for (std::size_t i = 0; i < sx.size(); ++i) sx[i] = x[i * D];
-      for (std::size_t j = 0; j < ty.size(); ++j) ty[j] = y[j * D];
+      for (std::size_t i = 0; i < sx.size(); ++i) sx[i] = x[i * D + axis];
+      for (std::size_t j = 0; j < ty.size(); ++j) ty[j] = y[j * D + axis];
       Options project;
       project.potentials = false;
       Raw seed, retry;
