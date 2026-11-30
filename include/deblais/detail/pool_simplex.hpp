@@ -73,6 +73,7 @@
 namespace deblais::detail {
   struct SimplexOptions {
     const std::atomic<bool>* stop = nullptr;
+    bool check_objective_scale = false;  ///< tighten final pricing for nonnegative geometric costs
     int per_row;     ///< arcs asked per row at each full pass (0: 32, or 8 from 20000 rows on, where the passes weigh more than the pivots they save)
     int pool_cap;    ///< maximal number of pool arcs per row
     int block_rows;  ///< rows priced per pivot, the best arc of the block enters (0: 4, or 8 from 1000000 rows on)
@@ -100,6 +101,7 @@ namespace deblais::detail {
     int block_size = 0, blocks = 0;
     double t_full = 0, t_inner = 0, t_potentials = 0, t_insert = 0;
     double max_artificial_flow = 0;
+    bool tightened_pricing = false;  ///< final threshold set on the transported cost scale
     bool stalled = false;  ///< stopped on arcs that the pool pricing refuses
     double max_violation = 0;  ///< when stalled: largest violation of the reduced costs
     bool warm = false;           ///< rerun(): started from the previous basis
@@ -518,6 +520,7 @@ namespace deblais::detail {
       enum { MAX_BLOCK_ROWS = 64 };
       const int BR = std::max(1, std::min<int>(opt.block_rows > 0 ? opt.block_rows : (_n1 >= 1000000 ? 8 : 4), MAX_BLOCK_ROWS));
       const double eps = std::numeric_limits<double>::epsilon();
+      double final_tolerance = MAX;
       while (true) {
         if (stopRequested(opt.stop)) return CANCELLED;
         // ---- full pass: every arc, potentials rebuilt from the tree
@@ -531,7 +534,7 @@ namespace deblais::detail {
         in.ku = _pk.data();
         in.v0 = _v0.data();
         in.v1 = _v1.data();
-        _tol = 16 * eps * (_max_cost + max_lo);
+        _tol = std::min(final_tolerance, 16 * eps * (_max_cost + max_lo));
         // From the second pass on, the arcs that are close to violation are
         // asked too (reduced cost below slack times the mean violation of
         // the arcs that entered since the previous pass): they let the pool
@@ -554,7 +557,28 @@ namespace deblais::detail {
         size_t violated = 0;
         for (size_t c = 0; c < cands.size(); ++c) violated += cands[c].rc < -_tol;
         _stats.found += violated;
-        if (violated == 0) break;  // certificate: no arc with a negative reduced cost
+        if (violated == 0) {
+          // A distant unused arc can make the absolute pricing tolerance
+          // larger than the objective of the whole plan. With nonnegative
+          // costs, mass * tol bounds the objective error of a feasible basis.
+          if (opt.check_objective_scale) {
+            if (_dyn) dynExit();
+            long double objective = 0, shipped = 0;
+            for (int u = 0; u < _n; ++u) {
+              if (_nd[u].parent == _tree_root || _nd[u].nflow <= 0) continue;
+              shipped += _nd[u].nflow;
+              objective += (long double)_nd[u].nflow * _nd[u].pcost;
+            }
+            if (objective > 0 && shipped * _tol > 1e-9L * objective) {
+              _stats.tightened_pricing = true;
+              final_tolerance = (double)(1e-10L * objective / shipped);
+              // Discard cached row bounds from the pass at the looser threshold.
+              std::fill(_keyv.begin(), _keyv.end(), -MAX);
+              continue;
+            }
+          }
+          break;
+        }
         const size_t added = insertInPool(cands, CAP);
         clk::time_point t3 = clk::now();
         _stats.t_insert += sec(t2, t3);

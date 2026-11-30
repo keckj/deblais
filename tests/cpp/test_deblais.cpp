@@ -691,6 +691,26 @@ namespace {
     }
   }
 
+  void geometricCostScales() {
+    Options o;
+    o.threads = 1;
+    for (double outlier : {0x1p26, 0x1p70}) {
+      const double x[] = {0, 0, 1, 0, outlier, 0};
+      const double y[] = {1, 0, 0, 0, outlier, 0};
+      Cloud a(x, 3), b(y, 3);
+      const auto plan = deblais::solve<2>(a, b, o);
+      CHECK(plan.status == deblais::Status::optimal);
+      CHECK(plan.cost == 0);
+      CHECK(deblais::certify<2>(a, b, plan).optimal());
+    }
+    const double x[] = {3, 3, 0, 3, 3, 2, 3, 3, 0x1p27, 0x1p27};
+    const double y[] = {3, 4, 3, 1, 3, 4, 4, 3, 0x1p27, 0x1p27};
+    const Cloud a(x, 5), b(y, 5);
+    const auto plan = deblais::solve<2>(a, b, o);
+    CHECK(plan.status == deblais::Status::optimal);
+    CHECK(deblais::certify<2>(a, b, plan).optimal());
+  }
+
   void certificateGridRange() {
     // All coordinates, single costs and the normalized objective are finite,
     // even though cost - g exceeds binary64 range in the grid transform.
@@ -890,7 +910,7 @@ int main() {
       {"integer recovery", integerRecovery}, {"known solutions", knownSolutions}, {"degenerate inputs", degenerateInputs},
       {"other costs", otherCosts},        {"orientation", orientation},       {"grids", grids},
       {"translated grid certificate", translatedGridCertificate}, {"certificate cost scales", certificateCostScale},
-      {"grid certificate range", certificateGridRange},
+      {"grid certificate range", certificateGridRange}, {"geometric cost scales", geometricCostScales},
       {"invalid inputs", invalidInputs},   {"interfaces", interfaces},       {"tuning", tuning}};
   for (const auto& [name, test] : tests) {
     const int before = failures;

@@ -36,6 +36,7 @@
 
 #include "detail/cost.hpp"
 #include "detail/curve.hpp"
+#include "detail/geometric_dual.hpp"
 #include "detail/grid.hpp"
 #include "detail/line.hpp"
 #include "detail/multiscale.hpp"
@@ -362,6 +363,7 @@ namespace deblais {
     struct Raw {
       std::vector<int> i, j;
       std::vector<double> flow, u, v;
+      bool tightened_pricing = false;
     };
 
     template <int D, typename Fl, typename H>
@@ -424,6 +426,7 @@ namespace deblais {
       if constexpr (H::squared)
         if (DEBLAIS_GRID_PRICER) grid = makeGridPricer<D>(cost, pricer);
       if (grid) pricer = [grid](const PricingInput& in, std::vector<Candidate>& out) { (*grid)(in, out); };
+      so.check_objective_scale = true;
       const auto status = solver.run(pricer, so);
 #ifdef DEBLAIS_LEVEL_STATS
       std::fprintf(stderr, "  final %dx%d: %.3fs (pricing %.3f, potentials %.3f, insert %.3f, pool %.3f), %zu pivots, %zu passes, grid skipped %lld, rows scanned %.3gM skipped %.3gM\n", n1, n2, seconds(tf), solver.stats().t_full, solver.stats().t_potentials, solver.stats().t_insert, solver.stats().t_inner,
@@ -435,6 +438,7 @@ namespace deblais {
       plan.stats.pivots = solver.stats().pivots;
       plan.stats.passes = solver.stats().passes;
       plan.stats.max_violation = solver.stats().max_violation;
+      raw.tightened_pricing = solver.stats().tightened_pricing;
 
       solver.forEachFlow([&](int i, int j, double f) {
         raw.i.push_back(i);
@@ -572,7 +576,7 @@ namespace deblais {
     /// completePotentials() on two clouds that fill grids (p = 2): each
     /// value is recomputed exactly on the pair the transform picked.
     template <int D>
-    void gridPotentials(const Cloud& S, const Cloud& T, const Lattice<D>& A, const Lattice<D>& B, const Side& s,
+    bool gridPotentials(const Cloud& S, const Cloud& T, const Lattice<D>& A, const Lattice<D>& B, const Side& s,
                         const Side& t, Plan& plan) {
       constexpr double inf = std::numeric_limits<double>::infinity();
       const auto cost = [&](std::int64_t i, std::int64_t j) {
@@ -593,6 +597,7 @@ namespace deblais {
         for (std::size_t b = 0; b < B.volume(); ++b)
           if (live[B.point[b]]) h[b] = -plan.potential_target[B.point[b]];
         separableTransform<D>(B, h, A, out, arg);
+        if (std::find(arg.begin(), arg.end(), -1) != arg.end()) return false;
         std::vector<char> seen(S.size, 0);
         for (int i : s.index) seen[i] = 1;
         DEBLAIS_OMP(parallel for schedule(static) if (A.volume() >= 100000))
@@ -608,6 +613,7 @@ namespace deblais {
         h.assign(A.volume(), 0.0);
         for (std::size_t a = 0; a < A.volume(); ++a) h[a] = -plan.potential_source[A.point[a]];
         separableTransform<D>(A, h, B, out, arg);
+        if (std::find(arg.begin(), arg.end(), -1) != arg.end()) return false;
         std::vector<char> seen(T.size, 0);
         for (int j : t.index) seen[j] = 1;
         DEBLAIS_OMP(parallel for schedule(static) if (B.volume() >= 100000))
@@ -618,6 +624,7 @@ namespace deblais {
           plan.potential_target[j] = cost(i, j) - plan.potential_source[i];
         }
       }
+      return true;
     }
 
     /// Potentials of the points of zero mass, which the solvers do not see:
@@ -636,8 +643,7 @@ namespace deblais {
       if (p == 2 && direct > 64.0 * D * (double)(S.size + T.size))
         if (const auto A = findLattice<D>(S)) {
           if (const auto B = findLattice<D>(T)) {
-            gridPotentials<D>(S, T, *A, *B, s, t, plan);
-            return;
+            if (gridPotentials<D>(S, T, *A, *B, s, t, plan)) return;
           }
         }
       const auto fill = [p](const Cloud& A, const Side& a, std::vector<double>& fa, const Cloud& B,
@@ -906,6 +912,10 @@ namespace deblais {
       // Other costs only allow the same translation of both clouds.
       shift_s = detail::centreOfMass<D>(source, s);
       shift_t = options.p == 2 ? detail::centreOfMass<D>(target, t) : shift_s;
+      // A common shift has no effect on any distance. Subtracting a distant
+      // centroid from both sides can merge distinct coordinates near zero.
+      for (int d = 0; d < D; ++d)
+        if (shift_s[d] == shift_t[d]) shift_s[d] = shift_t[d] = 0;
       detail::sortAlongCurve<D>(source, target, s, t, shift_s.data(), shift_t.data());
       const std::vector<double> x = detail::gather<D>(source, s.index, shift_s.data()),
                                 y = detail::gather<D>(target, t.index, shift_t.data());
@@ -974,6 +984,8 @@ namespace deblais {
         }
       }
       detail::completePotentials<D>(source, target, s, t, plan);
+      if (raw.tightened_pricing && !detail::repairGeometricDual<D>(source, target, plan))
+        plan.status = Status::stalled;
     }
     plan.stats.seconds = detail::seconds(t0);
     return plan;

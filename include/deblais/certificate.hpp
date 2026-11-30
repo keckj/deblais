@@ -34,6 +34,15 @@ namespace deblais {
       }
       long double value() const { return sum + correction; }
     };
+    template <int D>
+    long double certificateCost(const double* x, const double* y, double p) {
+      long double c = 0;
+      for (int d = 0; d < D; ++d) {
+        const long double e = (long double)x[d] - y[d];
+        c += e * e;
+      }
+      return p == 2 ? c : p == 1 ? std::sqrt(c) : std::pow(c, (long double)p / 2);
+    }
   }  // namespace detail
 
   /**
@@ -120,12 +129,7 @@ namespace deblais {
     check_side(source, plan.potential_source);
     check_side(target, plan.potential_target);
     const auto cost = [&](std::size_t i, std::size_t j) {
-      long double c = 0;
-      for (int d = 0; d < D; ++d) {
-        const long double e = (long double)source.points[i * D + d] - target.points[j * D + d];
-        c += e * e;
-      }
-      return plan.p == 2 ? c : plan.p == 1 ? std::sqrt(c) : std::pow(c, (long double)plan.p / 2);
+      return detail::certificateCost<D>(source.points + i * D, target.points + j * D, plan.p);
     };
     const auto slack = [&](std::size_t i, std::size_t j, long double c) {
       const long double f = plan.potential_source[i], g = plan.potential_target[j];
