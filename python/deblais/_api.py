@@ -432,7 +432,8 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
                 unit_sq = (delta / scale[:, None]).square().sum(-1)
                 # Select a finite derivative at coincident points, also for p <= 1.
                 unit_sq = torch.where(nonzero, unit_sq, torch.ones_like(unit_sq))
-                prices = torch.where(nonzero, scale.pow(p) * unit_sq.pow(p / 2), torch.zeros_like(scale))
+                radius = scale * unit_sq.sqrt()
+                prices = torch.where(nonzero, radius.pow(p), torch.zeros_like(scale))
         arc_mass = torch.as_tensor(r["mass"], **double)
         cost = cost + ((prices - prices.detach()) * arc_mass).sum().to(dtype)
     if any(_is_torch(v) and v.requires_grad for v in (a, b)):

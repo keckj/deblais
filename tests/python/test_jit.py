@@ -93,6 +93,40 @@ def test_clear_jit_cache(tmp_path, monkeypatch):
     assert deblais.clear_jit_cache() == 1  # recompilation, even in this process
 
 
+
+def test_recompile_while_previous_kernel_is_running(tmp_path, monkeypatch):
+    from deblais import _jit
+    import threading
+
+    header = tmp_path / "rate.hpp"
+    monkeypatch.setenv("CXX", f"c++ -include {header}")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    header.write_text("#define RATE 2.0\n")
+    entered, resume = threading.Event(), threading.Event()
+    native = _jit._core.solve_jit
+
+    def paused(*args):
+        entered.set()
+        assert resume.wait(30)
+        return native(*args)
+
+    def solve():
+        return deblais.solve_jit([0.], [1.], cost="[](auto x, auto y) { return RATE; }").cost
+
+    monkeypatch.setattr(_jit._core, "solve_jit", paused)
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        old = pool.submit(solve)
+        try:
+            assert entered.wait(30)
+            monkeypatch.setattr(_jit._core, "solve_jit", native)
+            header.write_text("#define RATE 7.0\n")
+            assert deblais.clear_jit_cache() == 1
+            assert solve() == 7
+        finally:
+            resume.set()
+        assert old.result(timeout=30) == 2
+    assert solve() == 7
+
 def test_cache_unloads_unused_kernels_and_preserves_active_calls(tmp_path):
     if not Path("/proc/self/maps").is_file():
         pytest.skip("needs Linux process maps")
@@ -151,6 +185,21 @@ def test_torch_jit():
     q = deblais.solve_jit(x.detach(), y, a, torch.ones(1), cost=COST)
     q.cost.backward()
     torch.testing.assert_close(a.grad, q.f)
+
+
+def test_sympy_modulo_sign_and_symbolic_divisors():
+    sp = pytest.importorskip("sympy")
+    u, v = deblais.symbols(1)
+    x, y = u[0], v[0]
+    plan = deblais.solve_jit([0., 1.], [1., 2.], cost=sp.Mod(x - y, 3)**2)
+    assert plan.cost == .5
+    np.testing.assert_array_equal(plan.assignment(), [1, 0])
+
+    # The integer-valued floor operands are still doubles in the native kernel.
+    nested = sp.Mod(sp.Mod(sp.floor(x), sp.floor(y)), x - y)
+    for a, b in ((-4.25, 2.5), (4.25, -2.5), (-5.25, -2.5), (5.25, 2.5)):
+        expected = float(nested.subs({x: a, y: b}))
+        assert deblais.solve_jit([a], [b], cost=nested).cost == expected
 
 
 @pytest.mark.parametrize("backend", ["sympy", "symox"])

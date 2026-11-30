@@ -128,6 +128,15 @@ def test_gradient_of_other_costs(p):
     assert torch.isfinite(z.grad).all()
 
 
+def test_high_power_of_a_unit_length_displacement():
+    x = torch.zeros(1, 4, dtype=torch.float64, requires_grad=True)
+    y = torch.full_like(x, 0.5)
+    plan = deblais.solve(x, y, p=1024)
+    assert plan.cost.item() == 1
+    grad, = torch.autograd.grad(plan.cost, x)
+    torch.testing.assert_close(grad, torch.full_like(x, -512))
+
+
 def test_gradient_of_the_masses():
     x, y, a, b = problem()
     a.requires_grad_(True)
