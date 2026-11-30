@@ -19,7 +19,9 @@ larger cloud. Small problems get a few levels instead of a single one.
 Two more decisions are taken from the masses, whatever the method:
 
 - **Flows**: integers when the masses are integers, or uniform with as many
-  sources as targets, doubles otherwise.
+  sources as targets, within the supported flow range. The simplex breaks ties
+  in nonuniform integer masses by a small perturbation and restores the original
+  marginals exactly. Other masses use doubles.
 - **Auction**: when there are as many targets as sources with uniform masses
   (an assignment problem), the levels of the multiscale start are solved by an
   auction instead of the simplex.

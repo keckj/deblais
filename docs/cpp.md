@@ -107,7 +107,7 @@ target masses are rescaled to the total of the source masses.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `Method method` | `automatic` | `automatic`, `line`, `simplex`, `multiscale`, `decomposition`: see [Concepts](concepts.md#the-methods) and [Automatic mode](automatic-mode.md) |
-| `Flows flows` | `automatic` | `automatic` (integers for integer masses and for uniform masses with n = m), `real` (doubles) or `integer` (throws when the masses are neither uniform nor integers) |
+| `Flows flows` | `automatic` | `automatic` (recover exact flows for eligible nonuniform integer masses), `real` (double arithmetic) or `integer` (integer arithmetic throughout, requires eligible masses). See [Integer and real flows](concepts.md#integer-and-real-flows) |
 | `int threads` | 0 | threads of the solve, 0: the OpenMP default |
 | `bool potentials` | `true` | compute the potentials; only `Method::line` saves time without them |
 | `double p` | 2 | exponent of the cost \(\lvert x - y \rvert^p\), any \(p > 0\); `Method::line` needs \(p \ge 1\). The automatic mode is tuned for 2, see [Other costs](automatic-mode.md#other-costs) |

@@ -23,7 +23,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -248,9 +248,11 @@ namespace deblais {
     /// Returns the mass of one flow unit, in the units of the caller.
     ///   - uniform masses on both sides: integers n2 / g and n1 / g (g: gcd),
     ///     by default only when n1 = n2;
-    ///   - integer masses: kept;
+    ///   - balanced integer masses below the limit: keep their original units.
+    ///     In automatic mode the simplex can perturb nonuniform masses during
+    ///     optimization, then recover exact flows in these units;
     ///   - otherwise reals, the targets being rescaled to the total of the sources.
-    /// integer: in, the flows may be integers below limit; out, they are.
+    /// Sets integer when the plan must carry integer multiples of the returned unit.
     inline double balance(Side& s, Side& t, const Options& o, double limit, bool& integer) {
       const double gap = std::abs(s.total - t.total), scale = std::max(s.total, t.total);
       if (gap > o.mass_tolerance * scale)
@@ -353,11 +355,11 @@ namespace deblais {
     };
 
     template <int D, typename Fl, typename H>
-    void runSimplex(const std::vector<double>& x, const Side& s, const std::vector<double>& y, const Side& t,
-                    const Recipe& r, const Options& o, Raw& raw, Plan& plan) {
-      const int n1 = (int)s.mass.size(), n2 = (int)t.mass.size();
-      std::vector<double> demand(t.mass.size());
-      for (int j = 0; j < n2; ++j) demand[j] = -t.mass[j];
+    bool runSimplex(const std::vector<double>& x, const std::vector<double>& supply, const std::vector<double>& y,
+                    const std::vector<double>& target_mass, const Recipe& r, const Options& o, Raw& raw, Plan& plan) {
+      const int n1 = (int)supply.size(), n2 = (int)target_mass.size();
+      std::vector<double> demand(target_mass.size());
+      for (int j = 0; j < n2; ++j) demand[j] = -target_mass[j];
 
       SimplexOptions so;
       if (o.pool > 0) so.pool_cap = o.pool;
@@ -367,7 +369,7 @@ namespace deblais {
       using Solver = PoolSimplex<RadialCost<D, H>, Fl>;
       const RadialCost<D, H> cost(x.data(), n1, y.data(), n2, H::of(o.p));
       Solver solver(cost, n1, n2);
-      solver.supply(s.mass.data(), demand.data());
+      solver.supply(supply.data(), demand.data());
 
       const auto t0 = Clock::now();
       if (r.method != Method::simplex) {
@@ -381,7 +383,7 @@ namespace deblais {
         MultiscaleStats ms;
         std::vector<int> ai, aj;
         std::vector<double> offsets;
-        multiscaleStart<D, Fl, H>(x.data(), s.mass.data(), n1, y.data(), demand.data(), n2, mo, so, ms, ai, aj, &offsets);
+        multiscaleStart<D, Fl, H>(x.data(), supply.data(), n1, y.data(), demand.data(), n2, mo, so, ms, ai, aj, &offsets);
         if ((int)offsets.size() == n1) solver.rootOffsets(offsets.data());
         solver.initialArcs(ai, aj);
         plan.stats.levels = (int)ms.n1.size();
@@ -412,7 +414,7 @@ namespace deblais {
                    solver.stats().pivots, solver.stats().passes, grid ? grid->skipped() : -1LL, solver.stats().rows_scanned / 1e6, solver.stats().rows_skipped / 1e6);
 #endif
       if (status == Solver::INFEASIBLE || status == Solver::UNBOUNDED)
-        throw std::runtime_error("deblais: the simplex did not reach a feasible plan, please report this problem");
+        return false;
       plan.status = status == Solver::STALLED ? Status::stalled : Status::optimal;
       plan.stats.pivots = solver.stats().pivots;
       plan.stats.passes = solver.stats().passes;
@@ -427,18 +429,95 @@ namespace deblais {
       raw.v.resize(n2);
       for (int i = 0; i < n1; ++i) raw.u[i] = solver.potentialSource(i);
       for (int j = 0; j < n2; ++j) raw.v[j] = solver.potentialTarget(j);
+      return true;
     }
 
     /// runSimplex() with the fast cost transform of Options::p (see cost.hpp)
     template <int D, typename Fl>
-    void runSimplexFor(const std::vector<double>& x, const Side& s, const std::vector<double>& y, const Side& t,
-                       const Recipe& r, const Options& o, Raw& raw, Plan& plan) {
+    bool runSimplexFor(const std::vector<double>& x, const std::vector<double>& supply, const std::vector<double>& y,
+                       const std::vector<double>& target_mass, const Recipe& r, const Options& o, Raw& raw, Plan& plan) {
       if (o.p == 2)
-        runSimplex<D, Fl, Squared>(x, s, y, t, r, o, raw, plan);
+        return runSimplex<D, Fl, Squared>(x, supply, y, target_mass, r, o, raw, plan);
       else if (o.p == 1)
-        runSimplex<D, Fl, Distance>(x, s, y, t, r, o, raw, plan);
+        return runSimplex<D, Fl, Distance>(x, supply, y, target_mass, r, o, raw, plan);
       else
-        runSimplex<D, Fl, Power>(x, s, y, t, r, o, raw, plan);
+        return runSimplex<D, Fl, Power>(x, supply, y, target_mass, r, o, raw, plan);
+    }
+
+    /// Recompute the flows on the simplex forest for the original integer masses.
+    /// Remove each leaf and subtract its flow from the mass left at its neighbour.
+    /// The caller discards raw if any component cannot be balanced.
+    inline bool integerFlowsOnForest(const Side& s, const Side& t, Raw& raw) {
+      const int n1 = (int)s.mass.size(), n = n1 + (int)t.mass.size();
+      std::vector<int> degree(n), incident(n);
+      for (int e = 0; e < (int)raw.i.size(); ++e) {
+        for (int u : {raw.i[e], n1 + raw.j[e]}) {
+          ++degree[u];
+          incident[u] ^= e;  // XOR of remaining edge indices identifies the sole edge of a leaf.
+        }
+      }
+      std::vector<std::int64_t> remaining(n);
+      std::vector<int> leaves;
+      for (int u = 0; u < n; ++u) {
+        remaining[u] = (std::int64_t)(u < n1 ? s.mass[u] : t.mass[u - n1]);
+        if (degree[u] == 1) leaves.push_back(u);
+      }
+      while (!leaves.empty()) {
+        const int u = leaves.back();
+        leaves.pop_back();
+        if (degree[u] == 0) continue;  // both endpoints were queued
+        const int e = incident[u], v = u < n1 ? n1 + raw.j[e] : raw.i[e];
+        if (remaining[u] > remaining[v]) return false;
+        raw.flow[e] = (double)remaining[u];
+        remaining[v] -= remaining[u];
+        remaining[u] = 0;
+        degree[u] = 0;
+        incident[v] ^= e;
+        if (--degree[v] == 1) leaves.push_back(v);
+      }
+      for (int u = 0; u < n; ++u)
+        if (degree[u] || remaining[u]) return false;
+
+      std::size_t kept = 0;
+      for (std::size_t e = 0; e < raw.flow.size(); ++e) {
+        if (raw.flow[e] == 0) continue;
+        raw.i[kept] = raw.i[e];
+        raw.j[kept] = raw.j[e];
+        raw.flow[kept++] = raw.flow[e];
+      }
+      raw.i.resize(kept);
+      raw.j.resize(kept);
+      raw.flow.resize(kept);
+      return true;
+    }
+
+    /// Raise the masses on each side by a total of 0.4 to break ties. A tree
+    /// edge carries the net supply on one side of its cut, so the change in
+    /// its flow is at most 0.4 in exact arithmetic. The recovered integer
+    /// flows are feasible on tight arcs of the same dual solution.
+    template <int D>
+    bool runPerturbed(const std::vector<double>& x, const Side& s, const std::vector<double>& y, const Side& t,
+                      const Recipe& r, const Options& o, Raw& raw, Plan& plan) {
+      std::uint64_t state = 0x9e3779b97f4a7c15ULL;
+      const auto perturb = [&state](const std::vector<double>& mass) {
+        std::vector<double> perturbed(mass.size());
+        double total = 0;
+        for (double& delta : perturbed) {
+          // SplitMix64 with a fixed seed for reproducible tie breaking.
+          std::uint64_t z = (state += 0x9e3779b97f4a7c15ULL);
+          z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+          z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+          delta = (double)(((z ^ (z >> 31)) >> 11) + 1) * 0x1.0p-53;
+          total += delta;
+        }
+        const double scale = 0.4 / total;
+        for (std::size_t i = 0; i < mass.size(); ++i) perturbed[i] = mass[i] + scale * perturbed[i];
+        return perturbed;
+      };
+      const auto supply = perturb(s.mass);
+      const auto demand = perturb(t.mass);
+      return runSimplexFor<D, double>(x, supply, y, demand, r, o, raw, plan) &&
+             plan.status == Status::optimal && integerFlowsOnForest(s, t, raw);
     }
 
     /// |x - y|^p on the line
@@ -737,10 +816,19 @@ namespace deblais {
       const std::vector<double> x = detail::gather<D>(source, s.index, shift_s.data()),
                                 y = detail::gather<D>(target, t.index, shift_t.data());
       plan.stats.seconds_start = detail::seconds(t1);
-      if (integer)
-        detail::runSimplexFor<D, std::int32_t>(x, s, y, t, r, options, raw, plan);
-      else
-        detail::runSimplexFor<D, double>(x, s, y, t, r, options, raw, plan);
+      bool feasible;
+      if (!integer) {
+        feasible = detail::runSimplexFor<D, double>(x, s.mass, y, t.mass, r, options, raw, plan);
+      } else {
+        const bool perturb = options.flows == Flows::automatic && !(s.uniform && t.uniform);
+        feasible = perturb && detail::runPerturbed<D>(x, s, y, t, r, options, raw, plan);
+        if (!feasible) {
+          raw = detail::Raw();
+          feasible = detail::runSimplexFor<D, std::int32_t>(x, s.mass, y, t.mass, r, options, raw, plan);
+        }
+      }
+      if (!feasible)
+        throw std::runtime_error("deblais: the simplex did not reach a feasible plan, please report this problem");
     }
 
     // Back to the indices and to the mass units of the caller, sorted by source then target

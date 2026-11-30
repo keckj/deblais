@@ -136,6 +136,41 @@ namespace {
     CHECK_NEAR(integer_plan.cost, solveChecked(p).cost, 1e-11);
   }
 
+  void integerRecovery() {
+    // Exercise recovery in caller units, with filtered points and a large
+    // marginal close to the integer simplex limit.
+    Problem p = random(4, 120, 90, integer, 5);
+    p.a[1] += p.a[0];
+    p.a[0] = 0;
+    p.a[1] += 500000000;
+    p.b[1] += 500000000;
+    const Plan plan = solveChecked(p);
+    Options exact;
+    exact.flows = deblais::Flows::integer;
+    CHECK_NEAR(plan.cost, solveChecked(p, exact).cost, 1e-13);
+    std::vector<double> rows(p.a.size()), cols(p.b.size());
+    for (std::size_t k = 0; k < plan.size(); ++k) {
+      CHECK(plan.mass[k] > 0 && plan.mass[k] == std::floor(plan.mass[k]));
+      rows[plan.source[k]] += plan.mass[k];
+      cols[plan.target[k]] += plan.mass[k];
+    }
+    CHECK(rows == p.a && cols == p.b);
+
+    // A perturbed arc can vanish for the original marginals. A forest with
+    // the wrong component totals must be rejected so the caller can retry.
+    deblais::detail::Side s, t;
+    s.mass = t.mass = {2, 1};
+    deblais::detail::Raw raw;
+    raw.i = {0, 0, 1};
+    raw.j = {0, 1, 1};
+    raw.flow = {1.9, 0.2, 1.1};
+    CHECK(deblais::detail::integerFlowsOnForest(s, t, raw));
+    CHECK(raw.flow == std::vector<double>({2, 1}));
+    CHECK(raw.i == raw.j && raw.i == std::vector<int>({0, 1}));
+    t.mass = {1, 2};
+    CHECK(!deblais::detail::integerFlowsOnForest(s, t, raw));
+  }
+
   void methodsAgree() {
     for (int dim : {2, 3})
       for (Masses m : {uniform, real, integer}) {
@@ -549,7 +584,7 @@ namespace {
 int main() {
   const std::pair<const char*, std::function<void()>> tests[] = {
       {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
-      {"known solutions", knownSolutions}, {"degenerate inputs", degenerateInputs},
+      {"integer recovery", integerRecovery}, {"known solutions", knownSolutions}, {"degenerate inputs", degenerateInputs},
       {"other costs", otherCosts},        {"orientation", orientation},       {"grids", grids},
       {"invalid inputs", invalidInputs},   {"interfaces", interfaces},       {"tuning", tuning}};
   for (const auto& [name, test] : tests) {

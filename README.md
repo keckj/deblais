@@ -185,14 +185,21 @@ thread it is 450 times faster at 100 000 points.
 
 Larger problems, in every dimension: wall time of a complete solve in the
 automatic mode, optimality certificate included, for a million points
-against a million drawn uniformly in the unit cube, two AMD EPYC 9655 (192
-threads, pinned), GCC 14.
+against a million drawn uniformly in the unit cube, 192 pinned threads.
+The 1.0.0 measurements used EPYC 9655 nodes. The new integer simplex path
+was benchmarked on EPYC 9654, with three seeds per dimension (median shown).
 
 | Masses | Dimension 1 | Dimension 2 | Dimension 3 | Dimension 4 |
 | --- | ---: | ---: | ---: | ---: |
 | uniform (assignment) | 0.15 s | 12.5 s | 8.6 s | 15 s |
-| random integers | 0.26 s | 21.5 s | 29 s | 92 s |
+| random integers (1.0.0) | 0.26 s | 21.5 s | 29 s | 92 s |
+| random integers (perturbed simplex, EPYC 9654) | — | 7.32 s | 15.02 s | 66.98 s |
 | random reals | 0.28 s | 5.9 s | 12 s | 47 s |
+
+On the same EPYC 9654 node the median times with integer arithmetic throughout
+were 24.81 s, 34.05 s and 106.52 s in dimensions 2, 3 and 4.
+Automatic mode recovers exact integer flows after breaking ties in the simplex.
+The 1D closed form computes integer flows directly.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/size-grid-dark.png">
