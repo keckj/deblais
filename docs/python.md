@@ -31,6 +31,8 @@ parallel row pricing.
 
 ::: deblais.tune
 
+::: deblais.clear_jit_cache
+
 ::: deblais.openmp_info
 
 ## Constants
