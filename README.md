@@ -20,33 +20,6 @@ solves a million points against a million in the plane in 13 to 31 seconds
 on 8 threads depending on the masses, in linear memory, and returns a certificate of
 optimality.
 
-## Supported costs and dimensions in Python
-
-**The precompiled Python package handles Euclidean distance raised to any
-finite power `p > 0` in dimensions 1 through 8.** For higher dimensions or
-a custom cost, call `solve_jit`. Both point clouds must have the same number
-of coordinates per point.
-
-| Cost you want | Point dimension | Python call |
-|---|---|---|
-| Squared Euclidean distance (default) | 1–8 | `deblais.solve(x, y)` |
-| Euclidean distance, or another power of it | 1–8 | `deblais.solve(x, y, p=1)` for Euclidean distance. Set `p` to the desired power. |
-| Squared Euclidean distance, e.g. in 32D | Any positive dimension | `deblais.solve_jit(x, y)` |
-| A custom formula, e.g. Manhattan distance in 2D or 32D | Any positive dimension | `deblais.solve_jit(x, y, cost=expr)` with a [SymPy](https://www.sympy.org/) or [Symox](https://github.com/keckj/symox) scalar expression or a C++17 lambda string. |
-| Precomputed prices, dense or sparse | No coordinates needed | `deblais.solve_matrix(C)` with a finite price per allowed route. |
-
-For example, to use **Manhattan distance** with the optional SymPy backend:
-
-```python
-u, v = deblais.symbols(x.shape[1])
-plan = deblais.solve_jit(x, y, cost=abs(u - v).sum())
-```
-
-Check `deblais.max_dim` for the precompiled limit of your installation.
-For the JIT and matrix interfaces, install from the current source checkout.
-The JIT requires Linux and a C++17 compiler and caches each kernel on first use.
-[Installation and examples](https://keckj.github.io/deblais/getting-started/#choosing-a-cost)
-
 deblais is the twin of [remblais](https://github.com/keckj/remblais), which
 computes geometric losses (Sinkhorn divergences, kernel norms, Hausdorff
 divergences):
@@ -128,6 +101,33 @@ or without it: copy `include/` and compile with
 build from source, are in [Getting started](https://keckj.github.io/deblais/getting-started/).
 
 ## Usage
+
+### Supported costs and dimensions in Python
+
+**The precompiled Python package handles Euclidean distance raised to any
+finite power `p > 0` in dimensions 1 through 8.** For higher dimensions or
+a custom cost, call `solve_jit`. Both point clouds must have the same number
+of coordinates per point.
+
+| Cost you want | Point dimension | Python call |
+|---|---|---|
+| Squared Euclidean distance (default) | 1–8 | `deblais.solve(x, y)` |
+| Euclidean distance, or another power of it | 1–8 | `deblais.solve(x, y, p=1)` for Euclidean distance. Set `p` to the desired power. |
+| Squared Euclidean distance, e.g. in 32D | Any positive dimension | `deblais.solve_jit(x, y)` |
+| A custom formula, e.g. Manhattan distance in 2D or 32D | Any positive dimension | `deblais.solve_jit(x, y, cost=expr)` with a [SymPy](https://www.sympy.org/) or [Symox](https://github.com/keckj/symox) scalar expression or a C++17 lambda string. |
+| Precomputed prices, dense or sparse | No coordinates needed | `deblais.solve_matrix(C)` with a finite price per allowed route. |
+
+For example, to use **Manhattan distance** with the optional SymPy backend:
+
+```python
+u, v = deblais.symbols(x.shape[1])
+plan = deblais.solve_jit(x, y, cost=abs(u - v).sum())
+```
+
+Check `deblais.max_dim` for the precompiled limit of your installation.
+For the JIT and matrix interfaces, install from the current source checkout.
+The JIT requires Linux and a C++17 compiler and caches each kernel on first use.
+[Installation and examples](https://keckj.github.io/deblais/getting-started/#choosing-a-cost)
 
 ### Python
 
