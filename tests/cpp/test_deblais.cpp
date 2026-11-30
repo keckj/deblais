@@ -600,6 +600,13 @@ namespace {
     double total = 0;
     for (double v : q.mass) total += v;
     CHECK_NEAR(total, 1, 1e-14);
+    // Swapping must not overflow an intermediate cost or lose the caller's units.
+    Options extreme = swapped;
+    extreme.mass_tolerance = 1;
+    for (double amount : {1e-250, 1e250}) {
+      const auto scaled = deblais::solve(1, {0.0}, {amount}, {1.0}, {1 / amount}, extreme);
+      CHECK(scaled.stats.swapped && scaled.cost == amount && scaled.mass == std::vector<double>{amount});
+    }
     // automatic: swapped when the sources are concentrated, large assignment problems only
     const auto concentrated = [](std::size_t n, bool sources) {
       Problem c = random(2, n, n, uniform, 9);
