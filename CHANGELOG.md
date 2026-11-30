@@ -25,6 +25,9 @@ the 1.2.0 section below.
   the two input totals differ or the potentials share a large offset.
   The new `marginal_cost_bound` accounts for the cost of restoring tiny
   missing shipments across expensive routes.
+- For Euclidean distance, the verifier retains small differences that can
+  disappear on a very long arc. For other positive powers, uncertainty in
+  evaluating an arc enters the reported gap.
 - Geometric simplex pricing tightens its final reduced-cost threshold when a
   distant point makes the usual threshold large relative to the cost shipped.
 - A geometric solve retries with exactly representable shifts when centering

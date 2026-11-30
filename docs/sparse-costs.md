@@ -29,6 +29,11 @@ units. The other two routes carry one each. The total is
 SciPy drops zeros when converting a dense array to CSR. In this example,
 `csr_matrix([[0., 5.], [0., 2.]])` drops the free route and leaves target 0
 unreachable. Solving with the same marginals then raises `ValueError`.
+When the route graph has disconnected components, each component must
+balance after the target masses have been rescaled to the source total.
+For example, with only the two diagonal routes, `a=[1, 2]` and
+`b=[2, 1]` are infeasible even though both sides have total mass three.
+
 If you have dense costs and a mask, select entries by the mask so all
 allowed routes survive the conversion.
 
