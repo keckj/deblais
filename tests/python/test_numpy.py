@@ -166,6 +166,14 @@ def test_zero_masses_and_rescaling():
     assert deblais.solve(x, y, 3 * a, 3 * b).cost == pytest.approx(3 * plan.cost, rel=1e-11)
 
 
+@pytest.mark.parametrize("a,b", [([1, 0], [.5, .5]), ([.5, .5], [1, 0])])
+def test_assignment_rejects_repeated_indices(a, b):
+    plan = deblais.solve([0, 1], [0, 1], a, b)
+    assert len(plan) == 2  # one marginal splits despite the apparent number of arcs
+    with pytest.raises(ValueError, match="not an assignment"):
+        plan.assignment()
+
+
 def test_plan_views():
     rng = np.random.default_rng(3)
     x, y = rng.random((30, 2)), rng.random((20, 2))
