@@ -582,12 +582,26 @@ namespace deblais {
 
     template <typename Fl>
     void runLine(const std::vector<double>& x, const Side& s, const std::vector<double>& y, const Side& t,
-                 const Options& o, Raw& raw, Plan& plan) {
+                 const Options& o, Raw& raw, Plan& plan, const Cloud& original_target, bool transposed) {
       const int n1 = (int)s.mass.size(), n2 = (int)t.mass.size();
       std::vector<double> demand(t.mass.size());
       for (int j = 0; j < n2; ++j) demand[j] = -t.mass[j];
       LineTransport<Fl> solver(x.data(), n1, y.data(), n2);
       solver.supply(s.mass.data(), demand.data());
+      std::vector<double> original;
+      if constexpr (!std::is_integral_v<Fl>) {
+        const Side& adjusted = transposed ? s : t;
+        auto weight = [&](std::size_t k) {
+          return original_target.masses ? original_target.masses[adjusted.index[k]] : 1. / original_target.size;
+        };
+        for (std::size_t k = 0; k < adjusted.mass.size(); ++k) {
+          if (weight(k) == adjusted.mass[k]) continue;
+          original.resize(adjusted.mass.size());
+          for (std::size_t h = 0; h < original.size(); ++h) original[h] = weight(h);
+          break;
+        }
+        solver.normalizedSide(original.empty() ? nullptr : original.data(), transposed);
+      }
       if (o.p == 2)
         solver.run(SqDist1D(), o.potentials);
       else
@@ -678,7 +692,7 @@ namespace deblais {
       Options project;
       project.potentials = false;
       Raw seed, retry;
-      runLine<double>(sx, s, ty, t, project, seed, plan);
+      runLine<double>(sx, s, ty, t, project, seed, plan, original_target, transposed);
       if (!rawMarginalsAgree(seed, s, t))
         throw std::runtime_error("deblais: could not represent a geometric plan with the required marginal masses");
       if (runSimplexFor<D, double>(x, s.mass, y, t.mass, r, o, retry, plan, stop, &seed) &&
@@ -1014,9 +1028,9 @@ namespace deblais {
     if (line) {
       const std::vector<double> x = detail::gather<D>(source, s.index), y = detail::gather<D>(target, t.index);
       if (integer)
-        detail::runLine<std::int64_t>(x, s, y, t, options, raw, plan);
+        detail::runLine<std::int64_t>(x, s, y, t, options, raw, plan, transposed ? source : target, transposed);
       else
-        detail::runLine<double>(x, s, y, t, options, raw, plan);
+        detail::runLine<double>(x, s, y, t, options, raw, plan, transposed ? source : target, transposed);
     } else {
       const auto t1 = detail::Clock::now();
       // Each cloud is translated to its centre of mass. For the squared
