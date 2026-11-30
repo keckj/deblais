@@ -655,6 +655,65 @@ namespace {
     }
   }
 
+  void certificateCostScale() {
+    // All masses are one. The identity minimizes horizontal transport and
+    // every feasible plan pays the same vertical translation cost.
+    for (double h : {0x1p-10, 0x1p28, 0x1p50}) {
+      std::vector<double> x{0, 0, 1, 0};
+      if (h < 1) x.insert(x.end(), {65536, 0});
+      auto y = x;
+      const std::size_t n = x.size() / 2;
+      Plan p;
+      p.mass.assign(n, 1);
+      p.potential_source.assign(n, h * h);
+      p.potential_target.assign(n, 0);
+      for (std::size_t i = 0; i < n; ++i) {
+        y[2 * i + 1] = h;
+        p.source.push_back(i);
+        p.target.push_back(i);
+      }
+      const Cloud a(x.data(), n, p.mass.data()), b(y.data(), n, p.mass.data());
+      CHECK(deblais::certify<2>(a, b, p).optimal(0));
+      std::swap(p.target[0], p.target[1]);
+      if (h < 1) {
+        p.potential_source[0] += 1;
+        p.potential_source[1] += 1;
+      }
+      const auto c = deblais::certify<2>(a, b, p);
+      CHECK(c.marginal_error == 0);
+      CHECK(!c.optimal(0));
+      CHECK(c.optimal() == (h > 1));
+      CHECK_NEAR(c.feasible_gap * c.primal, 2, 1e-14);
+      CHECK(c.gap * c.primal == (h < 1 ? 0 : 2));
+      const auto partial = deblais::certify<2>(a, b, p, false);
+      CHECK(std::isnan(partial.feasible_gap));
+      CHECK(partial.optimal(0) == (h < 1));
+    }
+  }
+
+  void certificateGridRange() {
+    // All coordinates, single costs and the normalized objective are finite,
+    // even though cost - g exceeds binary64 range in the grid transform.
+    constexpr int n = 17 * 17;
+    std::vector<double> x, y;
+    Plan p;
+    for (int i = 0; i < n; ++i) {
+      x.insert(x.end(), {double(i % 17), double(i / 17)});
+      y.insert(y.end(), {1e154 + (i % 17) * 1e141, double(i / 17)});
+      p.source.push_back(i);
+      p.target.push_back(i);
+    }
+    p.mass.assign(n, 1.0 / n);
+    p.potential_source.assign(n, 1e308);
+    p.potential_target.assign(n, -1e308);
+    const Cloud a(x.data(), n), b(y.data(), n);
+    const auto c = deblais::certify<2>(a, b, p);
+    CHECK(std::isfinite(c.primal));
+    CHECK(c.dual_violation < 0);
+    CHECK(c.feasible_gap > 0.9);
+    CHECK(!c.optimal());
+  }
+
   // Grids: separable c-transform against brute force, solveGrid, and the
   // grid paths of the completion of the potentials and of certify().
   void grids() {
@@ -830,7 +889,8 @@ int main() {
 #endif
       {"integer recovery", integerRecovery}, {"known solutions", knownSolutions}, {"degenerate inputs", degenerateInputs},
       {"other costs", otherCosts},        {"orientation", orientation},       {"grids", grids},
-      {"translated grid certificate", translatedGridCertificate},
+      {"translated grid certificate", translatedGridCertificate}, {"certificate cost scales", certificateCostScale},
+      {"grid certificate range", certificateGridRange},
       {"invalid inputs", invalidInputs},   {"interfaces", interfaces},       {"tuning", tuning}};
   for (const auto& [name, test] : tests) {
     const int before = failures;

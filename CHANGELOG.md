@@ -5,6 +5,17 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## 1.2.1 (unreleased)
+
+### Fixed
+
+- A geometric plan could pass `certify().optimal()` when an expensive,
+  unused arc masked a dual violation. The full check now also compares the
+  primal objective to the value of a dual adjusted for each row's violation.
+- The verifier accumulates reduced costs before rounding the gap for display.
+  On two clouds separated by `2^28`, it now detects the two extra units
+  of squared cost in the swapped plan at zero tolerance.
+
 ## 1.2.0 (2026-11-30)
 
 ### Added

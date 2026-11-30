@@ -124,9 +124,9 @@ The cell \((k_0, \dots, k_{D-1})\) sits at
 same plan as `solve` on the points of the cells, indexed by the row-major
 flat index of the cells; the two grids can differ in shape, spacing and
 origin. Zero cells are allowed: they are left out of the solve and their
-potentials completed afterwards. For the squared cost this completion, and
-`certify` on the plan, use the separable \(c\)-transform of the grids
-(linear in the number of cells), so whole images can be passed as they are.
+potentials completed afterwards. For the squared cost this completion uses
+the separable grid transform in linear time. The independent certificate
+bounds blocks of target cells and evaluates the remaining pairs directly.
 
 ```cpp
 std::vector<double> a(512 * 512), b(512 * 512);  // two images, same total mass
@@ -243,7 +243,7 @@ solves: see [Automatic mode](automatic-mode.md#tuning-for-your-clouds).
 
 ```cpp
 struct Certificate {
-  double primal, dual, gap, marginal_error, dual_violation;
+  double primal, dual, gap, marginal_error, dual_violation, feasible_gap;
   bool optimal(double tol = 1e-9) const;
 };
 
@@ -254,8 +254,10 @@ Certificate certify(const Cloud& source, const Cloud& target, const Plan& plan, 
 An independent check of a plan with its potentials: see
 [Concepts](concepts.md#certificates). With `all_pairs`, the dual constraint is
 evaluated on the \(n\,m\) pairs, in parallel: keep it for tests and moderate
-sizes. Without it, `dual_violation` is NaN and only the marginals and the gap
-are checked.
+sizes. The full check reports `feasible_gap`, the relative gap to a dual
+adjusted for the violations measured in each row. When `all_pairs=false`,
+`dual_violation` and `feasible_gap` are NaN. In that mode `optimal(tol)`
+checks only the marginal errors and the gap to the supplied potentials.
 
 ## Version
 

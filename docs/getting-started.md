@@ -251,7 +251,7 @@ To check a result independently of the solver:
 
 ```cpp
 const deblais::Certificate c = deblais::certify<3>(source, target, plan);
-// c.gap, c.marginal_error, c.dual_violation; c.optimal()
+// c.gap, c.marginal_error, c.dual_violation, c.feasible_gap; c.optimal()
 ```
 
 For an image or a volume, `deblais::Grid` describes the masses on the cells,
@@ -269,8 +269,8 @@ const deblais::Plan plan = deblais::solveGrid<2>(A, B);  // arcs index the cells
 ```
 
 `A.points()` returns the coordinates of the cells, for `certify` or other
-uses; for two grids and the squared distance `certify` checks all the pairs
-in linear time.
+uses. For two grids and the squared distance, `certify` uses bounds on groups
+of target cells to skip pairs that cannot increase the measured violation.
 
 The [examples](https://github.com/keckj/deblais/tree/main/examples) folder has complete programs, and the
 [C++ API reference](cpp.md) lists everything.
