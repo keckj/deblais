@@ -109,6 +109,12 @@ the automatic mode applies it to every exponent (except `line` with
 instead). Only \(p = 2\) keeps the single precision filter of the pricing;
 the other exponents compute every candidate cost in double precision.
 
+Very large exponents amplify rounding in distances close to one. For
+\(p > 1024\), the geometric solver recomputes the shipped costs from the
+original coordinates. It checks the dual against the original prices on
+problems with at most one million source–target pairs when potentials are
+available. Check `plan.status` before using the objective as an optimum.
+
 The strategies of deblais still pay for other costs, but less, and the best
 one depends more on the problem. On the 192-core node, 16 threads, dimensions
 2 and 3, four shapes of clouds, uniform and random masses, speed-up over the
