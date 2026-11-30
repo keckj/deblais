@@ -79,6 +79,52 @@ void objectiveTails() {
         "zero tolerance lost the tail of a squared distance");
 }
 
+void poweredCostTails() {
+  const double r = 0x1p70, weights[] = {1, 1};
+  const double a[] = {1, r}, b[] = {0, r};
+  deblais::Plan plan;
+  plan.source = plan.target = {0, 1};
+  plan.mass = {1, 1};
+  for (double p : {1., 1.5}) {
+    plan.p = p;
+    const double g = std::pow(r, p);
+    plan.potential_source = {0, -g};
+    plan.potential_target = {1, g};
+    const auto c = deblais::certify<1>({a, 2, weights}, {b, 2, weights}, plan);
+    check(c.primal == 1 && c.dual == 1 && c.gap == 0, "powered objective");
+    check(c.feasible_gap >= 1 && !c.optimal(), "powered row repair lost a unit");
+    if (p == 1) check(c.feasible_gap == 1 && c.dual_violation == 1 / r, "axis-aligned norm repair");
+  }
+  // The cross arc is the hypotenuse of a (3,4,5) triangle scaled by R-1.
+  // An extra orthogonal unit makes its length irrational with nearly the same violation.
+  for (double z : {0., 1.}) {
+    const double x[] = {3, 4, z, 3 * r, 4 * r, 0}, y[] = {0, 0, z, 3 * r, 4 * r, 0};
+    plan.p = 1;
+    plan.potential_source = {0, -5 * r};
+    plan.potential_target = {5, 5 * r};
+    const auto c = deblais::certify<3>({x, 2, weights}, {y, 2, weights}, plan);
+    check(c.primal == 5 && c.gap == 0 && c.feasible_gap == 1 && !c.optimal(), "Euclidean row repair");
+  }
+  // The shipped distance sqrt(R²-1) has a tail below long-double
+  // precision. A support-only check must account for its uncertainty.
+  const double far[] = {r * r}, one[] = {1};
+  plan.source = plan.target = {0};
+  plan.mass = {1};
+  plan.p = 0.5;
+  plan.potential_source = {r};
+  plan.potential_target = {0};
+  const auto partial = deblais::certify<1>({far, 1}, {one, 1}, plan, false);
+  check(partial.gap > 0 && !partial.optimal(0) && partial.optimal(), "uncertain powered primal");
+
+  // An ordinary fractional-power optimum remains identifiable, even at
+  // zero tolerance when the powered distance is exactly one.
+  const double x[] = {0}, y[] = {1};
+  plan.p = 1.1;
+  plan.potential_source = {1};
+  plan.potential_target = {0};
+  check(deblais::certify<1>({x, 1}, {y, 1}, plan).optimal(0), "unit powered cost");
+}
+
 void localMarginals() {
   const double t = 0x1p-54, points[] = {0, 0}, masses[] = {t, 1};
   deblais::Plan p;
@@ -125,5 +171,6 @@ int main() {
   costlyMarginalRepair();
   gaugeInvariance();
   objectiveTails();
+  poweredCostTails();
   localMarginals();
 }
