@@ -277,14 +277,9 @@ DEBLAIS_OMP(parallel num_threads(passThreads(n1)))
             }
             DEBLAIS_OMP(simd)
             for (int g = 0; g < ns; ++g) {
-              double sq = 0;
-              for (int d = 0; d < D; ++d) {
-                const double a = glo[d][g] - xd[d], c = xd[d] - ghi[d][g];
-                double t = a > c ? a : c;
-                t = t > 0 ? t : 0;
-                sq += t * t;
-              }
-              sq = cost.h(sq);
+              const double sq = radialValue<D>(cost.h, [&](int d) {
+                return std::max(0.0, std::max(glo[d][g] - xd[d], xd[d] - ghi[d][g]));
+              });
               slb[g] = ((sq + ui) - sv[g]) - 1e-15 * (sq + aui + std::abs(sv[g]));
             }
           }
@@ -310,14 +305,9 @@ DEBLAIS_OMP(parallel num_threads(passThreads(n1)))
               // the same bound for the blocks of the group
               DEBLAIS_OMP(simd)
               for (int b = b0; b < b1; ++b) {
-                double sq = 0;
-                for (int d = 0; d < D; ++d) {
-                  const double a = lo[d][b] - xd[d], c = xd[d] - hi[d][b];
-                  double t = a > c ? a : c;
-                  t = t > 0 ? t : 0;
-                  sq += t * t;
-                }
-                sq = cost.h(sq);
+                const double sq = radialValue<D>(cost.h, [&](int d) {
+                  return std::max(0.0, std::max(lo[d][b] - xd[d], xd[d] - hi[d][b]));
+                });
                 lb[b - b0] = ((sq + ui) - bv[b]) - 1e-15 * (sq + aui + std::abs(bv[b]));
               }
             }

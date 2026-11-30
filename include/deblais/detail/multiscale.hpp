@@ -148,12 +148,7 @@ namespace deblais::detail {
     // cost h(|x_i - y_j|^2) of two interleaved points
     template <int D, typename Tr>
     inline double sqDist(const Tr &h, const double *x, int i, const double *y, int j) {
-      double s = 0;
-      for (int d = 0; d < D; ++d) {
-        const double t = x[(size_t)i * D + d] - y[(size_t)j * D + d];
-        s += t * t;
-      }
-      return h(s);
+      return radialValue<D>(h, [&](int d) { return x[(size_t)i * D + d] - y[(size_t)j * D + d]; });
     }
 
     // Ships the arcs greedily in the order of the list (same rule as PoolSimplex::greedyTree)
@@ -337,6 +332,20 @@ namespace deblais::detail {
       }
     };
 
+    // Keep the calibrated first-axis scale on ordinary clouds. A constant
+    // first coordinate still allows a spread along any of the other axes.
+    template <int D, typename Tr>
+    double auctionSpacingCost(const RadialCost<D, Tr>& cost, int sites, double width) {
+      if (width == 0) {
+        for (int d = 1; d < D; ++d) {
+          const auto bounds = std::minmax_element(cost.xs[d].begin(), cost.xs[d].end());
+          width = std::max(width, *bounds.second - *bounds.first);
+        }
+      }
+      if constexpr (std::is_same_v<Tr, Distance>) return width / std::pow((double)sites, 1.0 / D);
+      return cost.h(width * width / std::pow((double)sites, 2.0 / D));
+    }
+
     // Coordinates that the grid of the domain decomposition splits: up to 3.
     template <int D>
     constexpr int ddDims() { return D < 3 ? D : 3; }
@@ -507,16 +516,15 @@ DEBLAIS_OMP(barrier)
                   if (std::isfinite(g)) last = g;
                   lu[k] = last;
                 }
-                const double h2 = (bbox[1] - bbox[0]) * (bbox[1] - bbox[0]) / std::pow((double)n1, 2.0 / D);
+                const RadialCost<D, Tr> cost(lx.data(), ns, ly.data(), nt, Tr::of(mo.p));
                 AuctionOptions ao;
                 ao.stop = opt.stop;
-                const double hc = Tr::of(mo.p)(h2);  // cost of the mean spacing
+                const double hc = auctionSpacingCost(cost, n1, bbox[1] - bbox[0]);
                 ao.eps0 = mo.auc_e0 * hc, ao.eps1 = mo.auc_e1 * hc, ao.theta = mo.auc_theta, ao.pool_thr = mo.auc_thr * hc;
                 ao.fr_first = mo.auc_fr_first, ao.fr_stage = mo.auc_fr_stage;
 #ifdef _OPENMP
                 omp_set_num_threads(mo.inner_rows > 0 ? std::max(1, std::min(inner[c], ns / mo.inner_rows)) : inner[c]);
 #endif
-                const RadialCost<D, Tr> cost(lx.data(), ns, ly.data(), nt, Tr::of(mo.p));
                 Auction<RadialCost<D, Tr>> A(cost, ns, ao);
                 A.run(asg, lu);
                 if (stopRequested(opt.stop)) continue;
@@ -881,14 +889,13 @@ DEBLAIS_OMP(barrier)
               if (std::isfinite(gu[i])) last = gu[i]; else gu[i] = last;
               lo = std::min(lo, x[(size_t)i * D]), hi = std::max(hi, x[(size_t)i * D]);
             }
-            const double h2 = (hi - lo) * (hi - lo) / std::pow((double)n1, 2.0 / D);
+            const RadialCost<D, Tr> cost(x, n1, y, n2, Tr::of(mo.p));
             AuctionOptions ao;
             ao.stop = opt.stop;
-            const double hc = Tr::of(mo.p)(h2);  // cost of the mean spacing
+            const double hc = auctionSpacingCost(cost, n1, hi - lo);
             ao.eps0 = mo.auc_e0 * hc, ao.eps1 = mo.auc_e1 * hc, ao.theta = mo.auc_theta, ao.pool_thr = mo.auc_thr * hc;
             ao.fr_first = mo.auc_fr_first, ao.fr_stage = mo.auc_fr_stage;
             if (mo.level_cap > 0) ao.cap = mo.level_cap;
-            const RadialCost<D, Tr> cost(x, n1, y, n2, Tr::of(mo.p));
             Auction<RadialCost<D, Tr>> A(cost, n1, ao);
             A.run(asg, gu);
             ++ms.auc_tries;

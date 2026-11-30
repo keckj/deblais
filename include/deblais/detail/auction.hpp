@@ -194,12 +194,9 @@ namespace deblais::detail {
     inline double boxBound(const double *x, double x2, const std::vector<double> *lo, const std::vector<double> *hi,
                            const std::vector<double> &vmax, const std::vector<double> *gg,
                            const std::vector<double> &cc, int b) {
-      double s = 0;
-      for (int d = 0; d < DIM; ++d) {
-        const double t = std::max(0.0, std::max(lo[d][b] - x[d], x[d] - hi[d][b]));
-        s += t * t;
-      }
-      double r = cost.h(s) - vmax[b];
+      double r = radialValue<DIM>(cost.h, [&](int d) {
+        return std::max(0.0, std::max(lo[d][b] - x[d], x[d] - hi[d][b]));
+      }) - vmax[b];
       if constexpr (decltype(cost.h)::squared) {
         double a = x2 + cc[b];
         for (int d = 0; d < DIM; ++d) {
@@ -230,6 +227,10 @@ namespace deblais::detail {
       if (const int hint = asg[i] >= 0 ? asg[i] : cnt[i] > 0 ? pj[base] : -1; hint >= 0) g0 = hint / (FB * SB);
       const int below = g0, above = ns - 1 - g0, both = std::min(below, above);
       for (int step = 0; step < ns; ++step) {
+        if (stopRequested(o.stop)) {
+          cnt[i] = 0;
+          return;
+        }
         const int half = (step + 1) / 2;
         const int g = step == 0       ? g0
                       : half <= both  ? (step & 1 ? g0 + half : g0 - half)
@@ -241,12 +242,7 @@ namespace deblais::detail {
           if (boxBound(xi, x2, blo, bhi, bv, bg, bc, b) >= lim) continue;
           const int j1 = std::min(n, (b + 1) * FB);
           for (int j = b * FB; j < j1; ++j) {
-            double w = 0;
-            for (int d = 0; d < DIM; ++d) {
-              const double t = xi[d] - yp[d][j];
-              w += t * t;
-            }
-            w = cost.h(w) - v[j];
+            const double w = radialValue<DIM>(cost.h, [&](int d) { return xi[d] - yp[d][j]; }) - v[j];
             if (w >= lim) continue;
             int k = c < K ? c++ : K - 1;
             for (; k > 0 && wk[k - 1] > w; --k) wk[k] = wk[k - 1], jk[k] = jk[k - 1];
@@ -273,20 +269,33 @@ namespace deblais::detail {
       return cost.cost(i, j) - v[j] > std::min(w1, L[i]) + eps;
     }
 
-    // the bid of i: slot of its target and price, after rescans of its row if needed
-    inline int prepare(int i, double eps, double &price, size_t &nscan) {
-      double w1, w2;
+    // A rounded-away increment cannot expand a strict price threshold.
+    // In that case scan the whole row. A failed full scan ends the auction.
+    int bestSlot(int i, double& w1, double& w2, size_t& nscan) {
       int kb = best2(i, w1, w2);
       while (kb < 0 || w1 > L[i]) {
-        rowScan(i, L[i] + thr[i]);
+        if (stopRequested(o.stop)) return -1;
+        double bound = L[i] + thr[i];
+        if (!(bound > L[i])) bound = std::numeric_limits<double>::infinity();
+        rowScan(i, bound);
         thr[i] *= 2;
         ++nscan;
         kb = best2(i, w1, w2);
+        if (!std::isfinite(bound) && kb < 0) return -1;
       }
+      return kb;
+    }
+
+    // the bid of i: target and price, after rescans of its row if needed
+    inline int prepare(int i, double eps, double &price, size_t &nscan) {
+      double w1, w2;
+      const int kb = bestSlot(i, w1, w2, nscan);
+      if (kb < 0) return -1;
       w2 = std::min(w2, L[i]);
       const int j = pj[(size_t)i * o.cap + kb];
-      price = v[j] - (w2 - w1) - eps;
-      return j;
+      const double old_price = v[j];
+      price = old_price - (w2 - w1) - eps;
+      return std::isfinite(price) && price < old_price ? j : -1;
     }
 
     // The pools rebuilt for an assignment, owners and prices given from outside
@@ -312,13 +321,8 @@ namespace deblais::detail {
     // min over j of c(i, j) - v[j]
     double bestValue(int i) {
       double w1, w2;
-      int kb = best2(i, w1, w2);
-      while (kb < 0 || w1 > L[i]) {
-        rowScan(i, L[i] + thr[i]);
-        thr[i] *= 2;
-        kb = best2(i, w1, w2);
-      }
-      return w1;
+      size_t nscan = 0;
+      return bestSlot(i, w1, w2, nscan) < 0 ? std::numeric_limits<double>::infinity() : w1;
     }
 
     // Asynchronous auction: every thread runs the chains of its share of the
@@ -339,6 +343,10 @@ namespace deblais::detail {
             U.pop_back();
             double price;
             const int j = prepare(i, eps, price, scans);
+            if (j < 0) {
+              aborted = true;
+              return false;
+            }
             v[j] = price;
             const int old = owner[j];
             owner[j] = i;
@@ -354,7 +362,8 @@ namespace deblais::detail {
         ++rounds;
         const int nt = (int)std::max(1L, std::min((long)T, m / o.per_thread));
         size_t nscan = 0, nbid = 0;
-        DEBLAIS_OMP(parallel num_threads(nt) reduction(+ : nscan, nbid))
+        bool failed = false;
+        DEBLAIS_OMP(parallel num_threads(nt) reduction(+ : nscan, nbid) reduction(|| : failed))
         {
           const int t = thread(), team = team_size();
           std::vector<int> &nx = next[t];
@@ -362,28 +371,35 @@ namespace deblais::detail {
           for (long budget = o.budget; !nx.empty() && budget > 0; --budget) {
             const int i = nx.back();
             nx.pop_back();
-            for (;;) {
-              double price;
-              const int j = prepare(i, eps, price, nscan);
-              ++nbid;
-              int free = -1;
-              while (!win[j].compare_exchange_weak(free, i)) free = -1;
-              if (price < v[j]) {
-                v[j] = price;
-                const int old = owner[j];
-                owner[j] = i;
-                asg[i] = j;
-                if (old >= 0) asg[old] = -1;
-                win[j].store(-1);
-                if (old >= 0) nx.push_back(old);
-                break;
-              }
+            double price;
+            const int j = prepare(i, eps, price, nscan);
+            if (j < 0 || stopRequested(o.stop)) {
+              failed = true;
+              break;
+            }
+            ++nbid;
+            int free = -1;
+            while (!win[j].compare_exchange_weak(free, i)) free = -1;
+            if (price < v[j]) {
+              v[j] = price;
+              const int old = owner[j];
+              owner[j] = i;
+              asg[i] = j;
+              if (old >= 0) asg[old] = -1;
               win[j].store(-1);
+              if (old >= 0) nx.push_back(old);
+            } else {
+              win[j].store(-1);
+              nx.push_back(i);  // stale bid: retry within the round's budget
             }
           }
         }
         scans += nscan;
         bids += nbid;
+        if (failed) {
+          aborted = true;
+          return false;
+        }
         U.clear();
         for (int t = 0; t < nt; ++t) U.insert(U.end(), next[t].begin(), next[t].end()), next[t].clear();
       }
@@ -413,13 +429,15 @@ namespace deblais::detail {
           scans += rev->scans - s0;
           bids = rev->bids;
         }
-        if (!done && (bids > limit || stopRequested(o.stop))) return false;
+        if (!done && (aborted || (rev && rev->aborted) || bids > limit || stopRequested(o.stop))) return false;
         if (done && fwd) return true;
         used = true;
         if (fwd) {
           // potentials of the sources: v - c when assigned, the best value otherwise
           DEBLAIS_OMP(parallel for schedule(dynamic, 256))
           for (int i = 0; i < n; ++i) uu[i] = asg[i] >= 0 ? v[asg[i]] - cost.cost(i, asg[i]) : -bestValue(i);
+          if (stopRequested(o.stop) || !std::all_of(uu.begin(), uu.end(), [](double x) { return std::isfinite(x); }))
+            return false;
           if (!rev) {
             tcost = std::make_unique<CostPolicy>(cost);
             for (int d = 0; d < DIM; ++d) std::swap(tcost->xs[d], tcost->ys[d]);
@@ -452,6 +470,11 @@ namespace deblais::detail {
 
     // asg_in: starting assignment (a permutation), u_in: source potentials (any values)
     void run(const std::vector<int> &asg_in, const std::vector<double> &u_in) {
+      if (stopRequested(o.stop) || !(o.eps1 > 0 && o.eps0 >= o.eps1 && o.pool_thr > 0) ||
+          !std::isfinite(o.eps0) || !std::isfinite(o.pool_thr)) {
+        aborted = true;
+        return;
+      }
       asg = asg_in;
       owner.assign(n, -1);
       u = u_in;

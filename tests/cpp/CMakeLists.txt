@@ -11,3 +11,8 @@ add_test(NAME deblais_tests COMMAND deblais_tests)
 add_executable(deblais_odr odr_a.cpp odr_b.cpp)
 target_link_libraries(deblais_odr PRIVATE deblais::deblais)
 add_test(NAME deblais_odr COMMAND deblais_odr)
+
+add_executable(deblais_geometric_edges test_geometric_edges.cpp)
+target_link_libraries(deblais_geometric_edges PRIVATE deblais::deblais)
+add_test(NAME deblais_geometric_edges COMMAND deblais_geometric_edges)
+set_tests_properties(deblais_geometric_edges PROPERTIES TIMEOUT 30 ENVIRONMENT "OMP_NUM_THREADS=2")
