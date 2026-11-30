@@ -90,3 +90,12 @@ def test_dense_tensor_gradient():
     plan.cost.backward()
     torch.testing.assert_close(c.grad, plan.dense())
     torch.testing.assert_close(a.grad, plan.f)
+
+
+def test_signed_tensor_cost_keeps_native_objective():
+    torch = pytest.importorskip("torch")
+    c = torch.tensor([[300.], [-300.]], dtype=torch.float16, requires_grad=True)
+    plan = deblais.solve_matrix(c, a=[300, 300], b=[600])
+    assert plan.cost.item() == 0
+    plan.cost.backward()
+    torch.testing.assert_close(c.grad, torch.full_like(c, 300))

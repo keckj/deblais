@@ -119,6 +119,9 @@ def test_symbolic_coordinate_cost(backend):
     plan = deblais.solve_jit(x, y, cost=cost)
     np.testing.assert_array_equal(plan.assignment(), [0, 1])
     assert plan.cost == pytest.approx(1.0) and plan.p is None
+    # Both printers declare named constants inside the generated function.
+    shifted = deblais.solve_jit(x, y, cost=cost + symbolic.EulerGamma)
+    assert shifted.cost == pytest.approx(1.0 + np.euler_gamma)
 
     with pytest.raises(ValueError, match="unexpected cost symbol"):
         deblais.solve_jit([0.], [1.], cost=u[1])

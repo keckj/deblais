@@ -49,14 +49,16 @@ class Plan:
     :ivar cost: transport objective \(\sum_k \mathrm{mass}_k C_{\mathrm{source}_k,\mathrm{target}_k}\).
         For PyTorch the supported gradients depend on the input. Geometric
         costs support point gradients, dense costs support cost-entry gradients,
-        and mass gradients require potentials.
+        and mass gradients require potentials. Balanced mass variations use
+        the dual potentials. When the solver rescales the target marginal,
+        its gradients include the derivative of that rescaling.
     :ivar source: indices of the source points of the arcs (int64).
     :ivar target: indices of the target points of the arcs (int64).
     :ivar mass: masses shipped by the arcs.
     :ivar potential_source: Kantorovich potential \(f\) of the sources, or None.
     :ivar potential_target: Kantorovich potential \(g\) of the targets, or None.
         \(f_i + g_j \le C_{ij}\) for every allowed pair, with equality on
-        the arcs, and \(\mathrm{cost} = \sum_i a_i f_i + \sum_j b_j g_j\).
+        the arcs, and \(\mathrm{cost} = \sum_i a_i f_i + \sum_j \tilde b_j g_j\) with target masses rescaled to the source total.
     :ivar p: geometric cost exponent, or None for a matrix or custom JIT cost.
     :ivar status: ``"optimal"``, or ``"stalled"`` when optimality is only
         certified up to ``stats["max_violation"]`` (rounding).
@@ -244,7 +246,7 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
     r = _core.solve(px, py, ma, mb, method, flows, int(threads), bool(potentials), float(mass_tolerance),
                     int(sweeps), int(cell), bool(auction), bool(reverse_bids), int(pool), int(helpers),
                     int(min_size), orientation, float(p), bool(race_auction))
-    return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, float(p))
+    return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, float(p), (ma, mb))
 
 
 def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
@@ -276,12 +278,13 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
     if len(matrix.shape) != 2 or np.iscomplexobj(values):
         raise ValueError("deblais: cost must be a two-dimensional real matrix")
     n, m = matrix.shape
-    args = (_masses(a, n, "a"), _masses(b, m, "b"), flows, int(threads), bool(potentials), float(mass_tolerance))
+    ma, mb = _masses(a, n, "a"), _masses(b, m, "b")
+    args = (ma, mb, flows, int(threads), bool(potentials), float(mass_tolerance))
     if sparse:
         r = _core.solve_csr(values, matrix.indptr, matrix.indices, n, m, *args)
     else:
         r = _core.solve_dense(matrix, *args)
-    return _plan(r, cost, None, a, b, (n, m), None, None)
+    return _plan(r, cost, None, a, b, (n, m), None, None, (ma, mb))
 
 
 def _grid_points(shape: tuple, spacing, origin, name: str) -> np.ndarray:
@@ -352,7 +355,17 @@ def _inputs(x, y, a, b):
     return px, py, _masses(a, px.shape[0], "a"), _masses(b, py.shape[0], "b")
 
 
-def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | None) -> Plan:
+def _mass_gradients(f, g, a, b):
+    """Differentiate target normalization, keeping the balanced dual representative at equal totals."""
+    total_a = 1.0 if a is None else float(a.sum(dtype=np.longdouble))
+    total_b = 1.0 if b is None else float(b.sum(dtype=np.longdouble))
+    if abs(total_a - total_b) <= 4 * np.finfo(float).eps * max(total_a, total_b):
+        return f, g
+    mean_g = float(g.mean(dtype=np.longdouble)) if b is None else np.dot(b / total_b, g)
+    return f + mean_g, (total_a / total_b) * (g - mean_g)
+
+
+def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | None, raw_masses: tuple) -> Plan:
     """The Plan of a result of the core, in the type of the inputs."""
     fields = dict(status=r["status"], method=r["method"], shape=shape, stats=r["stats"], p=p)
     source, target = r["source"].astype(np.int64), r["target"].astype(np.int64)
@@ -377,26 +390,31 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
     # derivative. The cost is differentiated through the points on the arcs,
     # and through the masses with the potentials as gradients.
     cost = torch.as_tensor(r["cost"], **to)
-    grads = [v for v in (x, y, a, b) if _is_torch(v) and v.requires_grad]
-    if grads:
-        if p is None:
-            if _is_torch(x) and x.requires_grad:
-                cost = (mass * x[src, tgt].to(**to)).sum()
+    # Keep the native objective in the forward pass. Zero-valued differences on
+    # the active arcs carry the envelope derivatives at the solver's precision.
+    double = dict(device=ref.device, dtype=torch.float64)
+    if any(_is_torch(v) and v.requires_grad for v in (x, y)):
+        if p is None:  # dense cost entries
+            prices = x[src, tgt].to(**double)
         else:
-            tx = torch.as_tensor(x, **to).reshape(shape[0], -1)
-            ty = torch.as_tensor(y, **to).reshape(py.shape)
+            tx = torch.as_tensor(x, **double).reshape(shape[0], -1)
+            ty = torch.as_tensor(y, **double).reshape(py.shape)
             sq = ((tx[src] - ty[tgt]) ** 2).sum(-1)
+            prices = sq
             if p != 2:
-                # |x - y|^p, with a zero gradient where the points coincide (no NaN for p <= 1)
+                # The zero-distance arcs have zero gradient, including for p <= 1.
                 pos = sq > 0
-                sq = torch.where(pos, torch.where(pos, sq, torch.ones_like(sq)) ** (p / 2), torch.zeros_like(sq))
-            cost = (mass * sq).sum()
-        for m, pot, name in ((a, f, "a"), (b, g, "b")):
+                prices = torch.where(pos, torch.where(pos, sq, torch.ones_like(sq)) ** (p / 2), torch.zeros_like(sq))
+        arc_mass = torch.as_tensor(r["mass"], **double)
+        cost = cost + ((prices - prices.detach()) * arc_mass).sum().to(dtype)
+    if any(_is_torch(v) and v.requires_grad for v in (a, b)):
+        if f is None:
+            raise ValueError("deblais: mass gradients need potentials=True")
+        grad_a, grad_b = _mass_gradients(r["potential_source"], r["potential_target"], *raw_masses)
+        for m, grad in ((a, grad_a), (b, grad_b)):
             if _is_torch(m) and m.requires_grad:
-                if pot is None:
-                    raise ValueError(f"deblais: the gradient with respect to {name} needs potentials=True")
-                mm = m.to(**to)
-                cost = cost + ((mm - mm.detach()) * pot).sum()
+                mm = m.to(**double)
+                cost = cost + ((mm - mm.detach()) * torch.as_tensor(grad, **double)).sum().to(dtype)
     return Plan(cost=cost, source=src, target=tgt, mass=mass, potential_source=f, potential_target=g,
                 _y=None if py is None else torch.as_tensor(y, **to).reshape(py.shape).detach(), **fields)
 
@@ -469,7 +487,7 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
                    int(o["helpers"]), int(o["min_size"]), o["orientation"], float(o["p"]), float(max_seconds),
                    float(margin), bool(o["race_auction"]))
     return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
-                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, float(o["p"])))
+                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, float(o["p"]), (ma, mb)))
 
 
 def recipe(dim: int, n: int, m: int, p: float = 2) -> dict:

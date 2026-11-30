@@ -41,6 +41,24 @@ def test_dtype_follows_the_input():
     assert isinstance(mixed.mass, torch.Tensor) and mixed.mass.dtype == torch.float64
 
 
+@pytest.mark.parametrize("solve", [deblais.solve, deblais.solve_jit])
+def test_gradient_preserves_native_cost(solve):
+    x = torch.tensor([1e8], dtype=torch.float32)
+    y = torch.tensor([1e8 + 1], dtype=torch.float64, requires_grad=True)
+    plan = solve(x, y)
+    assert plan.cost.item() == solve(x, y.detach()).cost.item() == 1
+    plan.cost.backward()
+    assert y.grad.item() == 2
+
+    # Squaring 300 in float16 overflows, while the weighted objective is finite.
+    x = torch.tensor([300.], dtype=torch.float16, requires_grad=True)
+    y = torch.zeros_like(x)
+    plan = solve(x, y, [0.001], [0.001])
+    assert plan.cost.item() == 90
+    plan.cost.backward()
+    torch.testing.assert_close(x.grad, torch.tensor([0.6], dtype=x.dtype))
+
+
 def test_gradient_of_the_points():
     x, y, a, b = problem()
     x.requires_grad_(True)
@@ -85,8 +103,37 @@ def test_gradient_of_the_masses():
     ga, gb = torch.autograd.grad(plan.cost, (a, b))
     torch.testing.assert_close(ga, plan.f)
     torch.testing.assert_close(gb, plan.g)
+    # Scaling both balanced marginals scales the objective by the same factor.
+    torch.testing.assert_close(ga @ a + gb @ b, plan.cost)
     with pytest.raises(ValueError, match="potentials"):
         deblais.solve(x[:, :1], y[:, :1], a, b, potentials=False)
+
+
+@pytest.mark.parametrize("method", ["solve", "solve_jit", "solve_matrix"])
+@pytest.mark.parametrize("implicit", [None, "source", "target"])
+def test_rescaled_mass_gradients(method, implicit):
+    a = None if implicit == "source" else torch.tensor([0.60, 0.39], dtype=torch.float64, requires_grad=True)
+    b = None if implicit == "target" else torch.tensor([0.35, 0.45], dtype=torch.float64, requires_grad=True)
+
+    def cost(a, b):
+        if method == "solve_matrix":
+            return deblais.solve_matrix([[0., 1.], [1., 0.]], a, b, mass_tolerance=.3).cost
+        return getattr(deblais, method)([0., 1.], [0., 1.], a, b, mass_tolerance=.3).cost
+
+    value = cost(a, b)
+    value.backward()
+    h = 1e-6
+    for m in (a, b):
+        if m is None:
+            continue
+        # Redistribute mass at fixed total, then vary the total.
+        for direction in (torch.tensor([1., -1.], dtype=m.dtype), m.detach()):
+            plus, minus = m.detach() + h * direction, m.detach() - h * direction
+            high, low = (cost(plus, b), cost(minus, b)) if m is a else (cost(a, plus), cost(a, minus))
+            finite_difference = (high.detach() - low.detach()).item() / (2 * h)
+            assert (m.grad @ direction).item() == pytest.approx(finite_difference, abs=1e-8)
+        expected = float(value.detach()) if m is a else 0
+        assert (m.grad @ m.detach()).item() == pytest.approx(expected, abs=1e-12)
 
 
 def test_gradient_descent_reaches_the_target():
