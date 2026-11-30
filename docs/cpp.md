@@ -73,6 +73,19 @@ Its objective is the sum of mass times arc cost and its geometric exponent
 `p` is NaN. On every allowed arc the potentials satisfy
 `potential_source[i] + potential_target[j] <= cost[i,j]` up to rounding.
 
+For example, the following CSR data allow three routes. The free route
+from source 0 to target 0 carries two units. No route connects source 1
+to target 0.
+
+```cpp
+const double prices[] = {0, 5, 2}, a[] = {3, 1}, b[] = {2, 2};
+const std::int64_t offsets[] = {0, 2, 3}, targets[] = {0, 1, 1};
+deblais::CsrMatrix routes{prices, offsets, targets, 3, 2, 2};
+auto plan = deblais::solveMatrix(routes, a, b);  // cost = 7
+```
+
+[Walk through this plan in SciPy](sparse-costs.md)
+
 ## Callable costs
 
 ```cpp
@@ -171,8 +184,8 @@ result. `tune` measures them on your clouds: see [Tuning](#tuning).
 struct Plan {
   Status status;                        // optimal, or stalled (optimal up to rounding)
   Method method;                        // the method that ran, never automatic
-  double cost;                          // sum of mass[k] |x_source[k] - y_target[k]|^p
-  double p;                             // exponent of the cost, Options::p
+  double cost;                          // sum of mass[k] times the unit price of arc k
+  double p;                             // geometric exponent, NaN for matrix or callable costs
   std::vector<std::int32_t> source, target;
   std::vector<double> mass;             // arcs sorted by source, then target
   std::vector<double> potential_source; // f, size n (empty without potentials)
@@ -182,7 +195,7 @@ struct Plan {
 };
 ```
 
-The potentials satisfy \(f_i + g_j \le |x_i - y_j|^p\) for every pair, with
+The potentials satisfy \(f_i + g_j \le C_{ij}\) for every allowed pair, with
 equality on the arcs, and `cost` \(= \sum_i a_i f_i + \sum_j b_j g_j\) (with
 the rescaled \(b\)).
 

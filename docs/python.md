@@ -13,9 +13,11 @@ The JIT kernel receives the original coordinates as float64. Both the custom
 and default JIT costs use double-precision pricing over the full support.
 W₂ centering, float32 filtering and bounding-box pruning belong to the
 geometric `solve` path. The JIT path uses the network simplex arc pool and
-parallel row pricing.
+parallel row pricing. [Generate and cache a cost with SymPy or Symox](symbolic-costs.md)
 
 ::: deblais.solve_matrix
+
+[Dense GPU example](dense-costs.md) · [Three allowed routes in SciPy CSR](sparse-costs.md)
 
 ::: deblais.solve_grid
 

@@ -1,7 +1,17 @@
 # Examples
 
-Four short scripts in the
-[`examples/`](https://github.com/keckj/deblais/tree/master/examples) folder of
+## Transport with custom costs
+
+| Example | What you can check |
+|---|---|
+| [Symbolic costs with SymPy and Symox](symbolic-costs.md) | Generate an anisotropic squared cost and a weighted quartic, then check the optimal assignment or objective. |
+| [Sparse routes with SciPy](sparse-costs.md) | Ship two units along a free route and forbid the reverse pair. |
+| [Dense costs with PyTorch on GPU](dense-costs.md) | Precompute squared distances in 10,000 dimensions on CUDA and reuse the matrix with new masses. |
+
+## Geometric transport
+
+Four illustrated scripts in the
+[`examples/`](https://github.com/keckj/deblais/tree/main/examples) folder of
 the repository. Each one solves exact transports between two discrete
 measures, weighted point clouds, and draws a figure. They need NumPy,
 Matplotlib and Pillow; the sample pictures come from scikit-image, the
@@ -10,7 +20,7 @@ cores.
 
 ## Morphing two words
 
-[`morph.py`](https://github.com/keckj/deblais/blob/master/examples/morph.py)
+[`morph.py`](https://github.com/keckj/deblais/blob/main/examples/morph.py)
 fills the letters of "deblais" and of "remblais" with 100 000 grains of sand
 each, all of the same mass, and solves the assignment between the two sets of
 grains: which grain of the first word goes to which grain of the second, so
@@ -45,7 +55,7 @@ python examples/morph.py --n 300000 --video morph.mp4
 
 ## Color transfer
 
-[`color_transfer.py`](https://github.com/keckj/deblais/blob/master/examples/color_transfer.py)
+[`color_transfer.py`](https://github.com/keckj/deblais/blob/main/examples/color_transfer.py)
 gives a photograph the colors of another one. The colors of a picture are a
 cloud of points in the RGB cube, one per pixel, grouped by cells of the cube:
 a point per occupied cell, at the mean color of its pixels and weighted by
@@ -66,7 +76,7 @@ python examples/color_transfer.py photo.jpg palette.jpg --out recolored.png
 
 ## Stippling
 
-[`stippling.py`](https://github.com/keckj/deblais/blob/master/examples/stippling.py)
+[`stippling.py`](https://github.com/keckj/deblais/blob/main/examples/stippling.py)
 draws a picture with 20 000 dots of ink. The picture is a discrete measure:
 one point per pixel (261 479 of them), of mass its darkness. The dots all
 have the same mass. An iteration solves the transport between the dots and
@@ -86,7 +96,7 @@ python examples/stippling.py photo.jpg --n 30000
 
 ## A generative network
 
-[`generative.py`](https://github.com/keckj/deblais/blob/master/examples/generative.py)
+[`generative.py`](https://github.com/keckj/deblais/blob/main/examples/generative.py)
 trains a small PyTorch network to turn Gaussian noise into eight blobs on a
 circle. The loss of a step is the exact squared Wasserstein-2
 distance between a batch of 4 096 generated points and a batch of 4 096 data

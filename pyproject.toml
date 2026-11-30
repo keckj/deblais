@@ -5,7 +5,7 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "deblais"
 dynamic = ["version"]  # DEBLAIS_VERSION_STRING of include/deblais/version.hpp
-description = "Exact optimal transport between point clouds: a header-only C++17 network simplex with multiscale starts and domain decomposition, for NumPy and PyTorch"
+description = "Exact optimal transport with geometric, custom, dense and sparse costs in C++17 and Python"
 readme = "README.md"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY.md"]

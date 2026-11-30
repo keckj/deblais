@@ -26,7 +26,7 @@ setting is specified. Every run ended with the status `optimal`.
     growth of the time with the number of points, dimensions 1 to 4
 
 -   <span class="big">linear memory</span>
-    the cost matrix is never stored: 8 TB saved at a million points
+    geometric costs are computed on demand: 8 TB saved at a million points
 
 </div>
 
@@ -377,6 +377,17 @@ let [`tune`](automatic-mode.md) measure `auction` and `reverse_bids`.
 
 ## Memory
 
-The cost matrix is never stored. The memory of a solve is linear in the
+The geometric solver computes costs on demand. Its memory is linear in the
 number of points: the coordinates, a pool of a few arcs per source, the
 spanning tree of the simplex and the plans of the multiscale levels.
+
+Dense float64 input takes an additional `8 * n * m` bytes. In 10,000
+dimensions with 10,000 points per side on 16 EPYC 9655 cores, precomputing
+the matrix with OpenBLAS and solving took 2.51 s for assignment and 2.61 s
+for real masses (medians over three seeds, including matrix construction).
+The matrix occupied 800 MB. [CPU benchmark and measurements](https://github.com/keckj/deblais/tree/main/reports/matrix-d10000)
+
+The [CUDA example](dense-costs.md) builds the same kind of matrix on a GPU.
+[Sparse input](sparse-costs.md) stores one price and column index per allowed
+route, plus row offsets. A [JIT kernel](symbolic-costs.md) computes costs
+in blocks and visits all pairs at least once.
