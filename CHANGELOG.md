@@ -27,7 +27,9 @@ the 1.2.0 section below.
   missing shipments across expensive routes.
 - For Euclidean distance, the verifier retains small differences that can
   disappear on a very long arc. For other positive powers, uncertainty in
-  evaluating an arc enters the reported gap.
+  evaluating an arc enters the reported gap. Near unit distance, the solver
+  and verifier preserve the distance correction before raising it to a very
+  large power.
 - Geometric simplex pricing tightens its final reduced-cost threshold when a
   distant point makes the usual threshold large relative to the cost shipped.
 - A geometric solve retries with exactly representable shifts when centering
@@ -40,7 +42,9 @@ the 1.2.0 section below.
   from squaring coordinates before taking the requested power.
 - Dense, CSR and callable solvers check their duals in the original cost
   units. They can refine an uncertain solution and report `stalled` when
-  the objective remains numerically unresolved.
+  the objective remains numerically unresolved. They sum signed prices
+  against the normalized shipments before rounding each returned flow,
+  preserving zero objectives when positive and negative costs cancel.
 - Sparse matrix solves detect insufficient capacity on a set of routes even
   when the missing flow is a tiny fraction of the total mass. A second
   simplex pass with higher-precision flow updates recovers small shipments
