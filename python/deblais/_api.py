@@ -201,8 +201,11 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
     :param threads: number of threads, 0 for the OpenMP default.
     :param potentials: also return the Kantorovich potentials.
     :param flows: ``"auto"`` uses integer flows when the masses are integers,
-        or uniform with as many sources as targets, and real flows otherwise;
-        ``"real"`` or ``"integer"`` force one.
+        or uniform with as many sources as targets, within the supported range.
+        For nonuniform integers the simplex perturbs the masses to break ties
+        and recovers exact integer flows. Other masses use real flows.
+        ``"integer"`` forces integer arithmetic throughout and ``"real"``
+        solves the original problem with double arithmetic.
     :param mass_tolerance: largest relative difference between the totals of ``a`` and ``b``.
     :param sweeps: sweeps of the domain decomposition per level, < 0: automatic (2).
     :param cell: sources per basic cell of the domain decomposition, 0: automatic (512).

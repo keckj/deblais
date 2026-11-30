@@ -38,13 +38,13 @@ namespace deblais {
   };
 
   /**
-   * @brief Arithmetic of the flows inside the solver.
+   * @brief Choice of flow units and arithmetic.
    *
    * The masses of the returned Plan are always doubles, in the units of the
    * caller.
    */
   enum class Flows {
-    /** @brief Integers for integer masses and for uniform masses with as many sources as targets, reals otherwise. */
+    /** @brief Exact integer units when eligible. The simplex may perturb nonuniform integers and recover the flows. */
     automatic,
     /** @brief Double precision flows. */
     real,
@@ -209,7 +209,7 @@ namespace deblais {
     std::size_t auction_bids = 0;
     /** @brief Threads used. */
     int threads = 1;
-    /** @brief True when the solver ran on integer flows. */
+    /** @brief True when the plan was computed in exact integer units, including by recovery. */
     bool integer_flows = false;
     /** @brief True when the solver ran on the swapped problem (see Orientation). */
     bool swapped = false;

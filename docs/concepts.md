@@ -77,11 +77,23 @@ pairs (with pruning) that finds no arc of negative reduced cost; that is what
 
 ## Integer and real flows
 
-When the masses are integers, or uniform with as many sources as targets, the
-simplex works with integer flows: additions and subtractions of integers are
-exact, so no tolerance decides whether an arc is saturated. The masses of the
-plan are then exact multiples of a common unit. Otherwise the flows are
-doubles. This is automatic; `flows` forces one or the other.
+For balanced integer masses within the supported range, automatic mode
+returns flows in exact integer units. Many partial sums of integer masses
+coincide, so the simplex can spend pivots moving zero mass. For nonuniform
+integer masses it breaks these ties by adding a deterministic perturbation
+totalling 0.4 flow units on each side, then solves with double arithmetic.
+
+On the resulting forest, each leaf has just one possible flow, its remaining
+mass. Removing leaves in turn recovers the flows for the original marginals
+using integer arithmetic. The costs are unchanged by the perturbation, so the
+dual potentials still certify the recovered plan. If the perturbed solve
+fails to reach optimality or the forest cannot carry the original masses,
+deblais retries with the integer simplex.
+
+Assignments and the closed-form solver on the line use integer arithmetic
+directly when eligible. With uniform masses the returned masses are multiples
+of the common flow unit. Set `flows="integer"` to force integer arithmetic
+throughout, or `flows="real"` for double arithmetic on the original masses.
 
 Uniform masses on clouds of different sizes could take integer flows too
 (\(m / g\) per source and \(n / g\) per target, \(g\) their gcd), but most pivots

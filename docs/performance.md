@@ -1,9 +1,9 @@
 # Performance
 
-All the times below are wall times of a complete `solve()` in the automatic
-mode: validation of the input, ordering of the points, multiscale start,
-final simplex, and the last pricing pass over all the pairs that certifies
-the optimum. Every run ended with the status `optimal`.
+The deblais timings below cover the complete `solve()`, including input
+validation, point ordering, the multiscale start and the final simplex with
+its optimality check when applicable. Runs use automatic mode unless a
+setting is specified. Every run ended with the status `optimal`.
 
 !!! warning "The geometry of the clouds matters as much as their size"
     Unless stated otherwise, the points are drawn uniformly in a cube: the
@@ -70,10 +70,43 @@ dashed lines are the slopes <em>n</em>, <em>n</em><sup>2</sup> and
 legend.</figcaption>
 </figure>
 
+## Nonuniform integer masses
+
+Automatic mode breaks ties in nonuniform integer masses and recovers exact
+flows for the original problem. The paired benchmark below ran the prototype
+with and without the perturbation on the same Cluster node (EPYC 9654,
+192 pinned threads, job 1806852). Each pair used identical clouds and
+masses, returned integer flows and reported the same optimal cost to the
+printed precision.
+
+| Points per cloud | Dimension | Integer simplex | With perturbation | Speedup |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 000 000 | 2 | 24.81 s | 7.32 s | 3.39 × |
+| 1 000 000 | 3 | 34.05 s | 15.02 s | 2.27 × |
+| 1 000 000 | 4 | 106.52 s | 66.98 s | 1.59 × |
+| 10 000 000 | 2 | 500.61 s | 85.35 s | 5.87 × |
+| 10 000 000 | 3 | 519.25 s | 133.38 s | 3.89 × |
+
+Times at one million are medians over seeds 1–3, with speedups computed
+from the unrounded medians. At ten million the benchmark used seed 1.
+The [per-seed timings, pivots and costs](data/integer-perturbation.csv) also
+show how the gain changes with dimension. In 4D at one million, median
+final-simplex pivots drop from 4.11 million to 1.22 million.
+
+To reproduce a pair with the current library, run the same benchmark with
+each flow setting.
+
+```bash
+export OMP_PLACES=cores OMP_PROC_BIND=spread
+for flows in integer auto; do
+  ./build/examples/deblais_bench --dim=4 --n=1e6 --masses=integer --threads=192 --seed=1 --flows="$flows"
+done
+```
+
 ## In short
 
 The time of a solve grows like \(C\, n^\alpha\) with the number \(n\) of
-points per cloud. Fitted on the medians of the measurements from
+points per cloud. The fits below use the deblais 1.0.0 measurements from
 \(10^5\) points up to the largest size, on 192 threads:
 
 | Dimension | Masses | \(\alpha\) | \(C\) (s) | Fitted on | \(10^5\) | \(10^6\) | \(10^7\) |
@@ -116,7 +149,7 @@ from \(10^5\) to \(10^6\) points and from \(10^6\) to \(10^7\):
   million points in dimensions 2 to 4: ten times more points cost ten times
   more. The last decade, up to a hundred million points, is steeper:
   \(n^{1.2}\) in the plane (20 minutes), \(n^{1.6}\) in space (79 minutes).
-- **Random integer masses** are slower and scale like \(n^{1.15}\) to
+- **Random integer masses in 1.0.0** scale like \(n^{1.15}\) to
   \(n^{1.25}\) in dimensions 2 to 4: their optimal plans are degenerate, which
   the simplex handles poorly (see [Three families of masses](#three-families-of-masses)).
 - **Assignments** are the fastest family in space and in dimension 4, thanks
@@ -131,12 +164,13 @@ from \(10^5\) to \(10^6\) points and from \(10^6\) to \(10^7\):
 <figcaption>Time of a solve against the number of points per cloud, 192
 threads, median of the seeds, log-log scale. The dashed lines are the slopes
 <em>n</em> and <em>n</em><sup>2</sup>; the fitted exponent α of each curve,
-from the table above, is in the corner. Click to enlarge.</figcaption>
+from the 1.0.0 table above, is in the corner. The purple series shows the
+perturbed integer simplex on EPYC 9654 at the measured sizes.</figcaption>
 </figure>
 
 ## Protocol
 
-- Machines: nodes with two AMD EPYC 9655 (Zen 5, \(2 \times 96\) cores),
+- Machines for the 1.0.0 campaign: nodes with two AMD EPYC 9655 (Zen 5, \(2 \times 96\) cores),
   deblais 1.0.0. The scaling with the threads was measured earlier, with
   deblais 0.3, on nodes with two AMD EPYC 9654 (Zen 4, \(2 \times 96\)
   cores), where the same solves take a quarter to a third more time. 192
@@ -171,24 +205,22 @@ The masses change the problem more than the size does.
 - **Random real masses** (`--masses=random`): real numbers drawn uniformly in
   \((0.1, 1.1)\) and normalized. The flows are real numbers.
 
-With integer masses, many pairs tie: the optimal plan is degenerate, and the
-simplex makes many pivots that move no mass. The automatic mode computes the
-flows in integer arithmetic, which keeps the plan exact, and solves the levels
-of the multiscale start of an assignment with an auction (see
-[Concepts](concepts.md)). With random real masses no two flows tie, and the
-same simplex runs three to six times faster.
+Many integer partial sums tie, so the simplex can pivot without moving
+mass. The perturbed simplex reduces these degenerate pivots. Assignments
+use an auction on the multiscale levels. [Integer and real flows](concepts.md#integer-and-real-flows)
 
-Dimension 2, 192 threads, median of the seeds, in seconds:
+Dimension 2, 192 threads, median of the seeds, in seconds. The perturbed
+column uses EPYC 9654. The other columns use the 1.0.0 campaign on EPYC 9655.
 
-| Points per cloud | Assignment | Random integer masses | Random real masses |
-| ---: | ---: | ---: | ---: |
-| 10 000 | 0.10 | 0.14 | 0.12 |
-| 100 000 | 0.84 | 1.22 | 0.68 |
-| 1 000 000 | 12.5 | 21.5 | 5.9 |
-| 3 000 000 | 54 | 89 | 18.6 |
-| 10 000 000 | 383 | 404 | 72 |
-| 30 000 000 | 2 630 | 1 630 | 219 |
-| 100 000 000 | | | 1 204 |
+| Points per cloud | Assignment | Random integer masses | Random real masses | Integer with perturbation |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 000 | 0.10 | 0.14 | 0.12 |  |
+| 100 000 | 0.84 | 1.22 | 0.68 |  |
+| 1 000 000 | 12.5 | 21.5 | 5.9 | 7.32 |
+| 3 000 000 | 54 | 89 | 18.6 |  |
+| 10 000 000 | 383 | 404 | 72 | 85.35 |
+| 30 000 000 | 2 630 | 1 630 | 219 |  |
+| 100 000 000 | | | 1 204 |  |
 
 Rectangular problems follow the larger side: 100 000 sources against
 1 000 000 targets with random masses take 3.7 s.
@@ -210,10 +242,12 @@ cube), 192 threads:
 | | 100 000 | 0.84 s | 0.66 s | 0.91 s |
 | | 1 000 000 | 12.5 s | 8.6 s | 15 s |
 | | 10 000 000 | 383 s | 116 s | 303 s |
-| random integer | 10 000 | 0.14 s | 0.22 s | 0.34 s |
+| random integer (1.0.0) | 10 000 | 0.14 s | 0.22 s | 0.34 s |
 | | 100 000 | 1.2 s | 2.2 s | 6.1 s |
 | | 1 000 000 | 21.5 s | 29 s | 92 s |
 | | 10 000 000 | 404 s | 431 s | 1 300 s |
+| random integer (perturbed, EPYC 9654) | 1 000 000 | 7.32 s | 15.02 s | 66.98 s |
+| | 10 000 000 | 85.35 s | 133.38 s | — |
 | random real | 10 000 | 0.12 s | 0.21 s | 0.32 s |
 | | 100 000 | 0.68 s | 1.6 s | 5.0 s |
 | | 1 000 000 | 5.9 s | 12.1 s | 47 s |
@@ -224,7 +258,7 @@ constant does: with random masses, a solve costs up to twice as much in
 space as in the plane, and dimension 4 costs again three to four times more.
 Assignments are the exception: thanks to the auction, they are cheaper in
 space than in the plane. Thirty million points take 9 minutes in space for
-an assignment or random real masses, 38 minutes with random integer masses;
+an assignment or random real masses, 38 minutes with the 1.0.0 integer solver;
 in dimension 4, 45 minutes for an assignment and 51 minutes with random real
 masses. A hundred million points with random real masses take 79 minutes in
 space.
@@ -251,7 +285,7 @@ memory bandwidth.
 <figure markdown>
 ![Time against the number of threads, dimension 2](perf/threads-light.png#only-light)
 ![Time against the number of threads, dimension 2](perf/threads-dark.png#only-dark)
-<figcaption>Time against the number of threads, dimension 2, one and ten
+<figcaption>Historical thread scaling (deblais 0.3, before integer mass perturbation), dimension 2, one and ten
 million points per cloud. The dashed line is the linear speed-up from the
 first point of the random real masses.</figcaption>
 </figure>

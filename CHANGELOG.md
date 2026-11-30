@@ -5,6 +5,12 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## Unreleased
+
+- Automatic mode perturbs nonuniform integer masses to reduce degenerate
+  simplex pivots and recovers exact flows for the original masses.
+  `flows="integer"` selects integer arithmetic throughout.
+
 ## 1.0.0 (2026-11-29)
 
 The interface is now stable: later 1.x versions only add features.
