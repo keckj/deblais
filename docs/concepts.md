@@ -22,11 +22,11 @@ Wasserstein-2 distance between the two measures, and \(W_p^p\) for another
 exponent. Any \(p > 0\) is accepted (option `p`); the automatic mode is tuned
 for \(p = 2\), see [Other costs](automatic-mode.md#other-costs).
 
-This is a linear program, and deblais returns one of its **optimal vertices**:
-there is no regularization, no blur and no stopping tolerance. The price is
-the running time, which grows faster than linearly with the number of points;
-see [deblais and remblais](remblais.md) for the trade-off with entropic
-transport.
+Deblais solves this unregularized linear program and seeks an **optimal
+vertex**. Check `plan.status` before interpreting the reported cost as the
+minimum. A `stalled` plan can be suboptimal. For geometric costs the full
+C++ certificate quantifies the marginal errors, dual violations and gap.
+For the trade-off with entropic transport, see [deblais and remblais](remblais.md).
 
 ## The plan
 
@@ -44,7 +44,7 @@ potentials that satisfy
 f_i + g_j \le C_{ij} \quad \text{for all } (i,j)\in E .
 \]
 
-deblais returns an optimal pair \((f, g)\): the inequality holds for every
+At optimality the inequality holds for every
 allowed pair, with equality on the arcs of the plan, and the dual value equals the
 cost. The potentials are defined up to a constant (\(f + t\), \(g - t\)), and
 PyTorch uses them as the mass gradients for balanced variations whose source

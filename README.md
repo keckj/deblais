@@ -39,7 +39,7 @@ divergences):
 import deblais
 
 plan = deblais.solve(x, y)            # x: (n, d), y: (m, d), NumPy or PyTorch
-plan.cost                             # W2^2, exact
+plan.status, plan.cost                # solver status and squared W2 cost
 plan.source, plan.target, plan.mass   # sparse optimal plan
 plan.f, plan.g                        # dual potentials
 ```
@@ -52,10 +52,13 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
 
 ## Why deblais
 
-- **Exact.** The result is an optimal vertex of the transport polytope: no
-  regularization, no tolerance to tune. Integer masses, or uniform ones on
-  clouds of the same size, give integer flows. The dual potentials prove the
-  optimality, and `deblais::certify` checks geometric plans independently.
+- **Exact transport.** The solver optimizes the unregularized transport
+  problem and returns a sparse plan. Balanced integer masses admit integer
+  flows, and uniform masses on equal-sized clouds give an assignment.
+  Check `plan.status` before using its cost as the optimum. A `stalled`
+  result means the solver could not establish optimality at working
+  precision. In C++, `deblais::certify` independently checks a geometric
+  plan and its dual potentials.
 - **Fast.** Wall time grows almost linearly with the number of points in
   dimensions 1 to 4: a million points against a million take 13 to 31 s in
   the plane on 8 threads. At 100 000 points, deblais is 450 times faster than
