@@ -35,6 +35,20 @@ def test_arbitrary_dimension_and_cost(tmp_path, monkeypatch):
     assert q.cost == pytest.approx(deblais.solve_matrix(((x[:, None, :] - y)**2).sum(-1)).cost)
 
 
+def test_absolute_coordinates_and_sub_float32_spacing():
+    # Every first coordinate on a given side rounds to the same float32.
+    # The cost uses the absolute coordinate origins and has a unique reverse assignment.
+    t = np.arange(257) / 512
+    x = np.column_stack((2**25 + t, np.zeros_like(t)))
+    y = np.column_stack((2**26 + t, np.zeros_like(t)))
+    cost = """[](const double* x, const double* y) {
+        return std::abs((x[0] - 33554432.) + (y[0] - 67108864.) - 0.5);
+    }"""
+    p = deblais.solve_jit(x, y, cost=cost, threads=2)
+    assert p.status == "optimal" and p.cost == 0
+    np.testing.assert_array_equal(p.assignment(), np.arange(256, -1, -1))
+
+
 def test_failed_compilations_and_nonfinite_costs(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     with pytest.raises(ValueError, match="compilation failed"):
