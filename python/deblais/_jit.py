@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import ctypes
+from contextlib import contextmanager
 import functools
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -50,12 +52,48 @@ LAMBDA
 """
 
 
+def _cache_dir() -> Path:
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "deblais" / "jit"
+
+
+@contextmanager
+def _locked_cache(cache: Path, *, exclusive: bool):
+    if not sys.platform.startswith("linux"):
+        raise RuntimeError("deblais: JIT compilation currently supports Linux")
+    import fcntl
+
+    # Lock the directory itself; its inode stays in place across purges.
+    cache.mkdir(parents=True, mode=0o700, exist_ok=True)
+    fd = os.open(cache, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        yield
+    finally:
+        os.close(fd)
+
+
+def clear_jit_cache() -> int:
+    """Clear this process's JIT cache and remove compiled kernels from the active disk cache.
+
+    Return the number of compiled libraries removed. Running solves and kernels
+    already loaded by other processes remain usable. A purge waits for concurrent
+    loads and compilations in the same cache directory.
+    """
+    cache = _cache_dir()
+    with _locked_cache(cache, exclusive=True):
+        _load.cache_clear()
+        removed = 0
+        for path in cache.iterdir():
+            if re.fullmatch(r"[0-9a-f]{64}\.(so|lock)", path.name) and not path.is_dir():
+                path.unlink()
+                removed += path.suffix == ".so"
+        return removed
+
+
 @functools.lru_cache(maxsize=64)
 def _load(dim: int, source: str, cxx: str, cache: Path):
     # The kernel uses only a C ABI with double pointers and a block length.
     # It can be reused across Python processes and deblais wheels.
-    if not sys.platform.startswith("linux"):
-        raise RuntimeError("deblais: JIT compilation currently supports Linux")
     import fcntl
 
     command = shlex.split(cxx)
@@ -67,7 +105,6 @@ def _load(dim: int, source: str, cxx: str, cache: Path):
     flags = ["-std=c++17", "-O3", "-shared", "-fPIC"]
     key = hashlib.sha256(json.dumps([code, command, flags, os.stat(executable).st_mtime_ns,
                                      platform.machine(), sys.platform]).encode()).hexdigest()
-    cache.mkdir(parents=True, mode=0o700, exist_ok=True)
     library = cache / (key + ".so")
     with (cache / (key + ".lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -116,8 +153,9 @@ def solve_jit(x, y, a=None, b=None, *, cost: str | None = None, threads: int = 0
         if any(_is_torch(v) and v.requires_grad for v in (x, y)):
             raise ValueError("deblais: coordinate gradients are unavailable for a custom C++ cost")
     ma, mb = _masses(a, n, "a"), _masses(b, m, "b")
-    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "deblais" / "jit"
-    kernel = _load(dim, _SQUARED if cost is None else cost, os.environ.get("CXX", "c++"), cache)
+    cache = _cache_dir()
+    with _locked_cache(cache, exclusive=False):
+        kernel = _load(dim, _SQUARED if cost is None else cost, os.environ.get("CXX", "c++"), cache)
     address = ctypes.cast(kernel.deblais_cost_row, ctypes.c_void_p).value
     r = _core.solve_jit(px, py, ma, mb, dim, address, flows, int(threads), bool(potentials), float(mass_tolerance))
     return _plan(r, x, y, a, b, (n, m), py, 2.0 if cost is None else None)

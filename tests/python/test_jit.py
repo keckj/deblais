@@ -78,6 +78,21 @@ def test_concurrent_processes_share_disk_cache(tmp_path):
     assert library.stat().st_mtime_ns == stamp
 
 
+def test_clear_jit_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    assert deblais.clear_jit_cache() == 0
+    for d in (1, 2):
+        deblais.solve_jit(np.zeros((1, d)), np.ones((1, d)))
+    cache = tmp_path / "deblais" / "jit"
+    unrelated = cache / "other.so"
+    unrelated.touch()
+    assert deblais.clear_jit_cache() == 2
+    assert list(cache.iterdir()) == [unrelated]
+    assert deblais.clear_jit_cache() == 0
+    assert deblais.solve_jit([0.], [2.]).cost == 4
+    assert deblais.clear_jit_cache() == 1  # recompilation, even in this process
+
+
 def test_torch_jit():
     torch = pytest.importorskip("torch")
     x = torch.tensor([[2.]], requires_grad=True)
