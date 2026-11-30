@@ -711,6 +711,31 @@ namespace {
     CHECK(deblais::certify<2>(a, b, plan).optimal());
   }
 
+  void translatedSmallAtoms() {
+    Options o;
+    o.threads = 1;
+    const double r = 0x1p55;
+    const double x[] = {4, 1, 0, 1, r, r}, y[] = {2, 0, r + 8, r, 1, 3};
+    const double tx[] = {0, 0, 1, 0, r, 0}, ty[] = {8, 0, 9, 0, r + 8, 0};
+    for (bool potentials : {true, false}) {
+      o.potentials = potentials;
+      const auto a = deblais::solve<2>({x, 3}, {y, 3}, o);
+      const auto b = deblais::solve<2>({tx, 3}, {ty, 3}, o);
+      CHECK(a.status == deblais::Status::optimal);
+      CHECK_NEAR(a.cost, 74.0 / 3, 1e-14);
+      CHECK(b.status == deblais::Status::optimal && b.cost == 64);
+      CHECK(b.potential_target.empty() == !potentials);
+    }
+    const double small = 0x1p-54;
+    const double m[] = {small, 1}, u[] = {0x1p26, 0, 0, 0}, v[] = {0, 0, 0, 1};
+    o.potentials = true;
+    const auto p = deblais::solve<2>({u, 2, m}, {v, 2, m}, o);
+    CHECK(p.status == deblais::Status::optimal && p.cost == 1.25);
+    double rows[] = {0, 0};
+    for (std::size_t k = 0; k < p.size(); ++k) rows[p.source[k]] += p.mass[k];
+    CHECK(rows[0] == small && rows[1] == 1);
+  }
+
   void certificateGridRange() {
     // All coordinates, single costs and the normalized objective are finite,
     // even though cost - g exceeds binary64 range in the grid transform.
@@ -948,6 +973,7 @@ int main() {
       {"other costs", otherCosts},        {"orientation", orientation},       {"grids", grids},
       {"translated grid certificate", translatedGridCertificate}, {"certificate cost scales", certificateCostScale},
       {"grid certificate range", certificateGridRange}, {"geometric cost scales", geometricCostScales},
+      {"translated and small atoms", translatedSmallAtoms},
       {"invalid inputs", invalidInputs},   {"interfaces", interfaces},       {"tuning", tuning}};
   for (const auto& [name, test] : tests) {
     const int before = failures;

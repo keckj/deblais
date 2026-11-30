@@ -101,6 +101,7 @@ namespace deblais::detail {
     int block_size = 0, blocks = 0;
     double t_full = 0, t_inner = 0, t_potentials = 0, t_insert = 0;
     double max_artificial_flow = 0;
+    double mean_transport_cost = 0;  ///< nonnegative geometric objective per unit shipped
     bool tightened_pricing = false;  ///< final threshold set on the transported cost scale
     bool stalled = false;  ///< stopped on arcs that the pool pricing refuses
     double max_violation = 0;  ///< when stalled: largest violation of the reduced costs
@@ -569,6 +570,7 @@ namespace deblais::detail {
               shipped += _nd[u].nflow;
               objective += (long double)_nd[u].nflow * _nd[u].pcost;
             }
+            if (shipped > 0) _stats.mean_transport_cost = (double)(objective / shipped);
             if (objective > 0 && shipped * _tol > 1e-9L * objective) {
               _stats.tightened_pricing = true;
               final_tolerance = (double)(1e-10L * objective / shipped);
