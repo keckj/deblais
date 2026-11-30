@@ -7,7 +7,7 @@ arithmetic and reductions to build one scalar cost and pass it directly as
 `cost=`. The solver infers the backend from the expression. To use [Symox](https://github.com/keckj/symox),
 create the vectors with `deblais.symbols(d, backend="symox")`.
 
-Both examples use the [source installation](getting-started.md#installation)
+Both examples use [deblais 1.2.0 or later](getting-started.md#installation)
 on Linux and a C++17 compiler (`$CXX`, default `c++`). Install your chosen
 backend with `python -m pip install sympy` or `python -m pip install symox`.
 Calling `symbols` with a missing backend raises `ImportError`. The built-in

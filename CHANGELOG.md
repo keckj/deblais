@@ -5,6 +5,42 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## 1.2.0 (2026-11-30)
+
+### Added
+
+- **Dense and sparse cost matrices.** Pass precomputed unit costs to
+  `deblais.solve_matrix(C)` in Python or `deblais::solveMatrix` in C++.
+  Dense inputs allow every pair. In CSR, a listed zero is a free route
+  and an omitted pair is forbidden. The solver reports infeasible marginals
+  on the supplied routes. Dense PyTorch inputs support gradients with
+  respect to the cost matrix.
+- **Custom costs in C++17.** `deblais::solveCost` accepts a callable on
+  source and target indices. `deblais::solveCost<D>` passes the coordinates
+  of each pair of points to the callable. Both evaluate costs on demand.
+- **JIT costs in Python.** `deblais.solve_jit(x, y)` compiles squared
+  Euclidean distance for the input dimension, including dimensions above
+  the precompiled wheel limit of eight. For a custom cost, pass a trusted
+  C++17 lambda string or a scalar expression built with `deblais.symbols(d)`
+  (SymPy) or `deblais.symbols(d, backend="symox")`. Both symbolic packages
+  are optional. The JIT runs on Linux, uses the original float64 coordinates
+  and requires a C++17 compiler. Compiled kernels are reused across Python
+  sessions. `deblais.clear_jit_cache()` clears the cache.
+
+### Fixed
+
+- Local auction sweeps preserve weighted marginals. A 64-site regression
+  with alternating masses of one and two now retains all 96 units of mass.
+
+### Examples and benchmarks
+
+- The guides include a [symbolic cost](https://keckj.github.io/deblais/symbolic-costs/),
+  [sparse routes in SciPy](https://keckj.github.io/deblais/sparse-costs/) and
+  [dense costs computed on a GPU in 10,000 dimensions](https://keckj.github.io/deblais/dense-costs/).
+  The [performance guide](https://keckj.github.io/deblais/performance/#dimension)
+  documents the near-quadratic runtime measured for the geometric simplex
+  on uniform clouds in 10,000 dimensions.
+
 ## 1.1.1 (2026-11-30)
 
 - Fix a false positive in `certify<D>` on translated grids with squared
