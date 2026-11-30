@@ -174,6 +174,21 @@ void underflowedSimplexPrices() {
   }
 }
 
+void costlyMarginalCut() {
+  const double t = 0x1p-54, far = 0x1p27;
+  const double x[] = {0, 0, 0, 0, far, 0}, y[] = {0, 0, far, 0, far, 0};
+  const double a[] = {t, 1, 1}, b[] = {1, t, 1};
+  const deblais::Cloud source{x, 3, a}, target{y, 3, b};
+  for (auto orientation : {deblais::Orientation::as_given, deblais::Orientation::swapped}) {
+    deblais::Options o;
+    o.orientation = orientation;
+    o.threads = 1;
+    const auto p = deblais::solve<2>(source, target, o);
+    check(p.cost == 1 && p.status == deblais::Status::optimal, "geometric cut lost an expensive small shipment");
+    check(deblais::certify<2>(source, target, p).optimal(), "repaired geometric cut was not certified");
+  }
+}
+
 void verticalAuction() {
   const int n = 64;
   std::mt19937 gen(4);
@@ -234,5 +249,6 @@ int main() {
   geometricCostRange<1>();
   geometricCostRange<2>();
   underflowedSimplexPrices();
+  costlyMarginalCut();
   verticalAuction();
 }

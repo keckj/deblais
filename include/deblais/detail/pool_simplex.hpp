@@ -874,6 +874,7 @@ namespace deblais::detail {
     }
 
     const Stats &stats() const { return _stats; }
+    double priceBound() const { return _max_cost; }
 
   private:
     const CostPolicy &_cost_fn;
