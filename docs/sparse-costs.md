@@ -3,7 +3,7 @@
 Use a sparse cost matrix when only certain routes are allowed. Its row and
 column indices select routes. Its values give the price for moving one unit
 on each selected route. This example uses SciPy and
-[deblais 1.2.0 or later](getting-started.md#installation).
+[deblais 1.2.1 or later](getting-started.md#installation).
 
 | Unit cost | Target 0 (needs 2) | Target 1 (needs 2) |
 |---|---:|---:|
