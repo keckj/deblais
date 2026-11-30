@@ -808,6 +808,20 @@ namespace deblais::detail {
     double potentialSource(int i) const { return lo(i) + (kk(i) - _kmin) * _big; }
     double potentialTarget(int j) const { return lo(_n1 + j) + (kk(_n1 + j) - _kmin) * _big; }
 
+    /// After full pricing, the vertices behind costly artificial arcs form
+    /// a cut: a real arc entering it would have negative reduced cost. Sum
+    /// the original supplies on that cut to distinguish a shortage from
+    /// roundoff accumulated by subtracting flows during many pivots.
+    bool hasDeficientCut() const {
+      if (_stats.max_artificial_flow == 0) return false;
+      long double supply = 0, demand = 0;
+      for (int i = 0; i < _n1; ++i)
+        if (kk(i) == 1) supply += _mass[i];
+      for (int j = _n1; j < _n; ++j)
+        if (kk(j) == 1) demand -= _mass[j];
+      return demand - supply > (IFLOW ? 0 : 8 * std::numeric_limits<double>::epsilon() * demand);
+    }
+
     const Stats &stats() const { return _stats; }
 
   private:

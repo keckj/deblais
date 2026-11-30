@@ -50,6 +50,29 @@ it; the compile time grows with it. `solve<D>` has no such limit.
 The calls are reentrant, and a solve uses its own threads: do not call
 `solve` from inside an OpenMP parallel region expecting nested speed-ups.
 
+## Precomputed transport costs
+
+```cpp
+deblais::DenseMatrix dense{values, n, m};  // n*m doubles, row-major
+auto p = deblais::solveMatrix(dense, a, b);
+
+deblais::CsrMatrix sparse{data, indptr, indices, nnz, n, m};
+auto q = deblais::solveMatrix(sparse, a, b);
+```
+
+Both views borrow the caller's arrays for the duration of the call. CSR uses
+64-bit signed offsets and column indices, with distinct columns in increasing
+order within each row. Each stored entry is an allowed arc and may have zero
+or negative cost. Omitted entries forbid transport. Infeasible supports throw
+`std::invalid_argument`. All supplied costs must be finite.
+
+The optional marginals default to uniform probabilities. A final
+`MatrixOptions` argument controls `threads`, `flows`, `mass_tolerance` and
+`potentials`. The returned `Plan` uses the caller's indices and mass units.
+Its objective is the sum of mass times arc cost and its geometric exponent
+`p` is NaN. On every allowed arc the potentials satisfy
+`potential_source[i] + potential_target[j] <= cost[i,j]` up to rounding.
+
 ## Grids
 
 ```cpp

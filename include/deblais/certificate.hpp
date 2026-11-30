@@ -81,6 +81,8 @@ namespace deblais {
   template <int D>
   Certificate certify(const Cloud& source, const Cloud& target, const Plan& plan, bool all_pairs = true) {
     const std::size_t n1 = source.size, n2 = target.size;
+    if (!(plan.p > 0) || !std::isfinite(plan.p))
+      throw std::invalid_argument("deblais: certify() requires a geometric cost exponent");
     if (plan.potential_source.size() != n1 || plan.potential_target.size() != n2)
       throw std::invalid_argument("deblais: certify() needs the potentials of the plan");
     const auto cost = [&](std::size_t i, std::size_t j) {

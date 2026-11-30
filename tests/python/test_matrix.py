@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import deblais
+import numpy as np
+import pytest
+from scipy import sparse
+from scipy.optimize import linprog
+
+
+@pytest.mark.parametrize("restricted", [False, True])
+def test_matrix_against_lp(restricted):
+    rng = np.random.default_rng(42)
+    n, m = 11, 8
+    costs = rng.normal(size=(n, m))
+    support = rng.random((n, m)) < 0.4 if restricted else np.ones((n, m), dtype=bool)
+    i, j = np.nonzero(support)
+    initial = rng.random(len(i))
+    initial[(i == 0) | (j == 0)] = 0  # dual constraints also apply to zero-mass sites
+    a = np.bincount(i, initial, minlength=n)
+    b = np.bincount(j, initial, minlength=m)
+    c = costs[i, j]
+    matrix = sparse.coo_array((c, (i, j)), shape=(n, m)) if restricted else costs
+    plan = deblais.solve_matrix(matrix, a, b, threads=2)
+    ref = linprog(c, A_eq=np.vstack((np.eye(n)[i].T, np.eye(m)[j].T)), b_eq=np.r_[a, b])
+    assert ref.success and plan.status == "optimal" and plan.method == "simplex"
+    assert plan.cost == pytest.approx(ref.fun)
+    assert a @ plan.f + b @ plan.g == pytest.approx(ref.fun)
+    assert np.max(plan.f[i] + plan.g[j] - c) < 1e-10
+    assert np.all(support[plan.source, plan.target])
+    assert np.all(plan.mass > 0)
+    np.testing.assert_allclose(plan.dense().sum(0), b, atol=1e-14)
+    np.testing.assert_allclose(plan.dense().sum(1), a, atol=1e-14)
+    assert list(zip(plan.source, plan.target)) == sorted(zip(plan.source, plan.target))
+
+
+def test_sparse_zero_duplicates_and_infeasible():
+    # The only feasible solution uses two explicit zero costs and a duplicate.
+    c = sparse.coo_array(([0., 0., -3., 1.], ([0, 1, 2, 2], [1, 2, 0, 0])), shape=(3, 3))
+    plan = deblais.solve_matrix(c)
+    assert plan.cost == pytest.approx(-2 / 3)
+    np.testing.assert_array_equal(plan.assignment(), [1, 2, 0])
+    np.testing.assert_allclose(plan.map(np.array([1., 2., 3.])), [2., 3., 1.])
+    with pytest.raises(ValueError, match="target values"):
+        plan.map()
+    for a, b in [([1, 1, 2], [1, 2, 1]), ([1, 1, 1], [1, 1 + 1e-10, 1 - 1e-10])]:
+        with pytest.raises(ValueError, match="infeasible"):
+            deblais.solve_matrix(c, a, b)
+    with pytest.raises(ValueError, match="infeasible"):
+        deblais.solve_matrix(sparse.csr_array((2, 2)))
+    # Connected support, all vertices incident; the first two sources share one target.
+    with pytest.raises(ValueError, match="infeasible"):
+        deblais.solve_matrix(sparse.csr_array([[1, 0, 0], [1, 0, 0], [1, 1, 1]]))
+
+
+def test_matrix_validation():
+    for c in [np.ones(2), np.empty((1, 0)), np.ones((2, 2), dtype=complex), [[np.nan]], [[np.inf]]]:
+        with pytest.raises(ValueError):
+            deblais.solve_matrix(c)
+    with pytest.raises(ValueError):
+        deblais.solve_matrix([[1]], [1], [2])
+    with pytest.raises(ValueError):
+        deblais.solve_matrix([[1]], [1, 2])
+    with pytest.raises(ValueError):
+        deblais.solve_matrix([[1]], mass_tolerance=np.nan)
+    p = deblais.solve_matrix([[-2]], potentials=False)
+    assert p.p is None and p.f is None and p.g is None and p.cost == -2
+
+
+def test_sparse_diagonal():
+    n = 10000
+    c = sparse.eye_array(n, format="csr")
+    plan = deblais.solve_matrix(c, threads=2)
+    assert plan.stats["integer_flows"] and plan.cost == pytest.approx(1)
+    np.testing.assert_array_equal(plan.assignment(), np.arange(n))
+
+
+def test_many_sources_one_target():
+    # Subtracting 1/n repeatedly can leave artificial flow on a balanced cut.
+    n = 10000
+    c = sparse.csr_array((np.ones(n), np.zeros(n, dtype=int), np.arange(n + 1)), shape=(n, 1))
+    p = deblais.solve_matrix(c, threads=2)
+    assert p.cost == pytest.approx(1)
+    np.testing.assert_allclose(p.mass, np.full(n, 1 / n))
+
+
+def test_dense_tensor_gradient():
+    torch = pytest.importorskip("torch")
+    c = torch.tensor([[2., -3.], [-1., 2.]], requires_grad=True)
+    a = torch.ones(2, requires_grad=True)
+    plan = deblais.solve_matrix(c, a, torch.ones(2))
+    plan.cost.backward()
+    torch.testing.assert_close(c.grad, plan.dense())
+    torch.testing.assert_close(a.grad, plan.f)
