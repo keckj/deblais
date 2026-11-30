@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 #include <type_traits>
 #include <vector>
 #include "expansion.hpp"
@@ -58,7 +59,20 @@ namespace deblais::detail {
 
     /// Supplies of the n1 sources (>= 0) and of the n2 targets (<= 0), same total mass.
     /// With an integer Flow, the supplies must be integers.
-    void supply(const double *s1, const double *s2) { _s1 = s1, _s2 = s2; }
+    void supply(const double *s1, const double *s2) {
+      _s1 = s1;
+      _s2 = s2;
+      _original_weights = nullptr;
+      _normalize_source = false;
+    }
+
+    // Original weights of the public target, in this solver's index order,
+    // before rounding its normalization. A null pointer means its supplied
+    // weights are unchanged. In a transposed solve the public target is _s1.
+    void normalizedSide(const double* original, bool source_side) {
+      _original_weights = original;
+      _normalize_source = source_side;
+    }
 
     /// Solves for the cost c(x, y), which must be a convex function of x - y.
     template <typename Cost>
@@ -154,6 +168,79 @@ namespace deblais::detail {
       return std::min(_A[i], _B[j]) - std::max(a0, b0);
     }
 
+    // Zero-flow arcs finish the layout for potentials on trailing empty
+    // sites in the low-level line API. The public solve removes these sites.
+    void finishEmptySites(int i, int j) {
+      if (i == _n1 && j < _n2) {
+        _B[_hi[_n1 - 1]] = _A[_n1 - 1];
+        _A[_n1 - 1] = 0;
+        _hi[_n1 - 1] = _n2 - 1;
+      }
+      for (; i < _n1; ++i) _lo[i] = _hi[i] = _n2 - 1;
+    }
+
+    // Compare normalized source and target masses without first rounding the
+    // ratio of their totals. With totals A and B the two numerators are a_i B
+    // and b_j A. Divide only the final shipment by the total opposite the
+    // public source. Powers of two keep the products in its mass units.
+    void normalizedStaircase() {
+      using Wide = Expansion<long double>;
+      auto source = [&](int i) { return _normalize_source && _original_weights ? _original_weights[i] : _s1[i]; };
+      auto target = [&](int j) { return !_normalize_source && _original_weights ? _original_weights[j] : -_s2[j]; };
+      long double sum_a = 0, sum_b = 0;
+      for (int i = 0; i < _n1; ++i) sum_a += source(i);
+      for (int j = 0; j < _n2; ++j) sum_b += target(j);
+      if (!(sum_a > 0 && sum_b > 0))
+        throw std::invalid_argument("deblais: normalization requires positive mass on both sides");
+      const int ea = std::ilogb(sum_a), eb = std::ilogb(sum_b);
+      auto scaled = [](double value, int exponent) {
+        const long double result = std::scalbn((long double)value, exponent);
+        if (value > 0 && result == 0)
+          throw std::underflow_error("deblais: normalized line mass is below the working range");
+        return result;
+      };
+      Wide a_total, b_total;
+      for (int i = 0; i < _n1; ++i) a_total.add(scaled(source(i), -ea));
+      for (int j = 0; j < _n2; ++j) b_total.add(scaled(target(j), -eb));
+      const int output_exponent = _normalize_source ? eb : ea;
+      const long double denominator = _normalize_source ? a_total.value() : b_total.value();
+      auto shipment = [denominator](long double numerator) {
+        const double mass = (double)(numerator / denominator);
+        if (numerator > 0 && mass == 0)
+          throw std::underflow_error("deblais: positive normalized line shipment is below the floating-point range");
+        return mass;
+      };
+
+      Wide residual;
+      int i = 0, j = 0;
+      long double remaining = 0;
+      while (i < _n1 && j < _n2) {
+        long double a = remaining, b = -remaining;
+        if (remaining <= 0) {
+          _lo[i] = j;
+          const long double weight = scaled(source(_sx[i].i), output_exponent - ea);
+          a = weight * b_total.value();
+          residual.addScaled(b_total, weight);
+        }
+        if (remaining >= 0) {
+          const long double weight = scaled(target(_sy[j].i), output_exponent - eb);
+          b = weight * a_total.value();
+          residual.addScaled(a_total, -weight);
+        }
+        remaining = residual.value();
+        if (remaining <= 0) {
+          _A[i] = shipment(a);
+          _hi[i++] = j;
+        }
+        if (remaining >= 0) _B[j++] = shipment(b);
+      }
+      if (remaining != 0 ||
+          std::any_of(_sx.begin() + i, _sx.end(), [&](const Key& k) { return source(k.i) > 0; }) ||
+          std::any_of(_sy.begin() + j, _sy.end(), [&](const Key& k) { return target(k.i) > 0; }))
+        throw std::runtime_error("deblais: could not normalize the two line marginals to working precision");
+      finishEmptySites(i, j);
+    }
+
     // Merge in sorted order. Each shipment exhausts a source or a target:
     // store the last shipment of row i in A[i], and every earlier one in B[j]
     // (unique, since it exhausts column j). No per-arc allocation is needed.
@@ -162,6 +249,10 @@ namespace deblais::detail {
       _hi.resize(_n1);
       _A.assign(_n1, 0);
       _B.assign(_n2, 0);
+      if (_original_weights) {
+        normalizedStaircase();
+        return;
+      }
       Expansion<double> residual;
       int i = 0, j = 0;
       double remaining = 0;
@@ -180,18 +271,15 @@ namespace deblais::detail {
         }
         if (remaining >= 0) _B[j++] = b;
       }
-      // Rescaling can leave a rounding discrepancy in the input totals.
-      // Complete the staircase with zero-flow arcs to define all potentials.
-      if (i == _n1 && _hi[_n1 - 1] + 1 < _n2) {
-        _B[_hi[_n1 - 1]] = _A[_n1 - 1];
-        _A[_n1 - 1] = 0;
-        _hi[_n1 - 1] = _n2 - 1;
-      }
-      if (j == _n2 && remaining > 0) {
-        _A[i] = _B[_n2 - 1];
-        _hi[i++] = _n2 - 1;
-      }
-      for (; i < _n1; ++i) _lo[i] = _hi[i] = _n2 - 1;
+      // Preserve the usual single merge for exactly balanced inputs. A
+      // rounding discrepancy at the end can move real mass across a long
+      // interval even when it is below one ulp of the last atom.
+      if (remaining != 0 ||
+          std::any_of(_sx.begin() + i, _sx.end(), [&](const Key& k) { return _s1[k.i] > 0; }) ||
+          std::any_of(_sy.begin() + j, _sy.end(), [&](const Key& k) { return _s2[k.i] < 0; }))
+        normalizedStaircase();
+      else
+        finishEmptySites(i, j);
     }
 
     // Parallel sample sort of the points by coordinate (ties by index).
@@ -445,7 +533,8 @@ namespace deblais::detail {
           _v[j] = (double)(c((long double)_sx[i].k, (long double)_sy[j].k) + _u[i]);
     }
 
-    const double *_x, *_y, *_s1 = nullptr, *_s2 = nullptr;
+    const double *_x, *_y, *_s1 = nullptr, *_s2 = nullptr, *_original_weights = nullptr;
+    bool _normalize_source = false;
     int _n1, _n2;
     double _cost;
     bool _has_pot;
