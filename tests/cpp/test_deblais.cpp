@@ -743,6 +743,34 @@ namespace {
     CHECK(thrown);
   }
 
+  void matrixCosts() {
+    const double dense[] = {7, -2, 0, 3, 5, 0};
+    const double a[] = {2, 1}, b[] = {0, 1, 2};
+    const Plan p = deblais::solveMatrix(deblais::DenseMatrix{dense, 2, 3}, a, b);
+    CHECK(p.status == deblais::Status::optimal);
+    CHECK(p.cost == -2);
+    CHECK(std::isnan(p.p));
+    CHECK(p.stats.integer_flows);
+    CHECK(p.mass == std::vector<double>({1, 1, 1}));
+    for (int i = 0; i < 2; ++i)
+      for (int j = 0; j < 3; ++j) CHECK(p.potential_source[i] + p.potential_target[j] <= dense[3*i+j]);
+
+    const std::int64_t offsets[] = {0, 2, 3}, columns[] = {1, 2, 2};
+    const double data[] = {-2, 0, 0};
+    const deblais::CsrMatrix sparse{data, offsets, columns, 3, 2, 3};
+    const Plan q = deblais::solveMatrix(sparse, a, b);
+    CHECK(q.cost == p.cost && q.source == p.source && q.target == p.target && q.mass == p.mass);
+    const double impossible[] = {1, 1, 1};
+    CHECK(throws<std::invalid_argument>([&] { deblais::solveMatrix(sparse, a, impossible); }));
+    const std::int64_t invalid[] = {0, 4, 3};
+    CHECK(throws<std::invalid_argument>([&] {
+      deblais::solveMatrix(deblais::CsrMatrix{data, invalid, columns, 3, 2, 3}, a, b);
+    }));
+    CHECK(throws<std::invalid_argument>([&] {
+      deblais::certify<1>(Cloud(a, 2), Cloud(b, 3), q);
+    }));
+  }
+
   void weightedLocalAuction() {
     constexpr int n = 64;
     std::vector<double> xy(2 * n);
@@ -776,7 +804,7 @@ namespace {
 
 int main() {
   const std::pair<const char*, std::function<void()>> tests[] = {
-      {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
+      {"matrix costs", matrixCosts}, {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
       {"weighted local auction", weightedLocalAuction}, {"auction race", auctionRace},       {"cancelled pricing", cancelledPricing}, {"finest auction", finestAuction},
 #ifdef _OPENMP
       {"restricted team", restrictedTeamSweep},

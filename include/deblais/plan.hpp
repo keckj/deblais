@@ -75,7 +75,7 @@ namespace deblais {
      * power p: the squared Wasserstein-2 distance for the default p = 2.
      */
     double cost = 0;
-    /** @brief Exponent of the cost, Options::p of the solve. */
+    /** @brief Geometric cost exponent. NaN for precomputed matrix costs. */
     double p = 2;
 
     /** @brief Index of the source point of every arc. */

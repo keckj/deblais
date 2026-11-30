@@ -123,6 +123,20 @@ Two images, empty pixels included:
 plan = deblais.solve_grid(image_a, image_b)  # same total mass, any shapes
 ```
 
+For precomputed costs, pass a dense array or a SciPy sparse matrix to
+`solve_matrix`. In a sparse matrix each stored entry allows transport,
+including an explicitly stored zero. The result is optimal on that support.
+For a dense squared-distance matrix in any point dimension:
+
+```python
+x, y = rng.random((300, 1024)), rng.random((400, 1024))
+C = (x * x).sum(1)[:, None] + (y * y).sum(1) - 2 * (x @ y.T)
+plan = deblais.solve_matrix(C)  # uniform marginals by default
+```
+
+Storing dense float64 costs takes `8 * n * m` bytes (800 MB for
+10,000 by 10,000). The sparse solver scans the stored arcs directly.
+
 With PyTorch, as a loss:
 
 ```python

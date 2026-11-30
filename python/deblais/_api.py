@@ -9,7 +9,7 @@ import numpy as np
 
 from . import _core, _openmp
 
-__all__ = ["Plan", "solve", "solve_grid", "wasserstein2", "tune", "recipe", "openmp_info"]
+__all__ = ["Plan", "solve", "solve_grid", "solve_matrix", "wasserstein2", "tune", "recipe", "openmp_info"]
 
 
 def _is_torch(v: Any) -> bool:
@@ -56,7 +56,7 @@ class Plan:
     :ivar potential_target: Kantorovich potential \(g\) of the targets, or None.
         \(f_i + g_j \le |x_i - y_j|^p\) for every pair, with equality on
         the arcs, and \(\mathrm{cost} = \sum_i a_i f_i + \sum_j b_j g_j\).
-    :ivar p: exponent of the cost, the ``p`` of `solve`.
+    :ivar p: geometric cost exponent, or None for `solve_matrix`.
     :ivar status: ``"optimal"``, or ``"stalled"`` when optimality is only
         certified up to ``stats["max_violation"]`` (rounding).
     :ivar method: the method that ran: ``"line"``, ``"simplex"``,
@@ -133,6 +133,8 @@ class Plan:
             zero mass are NaN.
         """
         y = self._y if y is None else y
+        if y is None:
+            raise ValueError("deblais: pass target values to map(y) for a matrix plan")
         if _is_torch(self.mass):
             import torch
 
@@ -241,7 +243,43 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
     r = _core.solve(px, py, ma, mb, method, flows, int(threads), bool(potentials), float(mass_tolerance),
                     int(sweeps), int(cell), bool(auction), bool(reverse_bids), int(pool), int(helpers),
                     int(min_size), orientation, float(p), bool(race_auction))
-    return _plan(r, x, y, a, b, px, py, float(p))
+    return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, float(p))
+
+
+def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
+                 potentials: bool = True, mass_tolerance: float = 1e-6) -> Plan:
+    """Solve balanced transport with a precomputed rectangular cost matrix.
+
+    Pass a dense real array, a dense PyTorch tensor, or a SciPy sparse matrix
+    or sparse array. Costs may be negative and must be finite. For sparse
+    inputs only stored entries are allowed arcs, including explicit zeros.
+    Duplicate entries are summed following SciPy convention. The network
+    simplex prices the stored arcs directly. An infeasible support raises ValueError.
+
+    The marginals, flow units, threads and potentials follow `solve`. Omitted
+    marginals are uniform probabilities. The returned plan has `p=None` and
+    its cost is the sum of shipped mass times the supplied arc cost. For a
+    dense PyTorch cost, its gradient is the transport plan.
+    """
+    sparse = hasattr(cost, "tocsr")
+    if sparse:
+        matrix = cost.tocsr()
+        if not matrix.has_canonical_format:
+            matrix = matrix.copy()
+            matrix.sum_duplicates()
+        values = matrix.data
+    else:
+        matrix = cost.detach().cpu().numpy() if _is_torch(cost) else np.asarray(cost)
+        values = matrix
+    if len(matrix.shape) != 2 or np.iscomplexobj(values):
+        raise ValueError("deblais: cost must be a two-dimensional real matrix")
+    n, m = matrix.shape
+    args = (_masses(a, n, "a"), _masses(b, m, "b"), flows, int(threads), bool(potentials), float(mass_tolerance))
+    if sparse:
+        r = _core.solve_csr(values, matrix.indptr, matrix.indices, n, m, *args)
+    else:
+        r = _core.solve_dense(matrix, *args)
+    return _plan(r, cost, None, a, b, (n, m), None, None)
 
 
 def _grid_points(shape: tuple, spacing, origin, name: str) -> np.ndarray:
@@ -311,9 +349,9 @@ def _inputs(x, y, a, b):
     return px, py, _masses(a, px.shape[0], "a"), _masses(b, py.shape[0], "b")
 
 
-def _plan(r: dict, x, y, a, b, px: np.ndarray, py: np.ndarray, p: float = 2) -> Plan:
+def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | None) -> Plan:
     """The Plan of a result of the core, in the type of the inputs."""
-    fields = dict(status=r["status"], method=r["method"], shape=(px.shape[0], py.shape[0]), stats=r["stats"], p=p)
+    fields = dict(status=r["status"], method=r["method"], shape=shape, stats=r["stats"], p=p)
     source, target = r["source"].astype(np.int64), r["target"].astype(np.int64)
 
     like = next((v for v in (x, y, a, b) if _is_torch(v)), None)
@@ -338,14 +376,18 @@ def _plan(r: dict, x, y, a, b, px: np.ndarray, py: np.ndarray, p: float = 2) -> 
     cost = torch.as_tensor(r["cost"], **to)
     grads = [v for v in (x, y, a, b) if _is_torch(v) and v.requires_grad]
     if grads:
-        tx = torch.as_tensor(x, **to).reshape(px.shape)
-        ty = torch.as_tensor(y, **to).reshape(py.shape)
-        sq = ((tx[src] - ty[tgt]) ** 2).sum(-1)
-        if p != 2:
-            # |x - y|^p, with a zero gradient where the points coincide (no NaN for p <= 1)
-            pos = sq > 0
-            sq = torch.where(pos, torch.where(pos, sq, torch.ones_like(sq)) ** (p / 2), torch.zeros_like(sq))
-        cost = (mass * sq).sum()
+        if p is None:
+            if _is_torch(x) and x.requires_grad:
+                cost = (mass * x[src, tgt].to(**to)).sum()
+        else:
+            tx = torch.as_tensor(x, **to).reshape(shape[0], -1)
+            ty = torch.as_tensor(y, **to).reshape(py.shape)
+            sq = ((tx[src] - ty[tgt]) ** 2).sum(-1)
+            if p != 2:
+                # |x - y|^p, with a zero gradient where the points coincide (no NaN for p <= 1)
+                pos = sq > 0
+                sq = torch.where(pos, torch.where(pos, sq, torch.ones_like(sq)) ** (p / 2), torch.zeros_like(sq))
+            cost = (mass * sq).sum()
         for m, pot, name in ((a, f, "a"), (b, g, "b")):
             if _is_torch(m) and m.requires_grad:
                 if pot is None:
@@ -353,7 +395,7 @@ def _plan(r: dict, x, y, a, b, px: np.ndarray, py: np.ndarray, p: float = 2) -> 
                 mm = m.to(**to)
                 cost = cost + ((mm - mm.detach()) * pot).sum()
     return Plan(cost=cost, source=src, target=tgt, mass=mass, potential_source=f, potential_target=g,
-                _y=torch.as_tensor(y, **to).reshape(py.shape).detach(), **fields)
+                _y=None if py is None else torch.as_tensor(y, **to).reshape(py.shape).detach(), **fields)
 
 
 def wasserstein2(x, y, a=None, b=None, **options):
@@ -424,7 +466,7 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
                    int(o["helpers"]), int(o["min_size"]), o["orientation"], float(o["p"]), float(max_seconds),
                    float(margin), bool(o["race_auction"]))
     return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
-                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, px, py, float(o["p"])))
+                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, float(o["p"])))
 
 
 def recipe(dim: int, n: int, m: int, p: float = 2) -> dict:

@@ -65,14 +65,18 @@ namespace {
     throw py::value_error("deblais: unknown orientation '" + s + "' (auto, as_given, swapped)");
   }
 
-  deblais::Cloud cloud(const Array& points, const py::object& masses, Array& keep, const char* who) {
-    if (points.ndim() != 2) throw py::value_error(std::string("deblais: the ") + who + " points must be a 2D array");
-    const std::size_t n = (std::size_t)points.shape(0);
-    if (masses.is_none()) return deblais::Cloud(points.data(), n);
+  const double* marginal(const py::object& masses, std::size_t n, Array& keep, const char* who) {
+    if (masses.is_none()) return nullptr;
     keep = Array::ensure(masses);
     if (!keep || keep.ndim() != 1 || (std::size_t)keep.shape(0) != n)
       throw py::value_error(std::string("deblais: the ") + who + " masses must be a 1D array with one mass per point");
-    return deblais::Cloud(points.data(), n, keep.data());
+    return keep.data();
+  }
+
+  deblais::Cloud cloud(const Array& points, const py::object& masses, Array& keep, const char* who) {
+    if (points.ndim() != 2) throw py::value_error(std::string("deblais: the ") + who + " points must be a 2D array");
+    const std::size_t n = (std::size_t)points.shape(0);
+    return deblais::Cloud(points.data(), n, marginal(masses, n, keep, who));
   }
 
   deblais::Options options(const std::string& method_, const std::string& flows_, int threads, bool potentials,
@@ -144,6 +148,42 @@ namespace {
     }
     r["stats"] = stats;
     return r;
+  }
+
+  template <class Matrix>
+  py::dict matrixResult(Matrix matrix, const py::object& a, const py::object& b, const std::string& flow_mode,
+                        int threads, bool potentials, double mass_tolerance) {
+    Array ka, kb;
+    const auto* supply = marginal(a, matrix.rows, ka, "source");
+    const auto* demand = marginal(b, matrix.cols, kb, "target");
+    const deblais::MatrixOptions opts{flows(flow_mode), threads, potentials, mass_tolerance};
+    deblais::Plan plan;
+    {
+      py::gil_scoped_release release;
+      plan = deblais::solveMatrix(matrix, supply, demand, opts);
+    }
+    return result(plan);
+  }
+
+  py::dict solveDense(const Array& c, const py::object& a, const py::object& b, const std::string& flow_mode,
+                      int threads, bool potentials, double mass_tolerance) {
+    if (c.ndim() != 2 || c.shape(0) >= (1 << 29) || c.shape(1) >= (1 << 29))
+      throw py::value_error("deblais: expected a two-dimensional cost matrix with dimensions below 2^29");
+    return matrixResult(deblais::DenseMatrix{c.data(), (int)c.shape(0), (int)c.shape(1)},
+                        a, b, flow_mode, threads, potentials, mass_tolerance);
+  }
+
+  using Indices = py::array_t<std::int64_t, py::array::c_style | py::array::forcecast>;
+
+  py::dict solveCsr(const Array& values, const Indices& offsets, const Indices& indices, int rows, int cols,
+                    const py::object& a, const py::object& b, const std::string& flow_mode,
+                    int threads, bool potentials, double mass_tolerance) {
+    if (offsets.ndim() != 1 || indices.ndim() != 1 || values.ndim() != 1 ||
+        offsets.size() != (py::ssize_t)rows + 1 || indices.size() != values.size())
+      throw py::value_error("deblais: invalid CSR array lengths");
+    return matrixResult(deblais::CsrMatrix{values.data(), offsets.data(), indices.data(),
+                                           (std::size_t)values.size(), rows, cols},
+                        a, b, flow_mode, threads, potentials, mass_tolerance);
   }
 
   py::dict solve(const Array& x, const Array& y, const py::object& a, const py::object& b, const std::string& method_,
@@ -220,6 +260,8 @@ PYBIND11_MODULE(_core, m) {
 #else
   m.attr("openmp") = false;
 #endif
+  m.def("solve_dense", &solveDense);
+  m.def("solve_csr", &solveCsr);
   m.def("solve", &solve, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("method"), py::arg("flows"),
         py::arg("threads"), py::arg("potentials"), py::arg("mass_tolerance"), py::arg("sweeps"), py::arg("cell"),
         py::arg("auction"), py::arg("reverse_bids"), py::arg("pool"), py::arg("helpers"), py::arg("min_size"),

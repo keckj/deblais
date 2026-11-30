@@ -7,6 +7,8 @@ start with [Getting started](getting-started.md) and [Concepts](concepts.md).
 
 ::: deblais.solve
 
+::: deblais.solve_matrix
+
 ::: deblais.solve_grid
 
 ::: deblais.wasserstein2

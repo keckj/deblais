@@ -206,24 +206,12 @@ namespace deblais {
       bool integral = true;      ///< all the masses are integers
     };
 
-    template <int D>
-    Side readSide(const Cloud& c, const char* name) {
-      const std::string who(name);
-      if (c.size == 0) throw std::invalid_argument("deblais: the " + who + " cloud is empty");
-      if (c.size >= (std::size_t)1 << 29) throw std::invalid_argument("deblais: the " + who + " cloud has 2^29 points or more");
-      if (!c.points) throw std::invalid_argument("deblais: the " + who + " points are null");
-      const int n = (int)c.size;
-      bool finite = true;
-      DEBLAIS_OMP(parallel for schedule(static) reduction(&& : finite) if (n >= 100000))
-      for (int i = 0; i < n; ++i)
-        for (int d = 0; d < D; ++d) finite = finite && std::isfinite(c.points[(std::size_t)i * D + d]);
-      if (!finite) throw std::invalid_argument("deblais: the " + who + " points contain a NaN or an infinite coordinate");
-
+    inline Side readMasses(int n, const double* masses, const std::string& who) {
       Side s;
-      if (!c.masses) {
-        s.index.resize(c.size);
+      if (!masses) {
+        s.index.resize(n);
         std::iota(s.index.begin(), s.index.end(), 0);
-        s.mass.assign(c.size, 1.0 / (double)c.size);
+        s.mass.assign(n, 1.0 / (double)n);
         s.total = 1;
         s.integral = false;
         return s;
@@ -231,7 +219,7 @@ namespace deblais {
       long double total = 0;
       double first = 0;
       for (int i = 0; i < n; ++i) {
-        const double m = c.masses[i];
+        const double m = masses[i];
         if (!(m >= 0) || !std::isfinite(m))
           throw std::invalid_argument("deblais: the " + who + " masses must be finite and non negative");
         if (m == 0) continue;
@@ -247,6 +235,22 @@ namespace deblais {
       return s;
     }
 
+    template <int D>
+    Side readSide(const Cloud& c, const char* name) {
+      const std::string who(name);
+      if (c.size == 0) throw std::invalid_argument("deblais: the " + who + " cloud is empty");
+      if (c.size >= (std::size_t)1 << 29) throw std::invalid_argument("deblais: the " + who + " cloud has 2^29 points or more");
+      if (!c.points) throw std::invalid_argument("deblais: the " + who + " points are null");
+      const int n = (int)c.size;
+      bool finite = true;
+      DEBLAIS_OMP(parallel for schedule(static) reduction(&& : finite) if (n >= 100000))
+      for (int i = 0; i < n; ++i)
+        for (int d = 0; d < D; ++d) finite = finite && std::isfinite(c.points[(std::size_t)i * D + d]);
+      if (!finite) throw std::invalid_argument("deblais: the " + who + " points contain a NaN or an infinite coordinate");
+
+      return readMasses(n, c.masses, who);
+    }
+
     /// Brings the masses of both sides to the flow units of the solver.
     /// Returns the mass of one flow unit, in the units of the caller.
     ///   - uniform masses on both sides: integers n2 / g and n1 / g (g: gcd),
@@ -256,16 +260,16 @@ namespace deblais {
     ///     optimization, then recover exact flows in these units;
     ///   - otherwise reals, the targets being rescaled to the total of the sources.
     /// Sets integer when the plan must carry integer multiples of the returned unit.
-    inline double balance(Side& s, Side& t, const Options& o, double limit, bool& integer) {
+    inline double balance(Side& s, Side& t, Flows flows, double mass_tolerance, double limit, bool& integer) {
       const double gap = std::abs(s.total - t.total), scale = std::max(s.total, t.total);
-      if (gap > o.mass_tolerance * scale)
+      if (gap > mass_tolerance * scale)
         throw std::invalid_argument("deblais: the total masses differ (" + std::to_string(s.total) + " and " +
                                     std::to_string(t.total) + "): the problem must be balanced");
       // Uniform masses on clouds of different sizes: real flows by default. The
       // integer masses n2 / g and n1 / g make most pivots degenerate (200 000
       // and 800 000 points: 1.3 to 2.6 times slower than with real flows).
       const bool uneven = s.uniform && t.uniform && s.mass.size() != t.mass.size();
-      const bool want = o.flows == Flows::integer || (o.flows == Flows::automatic && !uneven);
+      const bool want = flows == Flows::integer || (flows == Flows::automatic && !uneven);
       if (want && s.uniform && t.uniform) {
         const std::size_t n1 = s.mass.size(), n2 = t.mass.size(), g = std::gcd(n1, n2);
         const double total = (double)(n1 / g) * (double)n2;
@@ -280,7 +284,7 @@ namespace deblais {
         integer = true;
         return 1;
       }
-      if (o.flows == Flows::integer)
+      if (flows == Flows::integer)
         throw std::invalid_argument("deblais: Flows::integer needs uniform or integer masses, of a total below " +
                                     std::to_string(limit));
       integer = false;
@@ -878,7 +882,7 @@ namespace deblais {
     const bool line = r.method == Method::line;
     const double limit = line ? 9007199254740992.0 : (double)(std::numeric_limits<std::int32_t>::max() / 4);
     bool integer = false;
-    const double unit = detail::balance(s, t, options, limit, integer);
+    const double unit = detail::balance(s, t, options.flows, options.mass_tolerance, limit, integer);
     plan.stats.integer_flows = integer;
 
     detail::Raw raw;
