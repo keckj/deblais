@@ -949,6 +949,61 @@ namespace {
     CHECK(plan.status == deblais::Status::optimal && plan.cost == 1);
   }
 
+  void matrixMarginalCuts() {
+    // All four free routes have positive endpoints. Their two components
+    // have opposite mass imbalances of 2^-54, so a paid shipment is forced.
+    const double tiny = std::ldexp(1., -54), price = 1 / tiny;
+    const double sources[] = {tiny, 1, 1}, targets[] = {1, tiny, 1};
+    const double costs[] = {0, price, price, 0, price, price, price, 0, 0};
+    std::array<int, 3> rows{0, 1, 2};
+    do {
+      std::array<int, 3> cols{0, 1, 2};
+      do {
+        double a[3], b[3], dense[9];
+        std::vector<std::int64_t> offsets{0}, columns;
+        for (int i = 0; i < 3; ++i) {
+          a[i] = sources[rows[i]];
+          b[i] = targets[cols[i]];
+          for (int j = 0; j < 3; ++j) {
+            dense[3*i+j] = costs[3*rows[i]+cols[j]];
+            if (dense[3*i+j] == 0) columns.push_back(j);
+          }
+          offsets.push_back(columns.size());
+        }
+        const auto plan = deblais::solveMatrix(deblais::DenseMatrix{dense, 3, 3}, a, b);
+        CHECK(plan.status == deblais::Status::optimal && plan.cost == 1);
+        double paid = 0;
+        for (std::size_t k = 0; k < plan.size(); ++k)
+          if (dense[3*plan.source[k]+plan.target[k]] != 0) paid += plan.mass[k];
+        CHECK(paid == tiny);
+        const double free_prices[4]{};
+        CHECK(throws<std::invalid_argument>([&] {
+          deblais::solveMatrix(deblais::CsrMatrix{free_prices, offsets.data(), columns.data(), 4, 3, 3}, a, b);
+        }));
+      } while (std::next_permutation(cols.begin(), cols.end()));
+    } while (std::next_permutation(rows.begin(), rows.end()));
+
+    // Both totals round to two. The exact target normalization still
+    // requires an off-diagonal shipment of 2^-53 / (1 + 2^-53).
+    const double a[] = {1, 1}, b[] = {1, std::nextafter(1., 2.)};
+    const auto plan = deblais::solveCost(2, 2, [](int i, int j) { return i == j ? 0. : std::ldexp(1., 60); }, a, b);
+    CHECK(plan.status == deblais::Status::optimal && plan.cost == std::nextafter(128., 0.));
+
+    const std::int64_t offsets[] = {0, 1, 2}, columns[] = {0, 1};
+    const double diagonal[] = {0, 0};
+    CHECK(throws<std::invalid_argument>([&] {
+      deblais::solveMatrix(deblais::CsrMatrix{diagonal, offsets, columns, 2, 2, 2}, a, b);
+    }));
+
+    // Both normalized target masses round well, but the positive flow
+    // forced across the diagonal is smaller than the least binary64 value.
+    const double u = std::numeric_limits<double>::denorm_min(), source[] = {u, 1}, target[] = {u, b[1]};
+    const double prices[] = {0, 1, 1, 0};
+    CHECK(throws<std::range_error>([&] {
+      deblais::solveMatrix(deblais::DenseMatrix{prices, 2, 2}, source, target);
+    }));
+  }
+
   void weightedLocalAuction() {
     constexpr int n = 64;
     std::vector<double> xy(2 * n);
@@ -983,7 +1038,7 @@ namespace {
 int main() {
   const std::pair<const char*, std::function<void()>> tests[] = {
       {"custom costs", customCosts}, {"matrix costs", matrixCosts}, {"mixed-scale matrix costs", mixedScaleMatrixCosts}, {"certificates", certificates},     {"methods agree", methodsAgree}, {"automatic mode", automaticMode},
-      {"weighted local auction", weightedLocalAuction}, {"auction race", auctionRace},       {"cancelled pricing", cancelledPricing}, {"finest auction", finestAuction},
+      {"matrix marginal cuts", matrixMarginalCuts}, {"weighted local auction", weightedLocalAuction}, {"auction race", auctionRace},       {"cancelled pricing", cancelledPricing}, {"finest auction", finestAuction},
 #ifdef _OPENMP
       {"restricted team", restrictedTeamSweep},
 #endif
