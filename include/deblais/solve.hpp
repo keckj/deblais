@@ -283,7 +283,11 @@ namespace deblais {
         const std::size_t n1 = s.mass.size(), n2 = t.mass.size(), g = std::gcd(n1, n2);
         const double total = (double)(n1 / g) * (double)n2;
         const double unit = s.total / total;
-        if (total < limit && unit > 0) {
+        // A subnormal flow unit can round by a large fraction. Multiplying
+        // it back must recover the uniform source mass in the caller's units.
+        const bool representable = std::isnormal(unit) ||
+            (unit > 0 && (long double)unit * (n2 / g) == s.mass.front());
+        if (total < limit && representable) {
           std::fill(s.mass.begin(), s.mass.end(), (double)(n2 / g));
           std::fill(t.mass.begin(), t.mass.end(), (double)(n1 / g));
           integer = true;
