@@ -67,6 +67,36 @@ plan.dense()        # dense matrix, small problems only
 plan.assignment()   # sigma with x[i] -> y[sigma[i]], when the plan is a matching
 ```
 
+### Choosing a cost
+
+| Input | Python entry point | How costs are evaluated |
+|---|---|---|
+| Point clouds with a Euclidean distance raised to a power | `solve(x, y, p=...)` | Geometric solver with dimension-specific optimizations |
+| Point clouds with a custom formula or a dimension beyond `deblais.max_dim` | `solve_jit(x, y, cost=...)` | C++17 kernel specialized for the dimension, evaluated in blocks on the CPU |
+| Dense cost array or tensor | `solve_matrix(C, a, b)` | CPU network simplex using the supplied matrix entries |
+| SciPy sparse cost matrix | `solve_matrix(C, a, b)` | Only stored arcs are allowed. An explicit zero permits free transport. An infeasible support raises `ValueError`. |
+
+For JIT costs, pass a trusted C++ lambda accepting two pointers to the
+original float64 coordinates. The compile-time constant `D` gives the length
+of each point. Return a deterministic, finite cost for every pair. The
+kernel can be called concurrently. Omitting `cost` selects squared Euclidean
+distance. With a custom kernel, PyTorch supports gradients with respect to
+the masses when potentials are enabled. Coordinate gradients are available
+for the default squared cost.
+
+The compiled kernel is cached in memory and under `$XDG_CACHE_HOME/deblais/jit`
+(default `~/.cache/deblais/jit`). Changing point values, cloud sizes or masses
+reuses the kernel. A different dimension or lambda source gets a separate
+entry. To clear the current process's cache and the shared disk cache:
+
+```python
+removed = deblais.clear_jit_cache()  # number of compiled libraries removed
+```
+
+The purge waits for active compilations. Running solves and kernels already
+loaded by other processes remain usable. For native C++ callers, see the
+[callable cost overloads](cpp.md#callable-costs).
+
 ### Images and volumes
 
 When the masses sit on the cells of a grid (an image, a volume, a histogram),
