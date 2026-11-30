@@ -5,7 +5,7 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
-## 1.2.1 (unreleased)
+## 1.2.1 (2026-12-01)
 
 This is the first 1.2 release on PyPI. It includes dense and CSR cost matrices,
 C++ callable costs and Python JIT costs for arbitrary dimensions, including
@@ -20,21 +20,34 @@ the 1.2.0 section below.
 - The verifier accumulates reduced costs before rounding the gap for display.
   On two clouds separated by `2^28`, it now detects the two extra units
   of squared cost in the swapped plan at zero tolerance.
+- The full certificate checks each site's marginal relative to its own mass.
+  Its objective and marginal sums retain rounding residuals, including when
+  the two input totals differ or the potentials share a large offset.
 - Geometric simplex pricing tightens its final reduced-cost threshold when a
   distant point makes the usual threshold large relative to the cost shipped.
 - A geometric solve retries with exactly representable shifts when centering
   merges distinct points. The simplex checks small real marginal masses
-  individually. On the line, the merge retains small positive flows.
+  individually. On the line, the merge retains small positive flows and
+  checks the returned potentials in linear time after sorting.
 - Local auctions can terminate on clouds with a constant first coordinate.
   Geometric distances with a positive power avoid overflow and underflow
   from squaring coordinates before taking the requested power.
 - Dense, CSR and callable solvers check their duals in the original cost
   units. They can refine an uncertain solution and report `stalled` when
   the objective remains numerically unresolved.
+- Sparse matrix solves detect insufficient capacity on a set of routes even
+  when the missing flow is a tiny fraction of the total mass. A second
+  simplex pass with higher-precision flow updates recovers small shipments
+  when ordinary arithmetic loses a positive marginal.
+- Normalizing unequal mass totals preserves representable target masses,
+  including when their scaling factor overflows or underflows in double
+  precision. Swapped solves use the original source's mass units.
 - PyTorch preserves the native objective with gradients enabled, including
   mixed input types, and differentiates the target mass normalization.
   Point clouds, masses and dense cost matrices accept bfloat16 tensors.
   `Plan.assignment()` checks both endpoints of the permutation.
+  `Plan.map()` retains representable barycentres for half-precision inputs
+  and for rows with very different mass and coordinate scales.
 - Symox JIT costs support expressions containing named constants. SymPy
   periodic costs preserve the sign convention of `Mod`.
   Eviction and `clear_jit_cache()` release compiled libraries once the last
