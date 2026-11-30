@@ -97,10 +97,10 @@ namespace deblais {
      */
     optimal,
     /**
-     * @brief The plan is feasible, and optimal up to rounding.
+     * @brief The plan is feasible. Its optimality could not be confirmed.
      *
-     * The last pricing pass found arcs that violate optimality by less than
-     * Stats::max_violation, which the simplex cannot use in double precision.
+     * Pricing or the subsequent numerical checks could not establish optimality
+     * at the available precision.
      */
     stalled,
   };
@@ -217,7 +217,7 @@ namespace deblais {
     bool integer_flows = false;
     /** @brief True when the solver ran on the swapped problem (see Orientation). */
     bool swapped = false;
-    /** @brief Largest violation of the reduced costs when the status is Status::stalled, 0 otherwise. */
+    /** @brief Largest pricing violation or occupied-arc slack recorded before a numerical stall. */
     double max_violation = 0;
     /** @brief Winning auction setting, empty when only one solve ran. */
     std::optional<bool> auction_won;

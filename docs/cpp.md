@@ -69,6 +69,7 @@ or negative cost. Omitted entries forbid transport. Infeasible supports throw
 The optional marginals default to uniform probabilities. A final
 `MatrixOptions` argument controls `threads`, `flows`, `mass_tolerance` and
 `potentials`. The returned `Plan` uses the caller's indices and mass units.
+The matrix solver checks the returned marginals and verifies the dual on the allowed routes. A `stalled` status means it could not confirm optimality.
 Its objective is the sum of mass times arc cost and its geometric exponent
 `p` is NaN. On every allowed arc the potentials satisfy
 `potential_source[i] + potential_target[j] <= cost[i,j]` up to rounding.
@@ -182,7 +183,7 @@ result. `tune` measures them on your clouds: see [Tuning](#tuning).
 
 ```cpp
 struct Plan {
-  Status status;                        // optimal, or stalled (optimal up to rounding)
+  Status status;                        // optimal, or stalled (feasible, optimality unconfirmed)
   Method method;                        // the method that ran, never automatic
   double cost;                          // sum of mass[k] times the unit price of arc k
   double p;                             // geometric exponent, NaN for matrix or callable costs
@@ -195,9 +196,9 @@ struct Plan {
 };
 ```
 
-The potentials satisfy \(f_i + g_j \le C_{ij}\) for every allowed pair, with
+For a plan with status `optimal`, the potentials satisfy \(f_i + g_j \le C_{ij}\) for every allowed pair, with
 equality on the arcs, and `cost` \(= \sum_i a_i f_i + \sum_j b_j g_j\) (with
-the rescaled \(b\)).
+the rescaled \(b\)), up to floating-point rounding.
 
 `Stats` holds the counters of the solve: `seconds`, `seconds_start`
 (ordering of the points and multiscale start), `pivots` and `passes` of the
