@@ -269,6 +269,11 @@ The default relative tolerance is `1e-9`. [Certificate diagnostics](https://keck
 
 ## Performance
 
+The figures and timings in this release snapshot come from the earlier
+benchmark campaigns. Their hardware and solver versions are listed in the
+[performance guide](https://keckj.github.io/deblais/performance/) and the
+[DOTmark protocol](https://keckj.github.io/deblais/dotmark/#protocol).
+
 Against [network_simplex](https://github.com/nbonneel/network_simplex), the
 implementation deblais started from (the one behind POT's `ot.emd`), on its
 own test case (dimension 2, random masses, two AMD EPYC 9655).
