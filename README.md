@@ -278,7 +278,7 @@ The 1D closed form computes integer flows directly.
   <img alt="Time against the number of points, one panel per dimension, log-log scale" src="docs/perf/size-grid-light.png">
 </picture>
 
-### Why is the time almost linear?
+### Why is the time almost linear in dimensions 1 to 4?
 
 Fitting wall time to $n^\alpha$, with $n$ points per cloud, gives exponents
 from 1.03 to 1.40 over the sizes tested (up to thirty million points per
@@ -294,6 +294,11 @@ of 4 096 consecutive targets. But one bounding-box test usually rules out
 a whole group, so a check costs about $n^2 / 4\,096$ cheap tests, and only
 a few checks are needed. This quadratic term stays small next to the rest
 up to the sizes tested; it may dominate on much larger problems.
+
+In high dimensions, the measured runtime approaches $n^2$. On uniform
+clouds in 10,000 dimensions, doubling the number of points per cloud roughly
+quadrupled the runtime of the geometric simplex.
+[High-dimensional scaling measurements](https://keckj.github.io/deblais/performance/#dimension)
 
 The protocol, the fitted exponents, the three families of masses, the
 scaling with the number of threads and the command lines that reproduce
