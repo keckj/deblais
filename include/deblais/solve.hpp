@@ -39,6 +39,7 @@
 #include "detail/geometric_dual.hpp"
 #include "detail/grid.hpp"
 #include "detail/line.hpp"
+#include "detail/mass.hpp"
 #include "detail/multiscale.hpp"
 #include "detail/parallel.hpp"
 #include "detail/pool_simplex.hpp"
@@ -297,9 +298,8 @@ namespace deblais {
         throw std::invalid_argument("deblais: Flows::integer needs uniform or integer masses, of a total below " +
                                     std::to_string(limit));
       integer = false;
-      const double ratio = s.total / t.total;
-      if (ratio != 1)
-        for (double& m : t.mass) m *= ratio;
+      if (s.total != t.total)
+        for (double& m : t.mass) m = rescaleMass(m, s.total, t.total);
       return 1;
     }
 

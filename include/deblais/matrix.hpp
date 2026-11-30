@@ -4,6 +4,7 @@
 #ifndef DEBLAIS_MATRIX_HPP
 #define DEBLAIS_MATRIX_HPP
 
+#include "detail/expansion.hpp"
 #include "solve.hpp"
 
 namespace deblais {
@@ -118,29 +119,33 @@ namespace deblais {
 
     // Signed prices can leave a tiny objective after several nested
     // cancellations. Retain the rounding tails of sums and products.
-    struct MatrixSum {
-      std::vector<long double> terms;
-      void add(long double x) {
-        std::size_t kept = 0;
-        for (long double y : terms) {
-          if (std::abs(x) < std::abs(y)) std::swap(x, y);
-          const long double hi = x + y, lo = y - (hi - x);
-          if (lo != 0) terms[kept++] = lo;
-          x = hi;
-        }
-        terms.resize(kept);
-        if (x != 0) terms.push_back(x);
-      }
-      void product(double a, double b) {
-        const long double hi = (long double)a * b;
-        add(hi);
-        add(std::fma((long double)a, (long double)b, -hi));
-      }
-      long double value() const {
-        long double result = 0;
-        for (long double x : terms) result += x;
-        return result;
-      }
+    using MatrixSum = Expansion<long double>;
+
+    // Used only if double pivots lose a small marginal. The simplex needs
+    // additions, subtractions and comparisons of flow, all exact in an
+    // expansion of the original binary floating-point masses.
+    struct MatrixFlow : MatrixSum {
+      MatrixFlow(long double x = 0) : MatrixSum(x) {}
+      explicit operator double() const { return (double)value(); }
+      explicit operator long double() const { return value(); }
+      MatrixFlow& operator+=(const MatrixFlow& b) { addScaled(b, 1); return *this; }
+      MatrixFlow& operator-=(const MatrixFlow& b) { addScaled(b, -1); return *this; }
+      MatrixFlow operator-() const { MatrixFlow r; r.addScaled(*this, -1); return r; }
+      friend MatrixFlow operator+(MatrixFlow a, const MatrixFlow& b) { a += b; return a; }
+      friend MatrixFlow operator-(MatrixFlow a, const MatrixFlow& b) { a -= b; return a; }
+      friend bool operator<(const MatrixFlow& a, const MatrixFlow& b) { return (a - b).value() < 0; }
+      friend bool operator>(const MatrixFlow& a, const MatrixFlow& b) { return b < a; }
+      friend bool operator<=(const MatrixFlow& a, const MatrixFlow& b) { return !(b < a); }
+      friend bool operator>=(const MatrixFlow& a, const MatrixFlow& b) { return !(a < b); }
+      friend bool operator==(const MatrixFlow& a, const MatrixFlow& b) { return (a - b).value() == 0; }
+      friend bool operator!=(const MatrixFlow& a, const MatrixFlow& b) { return !(a == b); }
+    };
+
+    // Share one expansion-flow simplex instantiation between all pricing policies.
+    struct MatrixFallbackCost {
+      std::function<double(int, int)> cost;
+      double bound;
+      double maxCost() const { return bound; }
     };
 
     inline long double matrixReducedCost(double price, double source, double target) {
@@ -151,24 +156,49 @@ namespace deblais {
       return (first - (long double)target) + tail;
     }
 
+    inline bool matrixMarginals(const Plan& plan, const std::vector<double>& supply,
+                                const std::vector<double>& demand, double unit) {
+      std::vector<Expansion<double>> rows(supply.size()), cols(demand.size());
+      for (std::size_t k = 0; k < plan.size(); ++k) {
+        if (!(plan.mass[k] >= 0)) return false;
+        rows[plan.source[k]].add(plan.mass[k]);
+        cols[plan.target[k]].add(plan.mass[k]);
+      }
+      // A tiny positive atom deserves the same relative accuracy as a large
+      // atom. Zero demand or supply admits no shipment whatsoever.
+      auto agrees = [unit](const Expansion<double>& sum, double flow) {
+        const long double target = std::abs((long double)flow * unit);
+        return std::abs(sum.value() - target) <= 128 * std::numeric_limits<double>::epsilon() * target;
+      };
+      for (std::size_t i = 0; i < rows.size(); ++i)
+        if (!agrees(rows[i], supply[i])) return false;
+      for (std::size_t j = 0; j < cols.size(); ++j)
+        if (!agrees(cols[j], demand[j])) return false;
+      return true;
+    }
+
     template <class Cost, class Flow>
     Plan matrixSimplex(const Cost& cost, const Pricer& pricer, const std::vector<double>& supply,
-                        const std::vector<double>& demand, double unit) {
+                        const std::vector<double>& demand, double unit, bool greedy = true) {
       Plan plan;
       using Solver = PoolSimplex<Cost, Flow>;
       const int n = (int)supply.size(), m = (int)demand.size();
       Solver solver(cost, n, m);
       solver.supply(supply.data(), demand.data());
+      if constexpr (std::is_same_v<Flow, MatrixFlow>) solver.balanceRoundoff();
       SimplexOptions options;
-      options.greedy_start = true;
+      options.greedy_start = greedy;
+      options.keep_greedy_residuals = true;
       const auto status = solver.run(pricer, options);
-      if (status == Solver::INFEASIBLE || solver.hasDeficientCut())
+      if (solver.hasDeficientCut(supply.data(), demand.data()))
         throw std::invalid_argument("deblais: transport is infeasible on the supplied matrix arcs");
-      if (status != Solver::OPTIMAL && status != Solver::STALLED)
+      if (status != Solver::OPTIMAL && status != Solver::STALLED && status != Solver::INFEASIBLE)
         throw std::runtime_error("deblais: matrix simplex did not find a plan");
 
       std::vector<PlanArc> arcs;
-      solver.forEachFlow([&](int i, int j, double f) { arcs.push_back({i, j, f}); });
+      solver.forEachFlow([&](int i, int j, double f) {
+        if (f > 0 && supply[i] > 0 && demand[j] < 0) arcs.push_back({i, j, f});
+      });
       std::sort(arcs.begin(), arcs.end(), [](const PlanArc& a, const PlanArc& b) {
         return a.i != b.i ? a.i < b.i : a.j < b.j;
       });
@@ -185,23 +215,43 @@ namespace deblais {
       return plan;
     }
 
+    template <class Cost, class Flow>
+    Plan matrixSimplexWithMarginals(const Cost& cost, const Pricer& pricer, const std::vector<double>& supply,
+                                    const std::vector<double>& demand, double unit) {
+      auto plan = matrixSimplex<Cost, Flow>(cost, pricer, supply, demand, unit);
+      if (!matrixMarginals(plan, supply, demand, unit)) {
+        // The greedy basis can absorb an entire small atom in the roundoff of
+        // a large shipment. Restore the artificial star before pricing again.
+        const MatrixFallbackCost original{[&](int i, int j) { return cost.cost(i, j); }, cost.maxCost()};
+        auto retry = matrixSimplex<MatrixFallbackCost, MatrixFlow>(original, pricer, supply, demand, unit, false);
+        if (!matrixMarginals(retry, supply, demand, unit))
+          throw std::runtime_error("deblais: matrix simplex could not recover both marginal masses to floating-point precision");
+        retry.stats.pivots += plan.stats.pivots;
+        retry.stats.passes += plan.stats.passes;
+        plan = std::move(retry);
+      }
+      return plan;
+    }
+
     struct MatrixCheck {
       long double slack = 0;
       bool optimal = false;
+      bool rounding = false;
     };
 
     // Tighten each source potential for the returned target potentials. Rounding
     // down on the limiting arc also enforces every allowed dual inequality.
     template <class Cost>
     MatrixCheck checkMatrixPlan(const Cost& cost, const std::vector<double>& supply,
-                                const std::vector<double>& demand, double unit, Plan& plan) {
+                                const std::vector<double>& demand, double unit, Plan& plan, bool centered = false) {
       const int n = (int)supply.size(), m = (int)demand.size();
       auto& f = plan.potential_source;
       auto& g = plan.potential_target;
       // A common artificial-arc offset carries no information in a balanced
       // problem. Remove it before tightening the source side.
       const auto ends = std::minmax_element(g.begin(), g.end());
-      const double origin = std::max(*ends.first, 0.) + std::min(*ends.second, 0.);
+      const double origin = centered ? .5 * *ends.first + .5 * *ends.second
+                                     : std::max(*ends.first, 0.) + std::min(*ends.second, 0.);
       if (origin != 0)
         for (auto& v : g) v -= origin;
       double least_nonzero = std::numeric_limits<double>::infinity();
@@ -242,7 +292,9 @@ namespace deblais {
       for (int j = 0; j < m; ++j) difference.product(demand[j] * unit, g[j]);
       const long double objective = primal.value();
       plan.cost = (double)objective;
-      check.optimal = tight && std::isfinite(plan.cost) && std::abs(difference.value()) <= relative * std::abs(objective);
+      const bool gap_ok = std::isfinite(plan.cost) && std::abs(difference.value()) <= relative * std::abs(objective);
+      check.optimal = tight && gap_ok;
+      check.rounding = !tight && gap_ok && check.slack <= price_resolution;
       return check;
     }
 
@@ -268,7 +320,7 @@ namespace deblais {
     template <class Cost, class Flow>
     Plan runMatrix(const Cost& cost, const Pricer& pricer, const std::vector<double>& supply,
                    const std::vector<double>& demand, double unit) {
-      Plan plan = matrixSimplex<Cost, Flow>(cost, pricer, supply, demand, unit);
+      Plan plan = matrixSimplexWithMarginals<Cost, Flow>(cost, pricer, supply, demand, unit);
       MatrixCheck check = checkMatrixPlan(cost, supply, demand, unit, plan);
       if (!check.optimal && check.slack > 0 && std::isfinite(check.slack)) {
         const int n = (int)supply.size(), m = (int)demand.size();
@@ -276,7 +328,7 @@ namespace deblais {
         const auto residual_pricer = makeMatrixPricer(n, [&](int i, const auto& visit) {
           matrixRow(cost, m, i, [&](int j, double c) { visit(j, residual.reduced(i, j, c)); });
         });
-        auto second = matrixSimplex<ReducedMatrixCost<Cost>, Flow>(residual, residual_pricer, supply, demand, unit);
+        auto second = matrixSimplexWithMarginals<ReducedMatrixCost<Cost>, Flow>(residual, residual_pricer, supply, demand, unit);
         for (int j = 0; j < m; ++j)
           second.potential_target[j] = (double)std::fma(check.slack, (long double)second.potential_target[j],
                                                         (long double)plan.potential_target[j]);
@@ -289,6 +341,17 @@ namespace deblais {
         }
         plan.stats.pivots = pivots;
         plan.stats.passes = passes;
+      }
+      if (check.rounding) {
+        // A tight low-price arc can have two near-zero potentials in the
+        // original gauge. Center the targets and verify the same plan again.
+        auto f = plan.potential_source, g = plan.potential_target;
+        const auto centered = checkMatrixPlan(cost, supply, demand, unit, plan, true);
+        if (centered.optimal) check = centered;
+        else {
+          plan.potential_source = std::move(f);
+          plan.potential_target = std::move(g);
+        }
       }
       if (!std::isfinite(plan.cost)) throw std::overflow_error("deblais: matrix objective exceeds the numeric range");
       plan.status = check.optimal ? Status::optimal : Status::stalled;

@@ -429,7 +429,14 @@ def _mass_gradients(f, g, a, b):
     if abs(total_a - total_b) <= 4 * np.finfo(float).eps * max(total_a, total_b):
         return f, g
     mean_g = float(g.mean(dtype=np.longdouble)) if b is None else np.dot(b / total_b, g)
-    return f + mean_g, (total_a / total_b) * (g - mean_g)
+    # Combine the powers of two last: a finite derivative can survive even
+    # when the ratio of the two totals does not fit in a float.
+    mantissa_a, exponent_a = np.frexp(total_a)
+    mantissa_b, exponent_b = np.frexp(total_b)
+    mantissa, exponent = np.frexp(g - mean_g)
+    with np.errstate(over="ignore"):
+        grad_b = np.ldexp(mantissa * (mantissa_a / mantissa_b), exponent + exponent_a - exponent_b)
+    return f + mean_g, grad_b
 
 
 def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | None, raw_masses: tuple) -> Plan:
@@ -488,6 +495,8 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
         grad_a, grad_b = _mass_gradients(r["potential_source"], r["potential_target"], *raw_masses)
         for m, grad in ((a, grad_a), (b, grad_b)):
             if _is_torch(m) and m.requires_grad:
+                if not np.all(np.isfinite(grad)):
+                    raise OverflowError("deblais: mass gradient exceeds the numeric range")
                 mm = m.to(**double)
                 cost = cost + ((mm - mm.detach()) * torch.as_tensor(grad, **double)).sum().to(dtype)
     if dtype != torch.float64:
