@@ -32,7 +32,7 @@ of coordinates per point.
 | Squared Euclidean distance (default) | 1–8 | `deblais.solve(x, y)` |
 | Euclidean distance, or another power of it | 1–8 | `deblais.solve(x, y, p=1)` for Euclidean distance. Set `p` to the desired power. |
 | Squared Euclidean distance, e.g. in 32D | Any positive dimension | `deblais.solve_jit(x, y)` |
-| A custom formula, e.g. Manhattan distance in 2D or 32D | Any positive dimension | `deblais.solve_jit(x, y, cost=expr)` with a SymPy or Symox scalar expression or a C++17 lambda string. |
+| A custom formula, e.g. Manhattan distance in 2D or 32D | Any positive dimension | `deblais.solve_jit(x, y, cost=expr)` with a [SymPy](https://www.sympy.org/) or [Symox](https://github.com/keckj/symox) scalar expression or a C++17 lambda string. |
 | Precomputed prices, dense or sparse | No coordinates needed | `deblais.solve_matrix(C)` with a finite price per allowed route. |
 
 For example, to use **Manhattan distance** with the optional SymPy backend:
@@ -156,7 +156,7 @@ plan = deblais.solve_grid(image_a, image_b)  # same total mass, any shapes
 
 The matrix and JIT examples use the current source checkout. Install it with
 `python -m pip install .` from the repository root. For this example also install
-SymPy and have a C++17 compiler available on Linux.
+[SymPy](https://www.sympy.org/) and have a C++17 compiler available on Linux.
 
 Charge four times as much for a horizontal move as for a vertical one.
 The coordinate vectors are NumPy arrays of SymPy symbols. A weighted dot
@@ -175,7 +175,7 @@ plan = deblais.solve_jit(x, y, cost=cost)
 print(plan.cost)  # 1.0
 ```
 
-Use `deblais.symbols(2, backend="symox")` for Symox. Install only the symbolic
+Use `deblais.symbols(2, backend="symox")` for [Symox](https://github.com/keckj/symox). Install only the symbolic
 backend you choose.
 
 With half the mass at each source, both points move vertically and the total
