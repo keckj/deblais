@@ -775,6 +775,7 @@ namespace deblais {
     /// Whether solve() runs on the swapped problem (see Orientation).
     template <int D>
     bool swapClouds(const Cloud& source, const Cloud& target, const Options& options) {
+      if (source.size >= (std::size_t{1} << 29) || target.size >= (std::size_t{1} << 29)) return false;
       if (options.orientation != Orientation::automatic) return options.orientation == Orientation::swapped;
       if (D < 2 || !options.auction || source.size != target.size || source.size < AutoThresholds::orientation ||
           !source.points || !target.points || !uniformMasses(source) || !uniformMasses(target))
@@ -787,20 +788,15 @@ namespace deblais {
     /// solve() on the problem as given, whatever Options::orientation.
     template <int D>
     Plan solveAsGiven(const Cloud& source, const Cloud& target, const Options& options, const std::atomic<bool>* stop,
-                      bool lossless_shifts = false);
+                      bool lossless_shifts = false, bool transposed = false);
 
     template <int D>
     Plan solveOriented(const Cloud& source, const Cloud& target, const Options& options, const std::atomic<bool>* stop) {
       if (!swapClouds<D>(source, target, options)) return solveAsGiven<D>(source, target, options, stop);
-      // The swapped problem, then its plan transposed. Its target masses were
-      // rescaled to the total of its sources (our targets): back to ours.
-      Plan plan = solveAsGiven<D>(target, source, options, stop);
+      // Balance in the caller's source units before solving the transpose.
+      Plan plan = solveAsGiven<D>(target, source, options, stop, false, true);
       std::swap(plan.source, plan.target);
       std::swap(plan.potential_source, plan.potential_target);
-      long double ta = 0, tb = 0;
-      for (std::size_t i = 0; i < source.size; ++i) ta += source.masses ? source.masses[i] : 1.0 / source.size;
-      for (std::size_t j = 0; j < target.size; ++j) tb += target.masses ? target.masses[j] : 1.0 / target.size;
-      const double scale = (double)(ta / tb);
       const std::size_t m = plan.mass.size();
       std::vector<std::size_t> order(m);
       std::iota(order.begin(), order.end(), (std::size_t)0);
@@ -810,11 +806,10 @@ namespace deblais {
       std::vector<std::int32_t> si(m), ti(m);
       std::vector<double> mass(m);
       for (std::size_t k = 0; k < m; ++k)
-        si[k] = plan.source[order[k]], ti[k] = plan.target[order[k]], mass[k] = plan.mass[order[k]] * scale;
+        si[k] = plan.source[order[k]], ti[k] = plan.target[order[k]], mass[k] = plan.mass[order[k]];
       plan.source = std::move(si);
       plan.target = std::move(ti);
       plan.mass = std::move(mass);
-      plan.cost *= scale;
       plan.stats.swapped = true;
       return plan;
     }
@@ -933,7 +928,7 @@ namespace deblais {
 
   template <int D>
   Plan detail::solveAsGiven(const Cloud& source, const Cloud& target, const Options& options, const std::atomic<bool>* stop,
-                            bool lossless_shifts) {
+                            bool lossless_shifts, bool transposed) {
     const auto t0 = detail::Clock::now();
     if (!(options.p > 0) || !std::isfinite(options.p))
       throw std::invalid_argument("deblais: the exponent p of the cost must be positive and finite");
@@ -956,7 +951,8 @@ namespace deblais {
     const bool line = r.method == Method::line;
     const double limit = line ? 9007199254740992.0 : (double)(std::numeric_limits<std::int32_t>::max() / 4);
     bool integer = false;
-    const double unit = detail::balance(s, t, options.flows, options.mass_tolerance, limit, integer);
+    const double unit = detail::balance(transposed ? t : s, transposed ? s : t,
+                                        options.flows, options.mass_tolerance, limit, integer);
     plan.stats.integer_flows = integer;
 
     detail::Raw raw;
@@ -1018,7 +1014,7 @@ namespace deblais {
         // An error e in displacement changes a mean squared distance m by
         // at most 2 e sqrt(m) + e^2. Retry once when it affects the solve.
         if (displacement > 1e-10L * std::sqrt(raw.mean_transport_cost))
-          return detail::solveAsGiven<D>(source, target, options, stop, true);
+          return detail::solveAsGiven<D>(source, target, options, stop, true, transposed);
       }
     }
 
@@ -1068,10 +1064,18 @@ namespace deblais {
         }
       }
       detail::completePotentials<D>(source, target, s, t, plan);
-      if (raw.recovered_marginals)
-        plan.status = detail::repairGeometricDual<D>(source, target, plan, true) ? Status::optimal : Status::stalled;
-      else if (raw.tightened_pricing && !detail::repairGeometricDual<D>(source, target, plan))
-        plan.status = Status::stalled;
+      if (raw.recovered_marginals || raw.tightened_pricing) {
+        Cloud adjusted = source;
+        std::vector<double> masses;
+        if (transposed && s.total != t.total) {
+          masses.resize(source.size);
+          for (std::size_t k = 0; k < s.index.size(); ++k) masses[s.index[k]] = s.mass[k] * unit;
+          adjusted.masses = masses.data();
+        }
+        const bool valid = detail::repairGeometricDual<D>(adjusted, target, plan, raw.recovered_marginals);
+        if (!valid) plan.status = Status::stalled;
+        else if (raw.recovered_marginals) plan.status = Status::optimal;
+      }
       if (!options.potentials) {
         plan.potential_source.clear();
         plan.potential_target.clear();
