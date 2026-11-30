@@ -47,7 +47,17 @@ f_i + g_j \le C_{ij} \quad \text{for all } (i,j)\in E .
 deblais returns an optimal pair \((f, g)\): the inequality holds for every
 allowed pair, with equality on the arcs of the plan, and the dual value equals the
 cost. The potentials are defined up to a constant (\(f + t\), \(g - t\)), and
-they are the gradient of the cost with respect to the masses.
+PyTorch uses them as the mass gradients for balanced variations whose source
+and target totals change by the same amount. This applies when the supplied
+totals agree up to double-precision roundoff.
+
+When the supplied totals differ within `mass_tolerance`, the solver transports
+the target masses \(\tilde b = (A/B)b\), with \(A=\sum_i a_i\) and \(B=\sum_j b_j\).
+Autograd differentiates this normalization. Writing
+\(\bar g=\sum_j (b_j/B)g_j\), the source gradient is \(f+\bar g\) and the target
+gradient is \((A/B)(g-\bar g)\). Rescaling every target mass by the same
+factor then has zero derivative, while rescaling all source masses changes
+the transported mass and the objective proportionally.
 
 In the geometric solver, points of zero mass take no part in the solve. Their potentials are completed
 afterwards by a \(c\)-transform,

@@ -100,11 +100,8 @@ def _symbolic_source(cost, dim: int) -> str:
             raise ValueError(f"deblais: unexpected cost symbol {symbol!s} for dimension {dim}. "
                              "Use deblais.symbols(dim) and substitute any other parameters.")
 
-    if name == "sympy":
-        # The assignment printer also emits definitions for named constants.
-        body = "double result;\n" + backend.cxxcode(cost, assign_to="result", standard="c++17") + "\nreturn result;"
-    else:
-        body = "return " + backend.cxxcode(cost) + ";"
+    # Assignment mode places declarations for named constants before the assignment.
+    body = "double result;\n" + backend.cxxcode(cost, assign_to="result", standard="c++17") + "\nreturn result;"
     # Both printers can mix integer literals and double coordinates in Min/Max.
     body = body.replace("std::min(", "std::min<double>(").replace("std::max(", "std::max<double>(")
     return "[](const double* x, const double* y) {\n" + body + "\n}"
@@ -219,4 +216,4 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
         kernel = _load(dim, source, os.environ.get("CXX", "c++"), cache)
     address = ctypes.cast(kernel.deblais_cost_row, ctypes.c_void_p).value
     r = _core.solve_jit(px, py, ma, mb, dim, address, flows, int(threads), bool(potentials), float(mass_tolerance))
-    return _plan(r, x, y, a, b, (n, m), py, 2.0 if cost is None else None)
+    return _plan(r, x, y, a, b, (n, m), py, 2.0 if cost is None else None, (ma, mb))
