@@ -233,6 +233,8 @@ namespace deblais {
       }
       if (s.index.empty()) throw std::invalid_argument("deblais: the " + who + " masses are all zero");
       s.total = (double)total;
+      if (!std::isfinite(s.total))
+        throw std::invalid_argument("deblais: the " + who + " total mass exceeds the numeric range");
       return s;
     }
 
@@ -265,6 +267,8 @@ namespace deblais {
     ///   - otherwise reals, the targets being rescaled to the total of the sources.
     /// Sets integer when the plan must carry integer multiples of the returned unit.
     inline double balance(Side& s, Side& t, Flows flows, double mass_tolerance, double limit, bool& integer) {
+      if (!std::isfinite(mass_tolerance) || mass_tolerance < 0)
+        throw std::invalid_argument("deblais: mass_tolerance must be finite and nonnegative");
       const double gap = std::abs(s.total - t.total), scale = std::max(s.total, t.total);
       if (gap > mass_tolerance * scale)
         throw std::invalid_argument("deblais: the total masses differ (" + std::to_string(s.total) + " and " +
@@ -277,11 +281,12 @@ namespace deblais {
       if (want && s.uniform && t.uniform) {
         const std::size_t n1 = s.mass.size(), n2 = t.mass.size(), g = std::gcd(n1, n2);
         const double total = (double)(n1 / g) * (double)n2;
-        if (total < limit) {
+        const double unit = s.total / total;
+        if (total < limit && unit > 0) {
           std::fill(s.mass.begin(), s.mass.end(), (double)(n2 / g));
           std::fill(t.mass.begin(), t.mass.end(), (double)(n1 / g));
           integer = true;
-          return s.total / total;
+          return unit;
         }
       }
       if (want && s.integral && t.integral && s.total == t.total && s.total < limit) {

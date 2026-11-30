@@ -534,6 +534,12 @@ namespace {
     CHECK(throws<Bad>([&] { deblais::solve(2, x, {1, std::nan("")}, y, one); }));
     CHECK(throws<Bad>([&] { deblais::solve(2, {0, 0, 1, INFINITY}, y); }));
     Options o;
+    for (double tol : {-1.0, (double)INFINITY, (double)NAN}) {
+      o.mass_tolerance = tol;
+      CHECK(throws<Bad>([&] { deblais::solve(2, x, one, y, {2, 2}, o); }));
+    }
+    o = Options();
+    CHECK(throws<Bad>([&] { deblais::solve(1, x, {1e308, 1e308, 0, 0}, y, {1e308, 1e308, 0, 0}, o); }));
     o.method = Method::line;
     CHECK(throws<Bad>([&] { deblais::solve(2, x, y, o); }));
     o.p = 0.5;
