@@ -101,7 +101,28 @@ void localMarginals() {
 }
 }  // namespace
 
+void costlyMarginalRepair() {
+  const double t = 0x1p-54, far = 0x1p27;
+  const double x[] = {0, 0, far}, y[] = {0, far, far}, a[] = {t, 1, 1}, b[] = {1, t, 1};
+  deblais::Plan p;
+  p.source = {0, 1, 2, 2};
+  p.target = {0, 0, 1, 2};
+  p.mass = {t, 1, t, 1};
+  p.potential_source = p.potential_target = {0, 0, 0};
+  const auto invalid = deblais::certify<1>({x, 3, a}, {y, 3, b}, p);
+  check(invalid.local_marginal_error == t && invalid.primal == 0, "tiny imbalance hidden by a zero price");
+  check(invalid.marginal_cost_bound == 1 && !invalid.optimal(), "cost of restoring a disconnected marginal");
+  // The same rounding error on a feasible forest can be removed at zero cost.
+  p.source = {0, 1, 1, 2};
+  p.target = {0, 0, 1, 2};
+  p.potential_source = {far * far, far * far, 0};
+  p.potential_target = {-far * far, 0, 0};
+  const auto valid = deblais::certify<1>({x, 3, a}, {y, 3, b}, p);
+  check(valid.primal == 1 && valid.marginal_cost_bound == 0 && valid.optimal(), "exact flow on a feasible forest");
+}
+
 int main() {
+  costlyMarginalRepair();
   gaugeInvariance();
   objectiveTails();
   localMarginals();
