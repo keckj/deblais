@@ -118,6 +118,62 @@ void poweredNorm() {
   }
 }
 
+template <int D>
+void geometricCostRange() {
+  const double origin[D] = {};
+  double y[D] = {};
+  for (bool potentials : {true, false}) {
+    deblais::Options o;
+    o.potentials = potentials;
+    for (int sign : {-1, 1}) {
+      y[0] = std::ldexp(1., sign * 600);
+      const double mass = std::ldexp(1., -sign * 700);
+      const deblais::Cloud source{origin, 1, &mass}, target{y, 1, &mass};
+      const auto p = deblais::solve<D>(source, target, o);
+      check(p.cost == std::ldexp(1., sign * 500), "weighted geometric cost outside the unit price range");
+      if (potentials) {
+        const auto c = deblais::certify<D>(source, target, p);
+        check(c.primal == p.cost && (p.status == deblais::Status::stalled || c.optimal()), "unverified range-limited plan");
+      }
+      bool range_error = false;
+      try {
+        deblais::solve<D>({origin, 1}, {y, 1}, o);
+      } catch (const std::overflow_error&) {
+        range_error = sign > 0;
+      } catch (const std::underflow_error&) {
+        range_error = sign < 0;
+      }
+      check(range_error, "positive objective outside the double range");
+    }
+  }
+
+  // Distinct coordinates at one inactive site overflow the unit cost. The
+  // active zero objective still has the feasible all-zero dual.
+  double x[2 * D] = {};
+  x[D] = 0x1p600;
+  const double mass[] = {1, 0};
+  const deblais::Cloud source{x, 2, mass}, target{origin, 1};
+  const auto identity = deblais::solve<D>(source, target);
+  check(identity.cost == 0 && deblais::certify<D>(source, target, identity).optimal(0), "inactive far potential");
+}
+
+void underflowedSimplexPrices() {
+  const double d = 0x1p-600;
+  const double x[] = {0, 0, d, 0}, y[] = {d, 0, 0, 0}, m[] = {0x1p700, 0x1p700};
+  const deblais::Cloud source{x, 2, m}, target{y, 2, m};
+  for (bool potentials : {true, false}) {
+    deblais::Options o;
+    o.potentials = potentials;
+    const auto p = deblais::solve<2>(source, target, o);
+    // The true optimum matches equal sites. Each mismatched unit shipment
+    // costs 2^-1200 per unit and contributes exactly 2^-500 in mass units.
+    double cost = 0;
+    for (std::size_t k = 0; k < p.size(); ++k)
+      if (x[2 * p.source[k]] != y[2 * p.target[k]]) cost += std::ldexp(p.mass[k], -1200);
+    check(p.cost == cost && (cost == 0 || p.status == deblais::Status::stalled), "zero-price simplex claimed optimal");
+  }
+}
+
 void verticalAuction() {
   const int n = 64;
   std::mt19937 gen(4);
@@ -175,5 +231,8 @@ int main() {
   lineDualRounding();
   euclideanNorm();
   poweredNorm();
+  geometricCostRange<1>();
+  geometricCostRange<2>();
+  underflowedSimplexPrices();
   verticalAuction();
 }

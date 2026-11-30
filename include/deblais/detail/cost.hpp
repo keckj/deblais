@@ -73,6 +73,24 @@ namespace deblais::detail {
     return radialValue<D>(Power::of(p), delta);
   }
 
+  // Used only when the unit price is outside the normal double range.
+  // Multiplying by the mass before the second coordinate factor preserves
+  // a representable shipment even when long double has binary64 range.
+  template <int D>
+  long double weightedSquaredDistance(const double* x, const double* y, double mass) {
+    long double sum = 0;
+    for (int d = 0; d < D; ++d) {
+      long double e = (long double)x[d] - y[d];
+      if (std::isfinite(e)) {
+        sum += ((long double)mass * e) * e;
+      } else {
+        e = 0.5L * x[d] - 0.5L * y[d];
+        sum += 4 * (((long double)mass * e) * e);
+      }
+    }
+    return sum;
+  }
+
   template <int D, typename H = Squared>
   struct RadialCost {
     int n1, n2;
