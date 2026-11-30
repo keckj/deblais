@@ -93,6 +93,51 @@ def test_clear_jit_cache(tmp_path, monkeypatch):
     assert deblais.clear_jit_cache() == 1  # recompilation, even in this process
 
 
+def test_cache_unloads_unused_kernels_and_preserves_active_calls(tmp_path):
+    if not Path("/proc/self/maps").is_file():
+        pytest.skip("needs Linux process maps")
+    script = """
+import concurrent.futures
+import functools
+from pathlib import Path
+import threading
+import deblais
+from deblais import _jit
+
+def mapped():
+    return {line[line.index("/"):].removesuffix(" (deleted)") for line in Path("/proc/self/maps").read_text().splitlines()
+            if "/deblais/jit/" in line and ".so" in line}
+
+# Exercise eviction with the same cache implementation and a smaller capacity.
+_jit._load = functools.lru_cache(maxsize=2)(_jit._load.__wrapped__)
+for value in range(4):
+    cost = f"[](auto x, auto y) {{ return x[0] + {value}; }}"
+    assert deblais.solve_jit([0.], [1.], cost=cost).cost == value
+assert len(mapped()) == 2
+
+entered, resume = threading.Event(), threading.Event()
+native = _jit._core.solve_jit
+def paused(*args):
+    entered.set()
+    assert resume.wait(10)
+    assert len(mapped()) == 1
+    return native(*args)
+_jit._core.solve_jit = paused
+with concurrent.futures.ThreadPoolExecutor(1) as pool:
+    result = pool.submit(deblais.solve_jit, [0.], [2.])
+    try:
+        assert entered.wait(10)
+        assert deblais.clear_jit_cache() == 5
+        assert len(mapped()) == 1
+    finally:
+        resume.set()
+    assert result.result(timeout=10).cost == 4
+assert not mapped()
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=60,
+                   env=dict(os.environ, XDG_CACHE_HOME=str(tmp_path), OMP_NUM_THREADS="1"))
+
+
 def test_torch_jit():
     torch = pytest.importorskip("torch")
     x = torch.tensor([[2.]], requires_grad=True)

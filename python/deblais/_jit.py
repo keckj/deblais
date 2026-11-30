@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import ctypes
 from contextlib import contextmanager
 import functools
 import hashlib
@@ -19,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import weakref
 
 import numpy as np
 
@@ -132,7 +132,8 @@ def clear_jit_cache() -> int:
 
     Return the number of compiled libraries removed. Running solves and kernels
     already loaded by other processes remain usable. A purge waits for concurrent
-    loads and compilations in the same cache directory.
+    loads and compilations in the same cache directory. Each evicted or cleared
+    kernel releases its loader reference after its last active solve finishes.
     """
     cache = _cache_dir()
     with _locked_cache(cache, exclusive=True):
@@ -143,6 +144,23 @@ def clear_jit_cache() -> int:
                 path.unlink()
                 removed += path.suffix == ".so"
         return removed
+
+
+class _Kernel:
+    """Own one loader reference until both the cache and active solves release the kernel."""
+
+    def __init__(self, path: Path):
+        # Match dlopen and dlclose explicitly: dropping a ctypes.CDLL leaves its handle open.
+        import _ctypes
+
+        handle = _ctypes.dlopen(str(path), os.RTLD_LOCAL | os.RTLD_NOW)
+        release = weakref.finalize(self, _ctypes.dlclose, handle)
+        release.atexit = False  # live kernels can still be in use during interpreter shutdown
+        try:
+            self.address = _ctypes.dlsym(handle, "deblais_cost_row")
+        except OSError:
+            release()
+            raise
 
 
 @functools.lru_cache(maxsize=64)
@@ -165,7 +183,7 @@ def _load(dim: int, source: str, cxx: str, cache: Path):
         fcntl.flock(lock, fcntl.LOCK_EX)
         if library.exists():
             try:
-                return ctypes.CDLL(str(library))
+                return _Kernel(library)
             except OSError:
                 # A truncated binary or a cache copied from another system.
                 pass
@@ -176,7 +194,7 @@ def _load(dim: int, source: str, cxx: str, cache: Path):
             if build.returncode:
                 raise ValueError(f"deblais: C++ cost compilation failed\n{build.stderr}")
             os.replace(output, library)
-        return ctypes.CDLL(str(library))
+        return _Kernel(library)
 
 
 def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
@@ -214,6 +232,5 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
     cache = _cache_dir()
     with _locked_cache(cache, exclusive=False):
         kernel = _load(dim, source, os.environ.get("CXX", "c++"), cache)
-    address = ctypes.cast(kernel.deblais_cost_row, ctypes.c_void_p).value
-    r = _core.solve_jit(px, py, ma, mb, dim, address, flows, int(threads), bool(potentials), float(mass_tolerance))
+    r = _core.solve_jit(px, py, ma, mb, dim, kernel.address, flows, int(threads), bool(potentials), float(mass_tolerance))
     return _plan(r, x, y, a, b, (n, m), py, 2.0 if cost is None else None, (ma, mb))
