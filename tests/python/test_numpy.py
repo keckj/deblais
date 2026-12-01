@@ -384,3 +384,22 @@ def test_solve_grid_images():
 def test_solve_grid_invalid(call):
     with pytest.raises(ValueError, match="deblais"):
         call()
+
+
+@pytest.mark.parametrize("solver", [deblais.solve, deblais.solve_jit, deblais.tune])
+def test_invalid_point_shapes_before_any_coordinate_copy(solver, monkeypatch):
+    def unexpected(*args):
+        pytest.fail("coordinates copied before checking both cloud shapes")
+
+    monkeypatch.setattr("deblais._api._numpy", unexpected)
+    good = np.zeros((1, 1))
+    huge = np.broadcast_to(np.float32(0.), ((1 << 29), 1))
+    for x, y in ((huge, good), (good, huge), (good, good[:0])):
+        with pytest.raises(ValueError, match=r"positive.*2\^29"):
+            solver(x, y)
+    invalid_dim = (1 << 32) if solver is deblais.solve_jit else deblais.max_dim + 1
+    wide = np.broadcast_to(np.float32(0.), (1, invalid_dim))
+    with pytest.raises(ValueError, match="dimension"):
+        solver(wide, wide)
+    with pytest.raises(ValueError, match="same dimension"):
+        solver(good, wide)

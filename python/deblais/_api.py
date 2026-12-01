@@ -48,23 +48,41 @@ def _numpy(v: Any) -> np.ndarray:
     return np.asarray(v)
 
 
-def _points(v: Any, name: str) -> np.ndarray:
-    """Points as a C-contiguous float64 array of shape (n, d)."""
-    p = _numpy(v)
-    if p.ndim == 1:
-        p = p[:, None]
-    if p.ndim != 2:
-        raise ValueError(f"deblais: {name} must have shape (n, d) or (n,), got {tuple(p.shape)}")
-    return np.ascontiguousarray(p, dtype=np.float64)
+def _with_shape(v):
+    """Keep shape-bearing arrays on their device until dimensions are checked."""
+    return v if hasattr(v, "shape") else np.asarray(v)
+
+
+def _points(x, y, *, jit=False):
+    """Check both cloud shapes before materializing contiguous float64 arrays."""
+    inputs = (_with_shape(x), _with_shape(y))
+    shapes = []
+    for v, name in zip(inputs, ("x", "y")):
+        shape = tuple(v.shape)
+        if len(shape) not in (1, 2):
+            raise ValueError(f"deblais: {name} must have shape (n, d) or (n,), got {shape}")
+        if not 0 < shape[0] < 1 << 29:
+            raise ValueError(f"deblais: {name} must have a positive number of points below 2^29")
+        shapes.append((shape[0], 1 if len(shape) == 1 else shape[1]))
+    dim = shapes[0][1]
+    if dim != shapes[1][1]:
+        raise ValueError(f"deblais: x and y must have the same dimension, got {shapes[0][1]} and {shapes[1][1]}")
+    if jit:
+        if not 1 <= dim <= np.iinfo(np.intc).max:
+            raise ValueError("deblais: the JIT point dimension must fit in a positive C++ int")
+    elif not 1 <= dim <= _core.max_dim:
+        raise ValueError(f"deblais: solve supports dimensions 1 to {_core.max_dim}, got {dim}. "
+                         "Use solve_jit for larger dimensions.")
+    return tuple(np.ascontiguousarray(_numpy(v), dtype=np.float64).reshape(shape) for v, shape in zip(inputs, shapes))
 
 
 def _masses(v: Any, n: int, name: str) -> np.ndarray | None:
     if v is None:
         return None
-    m = _numpy(v)
-    if m.shape != (n,):
+    m = _with_shape(v)
+    if tuple(m.shape) != (n,):
         raise ValueError(f"deblais: {name} must have shape ({n},), one mass per point, got {tuple(m.shape)}")
-    return np.ascontiguousarray(m, dtype=np.float64)
+    return np.ascontiguousarray(_numpy(m), dtype=np.float64)
 
 
 
@@ -450,19 +468,25 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
     its cost is the sum of shipped mass times the supplied arc cost. For a
     dense PyTorch cost, its gradient is the transport plan.
     """
-    sparse = hasattr(cost, "tocsr")
+    matrix = _with_shape(cost)
+    if len(matrix.shape) != 2:
+        raise ValueError("deblais: cost must be a two-dimensional real matrix")
+    n, m = matrix.shape
+    if not (0 < n < 1 << 29 and 0 < m < 1 << 29):
+        raise ValueError("deblais: matrix dimensions must be positive and below 2^29")
+
+    sparse = hasattr(matrix, "tocsr")
     if sparse:
-        matrix = _dia_cost_csr(cost) if getattr(cost, "format", None) == "dia" else cost.tocsr()
+        matrix = _dia_cost_csr(matrix) if getattr(matrix, "format", None) == "dia" else matrix.tocsr()
         if not matrix.has_canonical_format:
             matrix = matrix.copy()
             matrix.sum_duplicates()
         values = matrix.data
     else:
-        matrix = _numpy(cost)
+        matrix = _numpy(matrix)
         values = matrix
-    if len(matrix.shape) != 2 or np.iscomplexobj(values):
+    if np.iscomplexobj(values):
         raise ValueError("deblais: cost must be a two-dimensional real matrix")
-    n, m = matrix.shape
     ma, mb = _masses(a, n, "a"), _masses(b, m, "b")
     args = (ma, mb, flows, int(threads), bool(potentials), float(mass_tolerance))
     if sparse:
@@ -535,12 +559,7 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
 
 def _inputs(x, y, a, b):
     """Points and masses as float64 NumPy arrays, checked."""
-    px, py = _points(x, "x"), _points(y, "y")
-    if px.shape[1] != py.shape[1]:
-        raise ValueError(f"deblais: x and y must have the same dimension, got {px.shape[1]} and {py.shape[1]}")
-    if not 1 <= px.shape[1] <= _core.max_dim:
-        raise ValueError(f"deblais: solve supports dimensions 1 to {_core.max_dim}, got {px.shape[1]}. "
-                         "Use solve_jit for larger dimensions.")
+    px, py = _points(x, y)
     return px, py, _masses(a, px.shape[0], "a"), _masses(b, py.shape[0], "b")
 
 

@@ -240,11 +240,9 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
     Marginals and return values follow `solve`. Custom native costs support
     PyTorch mass gradients; coordinate gradients require the default cost.
     """
-    px, py = _points(x, "x"), _points(y, "y")
+    px, py = _points(x, y, jit=True)
     n, dim = px.shape
     m = py.shape[0]
-    if dim < 1 or dim != py.shape[1] or n == 0 or m == 0:
-        raise ValueError("deblais: JIT needs nonempty point clouds of the same positive dimension")
     source = _SQUARED
     if cost is not None:
         source = cost if isinstance(cost, str) else _symbolic_source(cost, dim)
