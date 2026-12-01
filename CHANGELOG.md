@@ -73,6 +73,8 @@ the 1.2.0 section below.
   when the missing flow is a tiny fraction of the total mass. A second
   simplex pass with higher-precision flow updates recovers small shipments
   when ordinary arithmetic loses a positive marginal.
+  SciPy DIA inputs preserve zero-price routes on stored diagonals, including
+  in rectangular matrices. Missing diagonal entries remain forbidden.
 - Normalizing unequal mass totals preserves representable target masses,
   including when their scaling factor overflows or underflows in double
   precision. The balance check resolves differences near the requested mass
