@@ -38,6 +38,7 @@
 #include "detail/curve.hpp"
 #include "detail/geometric_dual.hpp"
 #include "detail/geometric_objective.hpp"
+#include "detail/relative_power_cost.hpp"
 #include "detail/grid.hpp"
 #include "detail/line.hpp"
 #include "detail/mass.hpp"
@@ -888,6 +889,197 @@ namespace deblais {
       raw.recovered_marginals = true;
     }
 
+    inline Raw priceRelativeSupport(const RelativePowerCost& cost, const Side& s, const Side& t, const Raw& seed,
+                                    Stats& stats, const std::atomic<bool>* stop) {
+      using Solver = PoolSimplex<RelativePowerCost, double>;
+      Solver solver(cost, cost.n1, cost.n2);
+      std::vector<double> demand(cost.n2);
+      for (int j = 0; j < cost.n2; ++j) demand[j] = -t.mass[j];
+      solver.supply(s.mass.data(), demand.data());
+      solver.initialArcs(seed.i, seed.j);
+      SimplexOptions options;
+      options.stop = stop;
+      const auto status = solver.run(makeCpuPricer(cost), options);
+      stats.pivots += solver.stats().pivots;
+      stats.passes += solver.stats().passes;
+      Raw candidate;
+      if (status == Solver::OPTIMAL || status == Solver::STALLED)
+        solver.forEachFlow([&](int i, int j, double v) {
+          candidate.i.push_back(i);
+          candidate.j.push_back(j);
+          candidate.flow.push_back(v);
+        });
+      return candidate;
+    }
+
+    // Ill-scaled working costs can make a representable physical coupling
+    // indistinguishable from routes whose powered prices overflow. Check
+    // feasible forests in original coordinates before replacing the result.
+    template <int D>
+    bool refineRangeSupport(const Cloud& source, const Side& s, const Cloud& target, const Side& t,
+                            double p, double unit, bool integer, bool transposed, Raw& raw,
+                            Plan& plan, const std::atomic<bool>* stop) {
+      const int n = (int)s.index.size(), m = (int)t.index.size();
+      if (n == 1 || m == 1) return false;  // the marginal masses fix all shipments
+      const auto x = gather<D>(source, s.index), y = gather<D>(target, t.index);
+      const Cloud X{x.data(), (std::size_t)n}, Y{y.data(), (std::size_t)m};
+      const Cloud& adjusted = transposed ? source : target;
+      const auto score = [&](const Raw& candidate) {
+        Plan q;
+        q.p = p;
+        for (std::size_t k = 0; k < candidate.flow.size(); ++k) {
+          q.source.push_back(candidate.i[k]);
+          q.target.push_back(candidate.j[k]);
+          q.mass.push_back(unit * candidate.flow[k]);
+        }
+        if (p == 2) return roundedDyadicRatio(squaredObjective<D>(X, Y, q), DyadicObjective(1));
+        double value = roundedGeometricCost<D>(X, Y, q, false);
+        if (value <= std::numeric_limits<double>::min()) value = roundedGeometricCost<D>(X, Y, q, true);
+        return value;
+      };
+      const auto physicalZero = [&](const Raw& candidate) {
+        for (std::size_t k = 0; k < candidate.flow.size(); ++k) {
+          const double* a = &x[(std::size_t)candidate.i[k] * D];
+          if (!std::equal(a, a + D, &y[(std::size_t)candidate.j[k] * D])) return false;
+        }
+        return true;
+      };
+      if (physicalZero(raw)) return false;
+      double best = score(raw);
+      Raw replacement;
+      bool zero = false;
+      const auto accept = [&](Raw& candidate) {
+        if (candidate.flow.empty()) return false;
+        const bool feasible = integer ? integerFlowsOnForest(s, t, candidate) :
+            restoreGeometricFlows(candidate, s, t, adjusted, transposed, true);
+        if (!feasible) return false;
+        const double value = score(candidate);
+        if (value < best || (std::isfinite(value) && !std::isfinite(best)) ||
+            (value == 0 && physicalZero(candidate))) {
+          best = value;
+          zero = value == 0 && physicalZero(candidate);
+          replacement = std::move(candidate);
+        }
+        return true;
+      };
+      const auto support = [&]() -> const Raw& { return replacement.flow.empty() ? raw : replacement; };
+      Options projection;
+      projection.potentials = false;
+      for (int d = 0; d < D && !zero; ++d) {
+        if (stopRequested(stop)) return false;
+        std::vector<double> sx(n), ty(m);
+        for (int i = 0; i < n; ++i) sx[i] = x[(std::size_t)i * D + d];
+        for (int j = 0; j < m; ++j) ty[j] = y[(std::size_t)j * D + d];
+        Raw candidate;
+        try {
+          if (integer) runLine<std::int64_t>(sx, s, ty, t, projection, candidate, plan, adjusted, transposed);
+          else runLine<double>(sx, s, ty, t, projection, candidate, plan, adjusted, transposed);
+        } catch (const std::runtime_error&) {
+          // A projection may require an unrepresentable positive overlap.
+          // Keep the existing coupling and try the other supports.
+          continue;
+        }
+        accept(candidate);
+      }
+
+      // For a large problem with a finite result, keep the linear-memory
+      // projected candidates. A lost finite objective merits a fresh pricing
+      // pass at any size. Rows are streamed without storing a cost matrix.
+      if (!zero && !stopRequested(stop) && (n <= 1000000 / m || !std::isfinite(best))) {
+        struct Arc {
+          int i = -1, j = -1;
+          long double distance = 0;
+        };
+        const auto less = [&](const Arc& a, const Arc& b) {
+          if (a.i == b.i && a.j == b.j) return false;
+          const long double error = 32 * std::numeric_limits<long double>::epsilon() *
+              (D + std::abs(a.distance) + std::abs(b.distance));
+          if (!std::isfinite(error) || std::abs(a.distance - b.distance) > error)
+            return a.distance < b.distance;
+          const auto ca = dyadicSquaredCost<D>(&x[(std::size_t)a.i * D], &y[(std::size_t)a.j * D]);
+          return ca.compare(dyadicSquaredCost<D>(&x[(std::size_t)b.i * D], &y[(std::size_t)b.j * D])) < 0;
+        };
+        // A coupling using only these routes must have a representable
+        // physical objective, even if none of its rows can choose just its
+        // nearest target. Keep the highest available price below that bound.
+        const long double total = transposed ? t.total : s.total;
+        const long double safe_radius = (std::log2((long double)std::numeric_limits<double>::max()) -
+                                         std::log2(total) - 1) / p;
+        Arc affordable;
+        std::vector<Arc> left(n), right(m);
+        for (int i = 0; i < n; ++i) {
+          if (stopRequested(stop)) return false;
+          for (int j = 0; j < m; ++j) {
+            const Arc arc{i, j, transportLogRadius(&x[(std::size_t)i * D], &y[(std::size_t)j * D], D)};
+            if (arc.distance <= safe_radius && (affordable.i < 0 || less(affordable, arc))) affordable = arc;
+            if (left[i].i < 0 || less(arc, left[i])) left[i] = arc;
+            if (right[j].i < 0 || less(arc, right[j])) right[j] = arc;
+          }
+        }
+        // A feasible plan entirely on row minima (or on column minima)
+        // attains the corresponding lower bound without a simplex pass.
+        const auto nearest = [&](const auto& arcs, const Side& side) {
+          Raw candidate;
+          for (const Arc& edge : arcs) {
+            candidate.i.push_back(edge.i);
+            candidate.j.push_back(edge.j);
+          }
+          candidate.flow = side.mass;
+          return accept(candidate);
+        };
+        if (!nearest(left, s) && !nearest(right, t)) {
+          // The largest nearest distance is a lower bound on the largest
+          // distance of any feasible coupling, even if a projection forced
+          // a costly crossing. Start with that lower scale.
+          const Arc lower = std::max(*std::max_element(left.begin(), left.end(), less),
+                                     *std::max_element(right.begin(), right.end(), less), less);
+          const auto refine = [&](const Arc& reference) {
+            RelativePowerCost cost(x, y, D, p, reference.i, reference.j);
+            Raw candidate = priceRelativeSupport(cost, s, t, support(), plan.stats, stop);
+            accept(candidate);
+          };
+          refine(lower);
+          if (!std::isfinite(best) && affordable.i >= 0 && less(lower, affordable) && !stopRequested(stop))
+            refine(affordable);
+          // A cheaper forest can lower the active price scale again. Reprice
+          // only on a strict decrease, with a bounded number of extra passes.
+          Arc previous;
+          for (int pass = 0; pass < 3 && !zero && !stopRequested(stop); ++pass) {
+            Arc highest = lower;
+            const auto& seed = support();
+            for (std::size_t k = 0; k < seed.flow.size(); ++k) {
+              const int i = seed.i[k], j = seed.j[k];
+              Arc arc{i, j, transportLogRadius(&x[(std::size_t)i * D], &y[(std::size_t)j * D], D)};
+              if (less(highest, arc)) highest = arc;
+            }
+            if (!less(lower, highest) || (previous.i >= 0 && !less(highest, previous))) break;
+            previous = highest;
+            refine(highest);
+          }
+        }
+      }
+      if (replacement.flow.empty()) return false;
+      raw = std::move(replacement);
+      // Original-unit prices on the selected routes provide row potentials
+      // for the final independent check, including a zero dual for identity.
+      raw.v.assign(m, 0);
+      raw.u.assign(n, -std::numeric_limits<double>::infinity());
+      Plan arc;
+      arc.p = p;
+      arc.mass = {1};
+      arc.source.resize(1);
+      arc.target.resize(1);
+      for (std::size_t k = 0; k < raw.flow.size(); ++k) {
+        const int i = raw.i[k];
+        arc.source[0] = i;
+        arc.target[0] = raw.j[k];
+        const double price = roundedGeometricCost<D>(X, Y, arc, false);
+        raw.u[i] = std::max(raw.u[i], -price);
+      }
+      plan.status = Status::stalled;
+      return true;
+    }
+
     /// completePotentials() on two clouds that fill grids (p = 2): each
     /// value is recomputed exactly on the pair the transform picked.
     template <int D>
@@ -1207,6 +1399,7 @@ namespace deblais {
 
     detail::Raw raw;
     int coordinate_exponent = 0;
+    bool range_refined = false;
     std::vector<double> shift_s, shift_t;  // centres of mass, see below
     if (line) {
       const std::vector<double> x = detail::gather<D>(source, s.index), y = detail::gather<D>(target, t.index);
@@ -1270,6 +1463,12 @@ namespace deblais {
         if (displacement > 1e-10L * scale.divisor * std::ldexp((long double)std::sqrt(raw.mean_transport_cost), coordinate_exponent))
           return detail::solveAsGiven<D>(source, target, options, stop, true, transposed);
       }
+      if ((coordinate_exponent || detail::sensitivePower(options.p) || raw.tightened_pricing || plan.status == Status::stalled) &&
+          detail::refineRangeSupport<D>(source, s, target, t, options.p, unit, integer, transposed, raw, plan, stop)) {
+        shift_s.clear();
+        shift_t.clear();
+        range_refined = true;
+      }
     }
 
     // Back to the indices and to the mass units of the caller, sorted by source then target
@@ -1287,7 +1486,7 @@ namespace deblais {
     // A large power can magnify a lost distance bit on an unused route
     // as well. Verify the original prices before accepting the basis.
     const bool sensitive_power = detail::sensitivePower(options.p);
-    bool check_price_range = sensitive_power || coordinate_exponent != 0;
+    bool check_price_range = sensitive_power || coordinate_exponent != 0 || range_refined;
     bool positive_underflow = false, scaled_objective = false;
     for (std::size_t k = 0; k < m; ++k) {
       const int i = s.index[raw.i[order[k]]], j = t.index[raw.j[order[k]]];
