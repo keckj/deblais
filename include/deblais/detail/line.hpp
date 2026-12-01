@@ -105,7 +105,7 @@ namespace deblais::detail {
         dual(c);
         if (!checkDual(c)) {
           anchoredDual(c);
-          _dual_valid = checkDual(c);
+          _dual_valid = checkDual<narrow_precision>(c);
         } else {
           _dual_valid = true;
         }
@@ -437,7 +437,7 @@ namespace deblais::detail {
     // its support violation plus the intervening du - upper increments.
     // For an earlier owner the increments are lower - du. The maximum sum
     // of a contiguous interval in either direction bounds every pair.
-    template <typename Cost>
+    template <bool refined = false, typename Cost>
     bool checkDual(Cost c) {
       long double left = 0, right = 0, path = 0, support_violation = 0, support_error = 0;
       long double mass = 0, primal = 0, gap = 0;
@@ -471,7 +471,9 @@ namespace deblais::detail {
         error = 16 * std::numeric_limits<long double>::epsilon() *
                 (cost_scale + std::abs(price_delta));
         if constexpr (std::is_same_v<Cost, SqDist1D>) {
-          if (error > threshold && std::abs(value) <= 4 * error) {
+          // In the binary64 recovery pass, an allowance on every boundary
+          // can swamp the total even when the signed residuals cancel.
+          if (error > threshold && (refined || std::abs(value) <= 4 * error)) {
             words.clear();
             addSquaredDifference(words, x, y, 1);
             if (difference) addSquaredDifference(words, _sx[i + 1].k, y, -1);
@@ -528,21 +530,40 @@ namespace deblais::detail {
       for (int i = 0; i < _n1; ++i) total += _s1[i];
       int anchor = 0;
       while (anchor + 1 < _n1 && (prefix += _s1[_sx[anchor].i]) < total / 2) ++anchor;
-      const auto step = [&](int i) {
-        const long double low = sourceIncrement(c, i, _hi[i]);
-        if (_hi[i] == _lo[i + 1] || low >= 0) return low;
-        return std::min(0.0L, sourceIncrement(c, i, _lo[i + 1]));
+      long double acc = 0;
+      Expansion<long double> increments;
+      const auto advance = [&](int i, int direction) {
+        int j = _hi[i];
+        long double step = sourceIncrement(c, i, j);
+        if (j != _lo[i + 1] && step < 0) {
+          j = _lo[i + 1];
+          step = sourceIncrement(c, i, j);
+          if (step > 0) return (double)acc;
+        }
+        if constexpr (std::is_same_v<Cost, SqDist1D> && narrow_precision) {
+          // Preserve both the square tails and the prefix-sum tail. Each
+          // published binary64 price rounds once from this common gauge.
+          addSquaredDifference(increments, _sx[i].k, _sy[j].k, direction);
+          addSquaredDifference(increments, _sx[i + 1].k, _sy[j].k, -direction);
+          acc = increments.value();
+        } else {
+          acc += direction * step;
+        }
+        return (double)acc;
       };
       _u[anchor] = 0;
-      long double acc = 0;
-      for (int i = anchor - 1; i >= 0; --i) _u[i] = (double)(acc -= step(i));
+      for (int i = anchor - 1; i >= 0; --i) _u[i] = advance(i, -1);
       acc = 0;
-      for (int i = anchor; i + 1 < _n1; ++i) _u[i + 1] = (double)(acc += step(i));
+      increments.clear();
+      for (int i = anchor; i + 1 < _n1; ++i) _u[i + 1] = advance(i, 1);
       DEBLAIS_OMP(parallel for schedule(static))
       for (int i = 0; i < _n1; ++i)
         for (int j = _lo[i] + (i > 0 && _lo[i] == _hi[i - 1] ? 1 : 0); j <= _hi[i]; ++j)
           _v[j] = (double)(c((long double)_sx[i].k, (long double)_sy[j].k) + _u[i]);
     }
+
+    static constexpr bool narrow_precision =
+        std::numeric_limits<long double>::digits == std::numeric_limits<double>::digits;
 
     const double *_x, *_y, *_s1 = nullptr, *_s2 = nullptr, *_original_weights = nullptr;
     bool _normalize_source = false;
