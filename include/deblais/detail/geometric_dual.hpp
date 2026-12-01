@@ -10,15 +10,16 @@ namespace deblais::detail {
   // A transpose exchanges the indices but preserves the public source's
   // mass units. Verify against the original inputs, including their totals.
   template <int D>
-  Certificate originalCertificate(const Cloud& x, const Cloud& y, Plan& plan, bool transposed, bool full = true) {
-    if (!transposed) return certify<D>(x, y, plan, full);
+  Certificate originalCertificate(const Cloud& x, const Cloud& y, Plan& plan, bool transposed, bool full = true,
+                                  double* price_residual = nullptr) {
+    if (!transposed) return measureCertificate<D>(x, y, plan, full, price_residual);
     const auto flip = [&] {
       std::swap(plan.source, plan.target);
       std::swap(plan.potential_source, plan.potential_target);
     };
     flip();
     try {
-      const auto result = certify<D>(y, x, plan, full);
+      const auto result = measureCertificate<D>(y, x, plan, full, price_residual);
       flip();
       return result;
     } catch (...) {

@@ -411,6 +411,48 @@ void roundedCyclePrices() {
   }
 }
 
+void terminalPricingResidual() {
+  const double d = 0x1p-50, x[] = {0, 0, 0, d}, y[] = {1, 0, 1, d}, mass[] = {1, 1};
+  const deblais::Cloud X{x, 2, mass}, Y{y, 2, mass};
+  deblais::Plan plan;
+  plan.p = 0x1p100;
+  plan.source = {0, 1};
+  plan.target = {0, 1};
+  plan.mass = {1, 1};
+  plan.potential_source = {0, 0};
+  plan.potential_target = {1, 1};
+  double residual = -1;
+  const auto diagonal = deblais::detail::originalCertificate<2>(X, Y, plan, false, true, &residual);
+  check(diagonal.optimal() && residual == 0, "exactly tight occupied routes");
+  plan.target = {1, 0};
+  const auto crossed = deblais::detail::originalCertificate<2>(X, Y, plan, false, true, &residual);
+  check(!crossed.optimal() && residual > .6487 && residual < .6488, "powered occupied-route slack");
+  deblais::detail::originalCertificate<2>(X, Y, plan, false, false, &residual);
+  check(std::isinf(residual), "unverified price residual");
+
+  // Source and target share coordinates here. The occupied routes cost one
+  // and are exactly tight, but each unused diagonal violates its dual by one.
+  const double axis[] = {0, 1};
+  const deblais::Cloud Z{axis, 2, mass};
+  plan.p = 2;
+  deblais::detail::originalCertificate<1>(Z, Z, plan, true, true, &residual);
+  check(residual >= 1 && residual <= std::nextafter(1., 2.), "unused-route dual violation");
+
+  deblais::Options options;
+  options.threads = 1;
+  options.p = 0x1p100;
+  for (bool potentials : {false, true}) {
+    options.potentials = potentials;
+    const auto solved = deblais::solve<2>(X, Y, options);
+    if (solved.cost > 3) {
+      check(solved.status == deblais::Status::stalled && solved.stats.max_violation >= .6487,
+            "powered basis lost its physical residual");
+    } else {
+      check(solved.cost == 2, "unit-price diagonal objective");
+    }
+  }
+}
+
 void verticalAuction() {
   const int n = 64;
   std::mt19937 gen(4);
@@ -479,5 +521,6 @@ int main() {
   strictMassTolerance();
   costlyMarginalCut();
   roundedCyclePrices();
+  terminalPricingResidual();
   verticalAuction();
 }
