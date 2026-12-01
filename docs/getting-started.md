@@ -154,19 +154,17 @@ loss = deblais.wasserstein2(x, y)   # scalar tensor on cuda
 loss.backward()                     # x.grad: see below
 ```
 
-The cost is differentiable with respect to the points and the masses. The
-gradient is the one of the envelope theorem: the optimal plan \(P\) is held
-fixed, so that
+Where the optimal plan \(P\) is unique, the envelope theorem gives the
+coordinate gradient by holding its shipments fixed,
 
 \[
-\nabla_{x_i} W_2^2 = 2 \sum_j P_{ij} (x_i - y_j) = 2 a_i \, \bigl(x_i - T(x_i)\bigr),
-\qquad
-\frac{\partial W_2^2}{\partial a_i} = f_i ,
+\nabla_{x_i} W_2^2 = 2 \sum_j P_{ij} (x_i - y_j) = 2 a_i \, \bigl(x_i - T(x_i)\bigr).
 \]
 
-with \(T\) the barycentric projection (`plan.map()`) and \(f\) the potential
-of the sources. It is exact
-wherever the optimal plan is unique, that is almost everywhere.
+Here \(T\) is the barycentric projection (`plan.map()`). For equal marginal
+totals and balanced mass variations, the dual potentials \(f,g\) supply the
+mass gradients. When the solver normalizes unequal totals, PyTorch also
+differentiates the target rescaling. [Mass gradients](concepts.md#the-potentials)
 
 ### Threads and the OpenMP runtime of PyTorch
 
