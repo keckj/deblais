@@ -66,6 +66,22 @@ void lineFlows() {
   check(!deblais::certify<1>(L, T, stalled).optimal(), "unresolved line certificate");
 }
 
+void normalizedLineCut() {
+  const double points[] = {0, 0x1p30};
+  const double a[] = {1, 1}, b[] = {1, std::nextafter(1., 2.)};
+  const deblais::Cloud X{points, 2, a}, Y{points, 2, b};
+  for (auto orientation : {deblais::Orientation::as_given, deblais::Orientation::swapped}) {
+    deblais::Options o;
+    o.orientation = orientation;
+    const auto plan = deblais::solve<1>(X, Y, o);
+    // The target total is 2 + 2^-52. The cross shipment is 2^-52 / total.
+    check(plan.size() == 3 && plan.source[1] == 0 && plan.target[1] == 1 &&
+          plan.mass[1] == std::nextafter(0x1p-53, 0.), "normalized line shipment rounding");
+    check(plan.cost == std::nextafter(128., 0.) && deblais::certify<1>(X, Y, plan).optimal(),
+          "normalized line cut objective");
+  }
+}
+
 void lineDualRounding(std::size_t n) {
   // Moving a small surplus from the first source to the last target makes
   // adjacent rows share a target. Costs stay small along the staircase,
@@ -328,6 +344,7 @@ void verticalAuction() {
 
 int main() {
   lineFlows();
+  normalizedLineCut();
   lineDualRounding(512);
   if constexpr (std::numeric_limits<long double>::digits == std::numeric_limits<double>::digits)
     lineDualRounding(1024);
