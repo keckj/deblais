@@ -899,6 +899,27 @@ namespace {
       return p;
     };
     {
+      // Only inspect extents here. The wrong order requires 4096² temporary
+      // cells for two 4096-cell grids. No such allocation is made by this test.
+      deblais::detail::Lattice<3> a, b;
+      for (int d = 0; d < 3; ++d) {
+        a.axis[d].resize(d == 0 ? 4096 : 1);
+        b.axis[d].resize(d == 2 ? 4096 : 1);
+      }
+      for (bool swapped : {false, true}) {
+        const auto& input = swapped ? a : b;
+        const auto& output = swapped ? b : a;
+        std::size_t cells = 4096;
+        for (int d : deblais::detail::transformAxisOrder(input, output)) {
+          cells = cells / input.axis[d].size() * output.axis[d].size();
+          CHECK(cells <= 4096);
+        }
+        CHECK(cells == 4096);
+      }
+      const std::array<int, 3> unchanged = {0, 1, 2};
+      CHECK(deblais::detail::transformAxisOrder(a, a) == unchanged);
+    }
+    {
       const auto pa = lattice({13, 6, 1}, 2), pb = lattice({7, 11, 1}, 2);
       const auto A = deblais::detail::findLattice<2>(Cloud(pa.data(), pa.size() / 2));
       const auto B = deblais::detail::findLattice<2>(Cloud(pb.data(), pb.size() / 2));
@@ -917,6 +938,12 @@ namespace {
             best = std::min(best, (pa[2 * i] - pb[2 * j]) * (pa[2 * i] - pb[2 * j]) +
                                       (pa[2 * i + 1] - pb[2 * j + 1]) * (pa[2 * i + 1] - pb[2 * j + 1]) + g[j]);
           CHECK_NEAR(out[c], best, 1e-12);
+          CHECK(arg[c] >= 0 && (std::size_t)arg[c] < nb);
+          if (arg[c] >= 0 && (std::size_t)arg[c] < nb) {
+            const auto j = B->point[arg[c]];
+            const double dx = pa[2 * i] - pb[2 * j], dy = pa[2 * i + 1] - pb[2 * j + 1];
+            CHECK_NEAR(dx * dx + dy * dy + g[j], best, 1e-12);
+          }
         }
       }
       std::vector<double> dup = pa;
