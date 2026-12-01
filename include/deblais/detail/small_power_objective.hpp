@@ -13,9 +13,23 @@
 
 namespace deblais::detail {
 
-  struct SmallPowerRoute {
+  struct WeightedSquare {
     DyadicObjective square, mass;
   };
+
+  inline void combineEqualSquares(std::vector<WeightedSquare>& routes) {
+    std::sort(routes.begin(), routes.end(), [](const auto& a, const auto& b) { return a.square.compare(b.square) < 0; });
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < routes.size(); ++i) {
+      if (kept && routes[kept - 1].square.compare(routes[i].square) == 0) routes[kept - 1].mass.add(routes[i].mass);
+      else {
+        if (kept != i) routes[kept] = std::move(routes[i]);
+        ++kept;
+      }
+    }
+    routes.resize(kept);
+    routes.erase(std::remove_if(routes.begin(), routes.end(), [](const auto& r) { return !r.mass.sign(); }), routes.end());
+  }
 
   // Fixed-point arithmetic for a few ambiguous output rounding boundaries.
   // Truncation costs less than one unit 2^-precision per operation.
@@ -114,23 +128,13 @@ namespace deblais::detail {
     };
     if (same(interval)) return interval.first;
 
-    std::vector<SmallPowerRoute> routes;
+    std::vector<WeightedSquare> routes;
     for (std::size_t k = 0; k < plan.size(); ++k) {
       if (plan.mass[k] == 0) continue;
       auto square = dyadicSquaredCost<D>(points(source, plan.source[k]), points(target, plan.target[k]));
       if (square.sign() && square.compare(one)) routes.push_back({std::move(square), DyadicObjective(plan.mass[k])});
     }
-    std::sort(routes.begin(), routes.end(), [](const auto& a, const auto& b) { return a.square.compare(b.square) < 0; });
-    std::size_t kept = 0;
-    for (std::size_t i = 0; i < routes.size(); ++i) {
-      if (kept && routes[kept - 1].square.compare(routes[i].square) == 0) routes[kept - 1].mass.add(routes[i].mass);
-      else {
-        if (kept != i) routes[kept] = std::move(routes[i]);
-        ++kept;
-      }
-    }
-    routes.resize(kept);
-    routes.erase(std::remove_if(routes.begin(), routes.end(), [](const auto& r) { return !r.mass.sign(); }), routes.end());
+    combineEqualSquares(routes);
     if (routes.empty()) return roundedDyadicRatio(base, one);
 
     const int direction = routes.front().mass.sign() * routes.front().square.compare(one);

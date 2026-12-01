@@ -12,7 +12,7 @@
 
 #include "../plan.hpp"
 #include "certificate_power.hpp"
-#include "small_power_objective.hpp"
+#include "ordinary_power_objective.hpp"
 
 namespace deblais::detail {
 
@@ -88,6 +88,7 @@ namespace deblais::detail {
   template <int D>
   double roundedGeometricCost(const Cloud& source, const Cloud& target, const Plan& plan, bool subnormal) {
     if (smallPower(plan.p)) return roundedSmallPowerCost<D>(source, target, plan);
+    if (plan.p != 2 && !sensitivePower(plan.p)) return roundedOrdinaryPowerCost<D>(source, target, plan);
     const int shift = subnormal ? std::numeric_limits<double>::max_exponent - 1 : 0;
     const CertificateSum scale(std::ldexp(1.L, shift));
     CertificateSum total;

@@ -415,6 +415,24 @@ void costlyMarginalRepair() {
   check(valid.primal == 1 && valid.marginal_cost_bound == 0 && valid.optimal(), "exact flow on a feasible forest");
 }
 
+void ordinaryPowerObjectives() {
+  const double x[] = {1, 0x1p-50, 1, 0}, y[] = {0, 0};
+  deblais::Plan q;
+  q.source = {0, 1};
+  q.target = {0, 0};
+  q.mass = {0x1p100, -0x1p100};
+  q.potential_source = {0, 0};
+  q.potential_target = {0};
+  // 2^100*((1+2^-100)^(p/2)-1) rounds to p/2 on these inputs.
+  for (double p : {.125, .5, 1., 1.5, 2., 3., 4., 256., 1024., 1025.}) {
+    q.p = p;
+    for (bool full : {false, true}) {
+      const auto c = deblais::certify<2>({x, 2}, {y, 1}, q, full);
+      check(c.primal == p / 2 && !c.optimal(), "signed ordinary-power objective");
+    }
+  }
+}
+
 void smallPowerObjectives() {
   const double x[] = {0, 10, 20}, y[] = {.25, 12, 21}, masses[] = {.5, .5, 0x1p-53};
   deblais::Plan plan;
@@ -455,6 +473,7 @@ int main() {
   objectiveTails();
   poweredCostTails();
   smallPowerObjectives();
+  ordinaryPowerObjectives();
   localMarginals();
   normalizedMarginalRange();
   pairCostRange();

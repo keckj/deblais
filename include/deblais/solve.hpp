@@ -38,6 +38,7 @@
 #include "detail/curve.hpp"
 #include "detail/geometric_dual.hpp"
 #include "detail/geometric_objective.hpp"
+#include "detail/quadratic_objective.hpp"
 #include "detail/range_transport.hpp"
 #include "detail/grid.hpp"
 #include "detail/line.hpp"
@@ -1571,6 +1572,7 @@ namespace deblais {
       }
     };
     long double cost = 0;
+    detail::QuadraticSum quadratic;
     // A large power can magnify a lost distance bit on an unused route
     // as well. Verify the original prices before accepting the basis.
     const bool sensitive_power = detail::sensitivePower(options.p);
@@ -1579,6 +1581,12 @@ namespace deblais {
     publish([&](int i, int j, double weight) {
       const double* x = source.points + (std::size_t)i * D;
       const double* y = target.points + (std::size_t)j * D;
+      if (options.p == 2) {
+        const long double price = detail::addQuadraticShipment<D>(quadratic, x, y, weight);
+        if (price > std::numeric_limits<double>::max() || (price < std::numeric_limits<double>::min() &&
+            !std::equal(x, x + D, y)) || (price > 0 && price * weight == 0)) check_price_range = true;
+        return;
+      }
       if (sensitive_power) {
         // Accumulate the change from unit cost separately on near-unit
         // routes before rounding the total of all weighted shipments.
@@ -1593,8 +1601,7 @@ namespace deblais {
         // shipment makes a representable contribution to the objective.
         if constexpr (std::numeric_limits<long double>::max_exponent == std::numeric_limits<double>::max_exponent)
           scaled_objective = true;
-        shipment = options.p == 2 ? detail::weightedSquaredDistance<D>(x, y, weight)
-            : weight * detail::certificateCost<D>(x, y, options.p);
+        shipment = weight * detail::certificateCost<D>(x, y, options.p);
         check_price_range = true;
       } else {
         shipment = (long double)weight * c;
@@ -1609,14 +1616,25 @@ namespace deblais {
     // brings its shipment back into range. Combine their binary exponents
     // before deciding whether the total objective is representable.
     const bool recover_objective = scaled_objective || !std::isfinite(cost);
-    const bool exact_square = recover_objective && options.p == 2;
-    const bool small_power = detail::smallPower(options.p);
-    if (small_power) {
-      cost = detail::roundedSmallPowerCost<D>(source, target, plan);
+    const bool exact_square = options.p == 2;
+    const bool physical_power = options.p != 2 && !sensitive_power;
+    if (exact_square) {
+      cost = detail::roundedQuadraticCost<D>(source, target, plan, quadratic);
+      if (cost == 0 && (quadratic.high > 0 || quadratic.unsafe)) {
+        for (std::size_t k = 0; k < plan.size(); ++k) {
+          const auto* x = source.points + std::size_t(plan.source[k]) * D;
+          if (plan.mass[k] > 0 && !std::equal(x, x + D, target.points + std::size_t(plan.target[k]) * D)) {
+            positive_underflow = true;
+            break;
+          }
+        }
+      }
+    } else if (physical_power) {
+      const double physical = detail::roundedGeometricCost<D>(source, target, plan, false);
+      if (physical == 0 && cost > 0) positive_underflow = true;
+      cost = physical;
     } else if (recover_objective) {
-      cost = exact_square ?
-          detail::roundedDyadicRatio(detail::squaredObjective<D>(source, target, plan), detail::DyadicObjective(1)) :
-          detail::roundedGeometricCost<D>(source, target, plan, false);
+      cost = detail::roundedGeometricCost<D>(source, target, plan, false);
       if (cost == 0) positive_underflow = true;
     }
     if ((!std::isfinite(cost) || cost > std::numeric_limits<double>::max()) && recover_range()) {
@@ -1640,7 +1658,7 @@ namespace deblais {
       throw std::overflow_error("deblais: geometric transport cost exceeds the double range");
     plan.cost = (double)cost;
     const bool subnormal_total = cost <= std::numeric_limits<double>::min();
-    if (!small_power && !exact_square && (positive_underflow || (subnormal_total && cost > 0)))
+    if (!physical_power && !exact_square && (positive_underflow || (subnormal_total && cost > 0)))
       plan.cost = detail::roundedGeometricCost<D>(source, target, plan, subnormal_total);
     if ((cost > 0 || positive_underflow) && plan.cost == 0)
       throw std::underflow_error("deblais: positive geometric transport cost rounds to zero in double");
