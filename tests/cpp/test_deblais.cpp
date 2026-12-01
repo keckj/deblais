@@ -923,6 +923,34 @@ namespace {
       dup.insert(dup.end(), pa.begin(), pa.begin() + 2);  // a point twice: no lattice
       CHECK(!deblais::detail::findLattice<2>(Cloud(dup.data(), dup.size() / 2)));
     }
+    {
+      const double weights[] = {0, 0, 0, 1}, one = 1;
+      deblais::Grid<1> source{weights, {4}, {0x1.0000000000001p52}, {-13510798882111492.}}, target{&one, {1}};
+      CHECK(source.points().back() == -1);
+      const auto cancelled = deblais::solveGrid(source, target);
+      CHECK(cancelled.cost == 1 && cancelled.source == std::vector<std::int32_t>{3});
+
+      source = {weights + 1, {3}, {0x1p1023}, {-0x1p1023}};
+      target.origin = {0x1p1023};
+      CHECK(source.points().back() == target.origin[0]);
+      const auto extreme = deblais::solveGrid(source, target);
+      CHECK(extreme.cost == 0 && extreme.source == std::vector<std::int32_t>{2});
+    }
+    {
+      const double one = 1;
+      const auto largest = std::numeric_limits<std::size_t>::max();
+      deblais::Grid<2> bad{&one, {largest / 2 + 2, 2}}, valid{&one, {1, 1}};
+      CHECK(throws<std::invalid_argument>([&] { bad.size(); }));
+      CHECK(throws<std::invalid_argument>([&] { bad.points(); }));
+      CHECK(throws<std::invalid_argument>([&] { deblais::solveGrid(valid, bad); }));
+      bad.shape = {largest, 0};
+      CHECK(bad.size() == 0 && bad.points().empty());
+      bad.shape = {std::size_t{1} << 29, 1};
+      CHECK(bad.size() == (std::size_t{1} << 29));
+      CHECK(throws<std::invalid_argument>([&] { bad.points(); }));
+      CHECK(throws<std::invalid_argument>([&] { deblais::solveGrid(bad, valid); }));
+      CHECK(throws<std::invalid_argument>([&] { deblais::detail::gridCoordinateCount(2, largest); }));
+    }
     // solveGrid: same plan as solve on the points of the cells, empty cells completed
     std::vector<double> a(40 * 30), b(30 * 45);
     for (std::size_t k = 0; k < a.size(); ++k) a[k] = (k / 30) % 40 < 25 && k % 30 > 5 ? U(rng) : 0;
