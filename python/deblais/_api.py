@@ -296,6 +296,9 @@ class Plan:
                 raise ValueError("deblais: pass target values to map(y) for a matrix plan")
             if y.ndim == 1:
                 y = y[:, None]  # coordinates of one-dimensional target points
+        y = _with_shape(y)
+        if len(y.shape) < 1 or y.shape[0] != self.shape[1]:
+            raise ValueError("deblais: map needs one value per target")
         if _is_torch(self.mass):
             import torch
 
@@ -303,14 +306,10 @@ class Plan:
             if not _is_torch(y):
                 original = np.asarray(y)
                 if _extended_labels(original.dtype):
-                    if original.ndim < 1 or original.shape[0] != self.shape[1]:
-                        raise ValueError("deblais: map needs one value per target")
                     raw = _numpy_barycenter(_numpy(self.source), _numpy(self.target), _numpy(native_mass),
                                             original, self.shape[0])
                     return torch.as_tensor(raw, device=self.mass.device).reshape((self.shape[0],) + original.shape[1:])
             y = torch.as_tensor(_torch_input(y), device=self.mass.device)
-            if y.ndim < 1 or y.shape[0] != self.shape[1]:
-                raise ValueError("deblais: map needs one value per target")
             from ._torch_map import project_labels
 
             dtype = torch.promote_types(self.mass.dtype, y.dtype) if y.is_floating_point() else self.mass.dtype
@@ -320,8 +319,6 @@ class Plan:
             out = project_labels(labels.double(), self.source, self.target, mass, row, mass / row[self.source], labels)
             return out.masked_fill(row[:, None] == 0, float("nan")).to(dtype).reshape((self.shape[0],) + tuple(y.shape[1:]))
         y = np.asarray(y)
-        if y.ndim < 1 or y.shape[0] != self.shape[1]:
-            raise ValueError("deblais: map needs one value per target")
         out = _numpy_barycenter(self.source, self.target, self.mass, y, self.shape[0])
         return out.reshape((self.shape[0],) + y.shape[1:])
 
