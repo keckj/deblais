@@ -144,8 +144,8 @@ def test_numeric_options_reject_complex_before_solving(value, monkeypatch):
     def unexpected(*args, **kwargs):
         pytest.fail("materialized solve inputs before rejecting a complex option")
 
-    monkeypatch.setattr(_api, "_inputs", unexpected)
-    monkeypatch.setattr(_jit, "_inputs", unexpected)
+    monkeypatch.setattr(_api, "_input_views", unexpected)
+    monkeypatch.setattr(_jit, "_input_views", unexpected)
     for name in ("p", "threads", "potentials", "mass_tolerance", "sweeps", "cell", "auction", "reverse_bids",
                  "pool", "helpers", "min_size", "race_auction"):
         for solve in (deblais.solve, deblais.tune):

@@ -23,7 +23,7 @@ import weakref
 import numpy as np
 
 from . import _core
-from ._api import Plan, _common_settings, _inputs, _is_torch, _option_scalar, _plan
+from ._api import Plan, _float_inputs, _input_views, _is_torch, _matrix_settings, _option_scalar, _plan
 
 
 _SQUARED = """[](const double* x, const double* y) {
@@ -241,10 +241,9 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
     Marginals and return values follow `solve`. Custom native costs support
     PyTorch mass gradients; coordinate gradients require the default cost.
     """
-    settings = _common_settings(flows, threads, potentials, mass_tolerance)
-    px, py, ma, mb = _inputs(x, y, a, b, jit=True)
-    n, dim = px.shape
-    m = py.shape[0]
+    settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance)
+    shapes, clouds, masses = _input_views(x, y, a, b, jit=True)
+    (n, dim), (m, _) = shapes
     source = _SQUARED
     if cost is not None:
         source = cost if isinstance(cost, str) else _symbolic_source(cost, dim)
@@ -252,8 +251,9 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
             raise ValueError("deblais: cost must be a nonempty C++ lambda string")
         if any(_is_torch(v) and v.requires_grad for v in (x, y)):
             raise ValueError("deblais: coordinate gradients are unavailable for a custom C++ cost")
+    px, py, ma, mb = _float_inputs(shapes, clouds, masses)
     cache = _cache_dir()
     with _locked_cache(cache, exclusive=False):
         kernel = _load(dim, source, os.environ.get("CXX", "c++"), cache)
-    r = _core.solve_jit(px, py, ma, mb, dim, kernel.address, *settings)
+    r = _core.solve_jit(px, py, ma, mb, dim, kernel.address, settings)
     return _plan(r, x, y, a, b, (n, m), py, 2.0 if cost is None else None, (ma, mb))

@@ -125,7 +125,7 @@ def _with_shape(v):
     return v if hasattr(v, "shape") else np.asarray(v)
 
 
-def _inputs(x, y, a, b, *, jit=False, settings=None):
+def _input_views(x, y, a, b, *, jit=False, settings=None):
     """Check the cloud and marginal shapes before copying any of their arrays."""
     inputs = (_with_shape(x), _with_shape(y))
     shapes = []
@@ -147,7 +147,10 @@ def _inputs(x, y, a, b, *, jit=False, settings=None):
                          "Use solve_jit for larger dimensions.")
     if settings is not None:
         settings.check_dimension(dim)
-    masses = _mass_views(a, b, shapes[0][0], shapes[1][0])
+    return shapes, inputs, _mass_views(a, b, shapes[0][0], shapes[1][0])
+
+
+def _float_inputs(shapes, inputs, masses):
     x, y, a, b = _real_arrays(*inputs, *masses)
     px, py = (_float_array(v).reshape(s) for v, s in zip((x, y), shapes))
     return px, py, _float_array(a), _float_array(b)
@@ -434,13 +437,16 @@ def _option_scalar(value):
     return _real_array(value).item()
 
 
-def _common_settings(flows, threads, potentials, mass_tolerance):
-    return flows, int(_option_scalar(threads)), bool(_option_scalar(potentials)), float(_option_scalar(mass_tolerance))
-
-
 def _check_mass_gradients(a, b, potentials):
     if not potentials and any(_is_torch(v) and v.requires_grad for v in (a, b)):
         raise ValueError("deblais: mass gradients need potentials=True")
+
+
+def _matrix_settings(a, b, flows, threads, potentials, mass_tolerance):
+    settings = _core.MatrixOptions(flows, int(_option_scalar(threads)), bool(_option_scalar(potentials)),
+                                   float(_option_scalar(mass_tolerance)))
+    _check_mass_gradients(a, b, settings.potentials)
+    return settings
 
 
 def _solver_settings(a, b, /, p=2, method="auto", threads=0, potentials=True, flows="auto", mass_tolerance=1e-6,
@@ -448,10 +454,8 @@ def _solver_settings(a, b, /, p=2, method="auto", threads=0, potentials=True, fl
                      orientation="auto", race_auction=False, **unknown):
     if unknown:
         raise TypeError(f"deblais: unknown options {sorted(unknown)}")
-    flows, threads, potentials, mass_tolerance = _common_settings(flows, threads, potentials, mass_tolerance)
-    _check_mass_gradients(a, b, potentials)
     return _core.SolverOptions(
-        method, flows, threads, potentials, mass_tolerance,
+        method, _matrix_settings(a, b, flows, threads, potentials, mass_tolerance),
         int(_option_scalar(sweeps)), int(_option_scalar(cell)), bool(_option_scalar(auction)),
         bool(_option_scalar(reverse_bids)), int(_option_scalar(pool)), int(_option_scalar(helpers)),
         int(_option_scalar(min_size)), orientation, float(_option_scalar(p)), bool(_option_scalar(race_auction)),
@@ -459,7 +463,7 @@ def _solver_settings(a, b, /, p=2, method="auto", threads=0, potentials=True, fl
 
 
 def _solve_prepared(x, y, a, b, settings):
-    px, py, ma, mb = _inputs(x, y, a, b, settings=settings)
+    px, py, ma, mb = _float_inputs(*_input_views(x, y, a, b, settings=settings))
     r = _core.solve(px, py, ma, mb, settings)
     return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb))
 
@@ -581,7 +585,7 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
     its cost is the sum of shipped mass times the supplied arc cost. For a
     dense PyTorch cost, its gradient is the transport plan.
     """
-    settings = _common_settings(flows, threads, potentials, mass_tolerance)
+    settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance)
     matrix = _with_shape(cost)
     if len(matrix.shape) != 2:
         raise ValueError("deblais: cost must be a two-dimensional real matrix")
@@ -601,11 +605,10 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
     else:
         matrix = _numpy_data(matrix)
         values = matrix
-    args = (ma, mb, *settings)
     if sparse:
-        r = _core.solve_csr(values, matrix.indptr, matrix.indices, n, m, *args)
+        r = _core.solve_csr(values, matrix.indptr, matrix.indices, n, m, ma, mb, settings)
     else:
-        r = _core.solve_dense(matrix, *args)
+        r = _core.solve_dense(matrix, ma, mb, settings)
     return _plan(r, cost, None, a, b, (n, m), None, None, (ma, mb))
 
 
@@ -876,7 +879,7 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
     """
     settings = _solver_settings(a, b, **options)
     max_seconds, margin = float(_option_scalar(max_seconds)), float(_option_scalar(margin))
-    px, py, ma, mb = _inputs(x, y, a, b, settings=settings)
+    px, py, ma, mb = _float_inputs(*_input_views(x, y, a, b, settings=settings))
     r = _core.tune(px, py, ma, mb, settings, max_seconds, margin)
     return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
                 trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb)))

@@ -18,7 +18,7 @@ def test_geometric_mass_gradients_require_potentials_before_materialization(monk
         pytest.fail("materialized a geometric problem with unavailable mass derivatives")
 
     monkeypatch.setattr("deblais._api._grid_points", unexpected)
-    monkeypatch.setattr("deblais._api._inputs", unexpected)
+    monkeypatch.setattr("deblais._api._input_views", unexpected)
     for solve in (deblais.solve, deblais.tune):
         for inputs in ((y, x, a, b), (x, y, b, a)):
             with pytest.raises(ValueError, match="mass gradients need potentials=True"):
