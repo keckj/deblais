@@ -157,7 +157,11 @@ namespace deblais::detail {
       // |step| < .19, so 2^26 fixed-point units cover both evaluations.
       interval = bounds(center, scale.shifted(26 - bits));
       if (same(interval)) return interval.first;
-      if (bits >= 6144) return roundedDyadicRatio(center, one);
+      if (bits >= 6144) {
+        if (std::any_of(plan.mass.begin(), plan.mass.end(), [](double m) { return m < 0; }))
+          return std::numeric_limits<double>::quiet_NaN();
+        return roundedDyadicRatio(center, one);
+      }
     }
   }
 }  // namespace deblais::detail

@@ -52,7 +52,8 @@ namespace deblais {
    * lower bounds on the arc costs.
    */
   struct Certificate {
-    /** @brief Primal value: sum of `mass * |x - y|^p` over the arcs of the plan. */
+    /** @brief Sum of `mass * |x - y|^p` over the plan. NaN when the
+     * rounding of an infeasible signed sum remains unresolved. */
     double primal = 0;
     /** @brief Dual value: @f$\sum_i a_i f_i + \sum_j b_j g_j@f$. */
     double dual = 0;
@@ -206,7 +207,7 @@ namespace deblais {
     };
 
     constexpr bool narrow = std::numeric_limits<long double>::max_exponent == std::numeric_limits<double>::max_exponent;
-    bool primal_range = false, dual_range = false, uncertainty_range = false;
+    bool primal_range = false, dual_range = false, uncertainty_range = false, signed_plan = false;
     const auto riskyProduct = [](long double a, long double b) {
       if (a == 0 || b == 0) return false;
       const long double v = std::abs(a * b);
@@ -259,7 +260,10 @@ namespace deblais {
       primal.addScaled(arc.lower, plan.mass[k]);
       primal.product(arc.offset, plan.mass[k]);
       primal_uncertainty.product(arc.width, std::abs(plan.mass[k]));
-      if (plan.mass[k] < 0) r.marginal_error = std::numeric_limits<double>::infinity();
+      if (plan.mass[k] < 0) {
+        signed_plan = true;
+        r.marginal_error = std::numeric_limits<double>::infinity();
+      }
     }
     const long double total = total_a.value(), scaled_total = total * source_scale.value(), denominator = flow_scale.value();
     bool marginal_range = false;
@@ -314,7 +318,11 @@ namespace deblais {
                    !std::isfinite(denominator);
       primal_range = primal_range || !std::isfinite(primal.value());
     }
-    if (detail::smallPower(plan.p)) {
+    if (signed_plan) {
+      r.primal = plan.p == 2 ? detail::roundedDyadicRatio(detail::squaredObjective<D>(source, target, plan),
+                                                          detail::DyadicObjective(1)) :
+                              detail::roundedSignedPowerCost<D>(source, target, plan);
+    } else if (detail::smallPower(plan.p)) {
       r.primal = detail::roundedSmallPowerCost<D>(source, target, plan);
     } else if (plan.p != 2 && !detail::sensitivePower(plan.p)) {
       // If the entire enclosure rounds to one value it already decides the

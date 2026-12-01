@@ -111,6 +111,13 @@ namespace deblais::detail {
       return result;
     }
 
+    int lowestBit() const {  // exponent of the least significant set bit, for nonzero x
+      auto value = std::abs(digits_.begin()->second);
+      int exponent = digits_.begin()->first * bits;
+      while ((value & 1) == 0) { value >>= 1; ++exponent; }
+      return exponent;
+    }
+
     int binaryExponent() const {  // floor(log2(x)), for positive x
       int low = digits_.begin()->first * bits, high = (digits_.rbegin()->first + 1) * bits;
       while (high - low > 1) {

@@ -73,6 +73,8 @@ namespace deblais::detail {
   };
 
   inline PowerEndpoints objectivePower(const DyadicObjective& square, BinaryPower power, int bits) {
+    const DyadicObjective one(1);
+    if (!square.compare(one)) return {one, one};
     auto numerator = power.numerator;
     const int exponent = power.exponent;
     PowerEndpoints base{square, square};

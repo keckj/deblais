@@ -264,6 +264,15 @@ template <int D>
 Certificate certify(const Cloud& source, const Cloud& target, const Plan& plan, bool all_pairs = true);
 ```
 
+A supplied plan with a negative flow fails the marginal check. Its signed
+`primal` is still evaluated. The calculation combines equal prices and
+checks compatible radicals for exact cancellation when necessary.
+If the remaining interval cannot
+determine a binary64 value, `primal` is NaN. The adaptive root and power
+calculation uses up to 16,368 significand bits. The small-power series uses
+up to 6,144 bits and the local large-power series near unit radius uses up
+to 1,024 terms.
+
 An independent check of a plan with its potentials: see
 [Concepts](concepts.md#certificates). With `all_pairs`, the dual constraint is
 evaluated on the \(n\,m\) pairs, in parallel: keep it for tests and moderate
