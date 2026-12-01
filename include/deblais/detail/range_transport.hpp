@@ -8,7 +8,7 @@
 #include "../options.hpp"
 #include "forest_marginals.hpp"
 #include "parallel.hpp"
-#include "relative_power_cost.hpp"
+#include "small_power_pricing.hpp"
 
 namespace deblais::detail {
 
@@ -33,21 +33,24 @@ namespace deblais::detail {
     return DyadicObjective((double)std::exp2(log_price - exponent)).shifted(exponent);
   }
 
-  // Bounded-exponent original costs, exact cut masses, and Bland's rule.
-  // Use only when a finite result has otherwise eluded the solver. The
+  // Original costs, exact cut masses, and Bland's rule. The
   // (n+m-1)-edge basis supports streamed pricing even on a dense problem.
   template <class SourceMass, class TargetMass, class Emit>
   bool rangeTransportForest(const std::vector<double>& x, int n, const std::vector<double>& y, int m, int dim,
                             double p, SourceMass a, TargetMass b, const std::vector<int>& rows, const std::vector<int>& cols,
-                            Stats& stats, const std::atomic<bool>* stop, Emit emit) {
+                            Stats& stats, const std::atomic<bool>* stop, Emit emit,
+                            SmallPowerDual* small_dual = nullptr) {
     DyadicObjective A, B;
     for (int i = 0; i < n; ++i) A.add(DyadicObjective(a(i)));
     for (int j = 0; j < m; ++j) B.add(DyadicObjective(b(j)));
     std::vector<DyadicObjective> supply(n), demand(m);
     for (int i = 0; i < n; ++i) supply[i].addProduct(DyadicObjective(a(i)), B);
     for (int j = 0; j < m; ++j) demand[j].addProduct(DyadicObjective(b(j)), A);
+    const bool small = smallPower(p);
+    const auto point = [dim](const std::vector<double>& cloud, int i) { return &cloud[(std::size_t)i * dim]; };
     const auto price = [&](int i, int j) {
-      return rangeUnitPrice(x.data() + (std::size_t)i * dim, y.data() + (std::size_t)j * dim, dim, p);
+      return small ? smallPowerUnitPrice(point(x, i), point(y, j), dim, p) :
+                     rangeUnitPrice(point(x, i), point(y, j), dim, p);
     };
     struct Edge { int i, j; DyadicObjective flow, cost; };
     std::vector<Edge> basis;
@@ -96,6 +99,10 @@ namespace deblais::detail {
         else ++j;
       }
     }
+    // Each log radius is at most 760 in magnitude. Account for the
+    // rounded norm, logarithm and expm1, and for all prices on the cycle.
+    DyadicObjective guard;
+    if (small) guard.addProduct(DyadicObjective(p), DyadicObjective((dim + 1.) * count * 0x1p-39));
     for (;;) {
       if (stopRequested(stop)) return false;
       std::vector<std::vector<int>> incident(count);
@@ -119,16 +126,37 @@ namespace deblais::detail {
           order.push_back(v);
         }
       }
+      bool uncertain = false;
       int row = -1, col = -1;
       DyadicObjective entering;
       for (int i = 0; i < n && row < 0; ++i) {
         if (stopRequested(stop)) return false;
         for (int j = 0; j < m; ++j) {
+          if (parent[i] == n + j || parent[n + j] == i) continue;
           auto cost = price(i, j);
           auto reduced = cost;
           reduced.add(dual[i], -1);
           reduced.add(dual[n + j], -1);
-          if (reduced.sign() < 0) {
+          int sign = reduced.sign();
+          if (small && reduced.compare(guard) <= 0) {
+            auto high = reduced;
+            high.add(guard);
+            if (high.sign() >= 0) {
+              SmallPowerCycle cycle;
+              cycle.add(point(x, i), point(y, j), dim, 1);
+              int s = i, t = n + j;
+              while (s != t) {
+                const bool forward = depth[s] > depth[t];
+                int& u = forward ? s : t;
+                const auto& arc = basis[edge[u]];
+                cycle.add(point(x, arc.i), point(y, arc.j), dim, (u < n) == forward ? -1 : 1);
+                u = parent[u];
+              }
+              sign = cycle.sign(p);
+              uncertain |= sign == 2;
+            }
+          }
+          if (sign < 0) {
             row = i;
             col = j;
             entering = std::move(cost);
@@ -139,7 +167,17 @@ namespace deblais::detail {
       // Stats::passes counts complete scans. Bland can choose an entering
       // arc before the scan is complete, including on an interrupted solve.
       if (row < 0 || (row == n - 1 && col == m - 1)) ++stats.passes;
-      if (row < 0) break;
+      if (row < 0) {
+        if (small_dual) {
+          small_dual->resolved = !uncertain;
+          small_dual->source.resize(n);
+          small_dual->target.resize(m);
+          const DyadicObjective one(1);
+          for (int i = 0; i < n; ++i) small_dual->source[i] = -roundedDyadicRatio(dual[i], one);
+          for (int j = 0; j < m; ++j) small_dual->target[j] = roundedDyadicRatio(dual[n + j], one);
+        }
+        break;
+      }
       int leave = -1;
       std::vector<std::pair<int, int>> path;
       const auto climb = [&](int u, bool forward) {

@@ -559,6 +559,50 @@ void roundedCyclePrices() {
   }
 }
 
+void smallPowerAssignment() {
+  const double x[] = {0, 0, 2, 0}, y[] = {0, 1, 2, 1}, mass[] = {1, 1};
+  const deblais::Cloud X{x, 2, mass}, Y{y, 2, mass};
+  deblais::Options o;
+  o.threads = 1;
+  for (auto orientation : {deblais::Orientation::as_given, deblais::Orientation::swapped}) {
+    o.orientation = orientation;
+    for (double p : {0x1p-30, 0x1p-52, std::numeric_limits<double>::denorm_min()}) {
+      o.p = p;
+      const auto q = deblais::solve<2>(X, Y, o);
+      const auto cert = deblais::certify<2>(X, Y, q);
+      check(q.status == deblais::Status::optimal && cert.optimal() && q.target[0] == 0 &&
+            q.target[1] == 1 && q.cost == 2, "small-power assignment lost its distance ordering");
+      o.potentials = false;
+      const auto plain = deblais::solve<2>(X, Y, o);
+      check(plain.status == q.status && plain.target == q.target && plain.cost == q.cost &&
+            plain.potential_target.empty(), "small-power price check without returned potentials");
+      o.potentials = true;
+    }
+  }
+
+  // Diagonal and crossed products of the two radii are both 1.5.
+  // Their sums of logarithms tie; strict convexity in log(radius)
+  // favors the diagonal (1.5,1) over the more dispersed (3,0.5).
+  const double line[] = {-1, 1}, dest[] = {.5, 2};
+  for (double p : {0x1p-30, 0x1p-120}) {
+    o.p = p;
+    const auto q = deblais::solve<1>({line, 2, mass}, {dest, 2, mass}, o);
+    check(q.target[0] == 0 && q.target[1] == 1, "equal log products need the next price term");
+  }
+
+  // One shared site has unequal marginals and must keep all of the
+  // available supply; the remaining unit-cost routes still need pricing.
+  const double pts[] = {0, 0, 2, 0, 4, 0}, to[] = {0, 0, 2, 1, 4, 1};
+  const double a[] = {1, 2, 1}, b[] = {2, 1, 1};
+  const deblais::Cloud A{pts, 3, a}, B{to, 3, b};
+  o.p = 0x1p-52;
+  const auto q = deblais::solve<2>(A, B, o);
+  check(q.size() == 4 && q.source[0] == 0 && q.target[0] == 0 && q.source[1] == 1 && q.target[1] == 0 &&
+        q.source[2] == 1 && q.target[2] == 1 && q.source[3] == 2 && q.target[3] == 2 &&
+        std::all_of(q.mass.begin(), q.mass.end(), [](double m) { return m == 1; }) &&
+        deblais::certify<2>(A, B, q).optimal(), "coincident routes lost the remaining small-power costs");
+}
+
 void relayShipments() {
   const double delta = 0x1p-52, x[] = {0, 0, 0, 2, 2, 2, 2, 4};
   const double y[] = {0, 0, 2, 4, 2, 2, 0, 2}, a[] = {1, 1, 1, 1}, b[] = {1-delta, 1+delta, 1, 1};
@@ -694,6 +738,7 @@ int main() {
   poweredUnitResiduals();
   weightedUnitMidpoints();
   smallPowerShipments();
+  smallPowerAssignment();
   underflowedSimplexPrices();
   simplexPriceRange();
   separatedPoweredRoutes();

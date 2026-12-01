@@ -841,9 +841,9 @@ namespace deblais::detail {
     }
 
     template <typename F>
-    void forEachFlow(F f) const {
+    void forEachFlow(F f, bool include_zero_basis = false) const {
       for (int u = 0; u < _n; ++u)
-        if (_nd[u].parent != _tree_root && _nd[u].nflow != 0) {
+        if (_nd[u].parent != _tree_root && (_nd[u].nflow != 0 || include_zero_basis)) {
           if (u < _n1) f(u, _nd[u].parent - _n1, _nd[u].nflow);
           else f(_nd[u].parent, u - _n1, _nd[u].nflow);
         }

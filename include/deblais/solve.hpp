@@ -487,6 +487,7 @@ namespace deblais {
     struct Raw {
       std::vector<int> i, j;
       std::vector<double> flow, u, v;
+      std::vector<std::pair<int, int>> zero_basis;
       bool tightened_pricing = false;
       double mean_transport_cost = 0, price_bound = 0;
       bool recovered_marginals = false;
@@ -590,10 +591,14 @@ namespace deblais {
       raw.price_bound = solver.priceBound();
 
       solver.forEachFlow([&](int i, int j, double f) {
+        if (f == 0) {
+          raw.zero_basis.emplace_back(i, j);
+          return;
+        }
         raw.i.push_back(i);
         raw.j.push_back(j);
         raw.flow.push_back(f);
-      });
+      }, smallPower(o.p));
       raw.u.resize(n1);
       raw.v.resize(n2);
       for (int i = 0; i < n1; ++i) raw.u[i] = solver.potentialSource(i);
@@ -935,23 +940,37 @@ namespace deblais {
     template <int D>
     bool recoverRangeForest(const Cloud& source, const Side& s, const Cloud& target, const Side& t,
                             double p, bool integer, bool transposed, Raw& raw, Stats& stats,
-                            const std::atomic<bool>* stop) {
+                            const std::atomic<bool>* stop, bool* resolved = nullptr) {
       const auto x = gather<D>(source, s.index), y = gather<D>(target, t.index);
       const Cloud& adjusted = transposed ? source : target;
       const auto unscaled = [&](int k) { return adjusted.masses ? adjusted.masses[k] : 1. / adjusted.size; };
       Raw candidate;
+      SmallPowerDual dual;
+      auto rows = raw.i, cols = raw.j;
+      // Preserve the warm simplex tree, including its degenerate basic
+      // arcs. An optimal assignment can need many zero-flow basis edges.
+      for (const auto& [i, j] : raw.zero_basis) {
+        rows.push_back(i);
+        cols.push_back(j);
+      }
       if (!rangeTransportForest(x, (int)s.index.size(), y, (int)t.index.size(), D, p,
             [&](int i) { return !integer && transposed ? unscaled(s.index[i]) : s.mass[i]; },
             [&](int j) { return !integer && !transposed ? unscaled(t.index[j]) : t.mass[j]; },
-            raw.i, raw.j, stats, stop, [&](int i, int j) {
+            rows, cols, stats, stop, [&](int i, int j) {
               candidate.i.push_back(i);
               candidate.j.push_back(j);
               candidate.flow.push_back(1);  // the forest uniquely determines the shipments below
-            })) return false;
+            }, resolved ? &dual : nullptr)) return false;
       const bool feasible = integer ? integerFlowsOnForest(s, t, candidate) :
           restoreGeometricFlows(candidate, s, t, adjusted, transposed, true);
       if (!feasible) return false;
-      rangePotentials<D>({x.data(), s.index.size()}, {y.data(), t.index.size()}, p, candidate);
+      if (resolved) {
+        *resolved = dual.resolved;
+        candidate.u = std::move(dual.source);
+        candidate.v = std::move(dual.target);
+      } else {
+        rangePotentials<D>({x.data(), s.index.size()}, {y.data(), t.index.size()}, p, candidate);
+      }
       raw = std::move(candidate);
       return true;
     }
@@ -1430,11 +1449,12 @@ namespace deblais {
     int coordinate_exponent = 0;
     bool range_refined = false;
     std::vector<double> shift_s, shift_t;  // centres of mass, see below
-    bool attempted_range_forest = false;
+    bool attempted_range_forest = false, small_basis_resolved = true;
     const auto recover_range = [&]() {
       if (line || attempted_range_forest || detail::stopRequested(stop)) return false;
       attempted_range_forest = true;
-      if (!detail::recoverRangeForest<D>(source, s, target, t, options.p, integer, transposed, raw, plan.stats, stop))
+      if (!detail::recoverRangeForest<D>(source, s, target, t, options.p, integer, transposed, raw, plan.stats, stop,
+              detail::smallPower(options.p) ? &small_basis_resolved : nullptr))
         return false;
       shift_s.clear();
       shift_t.clear();
@@ -1498,6 +1518,17 @@ namespace deblais {
           throw;  // preserve a diagnosed unrepresentable physical shipment
         } catch (const std::runtime_error&) {
           if (!recover_range()) throw;
+        }
+      }
+      if (!range_refined && detail::smallPower(options.p) && !detail::stopRequested(stop)) {
+        // The ordinary simplex can lose every price difference near one.
+        // Price its feasible forest in the original coordinates and units.
+        if (!recover_range()) {
+          // A working dual for the centered prices has no physical units.
+          raw.u.assign(s.mass.size(), 0);
+          raw.v.assign(t.mass.size(), 0);
+          range_refined = true;
+          small_basis_resolved = false;
         }
       }
       if (!range_refined && coordinate_exponent) detail::unscaleGeometricDual(raw, plan.stats, coordinate_exponent, scale.divisor, options.p);
@@ -1670,7 +1701,9 @@ namespace deblais {
         } else if (check_price_range) {
           // Rounded unit prices can hide improving arcs. Confirm against the
           // original coordinates when a full independent check fits.
-          if (source.size <= 1000000 / target.size) {
+          // Small-power pricing has already checked every physical cycle.
+          // Verify its rounded published dual at the same size, too.
+          if ((small_power && small_basis_resolved) || source.size <= 1000000 / target.size) {
             const auto certificate = detail::originalCertificate<D>(source, target, plan, transposed, true,
                                                                    &plan.stats.max_violation);
             if (certificate.optimal() && std::abs((long double)certificate.primal - plan.cost) <= 1e-12L * plan.cost)
@@ -1687,6 +1720,7 @@ namespace deblais {
         plan.potential_target.clear();
       }
     }
+    if (!small_basis_resolved) plan.status = Status::stalled;
     plan.stats.seconds = detail::seconds(t0);
     return plan;
   }

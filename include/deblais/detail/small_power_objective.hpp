@@ -8,13 +8,10 @@
 #include <utility>
 #include <vector>
 
+#include "cost.hpp"
 #include "dyadic_objective.hpp"
 
 namespace deblais::detail {
-
-  // For binary64 coordinates and an int dimension, |log(radius)| < 760
-  // on every nonzero route. Thus |p log(radius)| < 0.19 on this path.
-  inline bool smallPower(double p) { return p <= 0x1p-12; }
 
   struct SmallPowerRoute {
     DyadicObjective square, mass;
