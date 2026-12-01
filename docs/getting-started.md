@@ -166,6 +166,12 @@ totals and balanced mass variations, the dual potentials \(f,g\) supply the
 mass gradients. When the solver normalizes unequal totals, PyTorch also
 differentiates the target rescaling. [Mass gradients](concepts.md#the-potentials)
 
+The inputs to the solve determine the backend of `plan.map(labels)`.
+For example, to project differentiable CUDA labels with a SciPy sparse
+cost matrix, pass the marginals as CUDA tensors to `solve_matrix`. The
+returned plan then projects the labels on their device and preserves
+their gradient.
+
 ### Threads and the OpenMP runtime of PyTorch
 
 deblais is parallelized with OpenMP. `threads=` sets the number of threads of

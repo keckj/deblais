@@ -267,9 +267,10 @@ class Plan:
             ``(m, ...)``. Defaults to the target points when available. For a matrix plan, pass these values explicitly.
         :returns: an array of shape ``(n, ...)``; the rows of the sources of
             zero mass are NaN. PyTorch uses the common floating dtype of the
-            plan and the target values. For differentiable target tensors, both
-            the default projection and explicit labels propagate gradients with
-            the shipments held fixed.
+            plan and the target values. On a PyTorch plan, both the default
+            projection and explicit tensor labels propagate gradients with the
+            shipments held fixed. NumPy plans project array-like labels and
+            return NumPy arrays.
         """
         if y is None:
             y = self._y
