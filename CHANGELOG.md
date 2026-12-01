@@ -60,6 +60,8 @@ the 1.2.0 section below.
   if the objective itself overflows or a positive objective rounds to zero.
 - PyTorch preserves the native objective with gradients enabled, including
   mixed input types, and differentiates the target mass normalization.
+  Coordinate gradients retain the shipment mass when a geometric unit cost
+  overflows and preserve distance corrections magnified by a large exponent.
   Point clouds, masses and dense cost matrices accept bfloat16 tensors.
   `Plan.assignment()` checks both endpoints of the permutation.
   `Plan.map()` retains representable barycentres for half-precision inputs
