@@ -67,28 +67,55 @@ def _masses(v: Any, n: int, name: str) -> np.ndarray | None:
 
 
 
+def _cancelling_sums(total, magnitude, counts, epsilon):
+    # For n rounded products, the absolute summation error scales as
+    # (n+2)*eps*sum(abs(products)). Use wider arithmetic when cancellation
+    # could amplify it beyond a few dozen binary64 ulps in the result.
+    relative_bound = (counts[:, None] + 2) * (epsilon / (64 * np.finfo(float).eps))
+    return (abs(total) < 0.5 * magnitude) & (abs(total) < relative_bound * magnitude)
+
+
 def _numpy_barycenter(source, target, mass, values, n, *, with_weights=False):
-    # The product of two finite doubles and their row total fit in extended precision.
     mass = np.asarray(mass, dtype=np.longdouble)
-    flat = np.asarray(values, dtype=np.longdouble).reshape(len(values), -1)
+    original = np.asarray(values).reshape(len(values), -1)
+    flat = original.astype(np.longdouble, copy=False)
     out = np.zeros((n, flat.shape[1]), dtype=np.longdouble)
+    magnitudes = np.zeros_like(out)
     row = np.zeros(n, dtype=np.longdouble)
-    np.add.at(row, source, mass)
-    moments = mass[:, None] * flat[target]
-    np.add.at(out, source, moments)
-    # Opposite moments can cancel even in extended precision. Recompute just
-    # the affected row/coordinate from the original binary floating values.
-    arcs, columns = np.nonzero(np.abs(moments) * np.finfo(float).eps > np.abs(out[source]))
-    with np.errstate(invalid="ignore", divide="ignore"):
+    precision = np.finfo(np.longdouble)
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        np.add.at(row, source, mass)
+        moments = mass[:, None] * flat[target]
+        np.add.at(out, source, moments)
+        np.add.at(magnitudes, source, np.abs(moments))
         result = (out / row[:, None]).astype(np.float64)
-    if arcs.size:
+        suspect = _cancelling_sums(out, magnitudes, np.bincount(source, minlength=n), precision.eps)
+        suspect |= (~np.isfinite(result) | ~np.isfinite(row[:, None])) & (row[:, None] != 0)
+        if precision.maxexp == np.finfo(float).maxexp:
+            # Even one product may underflow before division by the row mass.
+            tiny = (np.abs(moments) < precision.tiny) & (flat[target] != 0) & (mass[:, None] != 0)
+            np.logical_or.at(suspect, source, tiny)
+    if suspect.any():
         from fractions import Fraction
 
-        for i, d in set(zip(source[arcs], columns)):
+        for i in np.flatnonzero(suspect.any(axis=1)):
             start, end = source.searchsorted([i, i + 1])
             weights = [Fraction(float(m)) for m in mass[start:end]]
-            prices = (Fraction(float(flat[j, d])) for j in target[start:end])
-            result[i, d] = float(sum(w * v for w, v in zip(weights, prices)) / sum(weights))
+            total_weight = sum(weights)
+            for d in np.flatnonzero(suspect[i]):
+                v = original[target[start:end], d]
+                if original.dtype.kind in "biu":
+                    prices = map(int, v)
+                else:
+                    v = flat[target[start:end], d]
+                    if not np.isfinite(v).all():
+                        continue
+                    prices = (Fraction(*z.as_integer_ratio()) for z in v)
+                mean = sum(w * z for w, z in zip(weights, prices)) / total_weight
+                try:
+                    result[i, d] = float(mean)
+                except OverflowError:  # carried NumPy long doubles can exceed the output dtype
+                    result[i, d] = np.inf if mean > 0 else -np.inf
     if with_weights:
         return result, (mass / row[source]).astype(np.float64)
     return result
@@ -212,19 +239,31 @@ class Plan:
             out = flat.new_zeros(self.shape[0], flat.shape[1])
             moments = weights[:, None] * flat[self.target]
             out.index_add_(0, self.source, moments)
-            precision = torch.finfo(weights.dtype)
-            cancellation = (moments.abs() * precision.eps > out[self.source].abs()).any()
-            # A weight may underflow before it multiplies a large value. Use
-            # the wider CPU accumulator for these rows or severe cancellation.
-            if bool(cancellation | (weights < precision.tiny).any()
-                    | (~torch.isfinite(out)).any() | (~torch.isfinite(row)).any()):
-                raw, normal = _numpy_barycenter(_numpy(self.source), _numpy(self.target), _numpy(mass),
-                                                 _numpy(flat), self.shape[0], with_weights=True)
-                out = torch.as_tensor(raw, device=y.device)
+            with torch.no_grad():
+                precision = torch.finfo(weights.dtype)
+                magnitude = torch.zeros_like(out).index_add_(0, self.source, moments.abs())
+                counts = torch.zeros_like(row).index_add_(0, self.source, torch.ones_like(mass))
+                suspect = _cancelling_sums(out, magnitude, counts, precision.eps).any(dim=1)
+                tiny = ((moments.abs() < precision.tiny) & (flat[self.target] != 0)).any(dim=1)
+                suspect[self.source[tiny | (weights < precision.tiny)]] = True
+                suspect |= (~torch.isfinite(out)).any(dim=1) | ~torch.isfinite(row)
+            if bool(suspect.any()):
+                # Recover only affected rows, using the original label dtype
+                # so a signed integer label keeps all its low bits.
+                rows = torch.nonzero(suspect).flatten()
+                selected = suspect[self.source]
+                local = torch.searchsorted(rows, self.source[selected])
+                targets = self.target[selected]
+                values = (_numpy(flat[targets]) if y.is_floating_point()
+                          else _numpy(y).reshape(y.shape[0], -1)[_numpy(targets)])
+                raw, normal = _numpy_barycenter(_numpy(local), np.arange(len(values)), _numpy(mass[selected]),
+                                                values, len(rows), with_weights=True)
+                corrected = torch.as_tensor(raw, device=y.device)
                 if flat.requires_grad:
-                    changes = flat - flat.detach()
-                    weights = torch.as_tensor(normal, device=y.device)
-                    out = out.index_add(0, self.source, weights[:, None] * changes[self.target])
+                    carried = flat[targets]
+                    w = torch.as_tensor(normal, device=y.device)
+                    corrected = corrected.index_add(0, local, w[:, None] * (carried - carried.detach()))
+                out = out.index_copy(0, rows, corrected)
             out = out.masked_fill(row[:, None] == 0, float("nan"))
             return out.to(dtype).reshape((self.shape[0],) + tuple(y.shape[1:]))
         y = np.asarray(y)
