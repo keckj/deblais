@@ -226,6 +226,51 @@ def test_absolute_line_has_zero_curvature(displacement):
         assert hxx.item() == hxy.item() == 0.
 
 
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="no CUDA device"))])
+def test_radial_hessian_near_axis(device):
+    # For p=1 in 2D the Hessian is [[b²,-a*b],[-a*b,a²]] / r³.
+    a = .003
+    ordinary = (np.array([[a*a, -a], [-a, 1.]]) / (1 + a*a)**1.5).tolist()
+    for point, expected in (([1., a], ordinary), ([1., 1e-10], [[1e-20, -1e-10], [-1e-10, 1.]]),
+                            ([1e-300, 0.], [[0., 0.], [0., 1e300]]),
+                            ([1e-310, 0.], [[0., 0.], [0., float("inf")]])):
+        x = torch.tensor([point], dtype=torch.float64, device=device, requires_grad=True)
+        y = torch.zeros_like(x, requires_grad=True)
+        plan = deblais.solve(x, y, p=1., potentials=False)
+        grad, = torch.autograd.grad(plan.cost, x, create_graph=True)
+        for k, row in enumerate(expected):
+            hx, hy = torch.autograd.grad(grad[0, k], (x, y), retain_graph=True)
+            torch.testing.assert_close(hx, x.new_tensor([row]), rtol=3e-15, atol=0)
+            torch.testing.assert_close(hy, -hx, rtol=3e-15, atol=0)
+        radial, = torch.autograd.grad((grad * x.detach()).sum(), x)
+        torch.testing.assert_close(radial, torch.zeros_like(x), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("p", [np.nextafter(1., 2.), np.nextafter(1., 0.)])
+def test_radial_hessian_of_a_power_near_one(p):
+    x = torch.tensor([[1., 1e-10]], dtype=torch.float64, requires_grad=True)
+    plan = deblais.solve(x, torch.zeros_like(x), p=p, potentials=False)
+    gx, = torch.autograd.grad(plan.cost, x, create_graph=True)
+    row, = torch.autograd.grad(gx[0, 0], x, retain_graph=True)
+    assert row[0, 0].item() == pytest.approx(p * ((p-1) + 1e-20), rel=3e-15, abs=0)
+    radial, = torch.autograd.grad((gx*x.detach()).sum(), x)
+    torch.testing.assert_close(radial, (p-1)*gx.detach(), rtol=3e-15, atol=0)
+
+
+def test_radial_second_order_graph_is_lazy(monkeypatch):
+    from deblais import _torch_power
+
+    def unexpected(*args):
+        pytest.fail("first-order gradients must not prepare a radial Hessian")
+
+    monkeypatch.setattr(_torch_power._RadialGradient, "apply", unexpected)
+    x = torch.tensor([[1., 1e-10]], dtype=torch.float64, requires_grad=True)
+    cost = deblais.solve(x, torch.zeros_like(x), p=1., potentials=False).cost
+    grad, = torch.autograd.grad(cost, x)
+    torch.testing.assert_close(grad, x.detach())
+
+
 def test_anisotropic_hessian_with_subnormal_displacement():
     x = torch.tensor([[4., 1e-323]], dtype=torch.float64, requires_grad=True)
     plan = deblais.solve(x, torch.zeros_like(x), [1e306], [1e306], p=1.5, potentials=False)
