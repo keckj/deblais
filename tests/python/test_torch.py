@@ -228,6 +228,67 @@ def test_anisotropic_hessian_with_subnormal_displacement():
     torch.testing.assert_close(hy, x.new_tensor([[cross, 7.5e305]]), rtol=2e-14, atol=0)
 
 
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="no CUDA device"))])
+def test_shared_coordinate_gradient_is_invariant_to_arc_order(device):
+    for method in (deblais.solve, deblais.solve_jit):
+        for flip in (False, True):
+            for positions in ([-1e16, -1., 1e16], [-1e16, 1e16, -1.]):
+                point = torch.zeros(1, device=device, dtype=torch.float64, requires_grad=True)
+                cloud = torch.tensor(positions, device=device, dtype=point.dtype, requires_grad=True)
+                args = (cloud, point, [1.]*3, [3.]) if flip else (point, cloud, [3.], [1.]*3)
+                plan = method(*args, potentials=False)
+                grad, = torch.autograd.grad(plan.cost, point, create_graph=True)
+                assert grad.item() == 2.
+                hpoint, hcloud = torch.autograd.grad(grad, (point, cloud))
+                assert hpoint.item() == 6.
+                torch.testing.assert_close(hcloud, torch.full_like(cloud, -2.))
+
+
+@pytest.mark.parametrize("p,expected", [(1.5, 1.5e-8), (2., 4.), (3., 12e16)])
+def test_shared_gradient_keeps_subtraction_residual(p, expected):
+    x = torch.tensor([1.], dtype=torch.float64, requires_grad=True)
+    plan = deblais.solve(x, [-1e16, 1e16], [2.], [1., 1.], p=p, potentials=False)
+    gx, = torch.autograd.grad(plan.cost, x)
+    assert gx.item() == pytest.approx(expected, rel=1e-14, abs=0.)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="no CUDA device"))])
+def test_shared_gradient_cancels_individually_overflowing_contributions(device):
+    x = torch.zeros(1, dtype=torch.float64, device=device, requires_grad=True)
+    y = torch.tensor([-1., 1.], dtype=x.dtype, device=device, requires_grad=True)
+    plan = deblais.solve(x, y, [1e308], [5e307]*2, p=10., potentials=False)
+    assert torch.autograd.grad(plan.cost, x, retain_graph=True)[0].item() == 0.
+    gx, gy = torch.autograd.grad(1e-200 * plan.cost, (x, y))
+    assert gx.item() == 0.
+    torch.testing.assert_close(gy, y.new_tensor([-5e108, 5e108]), rtol=2e-14, atol=0)
+
+
+def test_shared_gradient_sums_individually_unrepresentable_subnormal_components():
+    x = torch.zeros((1, 2), dtype=torch.float64, requires_grad=True)
+    y = [[-1., -1e-200], [-1., -1e-200]]
+    plan = deblais.solve(x, y, [1.6e-124], [8e-125]*2, potentials=False)
+    gx, = torch.autograd.grad(plan.cost, x)
+    torch.testing.assert_close(gx, x.new_tensor([[3.2e-124, 5e-324]]), rtol=2e-14, atol=0)
+
+
+def test_ordinary_shared_gradients_stay_on_device(monkeypatch):
+    from deblais import _torch_reduce
+
+    def unexpected_recovery(*args):
+        pytest.fail("ordinary routes should use the device accumulation")
+
+    monkeypatch.setattr(_torch_reduce, "recover_rows", unexpected_recovery)
+    x = torch.zeros(1, dtype=torch.float64, requires_grad=True)
+    y = torch.tensor([1., 2., 3.], dtype=x.dtype, requires_grad=True)
+    plan = deblais.solve(x, y, [3.], [1.]*3, p=3., potentials=False)
+    gx, gy = torch.autograd.grad(plan.cost, (x, y), create_graph=True)
+    assert gx.item() == -42.
+    torch.testing.assert_close(gy, y.new_tensor([3., 12., 27.]))
+    assert torch.autograd.grad(gx, x)[0].item() == 36.
+
+
 def test_partial_exceptional_powered_gradient(monkeypatch):
     x = torch.tensor([0., 1e250], dtype=torch.float64, requires_grad=True)
     y = torch.tensor([1., 2e250], dtype=x.dtype, requires_grad=True)

@@ -495,11 +495,11 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
             prices = x[src, tgt].to(**double)
             variation = ((prices - prices.detach()) * arc_mass).sum()
         else:
-            tx = torch.as_tensor(_torch_input(x), **double).reshape(shape[0], -1)[src]
-            ty = torch.as_tensor(y if _is_torch(y) else py, **double).reshape(py.shape)[tgt]
+            tx = torch.as_tensor(_torch_input(x), **double).reshape(shape[0], -1)
+            ty = torch.as_tensor(y if _is_torch(y) else py, **double).reshape(py.shape)
             from ._torch_power import geometric_variation
 
-            variation = geometric_variation(tx, ty, r["mass"], p)
+            variation = geometric_variation(tx, ty, src, tgt, r, p, raw_masses)
         cost = cost + variation.to(dtype)
     if any(_is_torch(v) and v.requires_grad for v in (a, b)):
         if f is None:
