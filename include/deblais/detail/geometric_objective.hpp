@@ -25,11 +25,41 @@ namespace deblais::detail {
       const double* y = target.points + std::size_t(plan.target[k]) * D;
       if (mass == 0 || std::equal(x, x + D, y)) continue;
 
+      // If long double has binary64 range, a squared displacement may
+      // already have underflowed. Normalize before computing its low bits;
+      // translate the power of two into the exponent of the shipment.
+      // Beyond twice the binary64 exponent range, keep the near-one
+      // distance in its original units for the large-power estimate.
+      int mass_exponent;
+      long double fraction_mass = 2 * std::frexp(mass, &mass_exponent);
+      mass_exponent += shift - 1;
+      double scaled_x[D], scaled_y[D];
+      if (std::numeric_limits<long double>::max_exponent == std::numeric_limits<double>::max_exponent &&
+          plan.p <= 2 * std::numeric_limits<double>::max_exponent) {
+        int e = std::numeric_limits<int>::min();
+        for (int d = 0; d < D; ++d) {
+          if (x[d] == y[d]) continue;
+          const long double diff = (long double)x[d] - y[d];
+          e = std::max(e, std::isfinite(diff) ? std::ilogb(diff) : std::numeric_limits<double>::max_exponent);
+        }
+        for (int d = 0; d < D; ++d) {
+          scaled_x[d] = x[d] == y[d] ? 0 : std::ldexp(x[d], -e);
+          scaled_y[d] = x[d] == y[d] ? 0 : std::ldexp(y[d], -e);
+          if (x[d] != y[d] && scaled_x[d] == scaled_y[d]) positive_tail = true;
+        }
+        x = scaled_x;
+        y = scaled_y;
+        const long double exponent = (long double)e * plan.p;
+        const int whole = (int)std::floor(exponent);
+        fraction_mass *= std::exp2(exponent - whole);
+        mass_exponent += whole;
+      }
+
       long double price, log_price = 0;
       if (canExpandSquares<D>(x, y)) {
         const auto squared = squaredCertificateCost<D>(x, y);
-        const long double weight = std::ldexp((long double)mass, shift);
-        if (std::isfinite(weight)) {
+        const long double weight = std::ldexp(fraction_mass, mass_exponent);
+        if (std::isnormal(weight)) {
           if (plan.p == 2) {
             total.addScaled(squared, weight);
             continue;
@@ -76,18 +106,16 @@ namespace deblais::detail {
 
       // Combine exponents before multiplying. A weight can rescue a
       // price which alone would lie outside the floating-point range.
-      int mass_exponent, price_exponent;
-      const long double weight = 2 * std::frexp(mass, &mass_exponent);
-      --mass_exponent;
+      int price_exponent;
       long double scaled_price;
       if (std::isnormal(price)) {
         const long double fraction = std::frexp(price, &price_exponent);
-        scaled_price = std::ldexp(fraction, price_exponent + mass_exponent + shift);
+        scaled_price = std::ldexp(fraction, price_exponent + mass_exponent);
       } else {
-        scaled_price = std::exp2(log_price + (mass_exponent + shift));
+        scaled_price = std::exp2(log_price + mass_exponent);
       }
       if (scaled_price == 0) positive_tail = true;
-      else total.product(weight, scaled_price);
+      else total.product(fraction_mass, scaled_price);
     }
     return roundedQuotient(total, scale, positive_tail);
   }
