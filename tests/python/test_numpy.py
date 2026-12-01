@@ -419,6 +419,49 @@ def test_solve_grid_strided_mass_views():
     assert plan.source.tolist() == [0] and plan.target.tolist() == [8]
 
 
+def test_geometric_options_before_materializing_clouds_or_grids(monkeypatch):
+    virtual = np.broadcast_to(np.float32(0), (12_000_000, 2))
+    small = np.zeros((1, 2))
+
+    def unexpected(*args):
+        pytest.fail("grid or point data materialized before checking solver options")
+
+    monkeypatch.setattr("deblais._api._grid_points", unexpected)
+    monkeypatch.setattr("deblais._api._float_array", unexpected)
+    invalid = [
+        ({"p": np.array(2 + 0j)}, ValueError, "real numeric"),
+        ({"p": np.nan}, ValueError, "positive and finite"),
+        ({"p": 0.}, ValueError, "positive and finite"),
+        ({"mass_tolerance": -1.}, ValueError, "mass_tolerance"),
+        ({"mass_tolerance": np.inf}, ValueError, "mass_tolerance"),
+        ({"unrecognized": True}, TypeError, "unrecognized"),
+        ({"method": "direct"}, ValueError, "unknown method"),
+        ({"flows": "approximate"}, ValueError, "unknown flows"),
+        ({"orientation": "reverse"}, ValueError, "unknown orientation"),
+        ({"method": "line"}, ValueError, "dimension 1"),
+        ({"threads": 2**64}, TypeError, "threads"),
+    ]
+    for solve in (deblais.solve, deblais.solve_grid, deblais.tune):
+        for options, error, message in invalid:
+            with pytest.raises(error, match=message):
+                solve(virtual, small, **options)
+        with pytest.raises(ValueError, match="convex"):
+            solve(virtual[:, 0], small[:, 0], method="line", p=.5)
+
+
+def test_same_geometric_options_on_grids_clouds_and_tune():
+    options = dict(method="simplex", p=np.array(3.), flows="real", orientation="swapped",
+                   threads=np.int64(1), potentials=False, mass_tolerance=2., cell=-2, pool=-3)
+    a, b = np.array([3., 0.]), np.array([0., 1.])
+    x = np.arange(2.)
+    plans = [deblais.solve_grid(a, b, **options), deblais.solve(x, x, a, b, **options),
+             deblais.tune(x, x, a, b, max_seconds=.001, **options)["plan"]]
+    for plan in plans:
+        assert plan.p == 3. and plan.cost == 3. and plan.method == "simplex"
+        assert plan.source.tolist() == [0] and plan.target.tolist() == [1] and plan.mass.tolist() == [3.]
+        assert plan.f is None and plan.g is None
+
+
 def test_solve_grid_broadcast_axis_parameters():
     a, b = np.zeros((2, 1)), np.zeros((1, 2))
     a[1, 0] = b[0, 1] = 1.
