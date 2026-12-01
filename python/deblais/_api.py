@@ -125,7 +125,7 @@ def _with_shape(v):
     return v if hasattr(v, "shape") else np.asarray(v)
 
 
-def _inputs(x, y, a, b, *, jit=False):
+def _inputs(x, y, a, b, *, jit=False, settings=None):
     """Check the cloud and marginal shapes before copying any of their arrays."""
     inputs = (_with_shape(x), _with_shape(y))
     shapes = []
@@ -145,6 +145,8 @@ def _inputs(x, y, a, b, *, jit=False):
     elif not 1 <= dim <= _core.max_dim:
         raise ValueError(f"deblais: solve supports dimensions 1 to {_core.max_dim}, got {dim}. "
                          "Use solve_jit for larger dimensions.")
+    if settings is not None:
+        settings.check_dimension(dim)
     masses = _mass_views(a, b, shapes[0][0], shapes[1][0])
     x, y, a, b = _real_arrays(*inputs, *masses)
     px, py = (_float_array(v).reshape(s) for v, s in zip((x, y), shapes))
@@ -436,12 +438,23 @@ def _common_settings(flows, threads, potentials, mass_tolerance):
     return flows, int(_option_scalar(threads)), bool(_option_scalar(potentials)), float(_option_scalar(mass_tolerance))
 
 
-def _solver_settings(method, flows, threads, potentials, mass_tolerance, sweeps, cell, auction,
-                     reverse_bids, pool, helpers, min_size, orientation):
-    return (method, *_common_settings(flows, threads, potentials, mass_tolerance),
-            int(_option_scalar(sweeps)), int(_option_scalar(cell)), bool(_option_scalar(auction)),
-            bool(_option_scalar(reverse_bids)), int(_option_scalar(pool)), int(_option_scalar(helpers)),
-            int(_option_scalar(min_size)), orientation)
+def _solver_settings(p=2, method="auto", threads=0, potentials=True, flows="auto", mass_tolerance=1e-6,
+                     sweeps=-1, cell=0, auction=True, reverse_bids=False, pool=0, helpers=-1, min_size=0,
+                     orientation="auto", race_auction=False, **unknown):
+    if unknown:
+        raise TypeError(f"deblais: unknown options {sorted(unknown)}")
+    return _core.SolverOptions(
+        method, *_common_settings(flows, threads, potentials, mass_tolerance),
+        int(_option_scalar(sweeps)), int(_option_scalar(cell)), bool(_option_scalar(auction)),
+        bool(_option_scalar(reverse_bids)), int(_option_scalar(pool)), int(_option_scalar(helpers)),
+        int(_option_scalar(min_size)), orientation, float(_option_scalar(p)), bool(_option_scalar(race_auction)),
+    )
+
+
+def _solve_prepared(x, y, a, b, settings):
+    px, py, ma, mb = _inputs(x, y, a, b, settings=settings)
+    r = _core.solve(px, py, ma, mb, settings)
+    return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb))
 
 
 def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: int = 0, potentials: bool = True,
@@ -517,13 +530,9 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
     :returns: the optimal `Plan`.
     :raises ValueError: on invalid shapes, masses or options.
     """
-    p = float(_option_scalar(p))
-    race_auction = bool(_option_scalar(race_auction))
-    settings = _solver_settings(method, flows, threads, potentials, mass_tolerance, sweeps, cell, auction,
-                                reverse_bids, pool, helpers, min_size, orientation)
-    px, py, ma, mb = _inputs(x, y, a, b)
-    r = _core.solve(px, py, ma, mb, *settings, p, race_auction)
-    return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, p, (ma, mb))
+    settings = _solver_settings(p, method, threads, potentials, flows, mass_tolerance, sweeps, cell, auction,
+                                reverse_bids, pool, helpers, min_size, orientation, race_auction)
+    return _solve_prepared(x, y, a, b, settings)
 
 
 def _dia_cost_csr(cost):
@@ -655,6 +664,7 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
     :returns: the optimal `Plan`, in the type of ``a`` and ``b``.
     :raises ValueError: on invalid shapes, masses or options.
     """
+    settings = _solver_settings(**options)
     a, b = _with_shape(a), _with_shape(b)
     sa, sb = tuple(a.shape), tuple(b.shape)
     if len(sa) != len(sb) or len(sa) == 0:
@@ -666,13 +676,14 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
             raise ValueError(f"deblais: {name} must have at least one cell per axis, got shape {shape}")
         if prod(shape) >= 1 << 29:
             raise ValueError("deblais: grid shapes must have fewer than 2^29 cells each")
+    settings.check_dimension(len(sa))
     source_axes = _grid_parameters(sa, spacing, origin, "a")
     target_axes = _grid_parameters(sb, spacing if target_spacing is None else target_spacing,
                                    origin if target_origin is None else target_origin, "b")
     a, b = _real_arrays(a, b)
     x = _grid_points(sa, *source_axes)
     y = _grid_points(sb, *target_axes)
-    return solve(x, y, a.reshape(-1), b.reshape(-1), **options)
+    return _solve_prepared(x, y, a.reshape(-1), b.reshape(-1), settings)
 
 
 def _exact_mass_gradients(f, g, a, b, grad_a, grad_b, repair_a, repair_b):
@@ -857,20 +868,12 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
         ``trials`` (every configuration timed, with its ``options`` and
         ``seconds``) and ``plan`` (the `Plan` of the clouds).
     """
-    o = dict(p=2, method="auto", flows="auto", threads=0, potentials=True, mass_tolerance=1e-6, sweeps=-1, cell=0,
-             auction=True, reverse_bids=False, pool=0, helpers=-1, min_size=0, orientation="auto", race_auction=False)
-    unknown = set(options) - set(o)
-    if unknown:
-        raise TypeError(f"deblais: unknown options {sorted(unknown)}")
-    o.update(options)
-    p = float(_option_scalar(o.pop("p")))
-    race_auction = bool(_option_scalar(o.pop("race_auction")))
-    settings = _solver_settings(**o)
+    settings = _solver_settings(**options)
     max_seconds, margin = float(_option_scalar(max_seconds)), float(_option_scalar(margin))
-    px, py, ma, mb = _inputs(x, y, a, b)
-    r = _core.tune(px, py, ma, mb, *settings, p, max_seconds, margin, race_auction)
+    px, py, ma, mb = _inputs(x, y, a, b, settings=settings)
+    r = _core.tune(px, py, ma, mb, settings, max_seconds, margin)
     return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
-                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, p, (ma, mb)))
+                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb)))
 
 
 def recipe(dim: int, n: int, m: int, p: float = 2) -> dict:
