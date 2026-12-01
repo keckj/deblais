@@ -494,18 +494,39 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
     return _plan(r, cost, None, a, b, (n, m), None, None, (ma, mb))
 
 
-def _grid_points(shape: tuple, spacing, origin, name: str) -> np.ndarray:
-    """The points of the cells of a grid, row-major, shape (cells, ndim)."""
+def _grid_parameters(shape: tuple, spacing, origin, name: str):
     d = len(shape)
+
+    def as_axes(value):
+        if isinstance(value, (list, tuple, range)):
+            if len(value) not in (1, d) or any(
+                isinstance(v, (list, tuple, range)) or getattr(v, "shape", ()) != () for v in value
+            ):
+                raise ValueError
+        else:
+            value = _with_shape(value)
+            if tuple(value.shape) not in ((), (1,), (d,)):
+                raise ValueError
+        array = _numpy(value)
+        if np.iscomplexobj(array) or (array.dtype.kind == "O" and any(np.iscomplexobj(v) for v in array.flat)):
+            raise ValueError
+        return np.broadcast_to(np.asarray(array, dtype=np.float64), (d,))
+
     try:
-        sp = np.broadcast_to(np.asarray(spacing, dtype=np.float64), (d,))
-        org = np.broadcast_to(np.asarray(origin, dtype=np.float64), (d,))
-    except ValueError:
+        sp, org = as_axes(spacing), as_axes(origin)
+    except (TypeError, ValueError, OverflowError):
         raise ValueError(f"deblais: the spacing and the origin of {name} must be numbers or one per axis ({d})") from None
     if not (np.all(sp > 0) and np.all(np.isfinite(sp)) and np.all(np.isfinite(org))):
         raise ValueError(f"deblais: the spacing of {name} must be positive and finite, and its origin finite")
-    axes = [_core.grid_axis(n, step, start) for n, step, start in zip(shape, sp, org)]
-    return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, d)
+    for n, step, start in zip(shape, sp, org):
+        _core.check_grid_axis(n, step, start)
+    return sp, org
+
+
+def _grid_points(shape: tuple, spacing, origin) -> np.ndarray:
+    """The points of the cells of a grid, row-major, shape (cells, ndim)."""
+    axes = [_core.grid_axis(n, step, start) for n, step, start in zip(shape, spacing, origin)]
+    return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, len(shape))
 
 
 def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_origin=None, **options) -> Plan:
@@ -549,9 +570,11 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
             raise ValueError(f"deblais: {name} must have at least one cell per axis, got shape {shape}")
         if prod(shape) >= 1 << 29:
             raise ValueError("deblais: grid shapes must have fewer than 2^29 cells each")
-    x = _grid_points(sa, spacing, origin, "a")
-    y = _grid_points(sb, spacing if target_spacing is None else target_spacing,
-                     origin if target_origin is None else target_origin, "b")
+    source_axes = _grid_parameters(sa, spacing, origin, "a")
+    target_axes = _grid_parameters(sb, spacing if target_spacing is None else target_spacing,
+                                   origin if target_origin is None else target_origin, "b")
+    x = _grid_points(sa, *source_axes)
+    y = _grid_points(sb, *target_axes)
     flat = lambda m: m.reshape(-1) if _is_torch(m) else np.asarray(m).reshape(-1)  # noqa: E731
     return solve(x, y, flat(a), flat(b), **options)
 
