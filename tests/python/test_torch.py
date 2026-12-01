@@ -631,3 +631,62 @@ def test_cuda_tensors_come_back_on_their_device():
     assert plan.mass.is_cuda and plan.source.is_cuda and plan.f.is_cuda and plan.map().is_cuda
     plan.cost.backward()
     assert x.grad.is_cuda
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="no CUDA device"))])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("method,p", [(deblais.solve, 2.), (deblais.solve, 3.), (deblais.solve_jit, 2.)])
+def test_shared_coordinate_hessian_preserves_residual(device, reverse, method, p):
+    hub = torch.tensor([0.], dtype=torch.float64, device=device, requires_grad=True)
+    leaves = hub.new_tensor([1., 2., 3.], requires_grad=True)
+    args = (leaves, hub, [1.] * 3, [3.]) if reverse else (hub, leaves, [3.], [1.] * 3)
+    plan = method(*args, **({"p": p} if method is deblais.solve else {}))
+    g, = torch.autograd.grad(plan.cost, leaves, create_graph=True)
+    for scale, residual in ((2.**16, .1), (2.**55, 1.), (2.**1022, 1.)):
+        direction = leaves.new_tensor([scale if p == 2 else 3*scale, residual, -scale])
+        h, = torch.autograd.grad(g, hub, direction, retain_graph=True)
+        assert h.item() == (-2. if p == 2 else -12.) * residual
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="no CUDA device"))])
+def test_hessian_scales_before_rounding_shared_and_joint_directions(device):
+    x = torch.tensor([0.], device=device, dtype=torch.float64, requires_grad=True)
+    y = x.new_tensor([1., 2., 3.], requires_grad=True)
+    plan = deblais.solve(x, y, [.375], [.125] * 3)
+    gx, gy = torch.autograd.grad(plan.cost, (x, y), create_graph=True)
+    tiny = float.fromhex("0x1p-1074")
+    hx, = torch.autograd.grad(gy, x, torch.full_like(y, tiny), retain_graph=True)
+    assert hx.item() == -tiny  # three quarter-ulp contributions
+    large = float.fromhex("0x1p1023")
+    # Each direction difference exceeds binary64 before multiplication by 1/4.
+    hx, hy = torch.autograd.grad((gx, gy), (x, y), (torch.full_like(x, large), torch.full_like(y, -large)))
+    assert hx.item() == 1.5 * large
+    assert hy.tolist() == [-.5 * large] * 3
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="no CUDA device"))])
+@pytest.mark.parametrize("p", [1.5, 2., 3.])
+def test_multisite_hessian_matches_fixed_coupling(device, p):
+    x = torch.tensor([[.1, .2], [3.2, .4], [6.8, .3]], device=device, dtype=torch.float64, requires_grad=True)
+    y = x.new_tensor([[.5, .15], [2.4, .1], [4.1, .05], [7.6, .25]], requires_grad=True)
+    plan = deblais.solve(x, y, [3., 4., 3.], [2., 3., 3., 2.], p=p)
+    assert plan.status == "optimal" and len(plan.mass) > len(y)
+    d = x[plan.source] - y[plan.target]
+    expected = (plan.mass * d.square().sum(1).pow(p/2)).sum()
+    vx = x.new_tensor([[.25, -.8], [-.3, .7], [.55, .1]])
+    vy = y.new_tensor([[.65, .3], [-.1, -.25], [.35, .9], [-.6, .45]])
+
+    def derivatives(cost):
+        g = torch.autograd.grad(cost, (x, y), create_graph=True)
+        return torch.autograd.grad(g, (x, y), (vx, vy), create_graph=p != 2)
+
+    result, oracle = derivatives(plan.cost), derivatives(expected)
+    for observed, reference in zip(result, oracle):
+        torch.testing.assert_close(observed, reference, rtol=2e-13, atol=1e-14)
+    if p != 2:
+        for a, b in zip(torch.autograd.grad(result, (x, y), (vx, vy)),
+                        torch.autograd.grad(oracle, (x, y), (vx, vy))):
+            torch.testing.assert_close(a, b, rtol=2e-12, atol=1e-13)
