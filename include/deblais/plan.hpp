@@ -71,7 +71,9 @@ namespace deblais {
     /**
      * @brief Transport cost @f$\sum_k \text{mass}_k\,C_{\text{source}_k,\text{target}_k}@f$.
      *
-     * For geometric costs and probability measures, this is the Wasserstein-p distance to the
+     * For matrix and callable costs this sum uses the normalized shipments before
+     * rounding the individual values stored in mass. For geometric costs and
+     * probability measures, this is the Wasserstein-p distance to the
      * power p: the squared Wasserstein-2 distance for the default p = 2.
      */
     double cost = 0;

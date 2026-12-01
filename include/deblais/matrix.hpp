@@ -188,33 +188,6 @@ namespace deblais {
         denominator.addScaled(source_scale, a ? 1 : n);
       }
 
-      // Divide the exact objective numerator by the exact denominator,
-      // resolving a binary64 midpoint before discarding expansion tails.
-      double roundedObjective(const MatrixSum& numerator) const {
-        const long double quotient = numerator.value() / denominator.value();
-        if (!std::isfinite(quotient)) return (double)quotient;
-        const long double limit = std::numeric_limits<double>::max();
-        double rounded = (double)std::clamp(quotient, -limit, limit);
-        for (;;) {
-          MatrixSum residual = numerator;
-          residual.addScaled(denominator, -rounded);
-          const long double r = residual.value();
-          if (r == 0) return rounded;
-          const double direction = std::copysign(std::numeric_limits<double>::infinity(), r);
-          const double other = std::nextafter(rounded, direction);
-          const long double step = std::isfinite(other) ? std::abs((long double)other - rounded)
-                                   : std::abs((long double)rounded - std::nextafter(rounded, 0.));
-          MatrixSum midpoint;
-          midpoint.addScaled(residual, r > 0 ? 2 : -2);
-          midpoint.addScaled(denominator, -step);
-          const long double side = midpoint.value();
-          if (side < 0) return rounded;
-          if (side == 0) return std::remainder((long double)rounded, 2 * step) == 0 ? rounded : other;
-          if (!std::isfinite(other)) return other;
-          rounded = other;
-        }
-      }
-
       MatrixFlow capacity(int u) const {
         MatrixFlow cap;
         if (u < n) cap.addScaled(source_scale, source(u));
@@ -232,21 +205,17 @@ namespace deblais {
         bool underflow = false;
         const bool feasible = normalizedForestFlows(n, m, plan.source, plan.target,
             [&](int i) { return source(i); }, [&](int j) { return target(j); }, false,
-            [&](std::size_t k, const MatrixSum& numerator, long double divisor) {
-              const long double value = numerator.value();
-              if (value > 0) {
-                // Price the normalized flow before rounding it for plan.mass.
-                // Scale first so a large target total does not inflate products.
-                const double price = original_cost.cost(plan.source[k], plan.target[k]);
-                if (numerator_scale == 1) objective.addScaled(numerator, price);
-                else {
-                  MatrixSum scaled;
-                  scaled.addScaled(numerator, numerator_scale);
-                  objective.addScaled(scaled, price);
-                }
-              }
-              mass[k] = (double)(value / (divisor * (a ? 1 : n)));
-              if (value > 0 && mass[k] == 0) underflow = true;
+            [&](std::size_t k, const MatrixSum& numerator, long double) {
+              if (numerator.value() == 0) return;
+              // Use the same exact units for the objective and the public
+              // shipment. Rounding either operand before division can turn
+              // a positive shipment just above half a subnormal into zero.
+              MatrixSum scaled;
+              if (numerator_scale != 1) scaled.addScaled(numerator, numerator_scale);
+              const MatrixSum& flow = numerator_scale == 1 ? numerator : scaled;
+              objective.addScaled(flow, original_cost.cost(plan.source[k], plan.target[k]));
+              mass[k] = roundedQuotient(flow, denominator);
+              if (mass[k] == 0) underflow = true;
             });
         if (!feasible) return false;
         if (underflow) throw std::range_error("deblais: a positive matrix shipment rounds to zero");
@@ -397,7 +366,7 @@ namespace deblais {
       const long double objective_scale = std::abs(difference.value());
       difference.addProduct(source_dual, marginals.source_scale);
       difference.addProduct(target_dual, marginals.target_scale);
-      plan.cost = marginals.roundedObjective(scaled_primal);
+      plan.cost = roundedQuotient(scaled_primal, marginals.denominator);
       const bool gap_ok = std::isfinite(plan.cost) && std::abs(difference.value()) <= relative * objective_scale;
       check.optimal = tight && gap_ok;
       check.rounding = !tight && gap_ok && check.slack <= price_resolution;

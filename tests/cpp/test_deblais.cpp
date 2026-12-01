@@ -1070,9 +1070,49 @@ namespace {
     CHECK(throws<std::range_error>([&] {
       deblais::solveMatrix(deblais::DenseMatrix{prices, 2, 2}, source, target);
     }));
+
+    // On this tree the flow from source 0 into target 1 is extra/B,
+    // where B is the exact sum of the four target weights. Its position
+    // relative to a midpoint can be lost when B is first rounded.
+    const std::int64_t tree_offsets[] = {0, 2, 4, 6}, tree_cols[] = {0, 1, 1, 2, 2, 3};
+    const double tree_costs[] = {0, 1, 0, 1, 0, 1};
+    const auto first_cross = [&](std::array<double, 3> weights, double extra) {
+      const double demands[] = {weights[0], weights[1], weights[2], extra};
+      const Plan tree = deblais::solveMatrix(deblais::CsrMatrix{tree_costs, tree_offsets, tree_cols, 6, 3, 4},
+                                             weights.data(), demands);
+      CHECK(tree.status == deblais::Status::optimal);
+      CHECK(tree.size() == 6 && tree.source[1] == 0 && tree.target[1] == 1);
+      return tree.mass.at(1);
+    };
+    // B = 2 - 2^-106 + u. The first cross is just above u/2.
+    CHECK(first_cross({1., std::nextafter(1., 0.), std::nextafter(0x1p-53, 0.)}, u) == u);
+    // This first cross is just below the midpoint preceding 2^-54.
+    CHECK(first_cross({1., 1. - 0x1p-52, std::nextafter(0x1p-52, 1.)}, 0x1p-53) ==
+          std::nextafter(0x1p-54, 0.));
+
   }
 
   void signedNormalizedObjectives() {
+    // A positive extra tail breaks an exact tie towards +infinity for
+    // either sign. Denominator 2 expresses even a half-subnormal midpoint.
+    using Sum = deblais::detail::Expansion<long double>;
+    using deblais::detail::roundedQuotient;
+    for (double value : {1., -1.}) {
+      const double above = std::nextafter(value, std::numeric_limits<double>::infinity());
+      Sum midpoint(value);
+      midpoint.add(above);
+      CHECK(roundedQuotient(midpoint, Sum(2)) == value);
+      CHECK(roundedQuotient(midpoint, Sum(2), true) == above);
+    }
+    const double u = std::numeric_limits<double>::denorm_min();
+    CHECK(roundedQuotient(Sum(u), Sum(2)) == 0);
+    CHECK(roundedQuotient(Sum(u), Sum(2), true) == u);
+    const double negative_zero = roundedQuotient(Sum(-u), Sum(2), true);
+    CHECK(negative_zero == 0 && std::signbit(negative_zero));
+    CHECK(roundedQuotient(Sum(-3 * u), Sum(2)) == -2 * u);
+    CHECK(roundedQuotient(Sum(-3 * u), Sum(2), true) == -u);
+    CHECK(roundedQuotient(Sum(0), Sum(1), true) == 0);
+
     // All shipments from row 0 cost +1 and those from row 1 cost -1.
     // The exact row sums cancel even when their individual arcs round.
     const double a[] = {1, 1}, b[] = {1, std::nextafter(1., 2.)};
