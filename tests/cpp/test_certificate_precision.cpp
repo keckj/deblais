@@ -415,12 +415,46 @@ void costlyMarginalRepair() {
   check(valid.primal == 1 && valid.marginal_cost_bound == 0 && valid.optimal(), "exact flow on a feasible forest");
 }
 
+void smallPowerObjectives() {
+  const double x[] = {0, 10, 20}, y[] = {.25, 12, 21}, masses[] = {.5, .5, 0x1p-53};
+  deblais::Plan plan;
+  plan.p = 0x1p-100;
+  plan.source = plan.target = {0, 1, 2};
+  plan.mass.assign(masses, masses + 3);
+  plan.potential_source.assign(3, 1);
+  plan.potential_target.assign(3, 0);
+  for (bool full : {false, true}) {
+    // At p=0 the cost is exactly halfway to the next double. Its
+    // derivative is (log(.25)+log(2))/2 < 0.
+    const auto c = deblais::certify<1>({x, 3, masses}, {y, 3, masses}, plan, full);
+    check(c.primal == 1, "wrong side of a small-power midpoint");
+  }
+
+  const double radii[] = {2, .5, 1}, zero[] = {0};
+  plan.target = {0, 0, 0};
+  plan.potential_target = {0};
+  plan.mass = {1, 0, -1};
+  auto evaluate = [&]() { return deblais::certify<1>({radii, 3}, {zero, 1}, plan, false); };
+  const double logarithm = std::log(2.);
+  for (double p : {0x1p-100, 0x1p-500, 0x1p-1000, 0x1p-1074}) {
+    plan.p = p;
+    const auto c = evaluate();
+    check(c.primal == p * logarithm && !c.optimal(), "small-power signed first difference");
+  }
+  plan.p = 0x1p-100;
+  plan.mass = {1, 1, -2};
+  const auto second = evaluate();
+  check(second.primal == 0x1.ebfbdff82c58fp-202 && !second.optimal(),
+        "small-power second difference lost after first-order cancellation");
+}
+
 int main() {
   costlyMarginalRepair();
   gaugeInvariance();
   implicitProbabilities();
   objectiveTails();
   poweredCostTails();
+  smallPowerObjectives();
   localMarginals();
   normalizedMarginalRange();
   pairCostRange();

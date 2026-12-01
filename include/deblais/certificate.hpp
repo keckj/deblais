@@ -314,7 +314,9 @@ namespace deblais {
                    !std::isfinite(denominator);
       primal_range = primal_range || !std::isfinite(primal.value());
     }
-    if (primal_range && plan.p == 2) {
+    if (detail::smallPower(plan.p)) {
+      r.primal = detail::roundedSmallPowerCost<D>(source, target, plan);
+    } else if (primal_range && plan.p == 2) {
       r.primal = detail::roundedDyadicRatio(detail::squaredObjective<D>(source, target, plan), detail::DyadicObjective(1));
     } else if (primal_range || detail::sensitivePower(plan.p)) {
       const double tiny = std::numeric_limits<double>::min();

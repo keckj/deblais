@@ -76,6 +76,35 @@ namespace deblais::detail {
       return result;
     }
 
+    // Fixed-point operations used by the small-power objective. The
+    // requested precision is a multiple of the radix digit width.
+    void truncateFraction(int precision) {
+      digits_.erase(digits_.begin(), digits_.lower_bound(-precision / bits));
+    }
+
+    DyadicObjective divideSmall(int divisor, int precision) const {
+      DyadicObjective result;
+      if (digits_.empty()) return result;
+      std::int64_t remainder = 0;
+      for (int i = digits_.rbegin()->first; i >= -precision / bits; --i) {
+        const auto digit = digits_.find(i);
+        const auto value = remainder * radix + (digit == digits_.end() ? 0 : digit->second);
+        result.addDigit(i, value / divisor);
+        remainder = value % divisor;
+      }
+      return result;
+    }
+
+    int binaryExponent() const {  // floor(log2(x)), for positive x
+      int low = digits_.begin()->first * bits, high = (digits_.rbegin()->first + 1) * bits;
+      while (high - low > 1) {
+        const int middle = low + (high - low) / 2;
+        if (compare(DyadicObjective(1).shifted(middle)) >= 0) low = middle;
+        else high = middle;
+      }
+      return low;
+    }
+
     int sign() const { return digits_.empty() ? 0 : (digits_.rbegin()->second > 0 ? 1 : -1); }
 
     void add(const DyadicObjective& other, int sign = 1) {

@@ -1527,7 +1527,10 @@ namespace deblais {
     // before deciding whether the total objective is representable.
     const bool recover_objective = scaled_objective || !std::isfinite(cost);
     const bool exact_square = recover_objective && options.p == 2;
-    if (recover_objective) {
+    const bool small_power = detail::smallPower(options.p);
+    if (small_power) {
+      cost = detail::roundedSmallPowerCost<D>(source, target, plan);
+    } else if (recover_objective) {
       cost = exact_square ?
           detail::roundedDyadicRatio(detail::squaredObjective<D>(source, target, plan), detail::DyadicObjective(1)) :
           detail::roundedGeometricCost<D>(source, target, plan, false);
@@ -1537,7 +1540,7 @@ namespace deblais {
       throw std::overflow_error("deblais: geometric transport cost exceeds the double range");
     plan.cost = (double)cost;
     const bool subnormal_total = cost <= std::numeric_limits<double>::min();
-    if (!exact_square && (positive_underflow || (subnormal_total && cost > 0)))
+    if (!small_power && !exact_square && (positive_underflow || (subnormal_total && cost > 0)))
       plan.cost = detail::roundedGeometricCost<D>(source, target, plan, subnormal_total);
     if ((cost > 0 || positive_underflow) && plan.cost == 0)
       throw std::underflow_error("deblais: positive geometric transport cost rounds to zero in double");
