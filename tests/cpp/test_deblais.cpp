@@ -763,6 +763,40 @@ namespace {
     }
   }
 
+  void underflowedShipments() {
+    Options o;
+    o.p = 20000;
+    o.threads = 1;
+    const double mass[] = {1, 1};
+    for (bool reverse : {false, true}) {
+      const double x[] = {reverse ? 2. : 0., reverse ? 0. : 2.};
+      const double y[] = {reverse ? 3. : 0.5, reverse ? 0.5 : 3.};
+      const Cloud a{x, 2, mass}, b{y, 2, mass};
+      for (bool potentials : {false, true}) {
+        o.potentials = potentials;
+        const auto plan = deblais::solve<1>(a, b, o);
+        CHECK(plan.cost == 1);  // 1 + 2^-20000
+        if (potentials) CHECK(plan.status != deblais::Status::optimal || deblais::certify<1>(a, b, plan).optimal());
+      }
+    }
+    const double x[] = {0, 2}, tiny[] = {0.5, 2.5};
+    CHECK(throws<std::underflow_error>([&] { deblais::solve<1>({x, 2, mass}, {tiny, 2, mass}, o); }));
+    const auto zero = deblais::solve<1>({x, 2, mass}, {x, 2, mass}, o);
+    CHECK(zero.cost == 0);
+
+    const double origin[] = {0, 0}, two[] = {2}, plane_targets[] = {0.5, 0, 1, 0};
+    CHECK(deblais::solve<2>({origin, 1, two}, {plane_targets, 2, mass}, o).cost == 1);
+    // The usual-power evaluation can also underflow on a very short displacement.
+    o.p = 200;
+    const double short_target[] = {0x1p-100, 3};
+    CHECK(deblais::solve<1>({x, 2, mass}, {short_target, 2, mass}, o).cost == 1);
+
+    // Slightly more than half of the least subnormal rounds up.
+    o.p = 1075;
+    const double midpoint[] = {0x1p-20, 2.5};
+    CHECK(deblais::solve<1>({x, 2, mass}, {midpoint, 2, mass}, o).cost == std::numeric_limits<double>::denorm_min());
+  }
+
   void translatedSmallAtoms() {
     Options o;
     o.threads = 1;
@@ -1115,7 +1149,7 @@ int main() {
       {"other costs", otherCosts},        {"orientation", orientation},       {"grids", grids},
       {"translated grid certificate", translatedGridCertificate}, {"certificate cost scales", certificateCostScale},
       {"grid certificate range", certificateGridRange}, {"geometric cost scales", geometricCostScales},
-      {"large powered costs", largePoweredCosts}, {"translated and small atoms", translatedSmallAtoms},
+      {"large powered costs", largePoweredCosts}, {"underflowed shipments", underflowedShipments}, {"translated and small atoms", translatedSmallAtoms},
       {"invalid inputs", invalidInputs},   {"interfaces", interfaces},       {"tuning", tuning}};
   for (const auto& [name, test] : tests) {
     const int before = failures;

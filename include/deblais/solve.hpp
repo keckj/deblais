@@ -1150,6 +1150,29 @@ namespace deblais {
     // as well. Verify the original prices before accepting the basis.
     const bool sensitive_power = detail::sensitivePower(options.p);
     bool check_price_range = sensitive_power;
+    constexpr int subnormal_shift = std::numeric_limits<double>::digits - std::numeric_limits<double>::min_exponent;
+    bool positive_underflow = false, positive_tail = false;
+    long double tiny_units = 0;
+    const auto addUnderflow = [&](const double* x, const double* y, double mass) {
+      positive_underflow = true;
+      // A large mass may rescue a price rounded to zero. Compute its
+      // square root first, and combine exponents in binary64 subnormal units.
+      long double root_price;
+      if (detail::canExpandSquares<D>(x, y)) {
+        root_price = detail::poweredSquareEstimate(detail::squaredCertificateCost<D>(x, y), 0.25L * options.p);
+      } else {
+        long double radius = 0;
+        for (int d = 0; d < D; ++d) radius = std::hypot(radius, (long double)x[d] - y[d]);
+        root_price = std::pow(radius, 0.5L * options.p);
+      }
+      int price_exp, mass_exp;
+      const long double price_fraction = std::frexp(root_price, &price_exp);
+      const long double weight_fraction = std::frexp(mass, &mass_exp);
+      const long double units = std::ldexp(weight_fraction * price_fraction * price_fraction, mass_exp + 2 * price_exp + subnormal_shift);
+      const long double sum = tiny_units + units;
+      positive_tail = positive_tail || sum == tiny_units || (tiny_units > 0 && sum == units);
+      tiny_units = sum;
+    };
     for (std::size_t k = 0; k < m; ++k) {
       const int i = s.index[raw.i[order[k]]], j = t.index[raw.j[order[k]]];
       plan.source[k] = i;
@@ -1158,33 +1181,50 @@ namespace deblais {
       if (plan.mass[k] == 0) continue;
       const double* x = source.points + (std::size_t)i * D;
       const double* y = target.points + (std::size_t)j * D;
+      long double shipment;
       if (sensitive_power && detail::canExpandSquares<D>(x, y)) {
         const long double price = detail::poweredSquareEstimate(detail::squaredCertificateCost<D>(x, y),
                                                                   0.5L * options.p);
-        if (price == 0 && !std::equal(x, x + D, y))
-          throw std::underflow_error("deblais: positive geometric shipment cost is below the working range");
-        cost += plan.mass[k] * price;
-        continue;
-      }
-      const double c = detail::geometricCost<D>(x, y, options.p);
-      if (!(c >= std::numeric_limits<double>::min() && std::isfinite(c)) &&
-          (c != 0 || !std::equal(x, x + D, y))) {
-        // A rounded unit price can be zero or infinite even when the
-        // shipment makes a representable contribution to the objective.
-        const long double shipment = options.p == 2 ? detail::weightedSquaredDistance<D>(x, y, plan.mass[k])
-            : plan.mass[k] * detail::certificateCost<D>(x, y, options.p);
-        if (!(shipment > 0))
-          throw std::underflow_error("deblais: positive geometric shipment cost is below the working range");
-        cost += shipment;
-        check_price_range = true;
+        shipment = plan.mass[k] * price;
       } else {
-        cost += (long double)plan.mass[k] * c;
+        const double c = detail::geometricCost<D>(x, y, options.p);
+        if (c == 0 && std::equal(x, x + D, y)) continue;
+        if (!(c >= std::numeric_limits<double>::min() && std::isfinite(c))) {
+          // A rounded unit price can be zero or infinite even when the
+          // shipment makes a representable contribution to the objective.
+          shipment = options.p == 2 ? detail::weightedSquaredDistance<D>(x, y, plan.mass[k])
+              : plan.mass[k] * detail::certificateCost<D>(x, y, options.p);
+          check_price_range = true;
+        } else {
+          shipment = (long double)plan.mass[k] * c;
+        }
       }
+      if (shipment == 0 && !std::equal(x, x + D, y)) {
+        addUnderflow(x, y, plan.mass[k]);
+        check_price_range = true;
+      }
+      cost += shipment;
     }
     if (!std::isfinite(cost) || cost > std::numeric_limits<double>::max())
       throw std::overflow_error("deblais: geometric transport cost exceeds the double range");
     plan.cost = (double)cost;
-    if (cost > 0 && plan.cost == 0)
+    if (positive_underflow) {
+      // Work in binary64 subnormal units near zero, so several individually
+      // unrepresentable shipments can still round to a positive objective.
+      const int shift = cost < std::numeric_limits<double>::min() ? subnormal_shift : 0;
+      const long double base = std::ldexp(cost, shift), extra = std::ldexp(tiny_units, shift - subnormal_shift);
+      const long double sum = base + extra;
+      positive_tail = positive_tail || (tiny_units > 0 && sum == base);
+      cost = std::ldexp(sum, -shift);
+      plan.cost = (double)cost;
+      const long double rounded = std::ldexp((long double)plan.cost, shift);
+      if (positive_tail && sum > rounded) {
+        // Any omitted positive contribution breaks a tie towards the upper double.
+        const double next = std::nextafter(plan.cost, std::numeric_limits<double>::infinity());
+        if (sum - rounded == std::ldexp((long double)next, shift) - sum) plan.cost = next;
+      }
+    }
+    if ((cost > 0 || positive_underflow) && plan.cost == 0)
       throw std::underflow_error("deblais: positive geometric transport cost rounds to zero in double");
     if (check_price_range) plan.status = Status::stalled;
 
@@ -1229,7 +1269,7 @@ namespace deblais {
           // Zero potentials are feasible for every geometric cost.
           std::fill(plan.potential_source.begin(), plan.potential_source.end(), 0);
           std::fill(plan.potential_target.begin(), plan.potential_target.end(), 0);
-          plan.status = cost == 0 && detail::originalCertificate<D>(source, target, plan, transposed, false).optimal() ? Status::optimal : Status::stalled;
+          plan.status = plan.cost == 0 && detail::originalCertificate<D>(source, target, plan, transposed, false).optimal() ? Status::optimal : Status::stalled;
         } else if (check_price_range) {
           // Rounded unit prices can hide improving arcs. Confirm against the
           // original coordinates when a full independent check fits.
