@@ -92,7 +92,9 @@ the 1.2.0 section below.
   `Plan.map()` retains representable barycentres for half-precision inputs
   and for rows with very different mass and coordinate scales. It also
   handles cancellation between signed target values and between gradient
-  contributions at a common target. Mixed inputs
+  contributions at a common target. In PyTorch, calling `plan.map()`
+  propagates gradients to the original target coordinates with the
+  shipments held fixed. Mixed inputs
   accept NumPy views with reversed strides or a non-native byte order,
   extended-precision floats and arrays of decimal numbers.
 - Symox JIT costs support expressions containing named constants. SymPy

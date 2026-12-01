@@ -115,7 +115,12 @@ original coordinates. If an unused route is so expensive that ordinary
 pricing loses the differences between affordable routes, the solver can
 retry using the prices on a feasible plan as its scale. This recovery can
 examine all source–target pairs and uses linear storage for their row and
-column minima. The solver checks the dual against the original prices on
+column minima. A small shipment can also have a finite total cost when its
+price per unit exceeds the range of a double. If the working simplex fails
+to recover the required flows or the resulting objective overflows, the
+solver can run a simplex pass that stores price exponents separately and
+computes the available flow on each cut exactly.
+The solver checks the dual against the original prices on
 problems with at most one million source–target pairs when potentials are
 available. Check `plan.status` before using the objective as an optimum.
 
