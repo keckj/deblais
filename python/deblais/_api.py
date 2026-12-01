@@ -75,7 +75,7 @@ def _cancelling_sums(total, magnitude, counts, epsilon):
     return (abs(total) < 0.5 * magnitude) & (abs(total) < relative_bound * magnitude)
 
 
-def _numpy_barycenter(source, target, mass, values, n, *, with_weights=False):
+def _numpy_barycenter(source, target, mass, values, n):
     mass = np.asarray(mass, dtype=np.longdouble)
     original = np.asarray(values).reshape(len(values), -1)
     flat = original.astype(np.longdouble, copy=False)
@@ -116,8 +116,6 @@ def _numpy_barycenter(source, target, mass, values, n, *, with_weights=False):
                     result[i, d] = float(mean)
                 except OverflowError:  # carried NumPy long doubles can exceed the output dtype
                     result[i, d] = np.inf if mean > 0 else -np.inf
-    if with_weights:
-        return result, (mass / row[source]).astype(np.float64)
     return result
 
 
@@ -232,7 +230,8 @@ class Plan:
             if y.ndim < 1 or y.shape[0] != self.shape[1]:
                 raise ValueError("deblais: map needs one value per target")
             dtype = torch.promote_types(self.mass.dtype, y.dtype) if y.is_floating_point() else self.mass.dtype
-            flat = y.reshape(y.shape[0], -1).double()
+            labels = y.reshape(y.shape[0], -1).double()
+            flat = labels.detach()
             mass = torch.as_tensor(getattr(self, "_map_mass", self.mass), dtype=torch.float64, device=y.device)
             row = mass.new_zeros(self.shape[0]).index_add_(0, self.source, mass)
             weights = mass / row[self.source]
@@ -256,15 +255,14 @@ class Plan:
                 targets = self.target[selected]
                 values = (_numpy(flat[targets]) if y.is_floating_point()
                           else _numpy(y).reshape(y.shape[0], -1)[_numpy(targets)])
-                raw, normal = _numpy_barycenter(_numpy(local), np.arange(len(values)), _numpy(mass[selected]),
-                                                values, len(rows), with_weights=True)
-                corrected = torch.as_tensor(raw, device=y.device)
-                if flat.requires_grad:
-                    carried = flat[targets]
-                    w = torch.as_tensor(normal, device=y.device)
-                    corrected = corrected.index_add(0, local, w[:, None] * (carried - carried.detach()))
-                out = out.index_copy(0, rows, corrected)
+                raw = _numpy_barycenter(_numpy(local), np.arange(len(values)), _numpy(mass[selected]),
+                                        values, len(rows))
+                out = out.index_copy(0, rows, torch.as_tensor(raw, device=y.device))
             out = out.masked_fill(row[:, None] == 0, float("nan"))
+            if labels.requires_grad:
+                from ._torch_map import BarycentricLabels
+
+                out = BarycentricLabels.apply(labels, out, self.source, self.target, mass, row, weights)
             return out.to(dtype).reshape((self.shape[0],) + tuple(y.shape[1:]))
         y = np.asarray(y)
         if y.ndim < 1 or y.shape[0] != self.shape[1]:

@@ -60,3 +60,34 @@ def test_torch_barycenter_combines_subnormal_moments(device):
     x = torch.tensor([0.], dtype=torch.float64, device=device)
     plan = deblais.solve(x, [0., 1., 2.], [3.], [1., 1., 1.])
     assert plan.map(x.new_full((3,), h)).item() == h
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_torch_label_gradient_of_a_shared_target(device):
+    torch = pytest.importorskip("torch")
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    x = torch.arange(3, dtype=torch.float64, device=device)
+    plan = deblais.solve(x, [1.], [1., 1., 1.], [3.])
+    label = x.new_tensor([1.], requires_grad=True)
+    upstream = x.new_tensor([2.**60, 1., -2.**60], requires_grad=True)
+    grad, = torch.autograd.grad(plan.map(label), label, grad_outputs=upstream, create_graph=True)
+    assert grad.item() == 1
+    through_upstream, = torch.autograd.grad(grad, upstream)
+    torch.testing.assert_close(through_upstream, torch.ones_like(upstream), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_torch_label_gradient_combines_tiny_weight_with_large_multiplier(device):
+    torch = pytest.importorskip("torch")
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    h = float(np.nextafter(0., 1.))
+    x = torch.tensor([0.], dtype=torch.float64, device=device)
+    plan = deblais.solve(x, [0., 0.], [1e100], [1e100, h], flows="real")
+    labels = x.new_tensor([0., 1e300], requires_grad=True)
+    projected = plan.map(labels)
+    grad, = torch.autograd.grad(projected * 1e300, labels)
+    expected = float(Fraction(h) * Fraction(1e300) / (Fraction(1e100) + Fraction(h)))
+    assert projected.item() == expected
+    assert grad[1].item() == expected
