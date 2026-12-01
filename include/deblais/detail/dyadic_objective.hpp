@@ -46,10 +46,37 @@ namespace deblais::detail {
       }
     }
 
+    // A type can share binary64's exponent range but carry more
+    // significand bits. Preserve every bit of an expansion component.
+    template <class T>
+    static DyadicObjective fromFloating(T v) {
+      if constexpr (std::numeric_limits<T>::digits == std::numeric_limits<double>::digits &&
+                    std::numeric_limits<T>::max_exponent == std::numeric_limits<double>::max_exponent)
+        return DyadicObjective((double)v);
+      DyadicObjective result;
+      if (v == 0) return result;
+      int e;
+      T fraction = std::frexp(v, &e);
+      int pos = (e - 1) / bits - ((e - 1) % bits < 0);
+      fraction = std::ldexp(fraction, e - pos * bits);
+      while (fraction != 0) {
+        const auto digit = (std::int64_t)fraction;
+        result.addDigit(pos--, digit);
+        fraction = std::ldexp(fraction - digit, bits);
+      }
+      return result;
+    }
+
     int sign() const { return digits_.empty() ? 0 : (digits_.rbegin()->second > 0 ? 1 : -1); }
 
     void add(const DyadicObjective& other, int sign = 1) {
       for (const auto& [e, d] : other.digits_) addDigit(e, sign * d);
+    }
+
+    int compare(const DyadicObjective& other) const {
+      auto delta = *this;
+      delta.add(other, -1);
+      return delta.sign();
     }
 
     void addProduct(const DyadicObjective& a, const DyadicObjective& b, int sign = 1) {
@@ -91,15 +118,22 @@ namespace deblais::detail {
   }
 
   template <int D>
+  DyadicObjective dyadicSquaredCost(const double* x, const double* y) {
+    DyadicObjective price;
+    for (int d = 0; d < D; ++d) {
+      DyadicObjective delta(x[d]);
+      delta.add(DyadicObjective(y[d]), -1);
+      price.addProduct(delta, delta);
+    }
+    return price;
+  }
+
+  template <int D>
   DyadicObjective squaredObjective(const Cloud& source, const Cloud& target, const Plan& plan) {
     DyadicObjective result;
     for (std::size_t k = 0; k < plan.size(); ++k) {
-      DyadicObjective price;
-      for (int d = 0; d < D; ++d) {
-        DyadicObjective delta(source.points[std::size_t(plan.source[k]) * D + d]);
-        delta.add(DyadicObjective(target.points[std::size_t(plan.target[k]) * D + d]), -1);
-        price.addProduct(delta, delta);
-      }
+      const auto price = dyadicSquaredCost<D>(source.points + std::size_t(plan.source[k]) * D,
+                                              target.points + std::size_t(plan.target[k]) * D);
       result.addProduct(price, DyadicObjective(plan.mass[k]));
     }
     return result;
