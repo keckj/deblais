@@ -185,6 +185,8 @@ def _exact_label(value):
     """Keep the supplied real label until the weighted mean is rounded."""
     from fractions import Fraction
 
+    if _is_torch(value):
+        value = value.detach().item()
     if isinstance(value, (int, np.integer, bool, np.bool_)):
         return int(value)
     if isinstance(value, bytes):
@@ -370,8 +372,8 @@ class Plan:
             zero mass are NaN. PyTorch uses the common floating dtype of the
             plan and the target values. On a PyTorch plan, both the default
             projection and explicit tensor labels propagate gradients with the
-            shipments held fixed. NumPy plans project array-like labels and
-            return NumPy arrays.
+            shipments held fixed. A NumPy plan returns a NumPy array.
+            Tensor labels on any device are detached and read on the CPU.
         """
         if y is None:
             y = self._y
@@ -399,7 +401,7 @@ class Plan:
             row = mass.new_zeros(self.shape[0]).index_add_(0, self.source, mass)
             out = project_labels(labels.double(), self.source, self.target, mass, row, mass / row[self.source], labels)
             return out.masked_fill(row[:, None] == 0, float("nan")).to(dtype).reshape((self.shape[0],) + tuple(y.shape[1:]))
-        y = np.asarray(y)
+        y = _numpy_data(y)
         out = _numpy_barycenter(self.source, self.target, self.mass, y, self.shape[0])
         return out.reshape((self.shape[0],) + y.shape[1:])
 

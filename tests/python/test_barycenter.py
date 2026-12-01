@@ -166,3 +166,35 @@ def test_adjoint_of_label_adjoint_keeps_tiny_weight(device):
     g, = torch.autograd.grad(plan.map(labels), labels, u, create_graph=True)
     jv, = torch.autograd.grad(g, u, x.new_tensor([0., 1e300]))
     assert jv.item() == float(Fraction(h) * Fraction(1e300) / (Fraction(1e100) + Fraction(h)))
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_numpy_plan_projects_tensor_views(device):
+    torch = pytest.importorskip("torch")
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    plan = deblais.solve_grid(np.array([1., 0.]), np.array([.5, .5]))
+    for dtype in (torch.float64, torch.bfloat16):
+        labels = torch.tensor([[3., 1., -8.], [7., 2., 2.]], dtype=dtype, device=device, requires_grad=True)
+        for values, expected in ((labels, [5., 1.5, -3.]), (labels[:, ::2], [5., -3.])):
+            result = plan.map(values)
+            assert type(result) is np.ndarray and result.dtype == np.float64
+            np.testing.assert_array_equal(result[0], expected)
+            assert np.isnan(result[1]).all()
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_numpy_plan_keeps_exact_integer_tensor_labels(device):
+    torch = pytest.importorskip("torch")
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    plan = deblais.solve_matrix([[0., 0.]], [2.], [1., 1.])
+    # Channel one cancels to half a unit. Channel two sits just above
+    # a binary64 midpoint. In either case casting the labels first loses a bit.
+    large = 2**60
+    labels = torch.tensor([[large + 1, large + 127], [-large, large + 131]], dtype=torch.int64, device=device)
+    boxed = np.empty((2, 2), dtype=object)
+    for i, j in np.ndindex(boxed.shape):
+        boxed[i, j] = labels[i, j]
+    for values in (labels, boxed):
+        np.testing.assert_array_equal(plan.map(values), [[.5, float(large + 256)]])
