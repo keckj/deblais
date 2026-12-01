@@ -121,23 +121,70 @@ namespace deblais {
     // cancellations. Retain the rounding tails of sums and products.
     using MatrixSum = Expansion<long double>;
 
+    // A binary64 long double cannot always hold the products of original
+    // masses and signed costs, even when the final flow and price fit.
+    // Retry just those solves with exponent-independent signed arithmetic.
+    struct MatrixExponentRange {};
+    constexpr bool narrow_matrix_sums = std::numeric_limits<long double>::max_exponent ==
+                                        std::numeric_limits<double>::max_exponent;
+
+    struct DyadicMatrixSum : DyadicObjective {
+      using DyadicObjective::DyadicObjective;
+      void add(double v) { DyadicObjective::add(DyadicObjective(v)); }
+      void addScaled(const DyadicMatrixSum& other, double scale) {
+        if (scale == 1 || scale == -1) DyadicObjective::add(other, (int)scale);
+        else addProduct(other, DyadicObjective(scale));
+      }
+      void product(double a, double b) { addProduct(DyadicObjective(a), DyadicObjective(b)); }
+      double value() const { return roundedDyadicRatio(*this, DyadicObjective(1)); }
+    };
+
+    template <class Sum>
+    void checkMatrixExponent(double v) {
+      // Up to four original factors enter a normalized objective. Leave
+      // room for the low bits of each binary64 factor and for node totals.
+      if constexpr (narrow_matrix_sums && std::is_same_v<Sum, MatrixSum>)
+        if (v != 0 && (std::abs(v) < 0x1p-128 || std::abs(v) > 0x1p128)) throw MatrixExponentRange{};
+    }
+
+    inline long double matrixSign(const MatrixSum& v) { return v.value(); }
+    inline int matrixSign(const DyadicMatrixSum& v) { return v.sign(); }
+
+    inline double matrixRatio(const MatrixSum& a, const MatrixSum& b) { return roundedQuotient(a, b); }
+    inline double matrixRatio(const DyadicMatrixSum& a, const DyadicMatrixSum& b) { return roundedDyadicRatio(a, b); }
+
+    template <class Sum>
+    bool matrixWithinTolerance(const Sum& residual, const Sum& scale) {
+      constexpr double tolerance = 128 * std::numeric_limits<double>::epsilon();
+      if constexpr (std::is_same_v<Sum, DyadicMatrixSum>) {
+        if (residual.sign() == 0) return true;
+        Sum bound, magnitude;
+        bound.addScaled(scale, scale.sign() * tolerance);
+        magnitude.addScaled(residual, residual.sign());
+        return magnitude.compare(bound) <= 0;
+      } else {
+        return std::abs(residual.value()) <= tolerance * std::abs(scale.value());
+      }
+    }
+
     // Used only if double pivots lose a small marginal. The simplex needs
     // additions, subtractions and comparisons of flow, all exact in an
     // expansion of the original binary floating-point masses.
-    struct MatrixFlow : MatrixSum {
-      MatrixFlow(long double x = 0) : MatrixSum(x) {}
-      explicit operator double() const { return (double)value(); }
-      explicit operator long double() const { return value(); }
-      MatrixFlow& operator+=(const MatrixFlow& b) { addScaled(b, 1); return *this; }
-      MatrixFlow& operator-=(const MatrixFlow& b) { addScaled(b, -1); return *this; }
+    template <class Sum>
+    struct MatrixFlow : Sum {
+      MatrixFlow(long double x = 0) : Sum(x) {}
+      explicit operator double() const { return (double)this->value(); }
+      explicit operator long double() const { return this->value(); }
+      MatrixFlow& operator+=(const MatrixFlow& b) { this->addScaled(b, 1); return *this; }
+      MatrixFlow& operator-=(const MatrixFlow& b) { this->addScaled(b, -1); return *this; }
       MatrixFlow operator-() const { MatrixFlow r; r.addScaled(*this, -1); return r; }
       friend MatrixFlow operator+(MatrixFlow a, const MatrixFlow& b) { a += b; return a; }
       friend MatrixFlow operator-(MatrixFlow a, const MatrixFlow& b) { a -= b; return a; }
-      friend bool operator<(const MatrixFlow& a, const MatrixFlow& b) { return (a - b).value() < 0; }
+      friend bool operator<(const MatrixFlow& a, const MatrixFlow& b) { return matrixSign(a - b) < 0; }
       friend bool operator>(const MatrixFlow& a, const MatrixFlow& b) { return b < a; }
       friend bool operator<=(const MatrixFlow& a, const MatrixFlow& b) { return !(b < a); }
       friend bool operator>=(const MatrixFlow& a, const MatrixFlow& b) { return !(a < b); }
-      friend bool operator==(const MatrixFlow& a, const MatrixFlow& b) { return (a - b).value() == 0; }
+      friend bool operator==(const MatrixFlow& a, const MatrixFlow& b) { return matrixSign(a - b) == 0; }
       friend bool operator!=(const MatrixFlow& a, const MatrixFlow& b) { return !(a == b); }
     };
 
@@ -159,28 +206,37 @@ namespace deblais {
     // With original weights a,b and totals A,B, every feasible plan has
     // row sums a and column sums b A/B. Work with exact numerators, scaled
     // by a common power of two to keep the simplex's flows in range.
+    template <class Sum>
     struct MatrixMarginals {
       int n, m;
       const double* a;
       const double* b;
-      MatrixSum source_scale, target_scale, denominator;
-      long double numerator_scale = 1;
+      Sum source_scale, target_scale, denominator;
 
       double source(int i) const { return a ? a[i] : 1.; }
       double target(int j) const { return b ? b[j] : 1.; }
 
       MatrixMarginals(int rows, int cols, const double* sources, const double* targets)
           : n(rows), m(cols), a(sources), b(targets) {
-        MatrixSum A, B;
-        for (int i = 0; i < n; ++i) A.add(source(i));
-        for (int j = 0; j < m; ++j) B.add(target(j));
-        MatrixSum imbalance = A;
+        Sum A, B;
+        for (int i = 0; i < n; ++i) {
+          checkMatrixExponent<Sum>(source(i));
+          A.add(source(i));
+        }
+        for (int j = 0; j < m; ++j) {
+          checkMatrixExponent<Sum>(target(j));
+          B.add(target(j));
+        }
+        Sum imbalance = A;
         imbalance.addScaled(B, -1);
-        if (imbalance.value() == 0) {
+        if (matrixSign(imbalance) == 0) {
           source_scale.add(1);
           target_scale.add(1);
         } else {
-          numerator_scale = std::ldexp(1.L, -std::ilogb(B.value()));
+          // A subnormal B needs only a bounded common multiplier; the
+          // divisor retains any remaining shift for the final quotient.
+          const int exponent = std::min(-std::ilogb(B.value()), std::numeric_limits<double>::max_exponent - 1);
+          const long double numerator_scale = std::ldexp(1.L, exponent);
           source_scale.addScaled(B, numerator_scale);
           target_scale.addScaled(A, numerator_scale);
         }
@@ -188,8 +244,8 @@ namespace deblais {
         denominator.addScaled(source_scale, a ? 1 : n);
       }
 
-      MatrixFlow capacity(int u) const {
-        MatrixFlow cap;
+      MatrixFlow<Sum> capacity(int u) const {
+        MatrixFlow<Sum> cap;
         if (u < n) cap.addScaled(source_scale, source(u));
         else cap.addScaled(target_scale, -target(u - n));
         return cap;
@@ -199,28 +255,27 @@ namespace deblais {
       // residual could otherwise hide an expensive transfer between two
       // components, or an infeasible cut on a sparse matrix.
       template <class Cost>
-      bool restore(Plan& plan, const Cost& original_cost, MatrixSum& scaled_primal) const {
-        MatrixSum objective;
+      bool restore(Plan& plan, const Cost& original_cost, Sum& scaled_primal) const {
+        Sum objective;
         std::vector<double> mass(plan.source.size());
         bool underflow = false;
-        const bool feasible = normalizedForestFlows(n, m, plan.source, plan.target,
-            [&](int i) { return source(i); }, [&](int j) { return target(j); }, false,
-            [&](std::size_t k, const MatrixSum& numerator, const MatrixSum&) {
-              if (numerator.value() == 0) return;
-              // Use the same exact units for the objective and the public
-              // shipment. Rounding either operand before division can turn
-              // a positive shipment just above half a subnormal into zero.
-              MatrixSum scaled;
-              if (numerator_scale != 1) scaled.addScaled(numerator, numerator_scale);
-              const MatrixSum& flow = numerator_scale == 1 ? numerator : scaled;
-              objective.addScaled(flow, original_cost.cost(plan.source[k], plan.target[k]));
-              mass[k] = roundedQuotient(flow, denominator);
+        std::vector<Sum> net(n + m);
+        for (int u = 0; u < n + m; ++u) net[u] = capacity(u);
+        const bool feasible = eliminateMarginalForest(n, m, plan.source, plan.target, net,
+            [](const Sum& v) { return matrixSign(v); },
+            [](Sum& v, const Sum& d, int sign) { v.addScaled(d, sign); },
+            [&](std::size_t k, const Sum& flow) {
+              if (matrixSign(flow) == 0) return;
+              const double price = original_cost.cost(plan.source[k], plan.target[k]);
+              checkMatrixExponent<Sum>(price);
+              objective.addScaled(flow, price);
+              mass[k] = matrixRatio(flow, denominator);
               if (mass[k] == 0) underflow = true;
             });
         if (!feasible) return false;
         if (underflow) throw std::range_error("deblais: a positive matrix shipment rounds to zero");
 
-        std::vector<MatrixSum> shipped(n + m);
+        std::vector<Sum> shipped(n + m);
         std::size_t kept = 0;
         for (std::size_t k = 0; k < mass.size(); ++k) {
           if (mass[k] == 0) continue;
@@ -238,12 +293,12 @@ namespace deblais {
         // Rounding the exact shipments to the public representation must
         // still preserve every local marginal, including subnormal atoms.
         for (int u = 0; u < n + m; ++u) {
-          MatrixSum expected, residual;
+          Sum expected, residual;
           if (u < n) expected.addScaled(source_scale, source(u));
           else expected.addScaled(target_scale, target(u - n));
           residual.addProduct(shipped[u], denominator);
           residual.addScaled(expected, -1);
-          if (std::abs(residual.value()) > 128 * std::numeric_limits<double>::epsilon() * expected.value())
+          if (!matrixWithinTolerance(residual, expected))
             throw std::range_error("deblais: matrix shipments cannot represent the requested marginal masses");
         }
         scaled_primal = std::move(objective);
@@ -251,23 +306,23 @@ namespace deblais {
       }
     };
 
-    template <class Cost, class Flow>
+    template <class Cost, class Flow, class Sum>
     Plan matrixSimplex(const Cost& cost, const Pricer& pricer, const std::vector<double>& supply,
-                        const std::vector<double>& demand, const MatrixMarginals& marginals) {
+                        const std::vector<double>& demand, const MatrixMarginals<Sum>& marginals) {
       Plan plan;
       using Solver = PoolSimplex<Cost, Flow>;
       const int n = (int)supply.size(), m = (int)demand.size();
       Solver solver(cost, n, m);
-      if constexpr (std::is_same_v<Flow, MatrixFlow>) {
+      if constexpr (std::is_same_v<Flow, MatrixFlow<Sum>>) {
         solver.supplyInFlowUnits([&](int u) { return marginals.capacity(u); });
       } else {
         solver.supply(supply.data(), demand.data());
       }
       SimplexOptions options;
-      options.greedy_start = !std::is_same_v<Flow, MatrixFlow>;
+      options.greedy_start = !std::is_same_v<Flow, MatrixFlow<Sum>>;
       options.keep_greedy_residuals = true;
       const auto status = solver.run(pricer, options);
-      if constexpr (std::is_same_v<Flow, MatrixFlow>) {
+      if constexpr (std::is_same_v<Flow, MatrixFlow<Sum>>) {
         if (!solver.stats().stalled && solver.hasDeficientCut())
           throw std::invalid_argument("deblais: transport is infeasible on the supplied matrix arcs");
       }
@@ -291,14 +346,14 @@ namespace deblais {
       return plan;
     }
 
-    template <class Cost, class Flow, class OriginalCost>
+    template <class Cost, class Flow, class OriginalCost, class Sum>
     Plan matrixSimplexWithMarginals(const Cost& cost, const Pricer& pricer, const std::vector<double>& supply,
-                                    const std::vector<double>& demand, const MatrixMarginals& marginals,
-                                    const OriginalCost& original_cost, MatrixSum& scaled_primal) {
+                                    const std::vector<double>& demand, const MatrixMarginals<Sum>& marginals,
+                                    const OriginalCost& original_cost, Sum& scaled_primal) {
       auto plan = matrixSimplex<Cost, Flow>(cost, pricer, supply, demand, marginals);
       if (!marginals.restore(plan, original_cost, scaled_primal)) {
         const MatrixFallbackCost original{[&](int i, int j) { return cost.cost(i, j); }, cost.maxCost()};
-        auto retry = matrixSimplex<MatrixFallbackCost, MatrixFlow>(original, pricer, supply, demand, marginals);
+        auto retry = matrixSimplex<MatrixFallbackCost, MatrixFlow<Sum>>(original, pricer, supply, demand, marginals);
         if (!marginals.restore(retry, original_cost, scaled_primal))
           throw std::runtime_error("deblais: matrix simplex could not recover both marginal masses");
         retry.stats.pivots += plan.stats.pivots;
@@ -316,8 +371,8 @@ namespace deblais {
 
     // Tighten each source potential for the returned target potentials. Rounding
     // down on the limiting arc also enforces every allowed dual inequality.
-    template <class Cost>
-    MatrixCheck checkMatrixPlan(const Cost& cost, const MatrixMarginals& marginals, const MatrixSum& scaled_primal,
+    template <class Cost, class Sum>
+    MatrixCheck checkMatrixPlan(const Cost& cost, const MatrixMarginals<Sum>& marginals, const Sum& scaled_primal,
                                 Plan& plan, bool centered = false) {
       const int n = marginals.n, m = marginals.m;
       auto& f = plan.potential_source;
@@ -360,14 +415,19 @@ namespace deblais {
                                                   std::abs((long double)g[j]));
         tight = tight && slack >= 0 && slack <= std::min(rounding, price_resolution);
       }
-      MatrixSum source_dual, target_dual, difference = scaled_primal;
-      for (int i = 0; i < n; ++i) source_dual.product(-marginals.source(i), f[i]);
-      for (int j = 0; j < m; ++j) target_dual.product(-marginals.target(j), g[j]);
-      const long double objective_scale = std::abs(difference.value());
+      Sum source_dual, target_dual, difference = scaled_primal;
+      for (int i = 0; i < n; ++i) {
+        checkMatrixExponent<Sum>(f[i]);
+        source_dual.product(-marginals.source(i), f[i]);
+      }
+      for (int j = 0; j < m; ++j) {
+        checkMatrixExponent<Sum>(g[j]);
+        target_dual.product(-marginals.target(j), g[j]);
+      }
       difference.addProduct(source_dual, marginals.source_scale);
       difference.addProduct(target_dual, marginals.target_scale);
-      plan.cost = roundedQuotient(scaled_primal, marginals.denominator);
-      const bool gap_ok = std::isfinite(plan.cost) && std::abs(difference.value()) <= relative * objective_scale;
+      plan.cost = matrixRatio(scaled_primal, marginals.denominator);
+      const bool gap_ok = std::isfinite(plan.cost) && matrixWithinTolerance(difference, scaled_primal);
       check.optimal = tight && gap_ok;
       check.rounding = !tight && gap_ok && check.slack <= price_resolution;
       return check;
@@ -392,10 +452,10 @@ namespace deblais {
       double cost(int i, int j) const { return reduced(i, j, original.cost(i, j)); }
     };
 
-    template <class Cost, class Flow>
+    template <class Cost, class Flow, class Sum>
     Plan runMatrix(const Cost& cost, const Pricer& pricer, const std::vector<double>& supply,
-                   const std::vector<double>& demand, const MatrixMarginals& marginals) {
-      MatrixSum scaled_primal;
+                   const std::vector<double>& demand, const MatrixMarginals<Sum>& marginals) {
+      Sum scaled_primal;
       Plan plan = matrixSimplexWithMarginals<Cost, Flow>(cost, pricer, supply, demand, marginals, cost, scaled_primal);
       MatrixCheck check = checkMatrixPlan(cost, marginals, scaled_primal, plan);
       if (!check.optimal && check.slack > 0 && std::isfinite(check.slack)) {
@@ -404,7 +464,7 @@ namespace deblais {
         const auto residual_pricer = makeMatrixPricer(n, [&](int i, const auto& visit) {
           matrixRow(cost, m, i, [&](int j, double c) { visit(j, residual.reduced(i, j, c)); });
         });
-        MatrixSum second_primal;
+        Sum second_primal;
         auto second = matrixSimplexWithMarginals<ReducedMatrixCost<Cost>, Flow>(
             residual, residual_pricer, supply, demand, marginals, cost, second_primal);
         for (int j = 0; j < m; ++j)
@@ -413,9 +473,9 @@ namespace deblais {
         const MatrixCheck next = checkMatrixPlan(cost, marginals, second_primal, second);
         const auto pivots = plan.stats.pivots + second.stats.pivots;
         const auto passes = plan.stats.passes + second.stats.passes;
-        MatrixSum improvement = scaled_primal;
+        Sum improvement = scaled_primal;
         improvement.addScaled(second_primal, -1);
-        if (next.optimal || improvement.value() > 0) {
+        if (next.optimal || matrixSign(improvement) > 0) {
           scaled_primal = std::move(second_primal);
           plan = std::move(second);
           check = next;
@@ -453,9 +513,18 @@ namespace deblais {
       std::vector<double> supply(rows), demand(cols);
       for (std::size_t k = 0; k < s.index.size(); ++k) supply[s.index[k]] = s.mass[k];
       for (std::size_t k = 0; k < t.index.size(); ++k) demand[t.index[k]] = -t.mass[k];
-      const MatrixMarginals marginals(rows, cols, a, b);
-      Plan plan = integer ? runMatrix<Cost, std::int32_t>(cost, pricer, supply, demand, marginals)
-                          : runMatrix<Cost, double>(cost, pricer, supply, demand, marginals);
+      const auto compute = [&](auto sum) {
+        const MatrixMarginals<decltype(sum)> marginals(rows, cols, a, b);
+        return integer ? runMatrix<Cost, std::int32_t>(cost, pricer, supply, demand, marginals)
+                       : runMatrix<Cost, double>(cost, pricer, supply, demand, marginals);
+      };
+      Plan plan;
+      if constexpr (narrow_matrix_sums) {
+        try { plan = compute(MatrixSum{}); }
+        catch (const MatrixExponentRange&) { plan = compute(DyadicMatrixSum{}); }
+      } else {
+        plan = compute(MatrixSum{});
+      }
       if (!options.potentials) {
         plan.potential_source.clear();
         plan.potential_target.clear();
