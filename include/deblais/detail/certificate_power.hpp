@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 
+#include "dyadic_objective.hpp"
 #include "expansion.hpp"
 
 namespace deblais::detail {
@@ -60,6 +61,35 @@ namespace deblais::detail {
     if (!std::isfinite(h)) return {CertificateSum(0), h};
     CertificateSum root(h);
     for (int k = 0;; ++k) {
+      if constexpr (std::numeric_limits<long double>::max_exponent == std::numeric_limits<double>::max_exponent) {
+        // A refinement can introduce a component whose square, or the
+        // low bits of that square, lie below the working range. Recover
+        // S-root² before deciding whether the interval has zero width.
+        using Limits = std::numeric_limits<double>;
+        using Work = std::numeric_limits<long double>;
+        const long double threshold = std::ldexp(1.L, (Work::min_exponent + Work::digits) / 2);
+        if (root.anyTerm([&](long double t) { return t != 0 && std::abs(t) < threshold; })) {
+          DyadicObjective exact_root, residual;
+          root.forEachTerm([&](long double v) { exact_root.add(DyadicObjective::fromFloating(v)); });
+          squared.forEachTerm([&](long double v) { residual.add(DyadicObjective::fromFloating(v)); });
+          residual.addProduct(exact_root, exact_root, -1);
+          const int sign = residual.sign();
+          if (!sign) return {root};
+          DyadicObjective twice_root = exact_root;
+          twice_root.add(exact_root);
+          const double correction = roundedDyadicRatio(residual, twice_root);
+          if (k < 2 && correction != 0 && std::isfinite(correction)) {
+            root.add(correction);
+            continue;
+          }
+          // |sqrt(S)-root| = |S-root²| / (sqrt(S)+root) <= |S-root²|/root.
+          const double error = std::nextafter(std::abs(roundedDyadicRatio(residual, exact_root)), Limits::infinity());
+          if (!std::isfinite(error)) return {CertificateSum(0), error, h};
+          if (sign > 0) return {root, error, 0};
+          root.add(-error);
+          return {root, error, error};
+        }
+      }
       CertificateSum negative;
       negative.addScaled(root, -1);
       CertificateSum residual = squared;

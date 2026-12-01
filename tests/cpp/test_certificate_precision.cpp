@@ -278,6 +278,83 @@ void normalizedMarginalRange() {
   }
 }
 
+void pairCostRange() {
+  // A diagonal plan with zero cost. Only pairs from the left column to
+  // the right violate the supplied potentials. 258 sites exercise the
+  // lattice search; a single pair of sites exercises the ordinary loop.
+  const double price = 3 * 0x1p1022;
+  for (int height : {1, 129}) {
+    const int n = 2 * height;
+    std::vector<double> x(2 * n), weights(n, 1. / 256);
+    deblais::Plan p;
+    for (int i = 0; i < n; ++i) {
+      x[2 * i] = i < height ? 0 : 0x1p512;
+      x[2 * i + 1] = i % height;
+      p.source.push_back(i);
+      p.target.push_back(i);
+      p.mass.push_back(weights[i]);
+      p.potential_source.push_back(i < height ? price : -price);
+      p.potential_target.push_back(-p.potential_source.back());
+    }
+    const deblais::Cloud cloud(x.data(), n, weights.data());
+    const auto full = deblais::certify<2>(cloud, cloud, p);
+    const auto partial = deblais::certify<2>(cloud, cloud, p, false);
+    check(full.dual_violation == 0.5 && full.feasible_gap == height * 0x1p1015 && !full.optimal(),
+          "unshipped squared price above binary64 range");
+    check(partial.optimal(0) && std::isnan(partial.dual_violation), "partial check measured off-support prices");
+  }
+  const double u = std::numeric_limits<double>::denorm_min();
+  const double tiny[] = {0, 0x1p-600}, unit[] = {1, 1};
+  deblais::Plan p;
+  p.source = p.target = {0, 1};
+  p.mass = {1, 1};
+  p.potential_source = {u, -u};
+  p.potential_target = {-u, u};
+  const auto small = deblais::certify<1>({tiny, 2, unit}, {tiny, 2, unit}, p);
+  check(small.dual_violation == 0x1p127 && small.feasible_gap == 2 * u && !small.optimal(),
+        "unshipped squared price below binary64 range");
+  const double large[] = {0, price};
+  p.p = 1;
+  p.potential_source = {price, -price};
+  p.potential_target = {-price, price};
+  const auto norm = deblais::certify<1>({large, 2, unit}, {large, 2, unit}, p);
+  check(norm.dual_violation >= 1 && norm.feasible_gap >= price && !norm.optimal(),
+        "overflowing sum of potentials at a powered price");
+}
+
+void rootResidualRange() {
+  const double zero[] = {0, 0}, weight[] = {1};
+  for (int e : {-200, -270, -300, -400}) {
+    const double t = std::ldexp(1., e), y[] = {1, t};
+    deblais::Plan p;
+    p.p = 1;
+    p.source = p.target = {0};
+    p.mass = {1};
+    p.potential_source = {1};
+    p.potential_target = {t * t / 2};
+    for (bool full : {false, true}) {
+      const auto c = deblais::certify<2>({zero, 1, weight}, {y, 1, weight}, p, full);
+      check(c.primal == 1 && c.dual == 1 && c.gap > 0 && !c.optimal(0) && c.optimal(),
+            "a square-root expansion lost its final residual");
+    }
+  }
+  // m*(r+d-sqrt(r²+t²)) is close to 2^17 even though the residual
+  // (r+d)²-(r²+t²)=d² falls below binary64. Only the unused pair is invalid.
+  const double r = 0x1p-350, t = 0x1p-445, d = 0x1p-541, m = 0x1p750;
+  const double x[] = {r, t, 0, 0}, weights[] = {m, m};
+  deblais::Plan p;
+  p.p = 1;
+  p.source = p.target = {0, 1};
+  p.mass = {m, m};
+  p.potential_source = {r, -d};
+  p.potential_target = {-r, d};
+  const deblais::Cloud cloud(x, 2, weights);
+  const auto full = deblais::certify<2>(cloud, cloud, p);
+  check(full.primal == 0 && full.dual == 0 && full.feasible_gap >= 0x1p16 && !full.optimal(),
+        "root residual magnified by a requested marginal");
+  check(deblais::certify<2>(cloud, cloud, p, false).optimal(0), "partial check of diagonal unit-norm plan");
+}
+
 void localMarginals() {
   const double t = 0x1p-54, points[] = {0, 0}, masses[] = {t, 1};
   deblais::Plan p;
@@ -332,4 +409,6 @@ int main() {
   poweredCostTails();
   localMarginals();
   normalizedMarginalRange();
+  pairCostRange();
+  rootResidualRange();
 }

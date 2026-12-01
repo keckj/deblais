@@ -87,8 +87,8 @@ namespace deblais::detail {
         const auto bound = enclose(low, high);
         const double infinity = std::numeric_limits<double>::infinity();
         if (!std::isfinite(bound.lower.value()) || !std::isfinite(bound.width)) return infinity;
-        bound.lower.forEachTerm([&](double v) { diameter.add(DyadicObjective(v)); });
-        diameter.add(DyadicObjective(bound.width));
+        bound.lower.forEachTerm([&](long double v) { diameter.add(DyadicObjective::fromFloating(v)); });
+        diameter.add(DyadicObjective::fromFloating(bound.width));
         bool nonzero = false;
         for (std::size_t k = 0; k < plan.size(); ++k) {
           if (plan.mass[k] == 0) continue;
@@ -100,7 +100,7 @@ namespace deblais::detail {
           const auto arc = enclose(x, y);
           if (!std::isfinite(arc.lower.value())) return infinity;
           const DyadicObjective flow(plan.mass[k]);
-          arc.lower.forEachTerm([&](double v) { primal.addProduct(DyadicObjective(v), flow); });
+          arc.lower.forEachTerm([&](long double v) { primal.addProduct(DyadicObjective::fromFloating(v), flow); });
         }
         if (nonzero && primal.sign() <= 0) return infinity;
         if (diameter.sign() <= 0) return infinity;

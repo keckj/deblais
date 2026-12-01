@@ -22,6 +22,7 @@
 #include "detail/certificate_blocks.hpp"
 #include "detail/certificate_power.hpp"
 #include "detail/dyadic_marginals.hpp"
+#include "detail/dyadic_pairs.hpp"
 #include "detail/forest_marginals.hpp"
 #include "detail/geometric_objective.hpp"
 #include "detail/parallel.hpp"
@@ -189,7 +190,7 @@ namespace deblais {
     };
 
     constexpr bool narrow = std::numeric_limits<long double>::max_exponent == std::numeric_limits<double>::max_exponent;
-    bool primal_range = false, dual_range = false;
+    bool primal_range = false, dual_range = false, uncertainty_range = false;
     const auto riskyProduct = [](long double a, long double b) {
       if (a == 0 || b == 0) return false;
       const long double v = std::abs(a * b);
@@ -223,6 +224,7 @@ namespace deblais {
         // unit price even before multiplication by the shipped mass.
         const bool uncertain_price = arc.width != 0 &&
             (!std::isfinite(arc.width) || arc.lower.value() <= std::numeric_limits<double>::min());
+        uncertainty_range = uncertainty_range || riskyProduct(arc.width, plan.mass[k]);
         primal_range = primal_range || (plan.mass[k] != 0 && uncertain_price) ||
                        arc.lower.anyTerm([&](long double x) { return riskyProduct(x, plan.mass[k]); }) ||
                        riskyProduct(arc.offset, plan.mass[k]);
@@ -303,7 +305,8 @@ namespace deblais {
     } else {
       r.dual = detail::roundedQuotient(dual, flow_scale);
     }
-    const bool lost_gap = primal_range || dual_range || (narrow && riskyExpansionProduct(primal, flow_scale));
+    const bool lost_gap = primal_range || dual_range || uncertainty_range ||
+        (narrow && (riskyExpansionProduct(primal, flow_scale) || riskyExpansionProduct(primal_uncertainty, flow_scale)));
     const auto gap = [&](long double delta) {
       // Displayed objectives can be recovered beyond the working range,
       // but their original gap and row repairs may have lost product tails.
@@ -321,7 +324,7 @@ namespace deblais {
     }
     long double worst = -std::numeric_limits<long double>::infinity(), largest = 0;
     std::vector<Sum> repairs(n1);
-    std::vector<char> lost_repairs(narrow ? n1 : 0);
+    std::vector<char> lost_repairs(narrow ? n1 : 0), wide_pairs(narrow ? n1 : 0);
     const auto repairRow = [&](std::size_t i, const Sum& violation) {
       if (!(violation.value() > 0)) return;
       const double a = weight(source, i);
@@ -337,6 +340,14 @@ namespace deblais {
       long double lower = -std::numeric_limits<long double>::infinity(), upper = lower;
       const auto consider = [&](std::size_t j, long double c) {
         const long double g = plan.potential_target[j], v = (f - c) + g;
+        if constexpr (narrow) {
+          const double* x = source.points + i * D;
+          if (!std::isfinite(c) || !std::isfinite(v) || !std::isfinite(f + g) ||
+              (c <= std::numeric_limits<double>::min() && !std::equal(x, x + D, target.points + j * D))) {
+            wide_pairs[i] = 1;
+            return lower;
+          }
+        }
         if (!std::isfinite(c)) return lower;
         const long double err = (8.L * D + 16) * std::numeric_limits<long double>::epsilon() *
                                 std::max({std::abs(f), std::abs(g), c});
@@ -372,6 +383,17 @@ namespace deblais {
         if (riskyExpansionProduct(repair, source_scale) ||
             std::find(lost_repairs.begin(), lost_repairs.end(), 1) != lost_repairs.end())
           r.feasible_gap = std::numeric_limits<double>::infinity();
+        if (!std::isfinite(largest) || std::find(wide_pairs.begin(), wide_pairs.end(), 1) != wide_pairs.end()) {
+          if (plan.p == 2) {
+            const auto bounds = detail::dyadicPairBounds<D>(source, target, plan);
+            r.dual_violation = bounds.first;
+            r.feasible_gap = bounds.second;
+          } else {
+            // The interval calculation could not compare this pair or
+            // normalize its violation in the working exponent range.
+            r.dual_violation = r.feasible_gap = std::numeric_limits<double>::infinity();
+          }
+        }
       }
       // Trim overfull rows, then overfull columns. Filling the resulting
       // deficits moves at most the initial row deficit plus the initial
@@ -459,10 +481,22 @@ namespace deblais {
           const long double floor = detail::powerCostFloor(s, plan.p, eps);
           const long double g = plan.potential_target[j];
           const long double prices = f + g;
+          if constexpr (narrow) {
+            if (!std::isfinite(prices)) {
+              wide_pairs[i] = 1;
+              continue;
+            }
+          }
           const long double upper = prices - floor;
           const long double error = eps * std::max({std::abs(prices), floor, std::abs(best_value)});
           if (upper + error < best_value) continue;
           Sum candidate = exactViolation(i, j);
+          if constexpr (narrow) {
+            if (!std::isfinite(candidate.value())) {
+              wide_pairs[i] = 1;
+              continue;
+            }
+          }
           Sum delta = candidate;
           delta.addScaled(best, -1);
           if (j == 0 || delta.value() > 0) {
