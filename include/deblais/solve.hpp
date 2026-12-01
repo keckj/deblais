@@ -1846,6 +1846,18 @@ namespace deblais {
   }
 
   namespace detail {
+    inline double gridCoordinate(std::size_t k, double spacing, double origin) {
+      return origin == 0 ? (double)k * spacing : std::fma((double)k, spacing, origin);
+    }
+
+    inline std::size_t gridCoordinateCount(std::size_t cells, std::size_t dim) {
+      if (cells >= (std::size_t{1} << 29))
+        throw std::invalid_argument("deblais: a grid must have fewer than 2^29 cells");
+      if (cells && dim > std::vector<double>().max_size() / cells)
+        throw std::invalid_argument("deblais: the grid coordinate array is too large");
+      return cells * dim;
+    }
+
     template <int D>
     std::array<double, D> filled(double v) {
       std::array<double, D> a;
@@ -1876,22 +1888,29 @@ namespace deblais {
     std::array<double, D> origin = detail::filled<D>(0.0);
 
     /** @brief Number of cells.
-     *  @return The product of the sizes of the axes. */
+     *  @return The product of the sizes of the axes.
+     *  @throws std::invalid_argument if the product exceeds the size_t range. */
     std::size_t size() const {
+      if (std::find(shape.begin(), shape.end(), std::size_t{0}) != shape.end()) return 0;
       std::size_t n = 1;
-      for (int d = 0; d < D; ++d) n *= shape[d];
+      for (const auto extent : shape) {
+        if (extent > std::numeric_limits<std::size_t>::max() / n)
+          throw std::invalid_argument("deblais: the grid cell count exceeds the size_t range");
+        n *= extent;
+      }
       return n;
     }
 
     /** @brief Coordinates of the cells.
-     *  @return The `size() * D` coordinates, cell after cell in row-major order. */
+     *  @return The `size() * D` coordinates, cell after cell in row-major order.
+     *  @throws std::invalid_argument if the grid has 2^29 cells or more or the coordinate array is too large. */
     std::vector<double> points() const {
       const std::size_t n = size();
-      std::vector<double> p(n * D);
+      std::vector<double> p(detail::gridCoordinateCount(n, D));
       for (std::size_t k = 0; k < n; ++k) {
         std::size_t r = k;
         for (int d = D - 1; d >= 0; --d) {
-          p[k * D + d] = origin[d] + (double)(r % shape[d]) * spacing[d];
+          p[k * D + d] = detail::gridCoordinate(r % shape[d], spacing[d], origin[d]);
           r /= shape[d];
         }
       }
@@ -1931,9 +1950,12 @@ namespace deblais {
           throw std::invalid_argument("deblais: the spacings of a grid must be positive and finite");
       }
     }
+    const auto n = source.size(), m = target.size();
+    // Reject either unsupported shape before allocating either point array.
+    detail::gridCoordinateCount(n, D);
+    detail::gridCoordinateCount(m, D);
     const std::vector<double> x = source.points(), y = target.points();
-    return solve<D>(Cloud(x.data(), source.size(), source.masses), Cloud(y.data(), target.size(), target.masses),
-                    options);
+    return solve<D>(Cloud(x.data(), n, source.masses), Cloud(y.data(), m, target.masses), options);
   }
 
 }  // namespace deblais
