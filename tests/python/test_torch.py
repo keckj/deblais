@@ -213,6 +213,19 @@ def test_anisotropic_weighted_coordinate_gradients(p, coordinates, mass, expecte
     torch.testing.assert_close(gy, -gx, rtol=2e-14, atol=0)
 
 
+@pytest.mark.parametrize("displacement", [1e-300, -1e-310, 2.])
+def test_absolute_line_has_zero_curvature(displacement):
+    x = torch.tensor([displacement], dtype=torch.float64, requires_grad=True)
+    y = torch.zeros_like(x, requires_grad=True)
+    plan = deblais.solve(x, y, p=1, potentials=False)
+    gx, gy = torch.autograd.grad(plan.cost, (x, y), create_graph=True)
+    assert gx.item() == np.sign(displacement)
+    assert gy.item() == -gx.item()
+    for grad in (gx, gy):
+        hxx, hxy = torch.autograd.grad(grad, (x, y), retain_graph=True)
+        assert hxx.item() == hxy.item() == 0.
+
+
 def test_anisotropic_hessian_with_subnormal_displacement():
     x = torch.tensor([[4., 1e-323]], dtype=torch.float64, requires_grad=True)
     plan = deblais.solve(x, torch.zeros_like(x), [1e306], [1e306], p=1.5, potentials=False)

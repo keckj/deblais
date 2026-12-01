@@ -36,7 +36,10 @@ class _BinaryProduct(torch.autograd.Function):
 class _PoweredVariation(torch.autograd.Function):
     @staticmethod
     def forward(ctx, x, y, source, target, mass, p):
-        if p == 2 and np.max(mass, initial=0.) <= np.finfo(float).max / 2:
+        if p == 1 and x.shape[1] == 1:
+            mantissa = torch.as_tensor(mass, device=x.device, dtype=x.dtype)
+            exponent = None
+        elif p == 2 and np.max(mass, initial=0.) <= np.finfo(float).max / 2:
             # Twice a binary weight is exact throughout this range, including
             # subnormals. Only exceptional displacements need binary rescaling.
             mantissa = 2 * torch.as_tensor(mass, device=x.device, dtype=x.dtype)
@@ -57,7 +60,13 @@ class _PoweredVariation(torch.autograd.Function):
         ax = x if source is None else x[source]
         ay = y if target is None else y[target]
         delta = ax - ay
-        if exponent is None and not upstream.requires_grad and bool(torch.isfinite(delta).all() & (upstream == 1)):
+        absolute_line = ctx.p == 1 and delta.shape[1] == 1
+        if absolute_line:
+            # The derivative of |x-y| is locally constant. Form it directly
+            # so higher derivatives do not subtract two terms of order 1/r.
+            diff = delta
+            gradient = delta.sign() * mantissa[:, None] * upstream
+        elif exponent is None and not upstream.requires_grad and bool(torch.isfinite(delta).all() & (upstream == 1)):
             diff = delta
             gradient = diff * mantissa[:, None]
         else:
@@ -69,7 +78,7 @@ class _PoweredVariation(torch.autograd.Function):
             exponent = exponent[:, None] + halve.to(exponent.dtype)
             weight_frac, weight_exp = torch.frexp(upstream)
             gradient = _BinaryProduct.apply(diff, mantissa[:, None] * weight_frac, exponent + weight_exp)
-        if ctx.p != 2 and torch.is_grad_enabled():
+        if ctx.p != 2 and not absolute_line and torch.is_grad_enabled():
             # Restore the dependence of the radial coefficient on distance
             # when autograd is constructing a higher-order derivative.
             scale = diff.detach().abs().amax(dim=-1)
