@@ -243,24 +243,21 @@ loss.backward()
 #include <cstdio>
 #include <vector>
 
-// n source points and m target points in dimension 3, stored point after
-// point (x0 y0 z0 x1 y1 z1 ...), with one mass per point
-std::vector<double> x(3 * n), a(n), y(3 * m), b(m);
+int main() {
+  // Each consecutive triple is a point in 3D.
+  const std::vector<double> x{0, 0, 0, 2, 0, 0}, a{0.5, 0.5};
+  const std::vector<double> y{0, 0, 0, 1, 0, 0, 2, 0, 0}, b{0.25, 0.5, 0.25};
+  const deblais::Cloud source{x.data(), a.size(), a.data()};
+  const deblais::Cloud target{y.data(), b.size(), b.data()};
 
-deblais::Cloud source(x.data(), n, a.data());   // views, nothing is copied
-deblais::Cloud target(y.data(), m, b.data());
+  const auto plan = deblais::solve<3>(source, target);
+  const auto proof = deblais::certify<3>(source, target, plan);
+  if (plan.status != deblais::Status::optimal || !proof.optimal()) return 1;
 
-deblais::Options options;                       // method, threads, ...: all automatic by default
-const deblais::Plan plan = deblais::solve<3>(source, target, options);
-
-// The plan is a list of arcs: arc k moves plan.mass[k] from the source point
-// plan.source[k] to the target point plan.target[k]
-std::printf("cost %g, %zu arcs\n", plan.cost, plan.size());
-for (std::size_t k = 0; k < plan.size(); ++k)
-  std::printf("%g from source %d to target %d\n", plan.mass[k], plan.source[k], plan.target[k]);
-
-const deblais::Certificate proof = deblais::certify<3>(source, target, plan);
-assert(proof.optimal());
+  std::printf("cost %g, %zu arcs\n", plan.cost, plan.size());  // cost 0.5, 4 arcs
+  for (std::size_t k = 0; k < plan.size(); ++k)
+    std::printf("%g from source %d to target %d\n", plan.mass[k], plan.source[k], plan.target[k]);
+}
 ```
 
 For geometric plans, the full verifier checks the marginals, the supplied dual
