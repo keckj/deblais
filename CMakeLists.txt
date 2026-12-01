@@ -73,7 +73,7 @@ endif()
 
 if(DEBLAIS_BUILD_PYTHON OR SKBUILD)
   set(PYBIND11_FINDPYTHON ON)
-  find_package(pybind11 CONFIG REQUIRED)
+  find_package(pybind11 2.13 CONFIG REQUIRED)
   pybind11_add_module(_core MODULE python/bindings.cpp)
   target_link_libraries(_core PRIVATE deblais::deblais)
   target_compile_definitions(_core PRIVATE DEBLAIS_MAX_DIM=${DEBLAIS_PYTHON_MAX_DIM})
