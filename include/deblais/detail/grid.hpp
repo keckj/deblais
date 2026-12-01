@@ -15,6 +15,7 @@
 #define DEBLAIS_DETAIL_GRID_HPP
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -142,6 +143,20 @@ namespace deblais {
       }
     }
 
+    // A pass replaces one input extent by the corresponding output extent.
+    // Contract first, then expand: no intermediate has more cells than the
+    // larger endpoint grid, even for perpendicular strips. Keep axis order
+    // within each group, including on equal-shaped grids.
+    template <int D>
+    std::array<int, D> transformAxisOrder(const Lattice<D>& input, const Lattice<D>& output) {
+      std::array<int, D> order;
+      int k = 0;
+      for (bool contract : {true, false})
+        for (int d = 0; d < D; ++d)
+          if ((output.axis[d].size() < input.axis[d].size()) == contract) order[k++] = d;
+      return order;
+    }
+
     /// out[a] = min_b |x_a - y_b|^2 + h[b] over the cells a of A and b of B
     /// (h may be +inf), and arg[a] the minimising cell of B (-1 if none).
     /// The values are those of the envelopes: recompute the exact cost of
@@ -149,14 +164,14 @@ namespace deblais {
     template <int D>
     void separableTransform(const Lattice<D>& B, const std::vector<double>& h, const Lattice<D>& A,
                             std::vector<double>& out, std::vector<std::int64_t>& arg) {
-      // Pass d maps the axis d of B to that of A: axes < d have the sizes of
-      // A, axes > d those of B.
+      // shape records the extents of the current tensor, in its original
+      // storage order. Only the selected axis changes in each pass.
       std::size_t shape[D];
       for (int d = 0; d < D; ++d) shape[d] = B.axis[d].size();
       std::vector<double> cur = h, next;
       std::vector<std::int64_t> carg(cur.size()), narg;
       for (std::size_t k = 0; k < carg.size(); ++k) carg[k] = (std::int64_t)k;
-      for (int d = 0; d < D; ++d) {
+      for (int d : transformAxisOrder(B, A)) {
         const std::size_t nb = B.axis[d].size(), na = A.axis[d].size();
         std::size_t lower = 1, upper = 1;
         for (int e = 0; e < d; ++e) lower *= shape[e];

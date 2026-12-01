@@ -54,6 +54,9 @@ the 1.2.0 section below.
 - C++ and Python grids round each coordinate after adding the origin to the
   index times the spacing. This preserves coordinates when the two terms
   nearly cancel and when only their intermediate product overflows.
+- The squared-cost grid transform now contracts axes before expanding others.
+  Its temporary grids stay within the larger input cell count even for two
+  narrow images oriented along different axes.
 - Local auctions can terminate on clouds with a constant first coordinate.
   Geometric distances with a positive power avoid overflow and underflow
   from squaring coordinates before taking the requested power.
