@@ -263,11 +263,16 @@ class Plan:
             ``(m, ...)``. Defaults to the target points when available. For a matrix plan, pass these values explicitly.
         :returns: an array of shape ``(n, ...)``; the rows of the sources of
             zero mass are NaN. PyTorch uses the common floating dtype of the
-            plan and the target values.
+            plan and the target values. For differentiable target tensors, both
+            the default projection and explicit labels propagate gradients with
+            the shipments held fixed.
         """
-        y = self._y if y is None else y
         if y is None:
-            raise ValueError("deblais: pass target values to map(y) for a matrix plan")
+            y = self._y
+            if y is None:
+                raise ValueError("deblais: pass target values to map(y) for a matrix plan")
+            if y.ndim == 1:
+                y = y[:, None]  # coordinates of one-dimensional target points
         if _is_torch(self.mass):
             import torch
 
@@ -630,7 +635,7 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
     if dtype != torch.float64:
         # A positive arc may round to zero (or infinity) in the public tensor.
         fields["_map_mass"] = r["mass"]
-    target_values = y.detach().reshape(py.shape) if py is not None and _is_torch(y) else py
+    target_values = y if _is_torch(y) else py
     return Plan(cost=cost, source=src, target=tgt, mass=mass, potential_source=f, potential_target=g,
                 _y=target_values, **fields)
 

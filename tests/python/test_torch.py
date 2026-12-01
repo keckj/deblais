@@ -94,6 +94,28 @@ def test_gradient_of_extreme_linear_cost(distance):
     assert x.grad.item() == -1
 
 
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="no CUDA device"))])
+@pytest.mark.parametrize("solver", [deblais.solve, deblais.solve_jit])
+@pytest.mark.parametrize("dim", [1, 2])
+@pytest.mark.parametrize("record_solve", [False, True])
+def test_default_map_differentiates_nonleaf_target_points(device, solver, dim, record_solve):
+    coordinates = torch.tensor([[0., 2., 4.], [1., 1., 1.]], device=device, dtype=torch.float64, requires_grad=True)
+    target = 2 * coordinates[:dim].T + .25
+    y = target[:, 0] if dim == 1 else target
+    x = y.detach()[[0, 2]]
+    with torch.set_grad_enabled(record_solve):
+        plan = solver(x, y, [1., 3.], [1., 1., 2.], threads=1)
+    mapped = plan.map()
+    torch.testing.assert_close(mapped, plan.map(target))
+    direction = target.new_tensor([[1., 2.], [3., 6.]])[:, :dim]
+    grad, = torch.autograd.grad(mapped, coordinates, grad_outputs=direction)
+    # Row 0 moves to target 0; row 1 splits 1:2 between targets 1 and 2.
+    expected = torch.zeros_like(coordinates)
+    expected[:dim] = 2 * torch.stack((direction[0], direction[1] / 3, 2 * direction[1] / 3)).T
+    torch.testing.assert_close(grad, expected)
+
+
 def test_gradient_of_the_points():
     x, y, a, b = problem()
     x.requires_grad_(True)
