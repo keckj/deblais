@@ -9,6 +9,12 @@ The [cost and dimension table](getting-started.md#choosing-a-cost) lists
 the precompiled Euclidean powers, the JIT defaults and custom formulas,
 and the matrix interface.
 
+Coordinates, masses, matrix prices, grid axes and projection labels take real scalar
+values. NumPy records with a single scalar field use that field, including nested
+one-field records. For multi-field records, pass the desired field explicitly,
+such as `samples["height"]`. Complex, datetime and timedelta arrays require an
+explicit conversion to the real quantity you intend to use.
+
 ::: deblais.solve
 
 ::: deblais.symbols
