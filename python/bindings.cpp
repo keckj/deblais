@@ -201,6 +201,33 @@ namespace {
 
   using Indices = py::array_t<std::int64_t, py::array::c_style | py::array::forcecast>;
 
+  // A finite weighted derivative can have an unrepresentable unit price,
+  // or depend on a change smaller than one ulp in the squared norm. Return
+  // its radial coefficient in binary parts using the solver's cost estimate.
+  py::tuple poweredArcSlopes(const Array& x, const Array& y, const Array& mass, double p) {
+    if (x.ndim() != 2 || y.ndim() != 2 || x.shape(0) != y.shape(0) || x.shape(1) != y.shape(1) ||
+        mass.ndim() != 1 || mass.size() != x.shape(0) || !std::isfinite(p) || p <= 0)
+      throw py::value_error("deblais: invalid powered arc inputs");
+    std::vector<double> mantissa(mass.size());
+    std::vector<int> exponent(mass.size());
+    {
+      py::gil_scoped_release release;
+      for (py::ssize_t k = 0; k < mass.size(); ++k) {
+        deblais::detail::CertificateSum squared;
+        const double* from = x.data(k);
+        const double* to = y.data(k);
+        for (py::ssize_t d = 0; d < x.shape(1); ++d)
+          deblais::detail::addSquaredDifference(squared, from[d], to[d]);
+        const long double s = squared.value();
+        if (s == 0) continue;
+        const long double price = deblais::detail::poweredSquareEstimate(squared, 0.5L * p);
+        const long double slope = ((long double)mass.data()[k] * price) * ((long double)p / s);
+        mantissa[k] = (double)std::frexp(slope, &exponent[k]);
+      }
+    }
+    return py::make_tuple(toArray(mantissa), toArray(exponent));
+  }
+
   py::dict solveCsr(const Array& values, const Indices& offsets, const Indices& indices, int rows, int cols,
                     const py::object& a, const py::object& b, const std::string& flow_mode,
                     int threads, bool potentials, double mass_tolerance) {
@@ -287,6 +314,8 @@ PYBIND11_MODULE(_core, m) {
   m.attr("openmp") = false;
 #endif
   m.def("solve_jit", &solveJit);
+  m.def("powered_arc_slopes", &poweredArcSlopes);
+  m.def("sensitive_power", &deblais::detail::sensitivePower);
   m.def("solve_dense", &solveDense);
   m.def("solve_csr", &solveCsr);
   m.def("solve", &solve, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("method"), py::arg("flows"),

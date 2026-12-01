@@ -167,6 +167,84 @@ def test_map_in_half_precision_keeps_finite_coordinates_and_native_masses():
     torch.testing.assert_close(gradient, labels.new_tensor([.25, .75]))
 
 
+def test_weighted_squared_distance_with_unrepresentable_unit_cost():
+    x = torch.tensor([1e200], dtype=torch.float64, requires_grad=True)
+    y = torch.zeros_like(x, requires_grad=True)
+    mass = [1e-200]
+    plan = deblais.solve(x, y, mass, mass, potentials=False)
+    assert plan.cost.item() == pytest.approx(1e200)
+    gx, gy = torch.autograd.grad(plan.cost, (x, y), create_graph=True)
+    assert gx.item() == pytest.approx(2)
+    assert gy.item() == pytest.approx(-2)
+    hxx, = torch.autograd.grad(gx, x)
+    assert hxx.item() == pytest.approx(2e-200, rel=1e-14, abs=0.)
+
+
+@pytest.mark.parametrize("p,position,target,weight,value,slope", [
+    (3, 1e120, 0., 1e-200, 1e160, 3e40),
+    (3, 1e-115, 0., 1e100, 1e-245, 3e-130),
+    (1, 1.6e308, -1.6e308, 1e-200, 3.2e108, 1e-200),
+    (2, 1.6e308, -1.6e308, 1e-320, float(np.longdouble(1e-320) * (2 * np.longdouble(1.6e308))**2),
+     float(4 * np.longdouble(1.6e308) * np.longdouble(1e-320))),
+])
+def test_weighted_power_with_unrepresentable_unit_cost(p, position, target, weight, value, slope):
+    x = torch.tensor([position], dtype=torch.float64, requires_grad=True)
+    y = torch.tensor([target], dtype=x.dtype, requires_grad=True)
+    plan = deblais.solve(x, y, [weight], [weight], p=p, potentials=False)
+    assert plan.cost.item() == pytest.approx(value, rel=1e-14, abs=0)
+    gx, gy = torch.autograd.grad(plan.cost, (x, y))
+    assert gx.item() == pytest.approx(slope, rel=1e-14, abs=0)
+    assert gy.item() == pytest.approx(-slope, rel=1e-14, abs=0)
+
+
+def test_partial_exceptional_powered_gradient(monkeypatch):
+    x = torch.tensor([0., 1e250], dtype=torch.float64, requires_grad=True)
+    y = torch.tensor([1., 2e250], dtype=x.dtype, requires_grad=True)
+    mass = [1e-250, 1e-250]
+    calls = []
+    from deblais import _core
+    original = _core.powered_arc_slopes
+
+    def track(source, target, mass, p):
+        calls.append(len(mass))
+        return original(source, target, mass, p)
+
+    monkeypatch.setattr(_core, "powered_arc_slopes", track)
+    plan = deblais.solve(x, y, mass, mass, p=1.5, potentials=False)
+    assert plan.cost.item() == pytest.approx(1e125, rel=1e-14)
+    gx, gy = torch.autograd.grad(plan.cost, (x, y))
+    torch.testing.assert_close(gx, x.new_tensor([-1.5e-250, -1.5e-125]), rtol=1e-14, atol=0)
+    torch.testing.assert_close(gy, -gx, rtol=1e-14, atol=0)
+    assert calls == [1]
+
+
+@pytest.mark.parametrize("positive_residual", [True, False])
+def test_powered_derivative_at_sub_ulp_distance(positive_residual):
+    p = float(2**68)
+    d = 2 if positive_residual else 1
+    x = torch.tensor([[1., 2.**-34] if positive_residual else [1.]], dtype=torch.float64, requires_grad=True)
+    y = torch.tensor([[0., 0.] if positive_residual else [2.**-68]], dtype=x.dtype, requires_grad=True)
+    plan = deblais.solve(x, y, p=p, potentials=False)
+    expected = np.exp(.5 if positive_residual else -1.)
+    assert plan.cost.item() == pytest.approx(expected, rel=1e-14)
+    gx, gy = torch.autograd.grad(plan.cost, (x, y), create_graph=True)
+    direction = x.detach() - y.detach()
+    torch.testing.assert_close(gx, p * expected * direction, rtol=2e-14, atol=0)
+    torch.testing.assert_close(gy, -gx)
+    hxx, = torch.autograd.grad(gx[0, 0], x)
+    assert hxx.shape == (1, d)
+    assert hxx[0, 0].item() == pytest.approx(p * (p - 1) * expected, rel=2e-14)
+
+
+def test_powered_hessian_on_a_zero_component():
+    p = float(2**68)
+    x = torch.tensor([[1., 0.]], dtype=torch.float64, requires_grad=True)
+    plan = deblais.solve(x, torch.zeros_like(x), p=p, potentials=False)
+    gx, = torch.autograd.grad(plan.cost, x, create_graph=True)
+    hxy, = torch.autograd.grad(gx[0, 1], x)
+    torch.testing.assert_close(hxy, x.new_tensor([[0., p]]))
+
+
 def test_high_power_of_a_unit_length_displacement():
     x = torch.zeros(1, 4, dtype=torch.float64, requires_grad=True)
     y = torch.full_like(x, 0.5)
