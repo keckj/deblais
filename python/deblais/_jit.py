@@ -129,7 +129,7 @@ def _symbolic_source(cost, dim: int) -> str:
 
 
 def _cache_dir() -> Path:
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "deblais" / "jit"
+    return (Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "deblais" / "jit").absolute()
 
 
 @contextmanager
@@ -184,21 +184,37 @@ class _Kernel:
             raise
 
 
-@functools.lru_cache(maxsize=64)
-def _load(dim: int, source: str, cxx: str, cache: Path):
-    # The kernel uses only a C ABI with double pointers and a block length.
-    # It can be reused across Python processes and deblais wheels.
-    import fcntl
+_INCLUDE_VARS = ("CPATH", "CPLUS_INCLUDE_PATH")
 
+
+def _compiler_context(cxx: str, source: str):
+    """Resolve the compiler and its search paths before the in-memory cache lookup."""
     command = shlex.split(cxx)
     executable = shutil.which(command[0]) if command else None
     if not executable:
         raise RuntimeError(f"deblais: C++17 compiler {cxx!r} not found (set CXX)")
-    command[0] = executable
+    command[0] = os.path.abspath(executable)
+    # Compiler arguments (e.g. -include pricing.hpp) and preprocessor
+    # directives in the user source may resolve paths from the current directory.
+    includes = tuple((name, os.environ[name]) for name in _INCLUDE_VARS if name in os.environ)
+    relative_search = any(not os.path.isabs(p) for _, search in includes if search for p in search.split(os.pathsep))
+    cwd = os.getcwd() if len(command) > 1 or "#" in source or relative_search else None
+    return tuple(command), os.stat(executable).st_mtime_ns, cwd, includes
+
+
+@functools.lru_cache(maxsize=64)
+def _load(dim: int, source: str, compiler, cache: Path):
+    # The kernel uses only a C ABI with double pointers and a block length.
+    # It can be reused across Python processes and deblais wheels.
+    import fcntl
+
+    command, modified_ns, cwd, includes = compiler
     code = _TEMPLATE.replace("DIMENSION", str(dim)).replace("LAMBDA", source)
     flags = ["-std=c++17", "-O3", "-shared", "-fPIC"]
-    key = hashlib.sha256(json.dumps([code, command, flags, os.stat(executable).st_mtime_ns,
-                                     platform.machine(), sys.platform]).encode()).hexdigest()
+    identity = [code, command, flags, modified_ns, platform.machine(), sys.platform]
+    if cwd is not None or includes:
+        identity.extend((cwd, includes))
+    key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     with (cache / (key + ".lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         # Keep older disk caches readable. Each new generation gets a distinct
@@ -212,8 +228,14 @@ def _load(dim: int, source: str, cxx: str, cache: Path):
                 library.unlink()
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             output = Path(tmp) / "kernel.so"
+            # Compile in the environment used to name the artifact, even if a
+            # second caller has since switched projects or changed include paths.
+            env = os.environ.copy()
+            for name in _INCLUDE_VARS:
+                env.pop(name, None)
+            env.update(includes)
             build = subprocess.run([*command, *flags, "-x", "c++", "-", "-o", str(output)],
-                                   input=code, capture_output=True, text=True)
+                                   input=code, capture_output=True, text=True, cwd=cwd, env=env)
             if build.returncode:
                 raise ValueError(f"deblais: C++ cost compilation failed\n{build.stderr}")
             library = cache / f"{key}.{output.stat().st_ino}.so"
@@ -251,9 +273,10 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
             raise ValueError("deblais: cost must be a nonempty C++ lambda string")
         if any(_is_torch(v) and v.requires_grad for v in (x, y)):
             raise ValueError("deblais: coordinate gradients are unavailable for a custom C++ cost")
+    compiler = _compiler_context(os.environ.get("CXX", "c++"), source)
     px, py, ma, mb = _float_inputs(shapes, clouds, masses)
     cache = _cache_dir()
     with _locked_cache(cache, exclusive=False):
-        kernel = _load(dim, source, os.environ.get("CXX", "c++"), cache)
+        kernel = _load(dim, source, compiler, cache)
     r = _core.solve_jit(px, py, ma, mb, dim, kernel.address, settings)
     return _plan(r, x, y, a, b, (n, m), py, 2.0 if cost is None else None, (ma, mb))

@@ -251,3 +251,102 @@ assert deblais.solve_jit([0.], [2.], cost='[](auto x, auto y) { return y[0]; }')
 """
     subprocess.run([sys.executable, "-c", script], check=True,
                    env=dict(os.environ, XDG_CACHE_HOME=str(tmp_path), OMP_NUM_THREADS="1"))
+
+
+def test_changed_compiler_path_and_timestamp(tmp_path, monkeypatch):
+    import shlex
+    import shutil
+
+    compiler = shutil.which("c++")
+    if compiler is None:
+        pytest.skip("needs a C++17 compiler")
+    monkeypatch.setenv("CXX", "pricing-cxx")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    path = os.environ["PATH"]
+    invocations = tmp_path / "invocations"
+    cost = "[](const double*, const double*) { return RATE; }"
+
+    def write_tool(directory, rate):
+        directory.mkdir(exist_ok=True)
+        tool = directory / "pricing-cxx"
+        tool.write_text(f"#!/bin/sh\necho {rate} >> {shlex.quote(str(invocations))}\n"
+                        f'exec {shlex.quote(compiler)} -DRATE={rate} "$@"\n')
+        tool.chmod(0o755)
+        return tool
+
+    def solve(_):
+        return deblais.solve_jit([0.], [1.], cost=cost).cost
+
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for directory, rate in ((tmp_path / "one", 2), (tmp_path / "two", 7)):
+            tool = write_tool(directory, rate)
+            monkeypatch.setenv("PATH", str(directory) + os.pathsep + path)
+            assert list(pool.map(solve, range(4))) == [rate] * 4
+        stamp = tool.stat().st_mtime_ns
+        write_tool(tool.parent, 11)
+        os.utime(tool, ns=(stamp, stamp + 2_000_000_000))
+        assert list(pool.map(solve, range(4))) == [11] * 4
+    assert invocations.read_text().splitlines() == ["2", "7", "11"]
+
+
+@pytest.mark.parametrize("lookup", ["compiler flag", "quoted include", "CPATH", "CPLUS_INCLUDE_PATH"])
+def test_relative_header_location_and_fresh_process(tmp_path, monkeypatch, lookup):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.delenv("CPATH", raising=False)
+    monkeypatch.delenv("CPLUS_INCLUDE_PATH", raising=False)
+    monkeypatch.setenv("CXX", "c++ -include pricing.hpp" if lookup == "compiler flag" else "c++")
+    cost = "[](const double*, const double*) { return RATE; }"
+    if lookup == "quoted include":
+        cost = '[](auto, auto) {\n#include "price.inc"\n}'
+    elif lookup in ("CPATH", "CPLUS_INCLUDE_PATH"):
+        cost = '[](auto, auto) {\n#include <price.inc>\n}'
+    for name, rate in (("one", 2), ("two", 7)):
+        project = tmp_path / name
+        project.mkdir()
+        (project / "pricing.hpp").write_text(f"#define RATE {rate}\n")
+        (project / "price.inc").write_text(f"return {rate};\n")
+        if lookup in ("CPATH", "CPLUS_INCLUDE_PATH"):
+            monkeypatch.setenv(lookup, str(project))
+        else:
+            monkeypatch.chdir(project)
+        assert deblais.solve_jit([0.], [1.], cost=cost).cost == rate
+    code = f"import deblais; assert deblais.solve_jit([0.], [1.], cost={cost!r}).cost == 7"
+    subprocess.run([sys.executable, "-c", code], check=True)
+    assert deblais.clear_jit_cache() == 2
+
+
+def test_compiler_uses_the_captured_project_during_concurrent_change(tmp_path, monkeypatch):
+    from deblais import _jit
+    import threading
+
+    one, two = tmp_path / "one", tmp_path / "two"
+    for project, rate in ((one, 2), (two, 7)):
+        project.mkdir()
+        (project / "pricing.hpp").write_text(f"#define PROJECT {rate}\n")
+        (project / "extra.inc").write_text(f"return PROJECT+{rate};\n")
+    monkeypatch.setenv("CXX", "c++ -include pricing.hpp")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.chdir(one)
+    monkeypatch.setenv("CPATH", str(one))
+    entered, resume = threading.Event(), threading.Event()
+    load = _jit._load
+
+    def paused(*args):
+        entered.set()
+        assert resume.wait(10)
+        return load(*args)
+
+    def solve():
+        return deblais.solve_jit([0.], [1.], cost='[](auto, auto) {\n#include <extra.inc>\n}').cost
+
+    monkeypatch.setattr(_jit, "_load", paused)
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        first = pool.submit(solve)
+        try:
+            assert entered.wait(10)
+            monkeypatch.chdir(two)
+            monkeypatch.setenv("CPATH", str(two))
+        finally:
+            resume.set()
+        assert first.result(timeout=10) == 4.
+    assert solve() == 14.

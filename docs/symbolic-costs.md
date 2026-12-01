@@ -53,10 +53,18 @@ works above `deblais.max_dim`.
 
 Changing the point values, numbers of points or masses reuses the compiled
 kernel. Changing the dimension or generated source compiles a separate
-kernel. With the same toolchain, later Python processes reuse the library
-under `$XDG_CACHE_HOME/deblais/jit` (default `~/.cache/deblais/jit`). If you
-use an external header through `CXX` flags, clear the cache after changing its
-contents. Its path may stay the same even though the cost has changed.
+kernel. The in-memory and disk caches track the resolved compiler executable,
+its modification time and arguments, and the include search paths in `CPATH`
+and `CPLUS_INCLUDE_PATH`. Additional compiler arguments and preprocessor
+directives in the supplied source can refer to files in the current working
+directory, so these kernels also distinguish working directories. With the
+same compilation settings, later Python processes reuse the library under
+`$XDG_CACHE_HOME/deblais/jit` (default `~/.cache/deblais/jit`).
+
+Clear the cache after changing an external header’s contents or other inputs
+at the same location, such as a compiler wrapper’s configuration or a linked
+library. The cache checks the compiler identity and search paths on each solve;
+it does not read or hash external headers on a cache hit.
 
 ```python
 removed = deblais.clear_jit_cache()  # number of compiled libraries removed
