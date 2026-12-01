@@ -395,6 +395,30 @@ def test_solve_grid_parameters_before_materializing_either_cloud(monkeypatch):
             deblais.solve_grid(a, b, **{prefix + "spacing": [1., step], prefix + "origin": [0., step]})
 
 
+def test_solve_grid_rejects_complex_masses_before_allocating_axes(monkeypatch):
+    virtual = np.broadcast_to(np.float64(1), (12_000_000, 1))
+    invalid = [np.array([[1. + 2.j]]), np.array([[np.complex128(1. + 2.j)]], dtype=object)]
+
+    def unexpected(*args):
+        pytest.fail("grid axis allocated before checking both mass types")
+
+    monkeypatch.setattr("deblais._api._core.grid_axis", unexpected)
+    for bad in invalid:
+        for a, b in ((bad, virtual), (virtual, bad)):
+            with pytest.raises(ValueError, match="real.*complex"):
+                deblais.solve_grid(a, b)
+
+
+def test_solve_grid_strided_mass_views():
+    source = np.zeros((3, 5))
+    source[2, 4] = 3.
+    a = source[::-1, ::-2]  # 3 units in the cell (0, 0)
+    b = source.T[::2]       # 3 units in the cell (2, 2)
+    plan = deblais.solve_grid(a, b)
+    assert plan.cost == 24. and plan.mass.tolist() == [3.]
+    assert plan.source.tolist() == [0] and plan.target.tolist() == [8]
+
+
 def test_solve_grid_broadcast_axis_parameters():
     a, b = np.zeros((2, 1)), np.zeros((1, 2))
     a[1, 0] = b[0, 1] = 1.

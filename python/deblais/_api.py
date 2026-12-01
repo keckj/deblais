@@ -587,8 +587,8 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
     :returns: the optimal `Plan`, in the type of ``a`` and ``b``.
     :raises ValueError: on invalid shapes, masses or options.
     """
-    sa = tuple(a.shape) if _is_torch(a) else np.shape(a)
-    sb = tuple(b.shape) if _is_torch(b) else np.shape(b)
+    a, b = _with_shape(a), _with_shape(b)
+    sa, sb = tuple(a.shape), tuple(b.shape)
     if len(sa) != len(sb) or len(sa) == 0:
         raise ValueError(f"deblais: a and b must be grids of the same number of dimensions, got shapes {sa} and {sb}")
     if len(sa) > _core.max_dim:
@@ -601,10 +601,10 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
     source_axes = _grid_parameters(sa, spacing, origin, "a")
     target_axes = _grid_parameters(sb, spacing if target_spacing is None else target_spacing,
                                    origin if target_origin is None else target_origin, "b")
+    a, b = _real_array(a), _real_array(b)
     x = _grid_points(sa, *source_axes)
     y = _grid_points(sb, *target_axes)
-    flat = lambda m: m.reshape(-1) if _is_torch(m) else np.asarray(m).reshape(-1)  # noqa: E731
-    return solve(x, y, flat(a), flat(b), **options)
+    return solve(x, y, a.reshape(-1), b.reshape(-1), **options)
 
 
 def _exact_mass_gradients(f, g, a, b, grad_a, grad_b, repair_a, repair_b):
