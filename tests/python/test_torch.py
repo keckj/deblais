@@ -197,6 +197,37 @@ def test_weighted_power_with_unrepresentable_unit_cost(p, position, target, weig
     assert gy.item() == pytest.approx(-slope, rel=1e-14, abs=0)
 
 
+@pytest.mark.parametrize("p,coordinates,mass,expected", [
+    (1., [1e150, 1e-200], 1e130, [1e130, 1e-220]),
+    (.5, [1e150, 1e-200], 1e200, [5e124, 5e-226]),
+    (1.5, [1e150, 1e-200], 1e50, [1.5e125, 1.5e-225]),
+    (1., [1e-100, 1e-200], 1e-150, [1e-150, 1e-250]),
+    (2., [1., 1e-200], 1.5e-124, [3e-124, 5e-324]),
+])
+def test_anisotropic_weighted_coordinate_gradients(p, coordinates, mass, expected):
+    x = torch.tensor([coordinates], dtype=torch.float64, requires_grad=True)
+    y = torch.zeros_like(x, requires_grad=True)
+    plan = deblais.solve(x, y, [mass], [mass], p=p, potentials=False)
+    gx, gy = torch.autograd.grad(plan.cost, (x, y))
+    torch.testing.assert_close(gx, x.new_tensor([expected]), rtol=2e-14, atol=0)
+    torch.testing.assert_close(gy, -gx, rtol=2e-14, atol=0)
+
+
+def test_anisotropic_hessian_with_subnormal_displacement():
+    x = torch.tensor([[4., 1e-323]], dtype=torch.float64, requires_grad=True)
+    plan = deblais.solve(x, torch.zeros_like(x), [1e306], [1e306], p=1.5, potentials=False)
+    gx, = torch.autograd.grad(plan.cost, x, create_graph=True)
+    # m*p*r**(p-2) is 7.5e305. The subnormal component remains visible
+    # after weighting, including in both symmetric cross derivatives.
+    small_grad = 7.5e305 * 1e-323
+    torch.testing.assert_close(gx, x.new_tensor([[3e306, small_grad]]), rtol=2e-14, atol=0)
+    hx, = torch.autograd.grad(gx[0, 0], x, retain_graph=True)
+    hy, = torch.autograd.grad(gx[0, 1], x)
+    cross = -.125 * small_grad
+    torch.testing.assert_close(hx, x.new_tensor([[3.75e305, cross]]), rtol=2e-14, atol=0)
+    torch.testing.assert_close(hy, x.new_tensor([[cross, 7.5e305]]), rtol=2e-14, atol=0)
+
+
 def test_partial_exceptional_powered_gradient(monkeypatch):
     x = torch.tensor([0., 1e250], dtype=torch.float64, requires_grad=True)
     y = torch.tensor([1., 2e250], dtype=x.dtype, requires_grad=True)

@@ -1,29 +1,34 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Coordinate derivatives of the geometric objective on its active arcs."""
 
+import math
+
 import torch
 
 from . import _core
 
 
-class _BinaryScale(torch.autograd.Function):
-    """Multiply by a fixed binary coefficient, including on zero coordinates."""
+class _BinaryProduct(torch.autograd.Function):
+    """Compute x*y*2**exponent without rounding a scaled operand out of range."""
 
     @staticmethod
-    def forward(ctx, value, mantissa, exponent):
-        ctx.save_for_backward(mantissa, exponent)
-        fraction, power = torch.frexp(value)
-        total_power = power + exponent
+    def forward(ctx, x, y, exponent):
+        ctx.save_for_backward(x, y, exponent)
+        x_frac, x_pow = torch.frexp(x)
+        y_frac, y_pow = torch.frexp(y)
+        total_power = x_pow + y_pow + exponent
         # torch.ldexp multiplies by a floating power of two. Split the scale
         # when this intermediate power overflows although the product fits.
-        total_power = torch.where(value != 0, total_power, torch.zeros_like(total_power))
-        first = total_power.clamp(-1022, 1023)
-        return torch.ldexp(torch.ldexp(fraction * mantissa, first), total_power - first)
+        total_power = torch.where((x != 0) & (y != 0), total_power, torch.zeros_like(total_power))
+        first = total_power.clamp(-1020, 1023)
+        return torch.ldexp(torch.ldexp(x_frac * y_frac, first), total_power - first)
 
     @staticmethod
     def backward(ctx, upstream):
-        mantissa, exponent = ctx.saved_tensors
-        return _BinaryScale.apply(upstream, mantissa, exponent), None, None
+        x, y, exponent = ctx.saved_tensors
+        gx = _BinaryProduct.apply(upstream, y, exponent).sum_to_size(x.shape) if ctx.needs_input_grad[0] else None
+        gy = _BinaryProduct.apply(upstream, x, exponent).sum_to_size(y.shape) if ctx.needs_input_grad[1] else None
+        return gx, gy, None
 
 
 class _PoweredVariation(torch.autograd.Function):
@@ -42,13 +47,13 @@ class _PoweredVariation(torch.autograd.Function):
         halve = (~torch.isfinite(delta)).any(-1, keepdim=True)
         diff = torch.where(halve, x * .5 - y * .5, delta)
         exponent = exponent[:, None] + halve.to(exponent.dtype)
-        gradient = _BinaryScale.apply(diff, mantissa[:, None], exponent)
-        if torch.is_grad_enabled():
+        gradient = _BinaryProduct.apply(diff, mantissa[:, None], exponent)
+        if ctx.p != 2 and torch.is_grad_enabled():
             # Restore the dependence of the radial coefficient on distance
             # when autograd is constructing a higher-order derivative.
             scale = diff.detach().abs().amax(dim=-1)
-            scale = torch.where(scale > 0, scale, torch.ones_like(scale))
-            sq = (diff / scale[:, None]).square().sum(-1)
+            _, power = torch.frexp(scale)
+            sq = _BinaryProduct.apply(diff, diff, -2 * power[:, None]).sum(-1)
             sq = torch.where(sq > 0, sq, torch.ones_like(sq))
             relative = sq / sq.detach()
             gradient = gradient * relative.pow(ctx.p / 2 - 1)[:, None]
@@ -56,44 +61,45 @@ class _PoweredVariation(torch.autograd.Function):
         return gradient, -gradient, None, None, None
 
 
-def _powered_variation(x, y, mass, p):
-    mantissa, exponent = _core.powered_arc_slopes(x.detach().cpu().numpy(), y.detach().cpu().numpy(), mass, p)
-    return _PoweredVariation.apply(x, y, torch.as_tensor(mantissa, device=x.device),
-                                   torch.as_tensor(exponent, device=x.device), p)
+def _extended_slopes(x, y, mass, p):
+    mantissa, exponent = _core.powered_arc_slopes(x.cpu().numpy(), y.cpu().numpy(), mass, p)
+    return torch.as_tensor(mantissa, device=x.device), torch.as_tensor(exponent, device=x.device)
 
 
-def _prices(delta, p):
-    scale = delta.detach().abs().amax(dim=-1)
+@torch.no_grad()
+def _arc_slopes(x, y, raw_mass, p):
+    """Return m*p*r**(p-2) in binary parts without rounding intermediate powers to zero."""
+    if _core.sensitive_power(p):
+        return _extended_slopes(x, y, raw_mass, p)
+    mass = torch.as_tensor(raw_mass, device=x.device, dtype=x.dtype)
+    mass_frac, mass_pow = torch.frexp(mass)
+    if p == 2:
+        return mass_frac, mass_pow + 1
+    delta = x - y
+    scale = delta.abs().amax(dim=-1)
     nonzero = scale > 0
     safe_scale = torch.where(nonzero, scale, torch.ones_like(scale))
-    unit_sq = (delta / safe_scale[:, None]).square().sum(-1)
-    # Select a finite derivative at coincident points, also for p <= 1.
-    unit_sq = torch.where(nonzero, unit_sq, torch.ones_like(unit_sq))
-    prices = torch.where(nonzero, (safe_scale * unit_sq.sqrt()).pow(p), torch.zeros_like(scale))
-    return prices, scale
+    radius = safe_scale * (delta / safe_scale[:, None]).square().sum(-1).sqrt()
+    # Use the zero coordinate derivative for coincident atoms, also for p <= 1.
+    radius = torch.where(nonzero, radius, torch.ones_like(radius))
+    prices = torch.where(nonzero, radius.pow(p), torch.zeros_like(radius))
+    radius_frac, radius_pow = torch.frexp(radius)
+    price_frac, price_pow = torch.frexp(prices)
+    p_frac, p_pow = math.frexp(p)
+    # Differentiate in Cartesian coordinates: m*p*r**p/r² * (x-y).
+    # Differentiating a vector normalized by radius loses tiny components
+    # before mass and radial factors can restore their representable gradients.
+    coeff = mass_frac * price_frac * p_frac / radius_frac.square()
+    mantissa, shift = torch.frexp(coeff)
+    exponent = mass_pow + price_pow + p_pow - 2 * radius_pow + shift
+    tiny = torch.finfo(delta.dtype).tiny
+    exceptional = ~torch.isfinite(prices) | (nonzero & ((prices < tiny) | (scale < tiny)))
+    if bool(exceptional.any()):
+        ext_frac, ext_pow = _extended_slopes(x[exceptional], y[exceptional], raw_mass[exceptional.cpu().numpy()], p)
+        mantissa[exceptional], exponent[exceptional] = ext_frac, ext_pow
+    return mantissa, exponent
 
 
 def geometric_variation(x, y, raw_mass, p):
-    mass = torch.as_tensor(raw_mass, device=x.device, dtype=x.dtype)
-    delta = x - y
-    if p == 2:
-        # m*(z²-z0²) = (z-z0)*(m*z) + (z-z0)*(m*z0). Neither square is
-        # needed, and both first and second derivatives survive.
-        overflow = ~torch.isfinite(delta)
-        diff = torch.where(overflow, x * .5 - y * .5, delta)
-        weighted = mass[:, None] * diff
-        weighted = torch.where(overflow, 2 * weighted, weighted)
-        change = (x - x.detach()) - (y - y.detach())
-        return (change * weighted + change * weighted.detach()).sum()
-    if _core.sensitive_power(p):
-        return _powered_variation(x, y, raw_mass, p)
-    prices, scale = _prices(delta, p)
-    tiny = torch.finfo(delta.dtype).tiny
-    exceptional = ~torch.isfinite(prices) | ((scale > 0) & ((prices < tiny) | (scale < tiny)))
-    if not bool(exceptional.any()):
-        return ((prices - prices.detach()) * mass).sum()
-    # Rebuild the ordinary autograd graph with finite arcs only. Masking an
-    # already overflowing power would propagate NaNs through its backward.
-    prices, _ = _prices(delta[~exceptional], p)
-    ordinary = ((prices - prices.detach()) * mass[~exceptional]).sum()
-    return ordinary + _powered_variation(x[exceptional], y[exceptional], raw_mass[exceptional.cpu().numpy()], p)
+    mantissa, exponent = _arc_slopes(x, y, raw_mass, p)
+    return _PoweredVariation.apply(x, y, mantissa, exponent, p)
