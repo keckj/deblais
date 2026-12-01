@@ -233,6 +233,51 @@ void poweredCostTails() {
   check(deblais::certify<1>({x, 1}, {y, 1}, plan).optimal(0), "unit powered cost");
 }
 
+void normalizedMarginalRange() {
+  deblais::Plan p;
+  p.source = p.target = {0, 1};
+  p.potential_source = p.potential_target = {0, 0};
+  for (int exponent : {-600, 600}) {
+    const double m = std::ldexp(1., exponent);
+    const double x[] = {0, std::ldexp(1., -exponent / 2)};
+    const double a[] = {m, m}, b[] = {m / 2, std::nextafter(1.5 * m, 2 * m)};
+    p.mass = {m, m};
+    for (bool full : {false, true}) {
+      const auto c = deblais::certify<1>({x, 2, a}, {x, 2, b}, p, full);
+      check(c.marginal_error == 0.25 && c.local_marginal_error == std::nextafter(1., 2.),
+            "normalized column residual outside working exponent range");
+      check(!c.optimal(0) && !c.optimal(), "costly marginal error passed certification");
+      // The exact repair is (2^52+1)/(2^53+1). Permit rounding upwards.
+      check(full ? c.marginal_cost_bound >= 0.5 && c.marginal_cost_bound <= std::nextafter(0.5, 1.) :
+                   std::isnan(c.marginal_cost_bound), "normalized marginal repair in objective units");
+    }
+    const double powered_points[] = {0, std::ldexp(1., -2 * exponent / 3)};
+    p.p = 1.5;
+    const auto powered = deblais::certify<1>({powered_points, 2, a}, {powered_points, 2, b}, p);
+    check(powered.marginal_cost_bound >= 0.5 && powered.marginal_cost_bound <= std::nextafter(0.5, 1.) &&
+          !powered.optimal(), "powered repair under extreme normalization");
+    p.p = 2;
+    const double inactive[] = {0, b[1]};
+    p.mass[1] = 0;
+    const auto c = deblais::certify<1>({x, 2, a}, {x, 2, inactive}, p);
+    check(c.marginal_error == 1 && std::isinf(c.local_marginal_error) && !c.optimal(),
+          "missing shipment and positive flow to an inactive target");
+  }
+  const double u = std::numeric_limits<double>::denorm_min(), zeros[] = {0, 0};
+  const double raw[] = {2 * u, 3 * u};
+  p.mass = {0.5, 0.5};
+  for (bool full : {false, true}) {
+    const auto c = deblais::certify<1>({zeros, 2}, {zeros, 2, raw}, p, full);
+    check(c.marginal_error == 0.1 && c.local_marginal_error == 0.25 && !c.optimal(),
+          "implicit source with subnormal target weights");
+    p.mass = {2 * u, 3 * u};
+    const auto t = deblais::certify<1>({zeros, 2, raw}, {zeros, 2}, p, full);
+    check(t.marginal_error == 0.1 && t.local_marginal_error == 0.2 && !t.optimal(),
+          "implicit target with subnormal source weights");
+    p.mass = {0.5, 0.5};
+  }
+}
+
 void localMarginals() {
   const double t = 0x1p-54, points[] = {0, 0}, masses[] = {t, 1};
   deblais::Plan p;
@@ -286,4 +331,5 @@ int main() {
   objectiveTails();
   poweredCostTails();
   localMarginals();
+  normalizedMarginalRange();
 }

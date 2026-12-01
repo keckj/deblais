@@ -14,13 +14,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "detail/certificate_blocks.hpp"
 #include "detail/certificate_power.hpp"
-#include "detail/dyadic_objective.hpp"
+#include "detail/dyadic_marginals.hpp"
 #include "detail/forest_marginals.hpp"
 #include "detail/geometric_objective.hpp"
 #include "detail/parallel.hpp"
@@ -232,11 +233,18 @@ namespace deblais {
       if (plan.mass[k] < 0) r.marginal_error = std::numeric_limits<double>::infinity();
     }
     const long double total = total_a.value(), scaled_total = total * source_scale.value(), denominator = flow_scale.value();
+    bool marginal_range = false;
+    if constexpr (narrow)
+      marginal_range = !std::isfinite(scaled_total) || !std::isfinite(denominator) ||
+                       riskyExpansionProduct(total_a, source_scale);
     for (std::size_t i = 0; i < n1; ++i) {
       const double a = weight(source, i);
       Sum residual(-a);
       residual.addScaled(row[i], source_divisor);
       const long double error = residual.value();
+      if constexpr (narrow)
+        marginal_range = marginal_range || !std::isfinite(error) ||
+                         source_scale.anyTerm([&](long double t) { return riskyProduct(t, a); });
       if (error < 0) row_deficit.addScaled(residual, -1);
       marginal(std::abs(error), a, total);
       if constexpr (narrow) dual_range = dual_range || riskyProduct(a, plan.potential_source[i]);
@@ -247,10 +255,22 @@ namespace deblais {
       Sum residual;
       residual.addProduct(col[j], flow_scale);
       residual.addScaled(target_scale, -b);
+      if constexpr (narrow)
+        marginal_range = marginal_range || !std::isfinite(residual.value()) ||
+                         riskyExpansionProduct(col[j], flow_scale) ||
+                         target_scale.anyTerm([&](long double t) { return riskyProduct(t, b); });
       if (residual.value() > 0) col_surplus.addScaled(residual, 1);
       marginal(std::abs(residual.value()), b * target_scale.value(), scaled_total);
       if constexpr (narrow) dual_range = dual_range || riskyProduct(b, plan.potential_target[j]);
       target_dual.product(b, plan.potential_target[j]);
+    }
+    std::optional<detail::DyadicMarginals> exact_margins;
+    if constexpr (narrow) {
+      if (marginal_range || !std::isfinite(col_surplus.value()) || riskyExpansionProduct(row_deficit, source_scale)) {
+        exact_margins.emplace(source, target, plan);
+        r.marginal_error = exact_margins->global;
+        r.local_marginal_error = exact_margins->local;
+      }
     }
     Sum dual, difference;
     dual.addProduct(source_dual, source_scale);
@@ -287,7 +307,7 @@ namespace deblais {
     const auto gap = [&](long double delta) {
       // Displayed objectives can be recovered beyond the working range,
       // but their original gap and row repairs may have lost product tails.
-      if (lost_gap) return std::numeric_limits<double>::infinity();
+      if (lost_gap || !std::isfinite(delta) || !std::isfinite(scale)) return std::numeric_limits<double>::infinity();
       const long double uncertainty = primal_uncertainty.value() * denominator;
       if (uncertainty == 0) return relative(std::abs(delta), scale);
       if (!(scaled_primal > uncertainty)) return std::numeric_limits<double>::infinity();
@@ -301,6 +321,14 @@ namespace deblais {
     }
     long double worst = -std::numeric_limits<long double>::infinity(), largest = 0;
     std::vector<Sum> repairs(n1);
+    std::vector<char> lost_repairs(narrow ? n1 : 0);
+    const auto repairRow = [&](std::size_t i, const Sum& violation) {
+      if (!(violation.value() > 0)) return;
+      const double a = weight(source, i);
+      if constexpr (narrow)
+        lost_repairs[i] = violation.anyTerm([&](long double v) { return riskyProduct(v, a); });
+      repairs[i].addScaled(violation, a);
+    };
     // Find each row's true largest violation. Disjoint error intervals
     // decide most comparisons without constructing either expansion.
     const auto checkRow = [&](std::size_t i, const auto& visit) {
@@ -331,7 +359,7 @@ namespace deblais {
       if (best == n2) return -std::numeric_limits<long double>::infinity();
       const Sum violation = exactViolation(i, best);
       const long double value = violation.value();
-      if (value > 0) repairs[i].addScaled(violation, weight(source, i));
+      repairRow(i, violation);
       return value;
     };
     const auto finish = [&]() {
@@ -340,10 +368,21 @@ namespace deblais {
       difference.addProduct(repair, source_scale);
       r.dual_violation = relative(worst, largest > 0 ? largest : 1);
       r.feasible_gap = gap(difference.value());
+      if constexpr (narrow) {
+        if (riskyExpansionProduct(repair, source_scale) ||
+            std::find(lost_repairs.begin(), lost_repairs.end(), 1) != lost_repairs.end())
+          r.feasible_gap = std::numeric_limits<double>::infinity();
+      }
       // Trim overfull rows, then overfull columns. Filling the resulting
       // deficits moves at most the initial row deficit plus the initial
       // column surplus. The diagonal of the joint bounding box bounds
       // every unit price from above, also for a non-integral power.
+      if constexpr (narrow) {
+        if (exact_margins) {
+          r.marginal_cost_bound = exact_margins->repairBound<D>(source, target, plan, enclose);
+          return r;
+        }
+      }
       Sum missing = col_surplus;
       missing.addProduct(row_deficit, source_scale);
       if (missing.value() > 0) {
@@ -366,21 +405,36 @@ namespace deblais {
           if (!(delta > 0)) return delta == 0 ? 0. : std::numeric_limits<double>::infinity();
           return lower_scale > 0 ? relative(delta, lower_scale) : std::numeric_limits<double>::infinity();
         };
+        if constexpr (narrow) {
+          if (!std::isfinite(worst_repair.value()) || riskyExpansionProduct(missing, bound.lower) ||
+              missing.anyTerm([&](long double m) { return riskyProduct(m, bound.width); })) {
+            const detail::DyadicMarginals exact(source, target, plan);
+            r.marginal_cost_bound = exact.repairBound<D>(source, target, plan, enclose);
+            return r;
+          }
+        }
         r.marginal_cost_bound = relative_repair(worst_repair.value());
         if (r.marginal_cost_bound > 1e-12 || (r.primal == 0 && r.marginal_cost_bound > 0)) {
           // A forest often needs only a rounding adjustment on its existing
           // arcs. Bound the exact cost change using each arc's price interval.
           Sum corrected;
+          bool lost_correction = false;
           const bool feasible = detail::normalizedForestFlows(n1, n2, plan.source, plan.target,
               [&](std::size_t i) { return weight(source, i); }, [&](std::size_t j) { return weight(target, j); },
               false, [&](std::size_t k, const Sum& flow, long double) {
                 Sum delta = flow;
                 delta.addScaled(flow_scale, -plan.mass[k]);
                 const auto arc = enclosedCost(plan.source[k], plan.target[k]);
+                if constexpr (narrow)
+                  lost_correction = lost_correction || !std::isfinite(delta.value()) ||
+                      flow_scale.anyTerm([&](long double s) { return riskyProduct(s, plan.mass[k]); }) ||
+                      riskyExpansionProduct(arc.lower, delta) ||
+                      (delta.value() > 0 && delta.anyTerm([&](long double v) { return riskyProduct(v, arc.width); }));
                 corrected.addProduct(arc.lower, delta);
                 if (delta.value() > 0) corrected.addScaled(delta, arc.width);
               });
-          if (feasible) r.marginal_cost_bound = relative_repair(std::max(corrected.value(), 0.L));
+          if (feasible && !lost_correction && std::isfinite(corrected.value()))
+            r.marginal_cost_bound = relative_repair(std::max(corrected.value(), 0.L));
         }
       }
       return r;
@@ -416,7 +470,7 @@ namespace deblais {
             best_value = best.value();
           }
         }
-        if (best_value > 0) repairs[i].addScaled(best, weight(source, i));
+        repairRow(i, best);
         worst = std::max(worst, best_value);
         largest = std::max(largest, enclosedCost(i, far).lower.value());
       }
