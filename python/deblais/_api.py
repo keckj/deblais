@@ -25,7 +25,7 @@ def _scalar_field(array):
             raise ValueError("deblais: expected real numeric values; select a scalar record field")
         array = array[names[0]]
     if array.dtype.kind not in "biufOUS":
-        raise ValueError("deblais: expected real numeric values")
+        raise ValueError(f"deblais: expected real numeric values, got {array.dtype}")
     return array
 
 
@@ -57,11 +57,11 @@ def _real_view(value):
         return None
     if _is_torch(value):
         if value.is_complex():
-            raise ValueError("deblais: expected real numeric values")
+            raise ValueError(f"deblais: expected real numeric values, got {value.dtype}")
         return value
     if hasattr(value, "tocsr"):
         if value.dtype.kind not in "biuf":
-            raise ValueError("deblais: expected real numeric values")
+            raise ValueError(f"deblais: expected real numeric values, got {value.dtype}")
         return value
     return _scalar_field(np.asarray(value))
 
@@ -644,7 +644,7 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
     source_axes = _grid_parameters(sa, spacing, origin, "a")
     target_axes = _grid_parameters(sb, spacing if target_spacing is None else target_spacing,
                                    origin if target_origin is None else target_origin, "b")
-    a, b = _real_array(a), _real_array(b)
+    a, b = _real_arrays(a, b)
     x = _grid_points(sa, *source_axes)
     y = _grid_points(sb, *target_axes)
     return solve(x, y, a.reshape(-1), b.reshape(-1), **options)
