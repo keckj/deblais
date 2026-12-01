@@ -3,6 +3,8 @@
 
 import math
 
+import numpy as np
+
 import torch
 
 from . import _core
@@ -33,21 +35,40 @@ class _BinaryProduct(torch.autograd.Function):
 
 class _PoweredVariation(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, y, mantissa, exponent, p):
-        ctx.save_for_backward(x, y, mantissa, exponent)
+    def forward(ctx, x, y, source, target, mass, p):
+        if p == 2 and np.max(mass, initial=0.) <= np.finfo(float).max / 2:
+            # Twice a binary weight is exact throughout this range, including
+            # subnormals. Only exceptional displacements need binary rescaling.
+            mantissa = 2 * torch.as_tensor(mass, device=x.device, dtype=x.dtype)
+            exponent = None
+        else:
+            ax = x if source is None else x[source]
+            ay = y if target is None else y[target]
+            mantissa, exponent = _arc_slopes(ax, ay, mass, p)
+        ctx.save_for_backward(x, y, source, target, mantissa, exponent)
+        ctx.mass = mass
         ctx.p = p
         # The public forward value has already been computed by the solver.
         return x.new_zeros(())
 
     @staticmethod
     def backward(ctx, upstream):
-        x, y, mantissa, exponent = ctx.saved_tensors
-        delta = x - y
-        # A common factor within an arc cancels in the ratio of norms below.
-        halve = (~torch.isfinite(delta)).any(-1, keepdim=True)
-        diff = torch.where(halve, x * .5 - y * .5, delta)
-        exponent = exponent[:, None] + halve.to(exponent.dtype)
-        gradient = _BinaryProduct.apply(diff, mantissa[:, None], exponent)
+        x, y, source, target, mantissa, exponent = ctx.saved_tensors
+        ax = x if source is None else x[source]
+        ay = y if target is None else y[target]
+        delta = ax - ay
+        if exponent is None and not upstream.requires_grad and bool(torch.isfinite(delta).all() & (upstream == 1)):
+            diff = delta
+            gradient = diff * mantissa[:, None]
+        else:
+            if exponent is None:
+                mantissa, exponent = torch.frexp(mantissa)
+            # If x-y overflows, halve the displacements and double their scale.
+            halve = (~torch.isfinite(delta)).any(-1, keepdim=True)
+            diff = torch.where(halve, ax * .5 - ay * .5, delta)
+            exponent = exponent[:, None] + halve.to(exponent.dtype)
+            weight_frac, weight_exp = torch.frexp(upstream)
+            gradient = _BinaryProduct.apply(diff, mantissa[:, None] * weight_frac, exponent + weight_exp)
         if ctx.p != 2 and torch.is_grad_enabled():
             # Restore the dependence of the radial coefficient on distance
             # when autograd is constructing a higher-order derivative.
@@ -57,8 +78,26 @@ class _PoweredVariation(torch.autograd.Function):
             sq = torch.where(sq > 0, sq, torch.ones_like(sq))
             relative = sq / sq.detach()
             gradient = gradient * relative.pow(ctx.p / 2 - 1)[:, None]
-        gradient = upstream * gradient
-        return gradient, -gradient, None, None, None
+        def accumulate(indices, n, sign):
+            raw = gradient if sign == 1 else -gradient
+            if indices is None:
+                return raw
+            result = gradient.new_zeros(n, gradient.shape[1]).index_add(0, indices, raw)
+            # Detect significant cancellation, overflow or rounding to a
+            # subnormal before the sum. Most rows stay entirely on device.
+            with torch.no_grad():
+                summed = result[indices]
+                low = (raw.abs() < torch.finfo(raw.dtype).tiny) & (diff != 0) & (mantissa[:, None] != 0) & (upstream != 0)
+                suspect = (~torch.isfinite(summed) | (raw.abs() * 1e-8 > summed.abs()) | low).any(-1)
+            if bool(suspect.any()):
+                from ._torch_reduce import recover_rows
+
+                result = recover_rows(result, indices, suspect, ax, ay, ctx.mass, ctx.p, sign, upstream)
+            return result
+
+        gx = accumulate(source, x.shape[0], 1) if ctx.needs_input_grad[0] else None
+        gy = accumulate(target, y.shape[0], -1) if ctx.needs_input_grad[1] else None
+        return gx, gy, None, None, None, None
 
 
 def _extended_slopes(x, y, mass, p):
@@ -100,6 +139,16 @@ def _arc_slopes(x, y, raw_mass, p):
     return mantissa, exponent
 
 
-def geometric_variation(x, y, raw_mass, p):
-    mantissa, exponent = _arc_slopes(x, y, raw_mass, p)
-    return _PoweredVariation.apply(x, y, mantissa, exponent, p)
+def geometric_variation(x, y, source, target, result, p, raw_masses):
+    def occupied(values, indices, raw, marginal):
+        # A feasible uniform marginal touches every point. If it has exactly
+        # one arc per point there is no need to count the incidences.
+        uniform_once = marginal is None and len(raw) == len(values) and result["status"] == "optimal"
+        if values.requires_grad and not uniform_once and (len(raw) > len(values) or (np.bincount(raw) > 1).any()):
+            return values, indices
+        # A one-to-one gather needs no per-row reduction or accuracy check.
+        return values[indices], None
+
+    x, source = occupied(x, source, result["source"], raw_masses[0])
+    y, target = occupied(y, target, result["target"], raw_masses[1])
+    return _PoweredVariation.apply(x, y, source, target, result["mass"], p)
