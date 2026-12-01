@@ -12,13 +12,19 @@
 namespace deblais::detail {
 
   // Rare path for a subnormal total or an underflowed shipment. Keep
-  // separate rounding tails until all positive shipments have been added.
+  // separate rounding tails until all shipments have been added.
   template <int D>
   double roundedGeometricCost(const Cloud& source, const Cloud& target, const Plan& plan, bool subnormal) {
     const int shift = subnormal ? std::numeric_limits<double>::max_exponent - 1 : 0;
     const CertificateSum scale(std::ldexp(1.L, shift));
     CertificateSum total;
-    bool positive_tail = false;
+    // External certificate plans may contain negative shipments. Opposite
+    // tails below working precision leave their combined sign unresolved.
+    int tail = 0;
+    const auto omitted = [&](double mass) {
+      const int sign = mass < 0 ? -1 : 1;
+      tail = tail == 0 || tail == sign ? sign : 2;
+    };
     for (std::size_t k = 0; k < plan.size(); ++k) {
       const double mass = plan.mass[k];
       const double* x = source.points + std::size_t(plan.source[k]) * D;
@@ -45,7 +51,7 @@ namespace deblais::detail {
         for (int d = 0; d < D; ++d) {
           scaled_x[d] = x[d] == y[d] ? 0 : std::ldexp(x[d], -e);
           scaled_y[d] = x[d] == y[d] ? 0 : std::ldexp(y[d], -e);
-          if (x[d] != y[d] && scaled_x[d] == scaled_y[d]) positive_tail = true;
+          if (x[d] != y[d] && scaled_x[d] == scaled_y[d]) omitted(mass);
         }
         x = scaled_x;
         y = scaled_y;
@@ -114,10 +120,15 @@ namespace deblais::detail {
       } else {
         scaled_price = std::exp2(log_price + mass_exponent);
       }
-      if (scaled_price == 0) positive_tail = true;
+      if (scaled_price == 0) omitted(mass);
       else total.product(fraction_mass, scaled_price);
     }
-    return roundedQuotient(total, scale, positive_tail);
+    if (tail == -1) {
+      CertificateSum opposite;
+      opposite.addScaled(total, -1);
+      return -roundedQuotient(opposite, scale, true);
+    }
+    return roundedQuotient(total, scale, tail == 1);
   }
 
 }  // namespace deblais::detail
