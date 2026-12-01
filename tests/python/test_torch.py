@@ -197,6 +197,32 @@ def test_weighted_power_with_unrepresentable_unit_cost(p, position, target, weig
     assert gy.item() == pytest.approx(-slope, rel=1e-14, abs=0)
 
 
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="no CUDA device"))])
+@pytest.mark.parametrize("position,mass,p,expected", [
+    (2.**-800, 2.**500, 1.5, 1.5 * 2.**100),
+    (2.**800, 2.**-1000, 1.5, 1.5 * 2.**-600),
+    (2., 2.**-512, 1024., 2.**521),
+])
+def test_weighted_gradient_when_squared_radius_or_price_exceeds_range(device, position, mass, p, expected):
+    x = torch.tensor([[position, 0.]], dtype=torch.float64, device=device, requires_grad=True)
+    y = torch.zeros_like(x, requires_grad=True)
+    plan = deblais.solve(x, y, [mass], [mass], p=p, potentials=False)
+    gx, gy = torch.autograd.grad(plan.cost, (x, y))
+    torch.testing.assert_close(gx, x.new_tensor([[expected, 0.]]), rtol=2e-14, atol=0)
+    torch.testing.assert_close(gy, -gx, rtol=2e-14, atol=0)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="no CUDA device"))])
+def test_weighted_vjp_preserves_subnormal_axis_next_to_an_overflowing_difference(device):
+    x = torch.tensor([[1e308, 5e-324]], dtype=torch.float64, device=device, requires_grad=True)
+    y = x.new_tensor([[-1e308, 0.]])
+    plan = deblais.solve(x, y, [.8], [.8], p=1, potentials=False)
+    gx, = torch.autograd.grad(plan.cost, x, grad_outputs=x.new_tensor(1.7e308))
+    torch.testing.assert_close(gx, x.new_tensor([[1.36e308, 5e-324]]), rtol=2e-14, atol=0)
+
+
 @pytest.mark.parametrize("p,coordinates,mass,expected", [
     (1., [1e150, 1e-200], 1e130, [1e130, 1e-220]),
     (.5, [1e150, 1e-200], 1e200, [5e124, 5e-226]),
@@ -384,6 +410,19 @@ def test_powered_derivative_at_sub_ulp_distance(positive_residual):
     hxx, = torch.autograd.grad(gx[0, 0], x)
     assert hxx.shape == (1, d)
     assert hxx[0, 0].item() == pytest.approx(p * (p - 1) * expected, rel=2e-14)
+
+
+@pytest.mark.parametrize("orthogonal", [False, True])
+def test_powered_gradient_of_an_extreme_near_unit_radius(orthogonal):
+    p = 2.**1000 if orthogonal else 2.**500
+    x = torch.tensor([[1., 2.**-500] if orthogonal else [2.**-500, 0.]],
+                     dtype=torch.float64, requires_grad=True)
+    y = torch.zeros_like(x) if orthogonal else x.new_tensor([[1., 0.]])
+    mass = [1 / p]
+    plan = deblais.solve(x, y, mass, mass, p=p, potentials=False)
+    gx, = torch.autograd.grad(plan.cost, x)
+    expected = np.exp(.5 if orthogonal else -1.) * (x.detach() - y)
+    torch.testing.assert_close(gx, expected, rtol=2e-14, atol=0)
 
 
 def test_powered_hessian_on_a_zero_component():

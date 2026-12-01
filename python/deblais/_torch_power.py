@@ -99,7 +99,7 @@ class _RadialGradient(torch.autograd.Function):
             # Re-evaluate components that lose more than two decimal digits
             # in either the radial projection or its underlying dot product.
             cancel = (direction.abs() + correction.abs()) * .01 > projection.abs()
-            lost = ((d != 0) & (unit.abs() < tiny)) | (
+            lost = ((x != y) & (unit.abs() < tiny)) | (
                 (unit != 0) & (direction != 0) & (products.abs() < tiny)) | (
                 (unit != 0) & (dot != 0) & (correction.abs() < tiny))
             suspect = (cancel | lost | ~torch.isfinite(h)).any(-1)
@@ -159,8 +159,9 @@ class _PoweredVariation(torch.autograd.Function):
         else:
             if exponent is None:
                 mantissa, exponent = torch.frexp(mantissa)
-            # If x-y overflows, halve the displacements and double their scale.
-            halve = (~torch.isfinite(delta)).any(-1, keepdim=True)
+            # Halve only overflowing components: halving a different axis
+            # can erase a subnormal displacement before its VJP is scaled.
+            halve = ~torch.isfinite(delta)
             diff = torch.where(halve, ax * .5 - ay * .5, delta)
             scaled_exponent = exponent[:, None] + halve.to(exponent.dtype)
             weight_frac, weight_exp = torch.frexp(upstream)

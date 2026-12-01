@@ -12,6 +12,8 @@
 
 #include <deblais/deblais.hpp>
 
+#include "powered_arc_slope.hpp"
+
 namespace py = pybind11;
 using Array = py::array_t<double, py::array::c_style | py::array::forcecast>;
 
@@ -212,18 +214,9 @@ namespace {
     std::vector<int> exponent(mass.size());
     {
       py::gil_scoped_release release;
-      for (py::ssize_t k = 0; k < mass.size(); ++k) {
-        deblais::detail::CertificateSum squared;
-        const double* from = x.data(k);
-        const double* to = y.data(k);
-        for (py::ssize_t d = 0; d < x.shape(1); ++d)
-          deblais::detail::addSquaredDifference(squared, from[d], to[d]);
-        const long double s = squared.value();
-        if (s == 0) continue;
-        const long double price = deblais::detail::poweredSquareEstimate(squared, 0.5L * p);
-        const long double slope = ((long double)mass.data()[k] * price) * ((long double)p / s);
-        mantissa[k] = (double)std::frexp(slope, &exponent[k]);
-      }
+      for (py::ssize_t k = 0; k < mass.size(); ++k)
+        std::tie(mantissa[k], exponent[k]) =
+            deblais::detail::poweredArcSlope(x.data(k), y.data(k), (int)x.shape(1), mass.data()[k], p);
     }
     return py::make_tuple(toArray(mantissa), toArray(exponent));
   }
