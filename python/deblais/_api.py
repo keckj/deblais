@@ -438,13 +438,20 @@ def _common_settings(flows, threads, potentials, mass_tolerance):
     return flows, int(_option_scalar(threads)), bool(_option_scalar(potentials)), float(_option_scalar(mass_tolerance))
 
 
-def _solver_settings(p=2, method="auto", threads=0, potentials=True, flows="auto", mass_tolerance=1e-6,
+def _check_mass_gradients(a, b, potentials):
+    if not potentials and any(_is_torch(v) and v.requires_grad for v in (a, b)):
+        raise ValueError("deblais: mass gradients need potentials=True")
+
+
+def _solver_settings(a, b, /, p=2, method="auto", threads=0, potentials=True, flows="auto", mass_tolerance=1e-6,
                      sweeps=-1, cell=0, auction=True, reverse_bids=False, pool=0, helpers=-1, min_size=0,
                      orientation="auto", race_auction=False, **unknown):
     if unknown:
         raise TypeError(f"deblais: unknown options {sorted(unknown)}")
+    flows, threads, potentials, mass_tolerance = _common_settings(flows, threads, potentials, mass_tolerance)
+    _check_mass_gradients(a, b, potentials)
     return _core.SolverOptions(
-        method, *_common_settings(flows, threads, potentials, mass_tolerance),
+        method, flows, threads, potentials, mass_tolerance,
         int(_option_scalar(sweeps)), int(_option_scalar(cell)), bool(_option_scalar(auction)),
         bool(_option_scalar(reverse_bids)), int(_option_scalar(pool)), int(_option_scalar(helpers)),
         int(_option_scalar(min_size)), orientation, float(_option_scalar(p)), bool(_option_scalar(race_auction)),
@@ -530,7 +537,7 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
     :returns: the optimal `Plan`.
     :raises ValueError: on invalid shapes, masses or options.
     """
-    settings = _solver_settings(p, method, threads, potentials, flows, mass_tolerance, sweeps, cell, auction,
+    settings = _solver_settings(a, b, p, method, threads, potentials, flows, mass_tolerance, sweeps, cell, auction,
                                 reverse_bids, pool, helpers, min_size, orientation, race_auction)
     return _solve_prepared(x, y, a, b, settings)
 
@@ -664,7 +671,7 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
     :returns: the optimal `Plan`, in the type of ``a`` and ``b``.
     :raises ValueError: on invalid shapes, masses or options.
     """
-    settings = _solver_settings(**options)
+    settings = _solver_settings(a, b, **options)
     a, b = _with_shape(a), _with_shape(b)
     sa, sb = tuple(a.shape), tuple(b.shape)
     if len(sa) != len(sb) or len(sa) == 0:
@@ -796,8 +803,7 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
             variation = geometric_variation(tx, ty, src, tgt, r, p, raw_masses)
         cost = cost + variation.to(dtype)
     if any(_is_torch(v) and v.requires_grad for v in (a, b)):
-        if f is None:
-            raise ValueError("deblais: mass gradients need potentials=True")
+        _check_mass_gradients(a, b, f is not None)
         grad_a, grad_b = _mass_gradients(r["potential_source"], r["potential_target"], *raw_masses)
         for m, grad in ((a, grad_a), (b, grad_b)):
             if _is_torch(m) and m.requires_grad:
@@ -868,7 +874,7 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
         ``trials`` (every configuration timed, with its ``options`` and
         ``seconds``) and ``plan`` (the `Plan` of the clouds).
     """
-    settings = _solver_settings(**options)
+    settings = _solver_settings(a, b, **options)
     max_seconds, margin = float(_option_scalar(max_seconds)), float(_option_scalar(margin))
     px, py, ma, mb = _inputs(x, y, a, b, settings=settings)
     r = _core.tune(px, py, ma, mb, settings, max_seconds, margin)
