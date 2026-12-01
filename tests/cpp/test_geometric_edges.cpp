@@ -66,17 +66,16 @@ void lineFlows() {
   check(!deblais::certify<1>(L, T, stalled).optimal(), "unresolved line certificate");
 }
 
-void lineDualRounding() {
+void lineDualRounding(std::size_t n) {
   // Moving a small surplus from the first source to the last target makes
   // adjacent rows share a target. Costs stay small along the staircase,
   // while absolute prices grow through hundreds of spacing increments.
-  constexpr int n = 512;
   const double surplus = std::ldexp(1.0, -12);
   std::vector<double> x(n), a(n, 1), b(n, 1);
   a.front() += surplus;
   a.back() -= surplus;
   double expected = 0;
-  for (int i = 0; i < n; ++i) {
+  for (std::size_t i = 0; i < n; ++i) {
     x[i] = i + (i % 7) * 0.07;
     if (i > 0) {
       const double dx = x[i] - x[i - 1];
@@ -320,7 +319,9 @@ void verticalAuction() {
 
 int main() {
   lineFlows();
-  lineDualRounding();
+  lineDualRounding(512);
+  if constexpr (std::numeric_limits<long double>::digits == std::numeric_limits<double>::digits)
+    lineDualRounding(1024);
   euclideanNorm();
   poweredNorm();
   geometricCostRange<1>();
