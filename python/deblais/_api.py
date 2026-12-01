@@ -17,6 +17,40 @@ def _is_torch(v: Any) -> bool:
     return type(v).__module__.partition(".")[0] == "torch" and hasattr(v, "detach")
 
 
+def _complex_object_values(array):
+    """Object storage can hold complex scalars, including inside boxed arrays."""
+    pending = [array]
+    visited = set()
+    while pending:
+        values = pending.pop()
+        if id(values) in visited:
+            continue
+        visited.add(id(values))
+        for value in values.flat:
+            if isinstance(value, (complex, np.complexfloating)):
+                return True
+            if isinstance(value, np.ndarray):
+                if value.dtype.kind == "c":
+                    return True
+                if value.dtype.kind == "O":
+                    pending.append(value)
+            elif _is_torch(value) and value.is_complex():
+                return True
+    return False
+
+
+def _real_array(v):
+    """Reject complex values before a real cast can discard their imaginary part."""
+    if _is_torch(v):
+        complex_values = v.is_complex()
+    else:
+        v = np.asarray(v)
+        complex_values = v.dtype.kind == "c" or (v.dtype.kind == "O" and _complex_object_values(v))
+    if complex_values:
+        raise ValueError("deblais: expected real numeric values, got complex values")
+    return v
+
+
 def _torch_input(v: Any):
     """Keep tensors and directly shareable NumPy views, adapting other NumPy layouts for PyTorch."""
     if _is_torch(v):
@@ -27,7 +61,7 @@ def _torch_input(v: Any):
     # cannot import NumPy's extended precision, object or string storage.
     if dtype.kind in "OUS" or (dtype.kind == "f" and dtype.itemsize > 8):
         dtype = np.dtype(np.float64)
-    elif dtype.kind not in "biufc":
+    elif dtype.kind not in "biuf":
         raise ValueError("deblais: expected real numeric values")
     itemsize = max(array.itemsize, 1)
     if dtype != array.dtype or any(stride < 0 or stride % itemsize for stride in array.strides):
@@ -40,12 +74,13 @@ def _torch_input(v: Any):
 
 def _numpy(v: Any) -> np.ndarray:
     """Bring real floating tensors to the solver's dtype before crossing the NumPy boundary."""
+    v = _real_array(v)
     if _is_torch(v):
         t = v.detach().cpu()
         if t.is_floating_point():
             t = t.double()  # NumPy cannot import torch.bfloat16 directly.
-        return t.resolve_conj().resolve_neg().numpy()
-    return np.asarray(v)
+        return t.resolve_neg().numpy()
+    return v
 
 
 def _with_shape(v):
@@ -300,16 +335,14 @@ class Plan:
         y = _with_shape(y)
         if len(y.shape) < 1 or y.shape[0] != self.shape[1]:
             raise ValueError("deblais: map needs one value per target")
+        y = _real_array(y)
         if _is_torch(self.mass):
             import torch
 
             native_mass = getattr(self, "_map_mass", self.mass)
-            if not _is_torch(y):
-                original = np.asarray(y)
-                if _extended_labels(original.dtype):
-                    raw = _numpy_barycenter(_numpy(self.source), _numpy(self.target), _numpy(native_mass),
-                                            original, self.shape[0])
-                    return torch.as_tensor(raw, device=self.mass.device).reshape((self.shape[0],) + original.shape[1:])
+            if not _is_torch(y) and _extended_labels(y.dtype):
+                raw = _numpy_barycenter(_numpy(self.source), _numpy(self.target), _numpy(native_mass), y, self.shape[0])
+                return torch.as_tensor(raw, device=self.mass.device).reshape((self.shape[0],) + y.shape[1:])
             y = torch.as_tensor(_torch_input(y), device=self.mass.device)
             from ._torch_map import project_labels
 
@@ -480,12 +513,10 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
         if not matrix.has_canonical_format:
             matrix = matrix.copy()
             matrix.sum_duplicates()
-        values = matrix.data
+        values = _real_array(matrix.data)
     else:
         matrix = _numpy(matrix)
         values = matrix
-    if np.iscomplexobj(values):
-        raise ValueError("deblais: cost must be a two-dimensional real matrix")
     args = (ma, mb, flows, int(threads), bool(potentials), float(mass_tolerance))
     if sparse:
         r = _core.solve_csr(values, matrix.indptr, matrix.indices, n, m, *args)
