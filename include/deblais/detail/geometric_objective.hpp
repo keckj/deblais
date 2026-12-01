@@ -42,12 +42,7 @@ namespace deblais::detail {
       double scaled_x[D], scaled_y[D];
       if (std::numeric_limits<long double>::max_exponent == std::numeric_limits<double>::max_exponent &&
           plan.p <= 2 * std::numeric_limits<double>::max_exponent) {
-        int e = std::numeric_limits<int>::min();
-        for (int d = 0; d < D; ++d) {
-          if (x[d] == y[d]) continue;
-          const long double diff = (long double)x[d] - y[d];
-          e = std::max(e, std::isfinite(diff) ? std::ilogb(diff) : std::numeric_limits<double>::max_exponent);
-        }
+        const int e = displacementExponent<D>(x, y);
         for (int d = 0; d < D; ++d) {
           scaled_x[d] = x[d] == y[d] ? 0 : std::ldexp(x[d], -e);
           scaled_y[d] = x[d] == y[d] ? 0 : std::ldexp(y[d], -e);
@@ -57,7 +52,8 @@ namespace deblais::detail {
         y = scaled_y;
         const long double exponent = (long double)e * plan.p;
         const int whole = (int)std::floor(exponent);
-        fraction_mass *= std::exp2(exponent - whole);
+        const long double tail = std::fma((long double)e, (long double)plan.p, -exponent);
+        fraction_mass *= std::exp2((exponent - whole) + tail);
         mass_exponent += whole;
       }
 
