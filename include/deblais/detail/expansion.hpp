@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 namespace deblais::detail {
@@ -78,6 +79,38 @@ namespace deblais::detail {
       return result + leading_;
     }
   };
+
+  // Round the quotient of two expansions to binary64, for a positive
+  // denominator. At an exact midpoint, an additional strictly positive
+  // infinitesimal tail on the signed numerator selects the upper neighbor.
+  inline double roundedQuotient(const Expansion<long double>& numerator, const Expansion<long double>& denominator,
+                                bool positive_tail = false) {
+    const long double quotient = numerator.value() / denominator.value();
+    if (!std::isfinite(quotient)) return (double)quotient;
+    const long double limit = std::numeric_limits<double>::max();
+    double rounded = (double)std::clamp(quotient, -limit, limit);
+    for (;;) {
+      Expansion<long double> residual = numerator;
+      residual.addScaled(denominator, -rounded);
+      const long double r = residual.value();
+      if (r == 0) return positive_tail && rounded == 0 ? 0. : rounded;
+      const double direction = std::copysign(std::numeric_limits<double>::infinity(), r);
+      const double other = std::nextafter(rounded, direction);
+      const long double step = std::isfinite(other) ? std::abs((long double)other - rounded)
+                               : std::abs((long double)rounded - std::nextafter(rounded, 0.));
+      Expansion<long double> midpoint;
+      midpoint.addScaled(residual, r > 0 ? 2 : -2);
+      midpoint.addScaled(denominator, -step);
+      const long double side = midpoint.value();
+      if (side < 0) return rounded;
+      if (side == 0) {
+        if (positive_tail) return r > 0 ? other : rounded;
+        return std::remainder((long double)rounded, 2 * step) == 0 ? rounded : other;
+      }
+      if (!std::isfinite(other)) return other;
+      rounded = other;
+    }
+  }
 
   // Split the coordinate difference as well as its square. The residual
   // can determine a reduced cost when two large costs nearly cancel.

@@ -187,7 +187,7 @@ result. `tune` measures them on your clouds: see [Tuning](#tuning).
 struct Plan {
   Status status;                        // optimal, or stalled (feasible, optimality unconfirmed)
   Method method;                        // the method that ran, never automatic
-  double cost;                          // sum of mass[k] times the unit price of arc k
+  double cost;                          // transport objective in the original mass and cost units
   double p;                             // geometric exponent, NaN for matrix or callable costs
   std::vector<std::int32_t> source, target;
   std::vector<double> mass;             // arcs sorted by source, then target
