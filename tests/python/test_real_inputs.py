@@ -134,3 +134,64 @@ def test_cross_input_dtypes_precede_materialization(monkeypatch):
             deblais.solve_matrix(mat, a, [1.])
     with pytest.raises(ValueError, match="real numeric"):
         deblais.solve_matrix(sparse.coo_matrix(([1.], ([0], [0])), shape=(n, 1)), a, [1j])
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("value", [np.complex128(2+1j), np.array(2+0j), box(np.complex64(2+3j))])
+def test_numeric_options_reject_complex_before_solving(value, monkeypatch):
+    from deblais import _api, _jit
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("materialized solve inputs before rejecting a complex option")
+
+    monkeypatch.setattr(_api, "_inputs", unexpected)
+    monkeypatch.setattr(_jit, "_inputs", unexpected)
+    for name in ("p", "threads", "potentials", "mass_tolerance", "sweeps", "cell", "auction", "reverse_bids",
+                 "pool", "helpers", "min_size", "race_auction"):
+        for solve in (deblais.solve, deblais.tune):
+            with pytest.raises(ValueError, match="real numeric"):
+                solve([0.], [2.], **{name: value})
+    for name in ("max_seconds", "margin"):
+        with pytest.raises(ValueError, match="real numeric"):
+            deblais.tune([0.], [2.], **{name: value})
+    for name in ("threads", "potentials", "mass_tolerance"):
+        for solve, args in ((deblais.solve_jit, ([0.], [2.])), (deblais.solve_matrix, ([[2.]],))):
+            with pytest.raises(ValueError, match="real numeric"):
+                solve(*args, **{name: value})
+    for index in range(4):
+        args = [1, 2, 2, 2]
+        args[index] = value
+        with pytest.raises(ValueError, match="real numeric"):
+            deblais.recipe(*args)
+    with pytest.raises(ValueError, match="real numeric"):
+        deblais.symbols(value)
+    with pytest.raises(ValueError, match="real numeric"):
+        deblais.wasserstein2([0.], [2.], p=value)
+
+
+def test_real_scalar_settings_preserve_normal_results():
+    from decimal import Decimal
+    base = dict(threads=np.int64(1), mass_tolerance=Decimal("1e-6"), potentials=np.bool_(False))
+    assert deblais.solve([0.], [2.], p=np.array(3.), **base).cost == 8.
+    assert deblais.solve_jit([0.], [2.], **base).cost == 4.
+    assert deblais.solve_matrix([[2.]], **base).cost == 2.
+    assert deblais.tune([0.], [2.], max_seconds=np.float32(.001), p=Decimal(3), **base)["plan"].cost == 8.
+    assert deblais.recipe(np.int64(1), np.array(2), np.uint64(3), Decimal(2)) == deblais.recipe(1, 2, 3, 2)
+    torch = pytest.importorskip("torch")
+    for device in ["cpu"] + (["cuda"] if torch.cuda.is_available() else []):
+        assert deblais.solve([0.], [2.], p=torch.tensor(3., device=device)).cost == 8.
+        for value in (torch.tensor(2+0j, device=device), torch.tensor(2+1j, device=device)):
+            with pytest.raises(ValueError, match="real numeric"):
+                deblais.solve([0.], [2.], p=value)
+
+
+def test_symbolic_dimensions_match_jit_index_range(monkeypatch):
+    from deblais import _jit
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("tried to import a symbolic backend for an unusable JIT dimension")
+
+    monkeypatch.setattr(_jit.importlib, "import_module", unexpected)
+    for dim in (0, True, 1 + int(np.iinfo(np.intc).max)):
+        with pytest.raises(ValueError, match=r"positive C\+\+ int"):
+            deblais.symbols(dim)

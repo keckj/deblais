@@ -422,6 +422,28 @@ class Plan:
         return self.target
 
 
+def _option_scalar(value):
+    """Unbox a real option before int, float or bool can discard complex components."""
+    if type(value) in (bool, int, float, str) or value is None:
+        return value
+    value = _with_shape(value)
+    if prod(value.shape) != 1:
+        raise ValueError("deblais: expected a real numeric scalar option")
+    return _real_array(value).item()
+
+
+def _common_settings(flows, threads, potentials, mass_tolerance):
+    return flows, int(_option_scalar(threads)), bool(_option_scalar(potentials)), float(_option_scalar(mass_tolerance))
+
+
+def _solver_settings(method, flows, threads, potentials, mass_tolerance, sweeps, cell, auction,
+                     reverse_bids, pool, helpers, min_size, orientation):
+    return (method, *_common_settings(flows, threads, potentials, mass_tolerance),
+            int(_option_scalar(sweeps)), int(_option_scalar(cell)), bool(_option_scalar(auction)),
+            bool(_option_scalar(reverse_bids)), int(_option_scalar(pool)), int(_option_scalar(helpers)),
+            int(_option_scalar(min_size)), orientation)
+
+
 def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: int = 0, potentials: bool = True,
           flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
           reverse_bids: bool = False, pool: int = 0, helpers: int = -1, min_size: int = 0, orientation: str = "auto",
@@ -495,11 +517,13 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
     :returns: the optimal `Plan`.
     :raises ValueError: on invalid shapes, masses or options.
     """
+    p = float(_option_scalar(p))
+    race_auction = bool(_option_scalar(race_auction))
+    settings = _solver_settings(method, flows, threads, potentials, mass_tolerance, sweeps, cell, auction,
+                                reverse_bids, pool, helpers, min_size, orientation)
     px, py, ma, mb = _inputs(x, y, a, b)
-    r = _core.solve(px, py, ma, mb, method, flows, int(threads), bool(potentials), float(mass_tolerance),
-                    int(sweeps), int(cell), bool(auction), bool(reverse_bids), int(pool), int(helpers),
-                    int(min_size), orientation, float(p), bool(race_auction))
-    return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, float(p), (ma, mb))
+    r = _core.solve(px, py, ma, mb, *settings, p, race_auction)
+    return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, p, (ma, mb))
 
 
 def _dia_cost_csr(cost):
@@ -541,6 +565,7 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
     its cost is the sum of shipped mass times the supplied arc cost. For a
     dense PyTorch cost, its gradient is the transport plan.
     """
+    settings = _common_settings(flows, threads, potentials, mass_tolerance)
     matrix = _with_shape(cost)
     if len(matrix.shape) != 2:
         raise ValueError("deblais: cost must be a two-dimensional real matrix")
@@ -560,7 +585,7 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
     else:
         matrix = _numpy_data(matrix)
         values = matrix
-    args = (ma, mb, flows, int(threads), bool(potentials), float(mass_tolerance))
+    args = (ma, mb, *settings)
     if sparse:
         r = _core.solve_csr(values, matrix.indptr, matrix.indices, n, m, *args)
     else:
@@ -790,7 +815,7 @@ def wasserstein2(x, y, a=None, b=None, **options):
     For the cost \(|x - y|^p\) with another exponent, use
     ``solve(x, y, a, b, p=p).cost``.
     """
-    if options.get("p", 2) != 2:
+    if _option_scalar(options.get("p", 2)) != 2:
         raise ValueError("deblais: wasserstein2 is the cost p = 2; use solve(x, y, a, b, p=p).cost")
     return solve(x, y, a, b, **options).cost
 
@@ -838,14 +863,14 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
     if unknown:
         raise TypeError(f"deblais: unknown options {sorted(unknown)}")
     o.update(options)
+    p = float(_option_scalar(o.pop("p")))
+    race_auction = bool(_option_scalar(o.pop("race_auction")))
+    settings = _solver_settings(**o)
+    max_seconds, margin = float(_option_scalar(max_seconds)), float(_option_scalar(margin))
     px, py, ma, mb = _inputs(x, y, a, b)
-    r = _core.tune(px, py, ma, mb, o["method"], o["flows"], int(o["threads"]), bool(o["potentials"]),
-                   float(o["mass_tolerance"]), int(o["sweeps"]), int(o["cell"]), bool(o["auction"]),
-                   bool(o["reverse_bids"]), int(o["pool"]),
-                   int(o["helpers"]), int(o["min_size"]), o["orientation"], float(o["p"]), float(max_seconds),
-                   float(margin), bool(o["race_auction"]))
+    r = _core.tune(px, py, ma, mb, *settings, p, max_seconds, margin, race_auction)
     return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
-                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, float(o["p"]), (ma, mb)))
+                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, p, (ma, mb)))
 
 
 def recipe(dim: int, n: int, m: int, p: float = 2) -> dict:
@@ -857,7 +882,8 @@ def recipe(dim: int, n: int, m: int, p: float = 2) -> dict:
 
     :returns: ``{"method": ..., "sweeps": ..., "cell": ..., "min_size": ...}``.
     """
-    return _core.recipe(int(dim), int(n), int(m), float(p))
+    dim, n, m = (int(_option_scalar(k)) for k in (dim, n, m))
+    return _core.recipe(dim, n, m, float(_option_scalar(p)))
 
 
 def openmp_info() -> dict:
