@@ -749,30 +749,69 @@ namespace deblais {
       return agrees(raw.i, s.mass) && agrees(raw.j, t.mass);
     }
 
+    // On platforms with binary64 long double, the product of two finite
+    // masses may exceed the exponent range in either direction. Keep these
+    // forest residuals and the normalization divisor as signed dyadic sums.
+    template <class SourceMass, class TargetMass>
+    bool restoreDyadicForest(Raw& raw, std::size_t n, std::size_t m, SourceMass a, TargetMass b,
+                             bool transposed, std::vector<double>& flows) {
+      bool representable = true;
+      const bool feasible = normalizedDyadicForestFlows(n, m, raw.i, raw.j, a, b, transposed,
+          [&](std::size_t k, const DyadicObjective& numerator, const DyadicObjective& divisor) {
+            const double flow = roundedDyadicRatio(numerator, divisor);
+            flows[k] = flow;
+            if (!std::isfinite(flow)) representable = false;
+            if (!(flow < std::numeric_limits<double>::min() && numerator.sign())) return;
+            auto error = numerator;
+            error.addProduct(DyadicObjective(flow), divisor, -1);
+            DyadicObjective magnitude, tolerance;
+            magnitude.add(error, error.sign());
+            tolerance.addProduct(numerator, DyadicObjective(1e-9));
+            if (magnitude.compare(tolerance) > 0) representable = false;
+          });
+      return feasible && representable;
+    }
+
     // A small residual on a large atom can require a shipment at a price
     // many orders above the mean. Check whether the candidate support can
     // carry the original marginals before accepting it in that regime.
     inline bool restoreGeometricFlows(Raw& raw, const Side& s, const Side& t,
-                                      const Cloud& original_target, bool transposed) {
+                                      const Cloud& original_target, bool transposed, bool require_forest = false) {
       long double error = 0;
       const bool local = rawMarginalsAgree(raw, s, t, &error);
       const long double roundoff = 4 * std::numeric_limits<double>::epsilon();
-      if (local && ((error + roundoff) * raw.price_bound <= 1e-9L * raw.mean_transport_cost)) return true;
+      if (!require_forest && local && ((error + roundoff) * raw.price_bound <= 1e-9L * raw.mean_transport_cost)) return true;
       const auto targetMass = [&](int index) {
         return original_target.masses ? original_target.masses[index] : 1.0 / original_target.size;
       };
       const auto a = [&](std::size_t i) { return transposed ? targetMass(s.index[i]) : s.mass[i]; };
       const auto b = [&](std::size_t j) { return transposed ? t.mass[j] : targetMass(t.index[j]); };
       std::vector<double> flows(raw.flow.size());
+      bool dyadic = false;
+      if constexpr (std::numeric_limits<long double>::max_exponent == std::numeric_limits<double>::max_exponent) {
+        // With at most INT_MAX atoms and 53 bits per weight, all product
+        // terms and their rounding tails fit if each weight is in this band.
+        const auto extreme = [](double w) { return w < 0x1p-400 || w > 0x1p400; };
+        for (std::size_t i = 0; !dyadic && i < s.mass.size(); ++i) dyadic = extreme(a(i));
+        for (std::size_t j = 0; !dyadic && j < t.mass.size(); ++j) dyadic = extreme(b(j));
+      }
       bool representable = true;
-      const bool feasible = normalizedForestFlows(s.mass.size(), t.mass.size(), raw.i, raw.j, a, b, transposed,
-          [&](std::size_t k, const Expansion<long double>& numerator, long double denominator) {
-            const long double f = numerator.value() / denominator;
-            flows[k] = (double)f;
-            if (std::abs(flows[k] - f) > 1e-9L * f) representable = false;
+      const bool feasible = dyadic ? restoreDyadicForest(raw, s.mass.size(), t.mass.size(), a, b, transposed, flows)
+          : normalizedForestFlows(s.mass.size(), t.mass.size(), raw.i, raw.j, a, b, transposed,
+          [&](std::size_t k, const Expansion<long double>& numerator, const Expansion<long double>& denominator) {
+            // A rounded normalizer can move a representable shipment across
+            // a midpoint, including a small flow between expensive clusters.
+            flows[k] = roundedQuotient(numerator, denominator);
+            if (!std::isfinite(flows[k])) representable = false;
+            if (flows[k] < std::numeric_limits<double>::min() && numerator.value() > 0) {
+              auto residual = numerator;
+              residual.addScaled(denominator, -flows[k]);
+              if (flows[k] == 0 || std::abs(residual.value()) / numerator.value() > 1e-9L)
+                representable = false;
+            }
           });
       if (!feasible || !representable) {
-        if (!local) return false;
+        if (require_forest || dyadic || !local) return false;
         const long double missing = marginalRepairFraction(s.mass.size(), t.mass.size(), raw.i, raw.j,
                                                             raw.flow, a, b, transposed);
         return missing * raw.price_bound <= 1e-9L * raw.mean_transport_cost;
@@ -827,6 +866,10 @@ namespace deblais {
           restoreGeometricFlows(retry, s, t, original_target, transposed)) {
         raw = std::move(retry);
       } else {
+        // Pricing can drop a tiny positive arc from an otherwise valid
+        // projection. Reconstruct that forest in the original mass units.
+        if (!restoreGeometricFlows(seed, s, t, original_target, transposed, true))
+          throw std::runtime_error("deblais: could not restore the normalized geometric shipments");
         raw = std::move(seed);
         raw.u.assign(s.mass.size(), 0);
         raw.v.assign(t.mass.size(), 0);

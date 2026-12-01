@@ -262,6 +262,15 @@ void costlyMarginalCut() {
     const auto normalized = deblais::solve<2>(X, Y, o);
     check(normalized.cost == std::nextafter(128., 0.) && deblais::certify<2>(X, Y, normalized).optimal(),
           "rescaling the original target lost a cross-component shipment");
+    for (const int exponent : {-600, 600}) {
+      const double scale = std::ldexp(1., exponent);
+      const double large_a[] = {scale, scale}, large_b[] = {scale, std::nextafter(scale, 2 * scale)};
+      const auto scaled = deblais::solve<2>({points, 2, large_a}, {points, 2, large_b}, o);
+      const double cross = std::ldexp(std::nextafter(0x1p-53, 0.), exponent);
+      check(scaled.size() == 3 && scaled.mass[1] == cross &&
+            scaled.cost == std::ldexp(std::nextafter(128., 0.), exponent),
+            "normalized forest lost a shipment when both mass scales changed");
+    }
   }
 }
 

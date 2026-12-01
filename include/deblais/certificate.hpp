@@ -443,7 +443,7 @@ namespace deblais {
           bool lost_correction = false;
           const bool feasible = detail::normalizedForestFlows(n1, n2, plan.source, plan.target,
               [&](std::size_t i) { return weight(source, i); }, [&](std::size_t j) { return weight(target, j); },
-              false, [&](std::size_t k, const Sum& flow, long double) {
+              false, [&](std::size_t k, const Sum& flow, const Sum&) {
                 Sum delta = flow;
                 delta.addScaled(flow_scale, -plan.mass[k]);
                 const auto arc = enclosedCost(plan.source[k], plan.target[k]);
