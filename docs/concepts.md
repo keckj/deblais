@@ -116,6 +116,12 @@ If 1,024 refinements still leave two adjacent values for the displayed
 objective, the solver uses the one with an even significand. The certificate
 checks the cost bounds independently.
 
+At very small positive powers, most nonzero distances have prices close
+to one. The solver and verifier sum the shipped masses and their price
+corrections separately to retain differences that would disappear when
+rounding each price. If a binary64 rounding boundary is still ambiguous
+after 6,144 bits of refinement, they round the final objective estimate.
+
 Both the total-mass and local marginal errors enter `optimal(tol)`.
 For example, with three equally
 weighted sources and one target, each exact shipment is \(1/3\). Three
