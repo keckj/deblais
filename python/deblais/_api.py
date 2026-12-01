@@ -75,9 +75,67 @@ def _cancelling_sums(total, magnitude, counts, epsilon):
     return (abs(total) < 0.5 * magnitude) & (abs(total) < relative_bound * magnitude)
 
 
+def _extended_labels(dtype):
+    return dtype.kind in "OUS" or (dtype.kind == "f" and dtype.itemsize > 8)
+
+
+def _exact_label(value):
+    """Keep the supplied real label until the weighted mean is rounded."""
+    from fractions import Fraction
+
+    if isinstance(value, (int, np.integer, bool, np.bool_)):
+        return int(value)
+    if isinstance(value, bytes):
+        value = value.decode()
+    try:
+        if hasattr(value, "as_integer_ratio"):
+            return Fraction(*value.as_integer_ratio())
+        return Fraction(value)
+    except (TypeError, ValueError, OverflowError):
+        try:
+            scalar = float(value)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError("deblais: expected real numeric values") from error
+        return Fraction(scalar) if np.isfinite(scalar) else scalar
+
+
+def _recover_barycenter(result, suspect, source, target, mass, original):
+    from fractions import Fraction
+
+    for i in np.flatnonzero(suspect.any(axis=1)):
+        start, end = source.searchsorted([i, i + 1])
+        weights = [Fraction(float(m)) for m in mass[start:end]]
+        total_weight = sum(weights)
+        for d in np.flatnonzero(suspect[i]):
+            labels = original[target[start:end], d]
+            if original.dtype.kind == "O":  # already converted by _exact_label
+                nonfinite = [v for v in labels if isinstance(v, float)]
+                if nonfinite:
+                    result[i, d] = sum(nonfinite)
+                    continue
+                prices = labels
+            else:
+                if not np.isfinite(labels).all():
+                    continue
+                prices = map(_exact_label, labels)
+            mean = sum(w * z for w, z in zip(weights, prices)) / total_weight
+            try:
+                result[i, d] = float(mean)
+            except OverflowError:
+                result[i, d] = np.inf if mean > 0 else -np.inf
+
+
 def _numpy_barycenter(source, target, mass, values, n):
     mass = np.asarray(mass, dtype=np.longdouble)
     original = np.asarray(values).reshape(len(values), -1)
+    if _extended_labels(original.dtype):
+        # Extended labels may straddle a binary64 midpoint; Decimal and
+        # arbitrary integers can lose low bits even in NumPy long double.
+        exact = np.asarray([_exact_label(v) for v in original.flat], dtype=object).reshape(original.shape)
+        result = np.full((n, original.shape[1]), np.nan)
+        occupied = np.bincount(source, minlength=n) > 0
+        _recover_barycenter(result, np.broadcast_to(occupied[:, None], result.shape), source, target, mass, exact)
+        return result
     flat = original.astype(np.longdouble, copy=False)
     out = np.zeros((n, flat.shape[1]), dtype=np.longdouble)
     magnitudes = np.zeros_like(out)
@@ -91,31 +149,15 @@ def _numpy_barycenter(source, target, mass, values, n):
         result = (out / row[:, None]).astype(np.float64)
         suspect = _cancelling_sums(out, magnitudes, np.bincount(source, minlength=n), precision.eps)
         suspect |= (~np.isfinite(result) | ~np.isfinite(row[:, None])) & (row[:, None] != 0)
+        if original.dtype.kind in "iu" and original.dtype.itemsize >= 8:
+            large = (original >= 2**53) | (original <= -2**53)
+            np.logical_or.at(suspect, source, large[target])
         if precision.maxexp == np.finfo(float).maxexp:
             # Even one product may underflow before division by the row mass.
             tiny = (np.abs(moments) < precision.tiny) & (flat[target] != 0) & (mass[:, None] != 0)
             np.logical_or.at(suspect, source, tiny)
     if suspect.any():
-        from fractions import Fraction
-
-        for i in np.flatnonzero(suspect.any(axis=1)):
-            start, end = source.searchsorted([i, i + 1])
-            weights = [Fraction(float(m)) for m in mass[start:end]]
-            total_weight = sum(weights)
-            for d in np.flatnonzero(suspect[i]):
-                v = original[target[start:end], d]
-                if original.dtype.kind in "biu":
-                    prices = map(int, v)
-                else:
-                    v = flat[target[start:end], d]
-                    if not np.isfinite(v).all():
-                        continue
-                    prices = (Fraction(*z.as_integer_ratio()) for z in v)
-                mean = sum(w * z for w, z in zip(weights, prices)) / total_weight
-                try:
-                    result[i, d] = float(mean)
-                except OverflowError:  # carried NumPy long doubles can exceed the output dtype
-                    result[i, d] = np.inf if mean > 0 else -np.inf
+        _recover_barycenter(result, suspect, source, target, mass, original)
     return result
 
 
@@ -226,44 +268,26 @@ class Plan:
         if _is_torch(self.mass):
             import torch
 
+            native_mass = getattr(self, "_map_mass", self.mass)
+            if not _is_torch(y):
+                original = np.asarray(y)
+                if _extended_labels(original.dtype):
+                    if original.ndim < 1 or original.shape[0] != self.shape[1]:
+                        raise ValueError("deblais: map needs one value per target")
+                    raw = _numpy_barycenter(_numpy(self.source), _numpy(self.target), _numpy(native_mass),
+                                            original, self.shape[0])
+                    return torch.as_tensor(raw, device=self.mass.device).reshape((self.shape[0],) + original.shape[1:])
             y = torch.as_tensor(_torch_input(y), device=self.mass.device)
             if y.ndim < 1 or y.shape[0] != self.shape[1]:
                 raise ValueError("deblais: map needs one value per target")
-            dtype = torch.promote_types(self.mass.dtype, y.dtype) if y.is_floating_point() else self.mass.dtype
-            labels = y.reshape(y.shape[0], -1).double()
-            flat = labels.detach()
-            mass = torch.as_tensor(getattr(self, "_map_mass", self.mass), dtype=torch.float64, device=y.device)
-            row = mass.new_zeros(self.shape[0]).index_add_(0, self.source, mass)
-            weights = mass / row[self.source]
-            out = flat.new_zeros(self.shape[0], flat.shape[1])
-            moments = weights[:, None] * flat[self.target]
-            out.index_add_(0, self.source, moments)
-            with torch.no_grad():
-                precision = torch.finfo(weights.dtype)
-                magnitude = torch.zeros_like(out).index_add_(0, self.source, moments.abs())
-                counts = torch.zeros_like(row).index_add_(0, self.source, torch.ones_like(mass))
-                suspect = _cancelling_sums(out, magnitude, counts, precision.eps).any(dim=1)
-                tiny = ((moments.abs() < precision.tiny) & (flat[self.target] != 0)).any(dim=1)
-                suspect[self.source[tiny | (weights < precision.tiny)]] = True
-                suspect |= (~torch.isfinite(out)).any(dim=1) | ~torch.isfinite(row)
-            if bool(suspect.any()):
-                # Recover only affected rows, using the original label dtype
-                # so a signed integer label keeps all its low bits.
-                rows = torch.nonzero(suspect).flatten()
-                selected = suspect[self.source]
-                local = torch.searchsorted(rows, self.source[selected])
-                targets = self.target[selected]
-                values = (_numpy(flat[targets]) if y.is_floating_point()
-                          else _numpy(y).reshape(y.shape[0], -1)[_numpy(targets)])
-                raw = _numpy_barycenter(_numpy(local), np.arange(len(values)), _numpy(mass[selected]),
-                                        values, len(rows))
-                out = out.index_copy(0, rows, torch.as_tensor(raw, device=y.device))
-            out = out.masked_fill(row[:, None] == 0, float("nan"))
-            if labels.requires_grad:
-                from ._torch_map import BarycentricLabels
+            from ._torch_map import project_labels
 
-                out = BarycentricLabels.apply(labels, out, self.source, self.target, mass, row, weights)
-            return out.to(dtype).reshape((self.shape[0],) + tuple(y.shape[1:]))
+            dtype = torch.promote_types(self.mass.dtype, y.dtype) if y.is_floating_point() else self.mass.dtype
+            labels = y.reshape(y.shape[0], -1)
+            mass = torch.as_tensor(native_mass, dtype=torch.float64, device=y.device)
+            row = mass.new_zeros(self.shape[0]).index_add_(0, self.source, mass)
+            out = project_labels(labels.double(), self.source, self.target, mass, row, mass / row[self.source], labels)
+            return out.masked_fill(row[:, None] == 0, float("nan")).to(dtype).reshape((self.shape[0],) + tuple(y.shape[1:]))
         y = np.asarray(y)
         if y.ndim < 1 or y.shape[0] != self.shape[1]:
             raise ValueError("deblais: map needs one value per target")
