@@ -225,8 +225,8 @@ namespace deblais {
     const long double scaled_primal = difference.value();
     const long double scale = scaled_primal > 0 ? scaled_primal : denominator;
     difference.addScaled(dual, -1);
-    r.primal = (double)primal.value();
-    r.dual = (double)(dual.value() / denominator);
+    r.primal = detail::roundedQuotient(primal, Sum(1));
+    r.dual = detail::roundedQuotient(dual, flow_scale);
     const auto gap = [&](long double delta) {
       const long double uncertainty = primal_uncertainty.value() * denominator;
       if (uncertainty == 0) return relative(std::abs(delta), scale);
