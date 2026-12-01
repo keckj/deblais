@@ -51,6 +51,31 @@ def test_sparse_zero_duplicates_and_infeasible():
         deblais.solve_matrix(sparse.csr_array([[1, 0, 0], [1, 0, 0], [1, 1, 1]]))
 
 
+@pytest.mark.parametrize("kind", [sparse.dia_array, sparse.dia_matrix])
+def test_diagonal_storage_preserves_free_routes(kind):
+    # The only minimum uses the two explicit zeros on the central diagonal.
+    diagonal = sparse.diags([[1.], [0., 0.], [1.]], [-1, 0, 1], format="dia")
+    plan = deblais.solve_matrix(kind(diagonal), [1, 1], [1, 1])
+    assert plan.status == "optimal" and plan.cost == 0.
+    np.testing.assert_array_equal(plan.assignment(), [0, 1])
+
+    # The two offset bands have four in-shape prices. Padding, including
+    # nonfinite sentinels, describes no route and must never enter the solve.
+    data = [[np.nan, np.nan, 0., 3., np.nan],
+            [0., 4., np.nan, np.nan, np.nan]]
+    rect = kind((data, [2, -1]), shape=(3, 4))
+    q = deblais.solve_matrix(rect, [1, 2, 1], [1, 1, 1, 1])
+    assert q.status == "optimal" and q.cost == 7.
+    np.testing.assert_array_equal(q.dense(), [[0, 0, 1, 0], [1, 0, 0, 1], [0, 1, 0, 0]])
+
+    # SciPy permits a band whose data stops before the end of the diagonal.
+    # (0,0) is present and free; (2,2) has no stored price.
+    short = kind(([[0., 2.]], [0]), shape=(3, 3))
+    assert deblais.solve_matrix(short, [1, 1, 0], [1, 1, 0]).cost == 2.
+    with pytest.raises(ValueError, match="infeasible"):
+        deblais.solve_matrix(short, [1, 1, 1], [1, 1, 1])
+
+
 def test_matrix_validation():
     for c in [np.ones(2), np.empty((1, 0)), np.ones((2, 2), dtype=complex), [[np.nan]], [[np.inf]]]:
         with pytest.raises(ValueError):

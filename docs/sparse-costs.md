@@ -44,6 +44,13 @@ i, j = np.nonzero(allowed)
 C = csr_matrix((costs[i, j], (i, j)), shape=costs.shape)
 ```
 
+For SciPy DIA input, each stored price on a diagonal opens a route, including
+zero. For example, `scipy.sparse.diags([0., 2.], format="dia")` opens both
+diagonal routes. With one unit at each source and target, the transport costs
+two. Padding outside the matrix shape and columns beyond a short DIA data
+buffer leave those routes absent. Pass the DIA matrix directly to preserve
+its free routes during conversion.
+
 Calling `C.eliminate_zeros()` also removes free routes. SciPy sums duplicate
 coordinates, so supply each allowed route once when its value is a unit price.
 The simplex scans the stored arcs directly. Its optimality guarantee covers
