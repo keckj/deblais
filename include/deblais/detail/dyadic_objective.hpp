@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#ifndef DEBLAIS_DETAIL_DYADIC_OBJECTIVE_HPP
+#define DEBLAIS_DETAIL_DYADIC_OBJECTIVE_HPP
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <vector>
+
+#include "../plan.hpp"
+
+namespace deblais::detail {
+
+  // Rare fallback when long double cannot hold the exponent of an
+  // intermediate product. Signed radix digits keep binary64 inputs and
+  // their products exact without depending on a wider floating-point type.
+  class DyadicObjective {
+    static constexpr int bits = 24;
+    static constexpr std::int64_t radix = std::int64_t{1} << bits;
+    std::map<int, std::int64_t> digits_;
+
+    void addDigit(int exponent, std::int64_t digit) {
+      while (digit != 0) {
+        auto& current = digits_[exponent];
+        const auto sum = current + digit;
+        current = sum % radix;
+        if (current == 0) digits_.erase(exponent);
+        digit = sum / radix;
+        ++exponent;
+      }
+    }
+
+   public:
+    explicit DyadicObjective(double value = 0) {
+      if (value == 0) return;
+      int e;
+      auto mantissa = (std::int64_t)std::ldexp(std::frexp(value, &e), 53);
+      e -= 53;
+      int pos = e / bits - (e % bits < 0);
+      const auto shift = std::int64_t{1} << (e - pos * bits);
+      while (mantissa != 0) {
+        addDigit(pos++, (mantissa % radix) * shift);
+        mantissa /= radix;
+      }
+    }
+
+    int sign() const { return digits_.empty() ? 0 : (digits_.rbegin()->second > 0 ? 1 : -1); }
+
+    void add(const DyadicObjective& other, int sign = 1) {
+      for (const auto& [e, d] : other.digits_) addDigit(e, sign * d);
+    }
+
+    void addProduct(const DyadicObjective& a, const DyadicObjective& b, int sign = 1) {
+      for (const auto& [i, x] : a.digits_)
+        for (const auto& [j, y] : b.digits_) addDigit(i + j, sign * x * y);
+    }
+  };
+
+  inline double roundedDyadicRatio(const DyadicObjective& numerator, const DyadicObjective& denominator) {
+    const int sign = numerator.sign();
+    if (sign == 0) return 0;
+    DyadicObjective absolute;
+    absolute.add(numerator, sign);
+    const auto value = [](std::uint64_t encoding) {
+      double result;
+      static_assert(sizeof(result) == sizeof(encoding) && std::numeric_limits<double>::is_iec559);
+      std::memcpy(&result, &encoding, sizeof(result));
+      return result;
+    };
+    // Positive IEEE binary64 encodings are ordered by value. Compare in
+    // integer arithmetic, even at midpoints below the smallest subnormal.
+    std::uint64_t low = 0, high = UINT64_C(0x7ff0000000000000);
+    while (high - low > 1) {
+      const auto middle = low + (high - low) / 2;
+      auto difference = absolute;
+      difference.addProduct(denominator, DyadicObjective(value(middle)), -1);
+      if (difference.sign() == 0) return sign * value(middle);
+      if (difference.sign() > 0) low = middle;
+      else high = middle;
+    }
+    DyadicObjective neighbors(value(low));
+    if (std::isfinite(value(high))) neighbors.add(DyadicObjective(value(high)));
+    else neighbors.addProduct(DyadicObjective(0x1p1023), DyadicObjective(2));
+    auto twice = absolute;
+    twice.add(absolute);
+    twice.addProduct(denominator, neighbors, -1);
+    const int side = twice.sign();
+    return sign * value(side > 0 || (side == 0 && (low & 1)) ? high : low);
+  }
+
+  template <int D>
+  DyadicObjective squaredObjective(const Cloud& source, const Cloud& target, const Plan& plan) {
+    DyadicObjective result;
+    for (std::size_t k = 0; k < plan.size(); ++k) {
+      DyadicObjective price;
+      for (int d = 0; d < D; ++d) {
+        DyadicObjective delta(source.points[std::size_t(plan.source[k]) * D + d]);
+        delta.add(DyadicObjective(target.points[std::size_t(plan.target[k]) * D + d]), -1);
+        price.addProduct(delta, delta);
+      }
+      result.addProduct(price, DyadicObjective(plan.mass[k]));
+    }
+    return result;
+  }
+
+  struct DyadicDual {
+    DyadicObjective numerator, denominator;
+    DyadicDual(const Cloud& x, const Cloud& y, const Plan& plan) {
+      DyadicObjective a, b, f, g;
+      const auto measure = [](const Cloud& cloud, const std::vector<double>& potentials, DyadicObjective& total,
+                              DyadicObjective& objective) {
+        for (std::size_t i = 0; i < cloud.size; ++i) {
+          DyadicObjective w(cloud.masses ? cloud.masses[i] : 1.);
+          total.add(w);
+          objective.addProduct(w, DyadicObjective(potentials[i]));
+        }
+      };
+      measure(x, plan.potential_source, a, f);
+      measure(y, plan.potential_target, b, g);
+      numerator.addProduct(f, b);
+      numerator.addProduct(g, a);
+      denominator.addProduct(b, DyadicObjective(x.masses ? 1. : (double)x.size));
+    }
+  };
+
+}  // namespace deblais::detail
+#endif

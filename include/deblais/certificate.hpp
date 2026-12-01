@@ -20,7 +20,9 @@
 
 #include "detail/certificate_blocks.hpp"
 #include "detail/certificate_power.hpp"
+#include "detail/dyadic_objective.hpp"
 #include "detail/forest_marginals.hpp"
+#include "detail/geometric_objective.hpp"
 #include "detail/parallel.hpp"
 #include "plan.hpp"
 
@@ -185,6 +187,27 @@ namespace deblais {
             expected > 0 ? relative(error, expected) : std::numeric_limits<double>::infinity());
     };
 
+    constexpr bool narrow = std::numeric_limits<long double>::max_exponent == std::numeric_limits<double>::max_exponent;
+    bool primal_range = false, dual_range = false;
+    const auto riskyProduct = [](long double a, long double b) {
+      if (a == 0 || b == 0) return false;
+      const long double v = std::abs(a * b);
+      if (!std::isfinite(v)) return true;
+      // Exact low products can lie 106 bits below the leading bit.
+      if (v >= std::ldexp(std::numeric_limits<double>::min(), 106)) return false;
+      int ea, eb;
+      const long double ma = std::frexp(a, &ea), mb = std::frexp(b, &eb);
+      const long double high = ma * mb, low = std::fma(ma, mb, -high);
+      const auto losesBits = [e = ea + eb](long double f) {
+        return f != 0 && std::ldexp(std::ldexp(f, e), -e) != f;
+      };
+      return losesBits(high) || losesBits(low);
+    };
+    const auto riskyExpansionProduct = [&](const Sum& a, const Sum& b) {
+      return a.anyTerm([&](long double x) {
+        return b.anyTerm([&](long double y) { return riskyProduct(x, y); });
+      });
+    };
     std::vector<Sum> row(n1), col(n2);
     Sum primal, primal_uncertainty, source_dual, target_dual, row_deficit, col_surplus;
     for (std::size_t k = 0; k < plan.size(); ++k) {
@@ -194,6 +217,15 @@ namespace deblais {
       row[i].add(plan.mass[k]);
       col[j].add(plan.mass[k]);
       const auto arc = enclosedCost(i, j);
+      if constexpr (narrow) {
+        // An enclosure extending into the subnormal range can lose the
+        // unit price even before multiplication by the shipped mass.
+        const bool uncertain_price = arc.width != 0 &&
+            (!std::isfinite(arc.width) || arc.lower.value() <= std::numeric_limits<double>::min());
+        primal_range = primal_range || (plan.mass[k] != 0 && uncertain_price) ||
+                       arc.lower.anyTerm([&](long double x) { return riskyProduct(x, plan.mass[k]); }) ||
+                       riskyProduct(arc.offset, plan.mass[k]);
+      }
       primal.addScaled(arc.lower, plan.mass[k]);
       primal.product(arc.offset, plan.mass[k]);
       primal_uncertainty.product(arc.width, std::abs(plan.mass[k]));
@@ -207,6 +239,7 @@ namespace deblais {
       const long double error = residual.value();
       if (error < 0) row_deficit.addScaled(residual, -1);
       marginal(std::abs(error), a, total);
+      if constexpr (narrow) dual_range = dual_range || riskyProduct(a, plan.potential_source[i]);
       source_dual.product(a, plan.potential_source[i]);
     }
     for (std::size_t j = 0; j < n2; ++j) {
@@ -216,6 +249,7 @@ namespace deblais {
       residual.addScaled(target_scale, -b);
       if (residual.value() > 0) col_surplus.addScaled(residual, 1);
       marginal(std::abs(residual.value()), b * target_scale.value(), scaled_total);
+      if constexpr (narrow) dual_range = dual_range || riskyProduct(b, plan.potential_target[j]);
       target_dual.product(b, plan.potential_target[j]);
     }
     Sum dual, difference;
@@ -225,9 +259,35 @@ namespace deblais {
     const long double scaled_primal = difference.value();
     const long double scale = scaled_primal > 0 ? scaled_primal : denominator;
     difference.addScaled(dual, -1);
-    r.primal = detail::roundedQuotient(primal, Sum(1));
-    r.dual = detail::roundedQuotient(dual, flow_scale);
+    if constexpr (narrow) {
+      dual_range = dual_range || riskyExpansionProduct(source_dual, source_scale) ||
+                   riskyExpansionProduct(target_dual, target_scale) || !std::isfinite(dual.value()) ||
+                   !std::isfinite(denominator);
+      primal_range = primal_range || !std::isfinite(primal.value());
+    }
+    if (primal_range && plan.p == 2) {
+      r.primal = detail::roundedDyadicRatio(detail::squaredObjective<D>(source, target, plan), detail::DyadicObjective(1));
+    } else if (primal_range) {
+      const double tiny = std::numeric_limits<double>::min();
+      const bool subnormal = std::abs(primal.value()) <= tiny;
+      r.primal = detail::roundedGeometricCost<D>(source, target, plan, subnormal);
+      if ((!subnormal && std::abs(r.primal) <= tiny) || (subnormal && !std::isfinite(r.primal)))
+        r.primal = detail::roundedGeometricCost<D>(source, target, plan, !subnormal);
+    } else {
+      r.primal = detail::roundedQuotient(primal, Sum(1));
+    }
+    if (dual_range || (narrow && dual.value() != 0 &&
+                       std::abs(dual.value() / denominator) <= std::numeric_limits<double>::min())) {
+      const detail::DyadicDual exact(source, target, plan);
+      r.dual = detail::roundedDyadicRatio(exact.numerator, exact.denominator);
+    } else {
+      r.dual = detail::roundedQuotient(dual, flow_scale);
+    }
+    const bool lost_gap = primal_range || dual_range || (narrow && riskyExpansionProduct(primal, flow_scale));
     const auto gap = [&](long double delta) {
+      // Displayed objectives can be recovered beyond the working range,
+      // but their original gap and row repairs may have lost product tails.
+      if (lost_gap) return std::numeric_limits<double>::infinity();
       const long double uncertainty = primal_uncertainty.value() * denominator;
       if (uncertainty == 0) return relative(std::abs(delta), scale);
       if (!(scaled_primal > uncertainty)) return std::numeric_limits<double>::infinity();

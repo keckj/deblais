@@ -73,6 +73,11 @@ namespace deblais::detail {
       addScaled(a, b.leading_);
     }
 
+    template <class Predicate>
+    bool anyTerm(Predicate test) const {
+      return test(leading_) || std::any_of(tails_.begin(), tails_.end(), test);
+    }
+
     T value() const {
       T result = 0;
       for (T x : tails_) result += x;

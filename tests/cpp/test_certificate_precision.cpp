@@ -116,6 +116,37 @@ void objectiveTails() {
       check(c.primal == rounded && c.dual == -rounded, "subnormal objective midpoint");
     }
   }
+  // The target average is -u/2; scaling it to the exact source total
+  // 1+2^-100 puts it just below the negative midpoint. Keep the signed
+  // primal diagnostic on this invalid externally supplied plan as well.
+  {
+    const double a[] = {1, 0x1p-100}, b[] = {1, 1};
+    const double x[] = {0, 0}, y[] = {0x1p-537, 0x1p-538};
+    deblais::Plan plan;
+    plan.source = plan.target = {0, 1};
+    plan.mass = {-0.5, -0x1p-100};
+    plan.potential_source = {0, 0};
+    plan.potential_target = {-u, 0};
+    for (bool full : {false, true}) {
+      const auto c = deblais::certify<1>({x, 2, a}, {y, 2, b}, plan, full);
+      check(c.primal == -u && c.dual == -u && std::isinf(c.marginal_error) && !c.optimal(),
+            "normalized signed subnormal objectives");
+    }
+  }
+  // The fourth power alone is below binary64 range. Its signed shipment
+  // is representable, so evaluate the product before rounding the price.
+  {
+    const double x[] = {0}, y[] = {0x1p-280}, a[] = {0x1p70};
+    deblais::Plan plan;
+    plan.p = 4;
+    plan.source = plan.target = {0};
+    plan.potential_source = plan.potential_target = {0};
+    for (double sign : {-1., 1.}) {
+      plan.mass = {sign * a[0]};
+      const auto c = deblais::certify<1>({x, 1, a}, {y, 1, a}, plan);
+      check(c.primal == sign * 0x1p-1050, "subnormal powered shipment");
+    }
+  }
   const double r = 0x1p40, x[] = {0, r}, y[] = {r + 1, 0}, a[] = {1, 1};
   deblais::Plan p;
   p.source = {0, 1};
