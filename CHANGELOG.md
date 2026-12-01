@@ -33,6 +33,10 @@ the 1.2.0 section below.
   large power.
 - Geometric simplex pricing tightens its final reduced-cost threshold when a
   distant point makes the usual threshold large relative to the cost shipped.
+  The squared-distance filter sends borderline candidates to double precision
+  when its single-precision comparison would underflow or overflow. A
+  change of coordinate scale lets the simplex handle extreme unit prices
+  and check the returned plan in the original cost units.
 - A geometric solve retries with exactly representable shifts when centering
   merges distinct points. The simplex checks small real marginal masses
   individually. On the line, the merge retains small positive flows and
