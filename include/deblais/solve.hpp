@@ -293,14 +293,22 @@ namespace deblais {
         t.total = (double)b.value();
         auto difference = a;
         difference.addScaled(b, -1);
-        if (difference.value() < 0) {
-          difference = b;
-          difference.addScaled(a, -1);
-          difference.addScaled(b, -mass_tolerance);
+        const long double delta = difference.value();
+        if (delta == 0 || mass_tolerance == 0) {
+          unbalanced = delta != 0;
         } else {
-          difference.addScaled(a, -mass_tolerance);
+          // A subnormal product can lose the tail even of an fma. Compare
+          // |A-B| and tolerance * max(A,B) without an exponent-range limit.
+          const int sign = delta > 0 ? 1 : -1;
+          DyadicObjective margin;
+          difference.forEachTerm([&](long double v) { margin.add(DyadicObjective::fromFloating(v), sign); });
+          const DyadicObjective tolerance(mass_tolerance);
+          const auto& larger = sign > 0 ? a : b;
+          larger.forEachTerm([&](long double v) {
+            margin.addProduct(DyadicObjective::fromFloating(v), tolerance, -1);
+          });
+          unbalanced = margin.sign() > 0;
         }
-        unbalanced = difference.value() > 0;
       }
       if (unbalanced)
         throw std::invalid_argument("deblais: the total masses differ (" + std::to_string(s.total) + " and " +

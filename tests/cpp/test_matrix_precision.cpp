@@ -21,9 +21,47 @@ double flow(const deblais::Plan& p, int i, int j) {
     if (p.source[k] == i && p.target[k] == j) return p.mass[k];
   return 0;
 }
+
+void massToleranceRange() {
+  const double zeros[4] = {};
+  const auto accepts = [&](const double* a, int n, const double* b, int m, double tolerance) {
+    deblais::MatrixOptions o;
+    o.mass_tolerance = tolerance;
+    o.flows = deblais::Flows::real;
+    o.threads = 1;
+    try {
+      deblais::solveMatrix(deblais::DenseMatrix{zeros, n, m}, a, b, o);
+      return true;
+    } catch (const std::invalid_argument& e) {
+      if (std::string(e.what()).find("total masses differ") == std::string::npos) throw;
+      return false;
+    }
+  };
+
+  const double u = std::numeric_limits<double>::denorm_min(), twice = 2 * u;
+  const double third = 1. / 3., t = 0x1p-54;
+  const double extra[] = {1, t}, one[] = {.75, .25};
+  for (bool reverse : {false, true}) {
+    const auto test = [&](const double* a, int n, const double* b, int m, double tol) {
+      return reverse ? accepts(b, m, a, n, tol) : accepts(a, n, b, m, tol);
+    };
+    check(!test(&u, 1, &twice, 1, .3) && test(&u, 1, &twice, 1, .5),
+          "subnormal mass difference at a relative tolerance");
+    for (double unit : {u, std::numeric_limits<double>::min(), 1.}) {
+      const double a = 2 * unit, b = 3 * unit;
+      check(!test(&a, 1, &b, 1, third) && test(&a, 1, &b, 1, std::nextafter(third, 1.)),
+            "mass tolerance bracket around one third");
+    }
+    check(!test(nullptr, 1, extra, 2, 0) && !test(nullptr, 1, extra, 2, std::nextafter(t, 0.)) &&
+          test(nullptr, 1, extra, 2, t) && test(nullptr, 1, one, 2, 0),
+          "implicit unit mass and explicit total with a rounding tail");
+  }
+}
+
 }  // namespace
 
 int main() {
+  massToleranceRange();
   deblais::MatrixOptions o;
   o.mass_tolerance = 1;
   o.threads = 1;
