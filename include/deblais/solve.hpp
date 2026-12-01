@@ -741,6 +741,8 @@ namespace deblais {
     }
 
     inline bool rawMarginalsAgree(const Raw& raw, const Side& s, const Side& t, long double* relative_error = nullptr) {
+      if (std::any_of(raw.flow.begin(), raw.flow.end(), [](double f) { return !(f >= 0) || !std::isfinite(f); }))
+        return false;
       const auto agrees = [&](const std::vector<int>& index, const std::vector<double>& mass) {
         std::vector<long double> sums(mass.size());
         for (std::size_t k = 0; k < index.size(); ++k) sums[index[k]] += raw.flow[k];
@@ -868,10 +870,11 @@ namespace deblais {
       project.potentials = false;
       Raw seed, retry;
       runLine<double>(sx, s, ty, t, project, seed, plan, original_target, transposed);
-      if (!rawMarginalsAgree(seed, s, t))
-        throw std::runtime_error("deblais: could not represent a geometric plan with the required marginal masses");
+      // The retry consumes only the projected arc indices. Accept its
+      // resulting forest only if it can carry the original marginals,
+      // including a positive shipment rounded away during the pivot.
       if (runSimplexFor<D, double>(x, s.mass, y, t.mass, r, o, retry, plan, stop, &seed) &&
-          restoreGeometricFlows(retry, s, t, original_target, transposed)) {
+          restoreGeometricFlows(retry, s, t, original_target, transposed, true)) {
         raw = std::move(retry);
       } else {
         // Pricing can drop a tiny positive arc from an otherwise valid

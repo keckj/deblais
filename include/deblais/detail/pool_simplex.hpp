@@ -602,7 +602,10 @@ namespace deblais::detail {
         const int dyn_check = DEBLAIS_DYN_CHECK;
 #endif
         // dynamic trees: the row masks hold one bit per pool slot
-        const bool dyn = opt.dynamic_tree_min > 0 && _n1 >= opt.dynamic_tree_min && CAP <= 64;
+        // The objective-scaled pass checks a pivot against the signed
+        // costs on its tree path. The preceding full pass materialized
+        // that tree before tightening the tolerance.
+        const bool dyn = !_stats.tightened_pricing && opt.dynamic_tree_min > 0 && _n1 >= opt.dynamic_tree_min && CAP <= 64;
         if (dyn && !_dyn) {
           dynEnter();
         }
@@ -711,14 +714,20 @@ namespace deblais::detail {
               const TreeNode &et = _nd[t];
               const double rc = (c + (lo_i - (et.val + _blazy[et.blk[0]]))) + (k_i - (et.k + _bklazy[et.blk[0]])) * _big;
               if (rc < row_min && (dyn ? !((tm >> k) & 1) : (ei.parent != t && et.parent != i))) {
-                row_min = rc;
                 if (rc < best) {
+                  if (_stats.tightened_pricing && !improvingCycle(i, t, c)) {
+                    // Revisit this row after a basis change. A different
+                    // eligible arc in the same row can still enter now.
+                    row_min = std::min(row_min, 0.);
+                    continue;
+                  }
                   best = rc;
                   _bk = k;
                   bi = i;
                   bj = j;
                   in_c = c;
                 }
+                row_min = rc;
               }
             }
             _keyv[rpos[r]] = row_min >= MAX ? MAX : _shift_total + row_min;
@@ -2387,6 +2396,29 @@ namespace deblais::detail {
 
     bool isTreeArc(int i, int j) const {
       return _nd[i].parent == _n1 + j || _nd[_n1 + j].parent == i;
+    }
+
+    // Below the rounding error of the stored potentials, an arc and the
+    // reverse exchange can both appear improving. Their fundamental cycle
+    // has opposite costs in the two bases. Sum the actual basis prices
+    // through the common ancestor before allowing such a pivot.
+    bool improvingCycle(int s, int t, double entering_cost) const {
+      Expansion<long double> reduced(entering_cost);
+      const auto climb = [&](int u, int sign) {
+        const TreeNode& node = _nd[u];
+        if (node.parent == _tree_root && u < _n1 && node.points_up && !_root_val.empty())
+          reduced.add(sign * _root_val[u]);
+        else
+          reduced.add((node.points_up ? -sign : sign) * node.pcost);
+        return node.parent;
+      };
+      while (s != t) {
+        if (_nd[s].sub_size < _nd[t].sub_size) s = climb(s, 1);
+        else t = climb(t, -1);
+      }
+      reduced.add(_tol);
+      const long double margin = reduced.value();
+      return std::isfinite(margin) && margin < 0;
     }
 
     // Ratio test of the pivot. The entering arc (in_s -> in_t, empty) closes a
