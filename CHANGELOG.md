@@ -24,6 +24,9 @@ the 1.2.0 section below.
   Its objective and marginal sums retain rounding residuals, including when
   the two input totals differ or the potentials share a large offset.
   At zero tolerance, omitted masses are checked as exact uniform probabilities.
+  The verifier also retains marginal residuals on platforms where
+  `long double` has the same exponent range as `double`. It reports an
+  infinite bound when it cannot bound the repair cost at working precision.
   The new `marginal_cost_bound` accounts for the cost of restoring tiny
   missing shipments across expensive routes.
 - For Euclidean distance, the verifier retains small differences that can
@@ -69,6 +72,8 @@ the 1.2.0 section below.
   mixed input types, and differentiates the target mass normalization.
   Coordinate gradients retain the shipment mass when a geometric unit cost
   overflows and preserve distance corrections magnified by a large exponent.
+  Contributions from multiple routes at the same point are summed with
+  extra precision when cancellation would erase the gradient.
   Point clouds, masses and dense cost matrices accept bfloat16 tensors.
   `Plan.assignment()` checks both endpoints of the permutation.
   `Plan.map()` retains representable barycentres for half-precision inputs
