@@ -212,6 +212,13 @@ transposed problem, see `Options::orientation`). For a race, `auction_won`
 holds `true` for the branch with auctions and `false` for the branch without
 auctions. It holds `std::nullopt` for a single solve.
 
+The final geometric check of original prices bounds both dual infeasibility
+on all routes and absolute slack on occupied routes. It reports the larger
+residual in `max_violation`, in unit-cost units, or infinity if that bound
+could not be established. Other pricing paths record residuals encountered
+during the solve. Use `status` to check whether optimality was confirmed
+and `certify()` to inspect the duality gap.
+
 ## Automatic mode
 
 ```cpp

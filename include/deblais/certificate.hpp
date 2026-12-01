@@ -94,6 +94,11 @@ namespace deblais {
     }
   };
 
+  namespace detail {
+    template <int D>
+    Certificate measureCertificate(const Cloud&, const Cloud&, const Plan&, bool all_pairs, double* price_residual);
+  }
+
   /**
    * @brief Certifies a plan against the problem it is meant to solve.
    *
@@ -114,6 +119,12 @@ namespace deblais {
    */
   template <int D>
   Certificate certify(const Cloud& source, const Cloud& target, const Plan& plan, bool all_pairs = true) {
+    return detail::measureCertificate<D>(source, target, plan, all_pairs, nullptr);
+  }
+
+  template <int D>
+  Certificate detail::measureCertificate(const Cloud& source, const Cloud& target, const Plan& plan, bool all_pairs,
+                                         double* price_residual) {
     const std::size_t n1 = source.size, n2 = target.size;
     if (!(plan.p > 0) || !std::isfinite(plan.p))
       throw std::invalid_argument("deblais: certify() requires a geometric cost exponent");
@@ -169,6 +180,8 @@ namespace deblais {
     };
 
     Certificate r;
+    long double support_slack = 0;
+    if (price_residual) *price_residual = std::numeric_limits<double>::infinity();
     Sum total_a, total_b;
     for (std::size_t i = 0; i < n1; ++i) total_a.add(weight(source, i));
     for (std::size_t j = 0; j < n2; ++j) total_b.add(weight(target, j));
@@ -222,6 +235,17 @@ namespace deblais {
       row[i].add(plan.mass[k]);
       col[j].add(plan.mass[k]);
       const auto arc = enclosedCost(i, j);
+      if (price_residual && plan.mass[k] > 0) {
+        // The global dual scan bounds f+g-C. On a used arc we also
+        // need the other sign, so use the upper endpoint of its price.
+        Sum slack = arc.lower;
+        slack.add(-plan.potential_source[i]);
+        slack.add(-plan.potential_target[j]);
+        slack.add(arc.width);
+        const long double value = slack.value();
+        support_slack = std::isfinite(value) ? std::max(support_slack, value)
+                                             : std::numeric_limits<long double>::infinity();
+      }
       if constexpr (narrow) {
         // An enclosure extending into the subnormal range can lose the
         // unit price even before multiplication by the shipped mass.
@@ -397,6 +421,12 @@ namespace deblais {
             r.dual_violation = r.feasible_gap = std::numeric_limits<double>::infinity();
           }
         }
+      }
+      if (price_residual && std::isfinite(worst) &&
+          std::find(wide_pairs.begin(), wide_pairs.end(), 1) == wide_pairs.end()) {
+        const long double bound = std::max(support_slack, worst);
+        // Positive bounds round outward, including subnormal residuals.
+        *price_residual = bound > 0 ? std::nextafter((double)bound, std::numeric_limits<double>::infinity()) : 0.;
       }
       // Trim overfull rows, then overfull columns. Filling the resulting
       // deficits moves at most the initial row deficit plus the initial

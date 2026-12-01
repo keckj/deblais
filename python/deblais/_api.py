@@ -186,14 +186,17 @@ class Plan:
         \(f_i + g_j \le C_{ij}\) for every allowed pair, with equality on
         the arcs, and \(\mathrm{cost} = \sum_i a_i f_i + \sum_j \tilde b_j g_j\) with target masses rescaled to the source total.
     :ivar p: geometric cost exponent, or None for a matrix or custom JIT cost.
-    :ivar status: ``"optimal"``, or ``"stalled"`` when optimality is only
-        certified up to ``stats["max_violation"]`` (rounding).
+    :ivar status: ``"optimal"``, or ``"stalled"`` for a feasible plan whose optimality could not be confirmed.
     :ivar method: the method that ran: ``"line"``, ``"simplex"``,
         ``"multiscale"`` or ``"decomposition"``.
     :ivar shape: ``(n, m)``, the numbers \(n\) and \(m\) of source and target points.
     :ivar stats: counters of the solve (``seconds``, ``pivots``, ``passes``,
         ``levels``, ``local_problems``, ``auction_bids``, ``threads``,
-        ``integer_flows``, ``swapped``, ``max_violation``). In an auction race,
+        ``integer_flows``, ``swapped``, ``max_violation``). The pricing residual
+        ``max_violation`` uses unit-cost units. A final geometric price check
+        bounds positive dual violations on all routes and absolute slack on
+        occupied routes. An unresolved bound is infinite. Use ``status`` to
+        determine whether optimality was confirmed. In an auction race,
         ``auction_won`` is True when the returned plan used the auction branch
         and False when it used the simplex-only branch. It is None for a single solve.
     """

@@ -217,8 +217,11 @@ namespace deblais {
     bool integer_flows = false;
     /** @brief True when the solver ran on the swapped problem (see Orientation). */
     bool swapped = false;
-    /** @brief Largest pricing violation or occupied-arc slack recorded before a numerical stall.
-     * On the line, this is an upper bound on both residuals. */
+    /** @brief Pricing residual in unit-cost units. The final geometric price check
+     * bounds positive dual violations on all routes and absolute slack on occupied
+     * routes. The line solver also bounds both residuals. Infinity denotes an
+     * unresolved bound. Other paths record residuals encountered during pricing.
+     * Check the status for optimality. */
     double max_violation = 0;
     /** @brief Winning auction setting, empty when only one solve ran. */
     std::optional<bool> auction_won;

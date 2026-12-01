@@ -1342,7 +1342,12 @@ namespace deblais {
       plan.cost = detail::roundedGeometricCost<D>(source, target, plan, subnormal_total);
     if ((cost > 0 || positive_underflow) && plan.cost == 0)
       throw std::underflow_error("deblais: positive geometric transport cost rounds to zero in double");
-    if (check_price_range) plan.status = Status::stalled;
+    if (check_price_range) {
+      plan.status = Status::stalled;
+      // The internal prices may have hidden a residual. Leave it unbounded
+      // unless the original prices and the final dual are checked below.
+      plan.stats.max_violation = std::numeric_limits<double>::infinity();
+    }
 
     // A singleton has one forced route. Its measured price gives its
     // dual even if the internal distance initially rounded to one.
@@ -1388,13 +1393,15 @@ namespace deblais {
           std::fill(plan.potential_source.begin(), plan.potential_source.end(), 0);
           std::fill(plan.potential_target.begin(), plan.potential_target.end(), 0);
           plan.status = plan.cost == 0 && detail::originalCertificate<D>(source, target, plan, transposed, false).optimal() ? Status::optimal : Status::stalled;
+          if (check_price_range && plan.status == Status::optimal) plan.stats.max_violation = 0;
           if (coordinate_exponent && plan.status == Status::stalled)
             plan.stats.max_violation = std::numeric_limits<double>::infinity();
         } else if (check_price_range) {
           // Rounded unit prices can hide improving arcs. Confirm against the
           // original coordinates when a full independent check fits.
           if (source.size <= 1000000 / target.size) {
-            const auto certificate = detail::originalCertificate<D>(source, target, plan, transposed);
+            const auto certificate = detail::originalCertificate<D>(source, target, plan, transposed, true,
+                                                                   &plan.stats.max_violation);
             if (certificate.optimal() && std::abs((long double)certificate.primal - plan.cost) <= 1e-12L * plan.cost)
               plan.status = Status::optimal;
           }
