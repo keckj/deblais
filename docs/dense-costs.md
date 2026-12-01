@@ -35,4 +35,14 @@ side. For a differentiable dense PyTorch cost matrix, the gradient of
 `plan.cost` with respect to the matrix is the optimal plan wherever the
 optimum is unique.
 
+## Numeric range of unit costs
+
+For an \(n\)-by-\(m\) problem, matrix and callable costs must satisfy
+\(\max_{ij}|C_{ij}| \leq \texttt{DBL_MAX}/(4(n+m))\). The simplex uses
+larger temporary prices during initialization. It checks every supplied
+price, including prices at zero-mass sites. To solve a problem above this
+limit, divide all prices by the same positive factor. The optimal plans
+are the same, and multiplying the resulting objective and potentials by
+that factor restores their original units.
+
 [Download the CUDA example](../examples/dense_costs_torch.py) · [Restricting allowed routes with SciPy](sparse-costs.md)

@@ -64,7 +64,9 @@ Both views borrow the caller's arrays for the duration of the call. CSR uses
 64-bit signed offsets and column indices, with distinct columns in increasing
 order within each row. Each stored entry is an allowed arc and may have zero
 or negative cost. Omitted entries forbid transport. Infeasible supports throw
-`std::invalid_argument`. All supplied costs must be finite.
+`std::invalid_argument`. The largest absolute price accepted by
+`solveMatrix` and `solveCost` is `DBL_MAX / (4.0 * (rows + cols))`.
+[Numeric range and rescaling](dense-costs.md#numeric-range-of-unit-costs)
 
 The optional marginals default to uniform probabilities. A final
 `MatrixOptions` argument controls `threads`, `flows`, `mass_tolerance` and
