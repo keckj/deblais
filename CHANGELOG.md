@@ -75,6 +75,10 @@ the 1.2.0 section below.
   when ordinary arithmetic loses a positive marginal.
   SciPy DIA inputs preserve zero-price routes on stored diagonals, including
   in rectangular matrices. Missing diagonal entries remain forbidden.
+- The Python solvers check input shapes and marginal lengths before copying
+  arrays or converting sparse costs to CSR. An invalid shape on a NumPy view
+  or a sparse matrix with very few entries could previously trigger a large
+  allocation. Grid solves check both input shapes before building coordinates.
 - Normalizing unequal mass totals preserves representable target masses,
   including when their scaling factor overflows or underflows in double
   precision. The balance check resolves differences near the requested mass
