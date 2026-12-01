@@ -38,6 +38,8 @@ the 1.2.0 section below.
   small residuals when checking a Euclidean distance against the dual.
 - Geometric simplex pricing tightens its final reduced-cost threshold when a
   distant point makes the usual threshold large relative to the cost shipped.
+  At that threshold it checks the cost change around a candidate pivot's
+  cycle when rounded potentials could make both directions look profitable.
   The squared-distance filter sends borderline candidates to double precision
   when its single-precision comparison would underflow or overflow. A
   change of coordinate scale lets the simplex handle extreme unit prices
@@ -55,6 +57,9 @@ the 1.2.0 section below.
   the objective remains numerically unresolved. They sum signed prices
   against the normalized shipments before rounding each returned flow,
   preserving zero objectives when positive and negative costs cancel.
+  Large offsets shared by a row or column can hide a cheaper assignment.
+  The solver checks the occupied routes against the original prices in
+  this case.
 - Sparse matrix solves detect insufficient capacity on a set of routes even
   when the missing flow is a tiny fraction of the total mass. A second
   simplex pass with higher-precision flow updates recovers small shipments
