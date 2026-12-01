@@ -17,45 +17,79 @@ def _is_torch(v: Any) -> bool:
     return type(v).__module__.partition(".")[0] == "torch" and hasattr(v, "detach")
 
 
-def _complex_object_values(array):
-    """Object storage can hold complex scalars, including inside boxed arrays."""
-    pending = [array]
-    visited = set()
-    while pending:
-        values = pending.pop()
-        if id(values) in visited:
+def _scalar_field(array):
+    """Select the only scalar field of nested single-field NumPy records, as a view."""
+    while array.dtype.names:
+        names = array.dtype.names
+        if len(names) != 1 or array.dtype[names[0]].subdtype is not None:
+            raise ValueError("deblais: expected real numeric values; select a scalar record field")
+        array = array[names[0]]
+    if array.dtype.kind not in "biufOUS":
+        raise ValueError("deblais: expected real numeric values")
+    return array
+
+
+def _object_scalar(value):
+    """Unbox a scalar without rounding Decimal, large integer or extended float labels."""
+    if isinstance(value, (np.void, np.ndarray)):
+        visited = set()
+        while isinstance(value, (np.void, np.ndarray)):
+            if id(value) in visited:
+                raise ValueError("deblais: expected real numeric values")
+            visited.add(id(value))
+            field = _scalar_field(np.asarray(value))
+            if field.size != 1:
+                raise ValueError("deblais: expected real numeric values")
+            value = field.flat[0]
+    if isinstance(value, np.generic):
+        _scalar_field(value)
+    elif _is_torch(value):
+        if value.is_complex() or value.numel() != 1:
+            raise ValueError("deblais: expected real numeric values")
+    elif isinstance(value, complex) or not (
+            isinstance(value, (str, bytes)) or hasattr(value, "__float__") or hasattr(value, "__index__")):
+        raise ValueError("deblais: expected real numeric values")
+    return value
+
+
+def _real_view(value):
+    if value is None:
+        return None
+    if _is_torch(value):
+        if value.is_complex():
+            raise ValueError("deblais: expected real numeric values")
+        return value
+    if hasattr(value, "tocsr"):
+        if value.dtype.kind not in "biuf":
+            raise ValueError("deblais: expected real numeric values")
+        return value
+    return _scalar_field(np.asarray(value))
+
+
+def _real_arrays(*values):
+    """Check all storage dtypes before scanning boxed objects or converting any input."""
+    arrays = list(map(_real_view, values))
+    for k, array in enumerate(arrays):
+        if not isinstance(array, np.ndarray) or array.dtype.kind != "O":
             continue
-        visited.add(id(values))
-        for value in values.flat:
-            if isinstance(value, (complex, np.complexfloating)):
-                return True
-            if isinstance(value, np.ndarray):
-                if value.dtype.kind == "c":
-                    return True
-                if value.dtype.kind == "O":
-                    pending.append(value)
-            elif _is_torch(value) and value.is_complex():
-                return True
-    return False
+        for i, item in enumerate(array.flat):
+            scalar = _object_scalar(item)
+            if scalar is not item:
+                if arrays[k] is array:
+                    arrays[k] = array.copy()
+                arrays[k].flat[i] = scalar
+    return arrays
 
 
 def _real_array(v):
-    """Reject complex values before a real cast can discard their imaginary part."""
-    if _is_torch(v):
-        complex_values = v.is_complex()
-    else:
-        v = np.asarray(v)
-        complex_values = v.dtype.kind == "c" or (v.dtype.kind == "O" and _complex_object_values(v))
-    if complex_values:
-        raise ValueError("deblais: expected real numeric values, got complex values")
-    return v
+    return _real_arrays(v)[0]
 
 
 def _torch_input(v: Any):
     """Keep tensors and directly shareable NumPy views, adapting other NumPy layouts for PyTorch."""
     if _is_torch(v):
         return v
-    array = np.asarray(v)
+    array = _real_array(v)
     dtype = array.dtype.newbyteorder("=")
     # The native solver accepts real values convertible to float64. PyTorch
     # cannot import NumPy's extended precision, object or string storage.
@@ -74,7 +108,10 @@ def _torch_input(v: Any):
 
 def _numpy(v: Any) -> np.ndarray:
     """Bring real floating tensors to the solver's dtype before crossing the NumPy boundary."""
-    v = _real_array(v)
+    return _numpy_data(_real_array(v))
+
+
+def _numpy_data(v):
     if _is_torch(v):
         t = v.detach().cpu()
         if t.is_floating_point():
@@ -108,18 +145,23 @@ def _inputs(x, y, a, b, *, jit=False):
     elif not 1 <= dim <= _core.max_dim:
         raise ValueError(f"deblais: solve supports dimensions 1 to {_core.max_dim}, got {dim}. "
                          "Use solve_jit for larger dimensions.")
-    ma, mb = _masses(a, b, shapes[0][0], shapes[1][0])
-    px, py = (np.ascontiguousarray(_numpy(v), dtype=np.float64).reshape(s) for v, s in zip(inputs, shapes))
-    return px, py, ma, mb
+    masses = _mass_views(a, b, shapes[0][0], shapes[1][0])
+    x, y, a, b = _real_arrays(*inputs, *masses)
+    px, py = (_float_array(v).reshape(s) for v, s in zip((x, y), shapes))
+    return px, py, _float_array(a), _float_array(b)
 
 
-def _masses(a, b, n, m):
+def _mass_views(a, b, n, m):
     """Validate both marginal shapes before their dtype or device conversions."""
     masses = [None if v is None else _with_shape(v) for v in (a, b)]
     for v, size, name in zip(masses, (n, m), ("a", "b")):
         if v is not None and tuple(v.shape) != (size,):
             raise ValueError(f"deblais: {name} must have shape ({size},), one mass per point, got {tuple(v.shape)}")
-    return tuple(None if v is None else np.ascontiguousarray(_numpy(v), dtype=np.float64) for v in masses)
+    return masses
+
+
+def _float_array(v):
+    return None if v is None else np.ascontiguousarray(_numpy_data(v), dtype=np.float64)
 
 
 def _cancelling_sums(total, magnitude, counts, epsilon):
@@ -506,16 +548,17 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
     if not (0 < n < 1 << 29 and 0 < m < 1 << 29):
         raise ValueError("deblais: matrix dimensions must be positive and below 2^29")
 
-    ma, mb = _masses(a, b, n, m)
+    matrix, ma, mb = _real_arrays(matrix, *_mass_views(a, b, n, m))
+    ma, mb = _float_array(ma), _float_array(mb)
     sparse = hasattr(matrix, "tocsr")
     if sparse:
         matrix = _dia_cost_csr(matrix) if getattr(matrix, "format", None) == "dia" else matrix.tocsr()
         if not matrix.has_canonical_format:
             matrix = matrix.copy()
             matrix.sum_duplicates()
-        values = _real_array(matrix.data)
+        values = matrix.data
     else:
-        matrix = _numpy(matrix)
+        matrix = _numpy_data(matrix)
         values = matrix
     args = (ma, mb, flows, int(threads), bool(potentials), float(mass_tolerance))
     if sparse:
