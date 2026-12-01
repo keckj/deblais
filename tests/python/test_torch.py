@@ -223,6 +223,37 @@ def test_weighted_vjp_preserves_subnormal_axis_next_to_an_overflowing_difference
     torch.testing.assert_close(gx, x.new_tensor([[1.36e308, 5e-324]]), rtol=2e-14, atol=0)
 
 
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="no CUDA device"))])
+@pytest.mark.parametrize("p,dim", [(1., 1), (.5, 2), (1., 2), (1.5, 2), (2., 2), (3., 2), (2.**20, 2)])
+def test_gradient_of_geometric_vjp_with_respect_to_its_weight(device, p, dim):
+    x = torch.zeros(1, dim, device=device, dtype=torch.float64)
+    x[0, 0] = 1.
+    x.requires_grad_()
+    cost = deblais.solve(x, torch.zeros_like(x), p=p, potentials=False).cost
+    for value in (0., -5e-324, 1e-300, -1., 1e290):
+        weight = x.new_tensor(value, requires_grad=True)
+        gradient, = torch.autograd.grad(cost, x, grad_outputs=weight, create_graph=True, retain_graph=True)
+        dw, h = torch.autograd.grad(gradient[0, 0], (weight, x), retain_graph=True)
+        assert dw.item() == pytest.approx(p, rel=2e-14)
+        expected = torch.zeros_like(x)
+        expected[0, 0] = (p * (p - 1)) * value
+        torch.testing.assert_close(h, expected, rtol=2e-14, atol=5e-324)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="no CUDA device"))])
+def test_gradient_of_geometric_vjp_weight_keeps_a_cancelling_dot_product(device):
+    x = torch.tensor([[2.**700, 1., 2.**700]], device=device, dtype=torch.float64, requires_grad=True)
+    mass = [2.**-600]
+    cost = deblais.solve(x, torch.zeros_like(x), mass, mass, potentials=False).cost
+    weight = x.new_tensor(1e-100, requires_grad=True)
+    gradient, = torch.autograd.grad(cost, x, grad_outputs=weight, create_graph=True)
+    direction = x.new_tensor([[2.**930, 2.**600, -2.**930]])
+    dw, = torch.autograd.grad(gradient, weight, grad_outputs=direction)
+    assert dw.item() == 2.
+
+
 @pytest.mark.parametrize("p,coordinates,mass,expected", [
     (1., [1e150, 1e-200], 1e130, [1e130, 1e-220]),
     (.5, [1e150, 1e-200], 1e200, [5e124, 5e-226]),

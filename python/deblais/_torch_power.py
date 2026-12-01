@@ -11,26 +11,46 @@ from . import _core
 
 
 class _BinaryProduct(torch.autograd.Function):
-    """Compute x*y*2**exponent without rounding a scaled operand out of range."""
+    """Compute a binary-scaled product, including an optional upstream weight."""
 
     @staticmethod
-    def forward(ctx, x, y, exponent):
-        ctx.save_for_backward(x, y, exponent)
+    def forward(ctx, x, y, exponent, weight=None):
+        ctx.save_for_backward(x, y, exponent, weight)
         x_frac, x_pow = torch.frexp(x)
         y_frac, y_pow = torch.frexp(y)
         total_power = x_pow + y_pow + exponent
-        # torch.ldexp multiplies by a floating power of two. Split the scale
-        # when this intermediate power overflows although the product fits.
-        total_power = torch.where((x != 0) & (y != 0), total_power, torch.zeros_like(total_power))
-        first = total_power.clamp(-1020, 1023)
+        if weight is not None:
+            weight_frac, weight_pow = torch.frexp(weight)
+            y_frac = y_frac * weight_frac
+            total_power = total_power + weight_pow
+        # torch.ldexp first forms a floating power of two. Split the scale
+        # and keep the product of up to three fractions normal until the end.
+        total_power = torch.where((x != 0) & (y_frac != 0), total_power, torch.zeros_like(total_power))
+        first = total_power.clamp(-1019, 1023)
         return torch.ldexp(torch.ldexp(x_frac * y_frac, first), total_power - first)
 
     @staticmethod
     def backward(ctx, upstream):
-        x, y, exponent = ctx.saved_tensors
-        gx = _BinaryProduct.apply(upstream, y, exponent).sum_to_size(x.shape) if ctx.needs_input_grad[0] else None
-        gy = _BinaryProduct.apply(upstream, x, exponent).sum_to_size(y.shape) if ctx.needs_input_grad[1] else None
-        return gx, gy, None
+        x, y, exponent, weight = ctx.saved_tensors
+        factors = () if weight is None else (weight,)
+        gx = gy = None
+        if ctx.needs_input_grad[0]:
+            gx = _BinaryProduct.apply(upstream, y, exponent, *factors).sum_to_size(x.shape)
+        if ctx.needs_input_grad[1]:
+            gy = _BinaryProduct.apply(upstream, x, exponent, *factors).sum_to_size(y.shape)
+        if weight is None:
+            return gx, gy, None
+        # Differentiate the product itself. Differentiating the frexp fraction
+        # would materialize an inverse power of two that can be out of range.
+        gw = None
+        if ctx.needs_input_grad[3]:
+            terms = _BinaryProduct.apply(x, y, exponent, upstream)
+            gw = terms.sum_to_size(weight.shape)
+            if gw.numel() == 1 and terms.numel() > 1:
+                from ._torch_reduce import recover_scalar_product
+
+                gw = recover_scalar_product(gw, terms, x, y, exponent, upstream)
+        return gx, gy, None, gw
 
 
 def _exact_radial_hvp(x, y, direction, mass, p, upstream):
@@ -87,8 +107,7 @@ class _RadialGradient(torch.autograd.Function):
         dot = products.sum(-1, keepdim=True)
         correction = (ctx.p - 2) * dot * unit
         projection = direction + correction
-        frac, exp = torch.frexp(upstream)
-        h = _BinaryProduct.apply(projection, mantissa[:, None] * frac, exponent[:, None] + exp)
+        h = _BinaryProduct.apply(projection, mantissa[:, None], exponent[:, None], upstream)
         if torch.is_grad_enabled():
             # The saved coefficient is its value at this point. Restore its
             # dependence on distance for ordinary third and higher derivatives.
@@ -152,7 +171,11 @@ class _PoweredVariation(torch.autograd.Function):
             # The derivative of |x-y| is locally constant. Form it directly
             # so higher derivatives do not subtract two terms of order 1/r.
             diff = delta
-            gradient = delta.sign() * mantissa[:, None] * upstream
+            if torch.is_grad_enabled() and upstream.requires_grad:
+                fraction, power = torch.frexp(mantissa)
+                gradient = _BinaryProduct.apply(delta.sign(), fraction[:, None], power[:, None], upstream)
+            else:
+                gradient = delta.sign() * mantissa[:, None] * upstream
         elif exponent is None and not upstream.requires_grad and bool(torch.isfinite(delta).all() & (upstream == 1)):
             diff = delta
             gradient = diff * mantissa[:, None]
@@ -164,9 +187,8 @@ class _PoweredVariation(torch.autograd.Function):
             halve = ~torch.isfinite(delta)
             diff = torch.where(halve, ax * .5 - ay * .5, delta)
             scaled_exponent = exponent[:, None] + halve.to(exponent.dtype)
-            weight_frac, weight_exp = torch.frexp(upstream)
-            gradient = _BinaryProduct.apply(diff.detach() if radial_graph else diff, mantissa[:, None] * weight_frac,
-                                            scaled_exponent + weight_exp)
+            gradient = _BinaryProduct.apply(diff.detach() if radial_graph else diff, mantissa[:, None],
+                                            scaled_exponent, upstream)
         if radial_graph:
             gradient = _RadialGradient.apply(ax, ay, gradient, upstream, mantissa, exponent, ctx.mass, ctx.p)
 
