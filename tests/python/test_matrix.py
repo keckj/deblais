@@ -224,3 +224,42 @@ def test_mass_gradient_outside_double_ratio(exponent):
 def test_unrepresentable_positive_normalized_target_mass():
     with pytest.raises(ValueError, match="positive normalized target mass"):
         deblais.solve_matrix(np.zeros((2, 2)), [1e-250, 2e-250], [1e-250, 1e250], mass_tolerance=1)
+
+
+def test_invalid_matrix_dimensions_before_copy_or_csr(monkeypatch):
+    # These shapes have at most one stored value, including the dense view.
+    # Trap conversion to keep the test bounded even if validation regresses.
+    def unexpected(*args, **kwargs):
+        pytest.fail("matrix storage converted before rejecting its shape")
+
+    for shape in ((1 << 29, 1), (1, 1 << 29), (1 << 30, 2), (0, 1), (1, 0)):
+        matrices = [np.broadcast_to(np.float32(0.), shape), sparse.coo_array(shape)]
+        if min(shape):
+            matrices.append(sparse.dia_matrix(([[0.]], [0]), shape=shape))
+            if shape[1] == 1:
+                matrices.append(sparse.csc_matrix(([0.], [0], [0, 1]), shape=shape))
+        for cost in matrices:
+            with monkeypatch.context() as patch:
+                patch.setattr("deblais._api._numpy", unexpected)
+                patch.setattr("deblais._api._dia_cost_csr", unexpected)
+                if hasattr(cost, "tocsr"):
+                    patch.setattr(type(cost), "tocsr", unexpected)
+                with pytest.raises(ValueError, match=r"positive.*2\^29"):
+                    deblais.solve_matrix(cost)
+
+
+def test_torch_matrix_dimensions_before_device_or_dtype_copy(monkeypatch):
+    torch = pytest.importorskip("torch")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("tensor copied before rejecting its shape")
+
+    for device in ["cpu"] + (["cuda"] if torch.cuda.is_available() else []):
+        base = torch.zeros((), dtype=torch.float32, device=device)
+        with monkeypatch.context() as patch:
+            patch.setattr("deblais._api._numpy", unexpected)
+            for shape in ((1 << 29, 1), (1, 1 << 29)):
+                with pytest.raises(ValueError, match=r"2\^29"):
+                    deblais.solve_matrix(base.expand(shape))
+            with pytest.raises(ValueError, match="one mass per point"):
+                deblais.solve_matrix(sparse.eye(2, format="csr"), a=base.expand(1 << 29))
