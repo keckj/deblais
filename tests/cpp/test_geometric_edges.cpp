@@ -307,6 +307,49 @@ void costlyMarginalCut() {
   }
 }
 
+void roundedCyclePrices() {
+  // The target total exceeds 20 by 7 * 2^-53. At the tightened pricing
+  // threshold two reverse basis exchanges used to look strictly improving.
+  const double points[] = {-1, 0, 0, 1, 1, 2, 2, 0, 3, 1};
+  const double a[] = {6, 7, 4, 2, 1};
+  const double b[] = {std::nextafter(6., 7.), 7, 4, 2, std::nextafter(1., 0.)};
+  const deblais::Cloud X{points, 5, a}, Y{points, 5, b};
+  // A rounded negative basic flow can pass both marginal sum checks.
+  // This support requires a negative shipment even in exact arithmetic.
+  deblais::detail::Side side;
+  side.index = {0, 1};
+  side.mass = {1 - 0x1p-52, 1};
+  deblais::detail::Raw signed_tree;
+  signed_tree.i = {0, 0, 1};
+  signed_tree.j = {0, 1, 0};
+  signed_tree.flow = {-0x1p-52, 1, 1};
+  signed_tree.mean_transport_cost = signed_tree.price_bound = 1;
+  check(!deblais::detail::restoreGeometricFlows(signed_tree, side, side, {points, 2, side.mass.data()}, false),
+        "a negative basic shipment passed the marginal check");
+
+  const double optimum = 551. / 180143985094819847.;
+  for (bool force_simplex : {false, true}) {
+    deblais::Options o;
+    o.threads = 1;
+    if (force_simplex) {
+      o.method = deblais::Method::simplex;
+      o.flows = deblais::Flows::real;
+    }
+    for (auto orientation : {deblais::Orientation::automatic, deblais::Orientation::as_given,
+                             deblais::Orientation::swapped}) {
+      o.orientation = orientation;
+      const auto plan = deblais::solve<2>(X, Y, o);
+      const auto c = deblais::certify<2>(X, Y, plan);
+      check(c.local_marginal_error < 1e-14 && plan.cost == c.primal, "infeasible recovered geometric flows");
+      for (double f : plan.mass) check(f > 0, "nonpositive recovered geometric shipment");
+      check(plan.cost >= optimum * (1 - 1e-12) &&
+            (plan.status == deblais::Status::stalled ||
+             (c.optimal() && std::abs(plan.cost - optimum) < 1e-12 * optimum)),
+            "unverified geometric pivot cycle");
+    }
+  }
+}
+
 void verticalAuction() {
   const int n = 64;
   std::mt19937 gen(4);
@@ -373,5 +416,6 @@ int main() {
   simplexPriceRange();
   strictMassTolerance();
   costlyMarginalCut();
+  roundedCyclePrices();
   verticalAuction();
 }
