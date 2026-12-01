@@ -98,20 +98,24 @@ namespace {
     return deblais::Cloud(points.data(), n, marginal(masses, n, keep, who));
   }
 
-  deblais::Options options(const std::string& method_, const std::string& flows_, int threads, bool potentials,
-                           double mass_tolerance, int sweeps, int cell, bool auction, bool reverse_bids, int pool,
-                           int helpers, int min_size, const std::string& orientation_, double p, bool race_auction) {
-    if (!(p > 0) || !std::isfinite(p))
-      throw py::value_error("deblais: the exponent p of the cost must be positive and finite");
+  deblais::MatrixOptions matrixOptions(const std::string& flow_mode, int threads, bool potentials, double mass_tolerance) {
     if (mass_tolerance < 0 || !std::isfinite(mass_tolerance))
       throw py::value_error("deblais: mass_tolerance must be finite and nonnegative");
+    return {flows(flow_mode), threads, potentials, mass_tolerance};
+  }
+
+  deblais::Options options(const std::string& method_, const deblais::MatrixOptions& common, int sweeps,
+                           int cell, bool auction, bool reverse_bids, int pool, int helpers, int min_size,
+                           const std::string& orientation_, double p, bool race_auction) {
+    if (!(p > 0) || !std::isfinite(p))
+      throw py::value_error("deblais: the exponent p of the cost must be positive and finite");
     deblais::Options o;
     o.p = p;
     o.method = method(method_);
-    o.flows = flows(flows_);
-    o.threads = threads;
-    o.potentials = potentials;
-    o.mass_tolerance = mass_tolerance;
+    o.flows = common.flows;
+    o.threads = common.threads;
+    o.potentials = common.potentials;
+    o.mass_tolerance = common.mass_tolerance;
     o.sweeps = sweeps;
     o.cell = cell;
     o.auction = auction;
@@ -174,12 +178,10 @@ namespace {
   }
 
   template <class Matrix>
-  py::dict matrixResult(Matrix matrix, const py::object& a, const py::object& b, const std::string& flow_mode,
-                        int threads, bool potentials, double mass_tolerance) {
+  py::dict matrixResult(Matrix matrix, const py::object& a, const py::object& b, const deblais::MatrixOptions& opts) {
     Array ka, kb;
     const auto* supply = marginal(a, matrix.rows, ka, "source");
     const auto* demand = marginal(b, matrix.cols, kb, "target");
-    const deblais::MatrixOptions opts{flows(flow_mode), threads, potentials, mass_tolerance};
     deblais::Plan plan;
     {
       py::gil_scoped_release release;
@@ -189,8 +191,7 @@ namespace {
   }
 
   py::dict solveJit(const Array& x, const Array& y, const py::object& a, const py::object& b,
-                    int dim, std::uintptr_t address, const std::string& flow_mode, int threads,
-                    bool potentials, double mass_tolerance) {
+                    int dim, std::uintptr_t address, const deblais::MatrixOptions& opts) {
     Array ka, kb;
     const auto source = cloud(x, a, ka, "source"), target = cloud(y, b, kb, "target");
     if (dim <= 0 || x.shape(1) != dim || y.shape(1) != dim || !address)
@@ -198,11 +199,10 @@ namespace {
     // The Python caller holds the shared library alive until this call returns.
     using Kernel = void (*)(const double*, const double*, int, double*) noexcept;
     const auto kernel = reinterpret_cast<Kernel>(address);
-    const deblais::MatrixOptions opts{flows(flow_mode), threads, potentials, mass_tolerance};
     deblais::Plan plan;
     {
       py::gil_scoped_release release;
-      const deblais::detail::ThreadScope scope(threads);
+      const deblais::detail::ThreadScope scope(opts.threads);
       deblais::detail::checkPoints(source, dim, "source");
       deblais::detail::checkPoints(target, dim, "target");
       auto fill = [&](int i, int j, int count, double* out) {
@@ -214,12 +214,11 @@ namespace {
     return result(plan);
   }
 
-  py::dict solveDense(const Array& c, const py::object& a, const py::object& b, const std::string& flow_mode,
-                      int threads, bool potentials, double mass_tolerance) {
+  py::dict solveDense(const Array& c, const py::object& a, const py::object& b, const deblais::MatrixOptions& opts) {
     if (c.ndim() != 2 || c.shape(0) >= (1 << 29) || c.shape(1) >= (1 << 29))
       throw py::value_error("deblais: expected a two-dimensional cost matrix with dimensions below 2^29");
     return matrixResult(deblais::DenseMatrix{c.data(), (int)c.shape(0), (int)c.shape(1)},
-                        a, b, flow_mode, threads, potentials, mass_tolerance);
+                        a, b, opts);
   }
 
   using Indices = py::array_t<std::int64_t, py::array::c_style | py::array::forcecast>;
@@ -243,14 +242,13 @@ namespace {
   }
 
   py::dict solveCsr(const Array& values, const Indices& offsets, const Indices& indices, int rows, int cols,
-                    const py::object& a, const py::object& b, const std::string& flow_mode,
-                    int threads, bool potentials, double mass_tolerance) {
+                    const py::object& a, const py::object& b, const deblais::MatrixOptions& opts) {
     if (offsets.ndim() != 1 || indices.ndim() != 1 || values.ndim() != 1 ||
         offsets.size() != (py::ssize_t)rows + 1 || indices.size() != values.size())
       throw py::value_error("deblais: invalid CSR array lengths");
     return matrixResult(deblais::CsrMatrix{values.data(), offsets.data(), indices.data(),
                                            (std::size_t)values.size(), rows, cols},
-                        a, b, flow_mode, threads, potentials, mass_tolerance);
+                        a, b, opts);
   }
 
   py::dict solve(const Array& x, const Array& y, const py::object& a, const py::object& b, const deblais::Options& o) {
@@ -325,9 +323,11 @@ PYBIND11_MODULE(_core, m) {
   m.def("sensitive_power", &deblais::detail::sensitivePower);
   m.def("solve_dense", &solveDense);
   m.def("solve_csr", &solveCsr);
+  py::class_<deblais::MatrixOptions>(m, "MatrixOptions")
+      .def(py::init(&matrixOptions), py::arg("flows"), py::arg("threads"), py::arg("potentials"), py::arg("mass_tolerance"))
+      .def_readonly("potentials", &deblais::MatrixOptions::potentials);
   py::class_<deblais::Options>(m, "SolverOptions")
-      .def(py::init(&options), py::arg("method"), py::arg("flows"), py::arg("threads"), py::arg("potentials"),
-           py::arg("mass_tolerance"), py::arg("sweeps"), py::arg("cell"), py::arg("auction"), py::arg("reverse_bids"),
+      .def(py::init(&options), py::arg("method"), py::arg("common"), py::arg("sweeps"), py::arg("cell"), py::arg("auction"), py::arg("reverse_bids"),
            py::arg("pool"), py::arg("helpers"), py::arg("min_size"), py::arg("orientation"), py::arg("p"),
            py::arg("race_auction"))
       .def_readonly("p", &deblais::Options::p)
