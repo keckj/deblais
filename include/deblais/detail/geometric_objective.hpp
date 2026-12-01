@@ -11,6 +11,21 @@
 
 namespace deblais::detail {
 
+  // If n*d is subnormal, only the linear and quadratic terms of
+  // (1+d)^n-1 can reach binary64 range after multiplication by a finite
+  // binary64 weight. Signed shipments can cancel the linear terms.
+  inline void addTinyPowerChange(DyadicObjective& sum, const DyadicObjective& delta, double n, long double weight) {
+    DyadicObjective exponent(n), linear, weighted;
+    linear.addProduct(exponent, delta);
+    weighted.addProduct(linear, DyadicObjective::fromFloating(weight));
+    sum.add(weighted);
+    exponent.add(DyadicObjective(1), -1);
+    DyadicObjective factor, quadratic;
+    factor.addProduct(exponent, delta);
+    quadratic.addProduct(weighted, factor);
+    sum.addProduct(quadratic, DyadicObjective(0.5));
+  }
+
   // Rare path for a subnormal total or an underflowed shipment. Keep
   // separate rounding tails until all shipments have been added.
   template <int D>
@@ -18,6 +33,7 @@ namespace deblais::detail {
     const int shift = subnormal ? std::numeric_limits<double>::max_exponent - 1 : 0;
     const CertificateSum scale(std::ldexp(1.L, shift));
     CertificateSum total;
+    DyadicObjective tiny_changes;
     // External certificate plans may contain negative shipments. Opposite
     // tails below working precision leave their combined sign unresolved.
     int tail = 0;
@@ -83,7 +99,14 @@ namespace deblais::detail {
             const long double correction = 0.5L * plan.p * std::log1p(delta.value() / base);
             if (std::abs(correction) < 0.25L) {
               total.product(weight, base_price);
-              total.product(weight * base_price, std::expm1(correction));
+              if (base == 1 && sensitivePower(plan.p) && std::abs(correction) < std::numeric_limits<double>::min() &&
+                  delta.value() != 0) {
+                const auto residual = dyadicUnitResidual(x, y, D);
+                addTinyPowerChange(tiny_changes, residual, 0.5 * plan.p, weight);
+                omitted(mass * residual.sign());
+              } else {
+                total.product(weight * base_price, std::expm1(correction));
+              }
               continue;
             }
           }
@@ -102,8 +125,28 @@ namespace deblais::detail {
       } else {
         long double radius = 0;
         for (int d = 0; d < D; ++d) radius = std::hypot(radius, (long double)x[d] - y[d]);
-        price = std::pow(radius, (long double)plan.p);
-        if (!std::isnormal(price)) log_price = plan.p * std::log2(radius);
+        if (sensitiveUnitRadius(radius, plan.p)) {
+          const auto delta = dyadicUnitResidual(x, y, D);
+          const long double exponent = dyadicNearUnitLog(delta, plan.p);
+          const long double weight = std::ldexp(fraction_mass, mass_exponent);
+          if (std::isnormal(weight) && std::abs(exponent) < 0.25L) {
+            // Keep the change from unit cost until after accumulation, even
+            // when the powered distance itself rounds to exactly one.
+            total.add(weight);
+            if (std::abs(exponent) < std::numeric_limits<double>::min()) {
+              addTinyPowerChange(tiny_changes, delta, 0.5 * plan.p, weight);
+              if (delta.sign() != 0) omitted(mass * delta.sign());
+            } else {
+              total.product(weight, std::expm1(exponent));
+            }
+            continue;
+          }
+          price = std::exp(exponent);
+          log_price = exponent / std::log(2.L);
+        } else {
+          price = std::pow(radius, (long double)plan.p);
+          if (!std::isnormal(price)) log_price = plan.p * std::log2(radius);
+        }
       }
 
       // Combine exponents before multiplying. A weight can rescue a
@@ -118,6 +161,13 @@ namespace deblais::detail {
       }
       if (scaled_price == 0) omitted(mass);
       else total.product(fraction_mass, scaled_price);
+    }
+    if (tiny_changes.sign() != 0 && std::isfinite(total.value())) {
+      const auto divisor = DyadicObjective::fromFloating(scale.value());
+      DyadicObjective numerator;
+      total.forEachTerm([&](long double t) { numerator.add(DyadicObjective::fromFloating(t)); });
+      numerator.add(tiny_changes);
+      return roundedDyadicRatio(numerator, divisor, std::abs(tail) == 1 ? tail : 0);
     }
     if (tail == -1) {
       CertificateSum opposite;

@@ -48,10 +48,42 @@ namespace deblais::detail {
     return true;
   }
 
+  // Above this exponent, rounding a near-unit norm to binary64 alone
+  // can change the price by more than 2.3e-13 in relative value.
+  inline bool sensitivePower(double p) { return p > 1024; }
+
+  // For a radius near one, a squared displacement can lie below the
+  // working exponent range while p*(S-1) has an ordinary magnitude.
+  // Multiply exactly before rounding, then apply log1p(d)/d for d=S-1.
+  inline DyadicObjective dyadicUnitResidual(const double* x, const double* y, int dim) {
+    auto delta = dyadicSquaredCost(x, y, dim);
+    delta.add(DyadicObjective(1), -1);
+    return delta;
+  }
+
+  inline long double dyadicNearUnitLog(const DyadicObjective& delta, double p) {
+    const DyadicObjective one(1);
+    DyadicObjective linear;
+    linear.addProduct(delta, DyadicObjective(0.5 * p));
+    const long double t = roundedDyadicRatio(linear, one);
+    const long double d = roundedDyadicRatio(delta, one);
+    return d == 0 ? t : t * (std::log1p(d) / d);
+  }
+
+  inline long double dyadicNearUnitLog(const double* x, const double* y, int dim, double p) {
+    return dyadicNearUnitLog(dyadicUnitResidual(x, y, dim), p);
+  }
+
+  inline bool sensitiveUnitRadius(long double radius, double p) {
+    return sensitivePower(p) && radius >= 0.75L && radius <= 1.25L;
+  }
+
   template <int D>
   EnclosedCost unresolvedPower(const double* x, const double* y, double p) {
     long double norm = 0;
     for (int d = 0; d < D; ++d) norm = std::hypot(norm, (long double)x[d] - y[d]);
+    if (sensitiveUnitRadius(norm, p))
+      return {CertificateSum(0), std::numeric_limits<long double>::infinity(), std::exp(dyadicNearUnitLog(x, y, D, p))};
     return {CertificateSum(0), std::numeric_limits<long double>::infinity(), std::pow(norm, (long double)p)};
   }
 
@@ -166,11 +198,6 @@ namespace deblais::detail {
     const long double whole = std::floor(e);
     return std::ldexp((1 + 0.69L * (e - whole)) * (1 - eps), (int)whole);
   }
-
-  // At large exponents even a normal binary64 distance near one can lose
-  // significant cost before the power is taken. Through p=1024, one
-  // binary64 ulp at unit distance contributes at most about 2.3e-13.
-  inline bool sensitivePower(double p) { return p > 1024; }
 
   inline long double poweredSquareEstimate(const CertificateSum& squared, long double half_p) {
     const long double s = squared.value();

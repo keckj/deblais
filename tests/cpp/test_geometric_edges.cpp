@@ -175,6 +175,67 @@ void geometricCostRange() {
   check(identity.cost == 0 && deblais::certify<D>(source, target, identity).optimal(0), "inactive far potential");
 }
 
+void poweredUnitResiduals() {
+  deblais::Options o;
+  o.threads = 1;
+  o.p = 0x1p500;
+  const double one = 1;
+  for (double x : {-0x1p-500, 0x1p-500}) {
+    const deblais::Cloud X{&x, 1}, Y{&one, 1};
+    const auto plan = deblais::solve<1>(X, Y, o);
+    const auto c = deblais::certify<1>(X, Y, plan);
+    const double expected = std::exp(x < 0 ? 1. : -1.);
+    check(std::abs(plan.cost - expected) < 1e-14 && plan.cost == c.primal, "powered axial residual");
+    check(plan.status != deblais::Status::optimal || c.optimal(), "unverified powered axial distance");
+  }
+
+  o.p = 0x1p1000;
+  const double zero[] = {0, 0}, point[] = {1, 0x1p-500};
+  const deblais::Cloud A{zero, 1}, B{point, 1};
+  const auto plane = deblais::solve<2>(A, B, o);
+  check(std::abs(plane.cost - std::exp(.5)) < 1e-14 && deblais::certify<2>(A, B, plane).primal == plane.cost,
+        "powered transverse residual");
+
+  // (1-u)^2 + (r-s)^2 = 1 + u^2 - 2*r*s + s^2, since r^2=2*u.
+  // Choosing r*s=u^2 switches the sign of the residual, whose leading
+  // magnitude 2^-1198 lies below binary64. Both objectives are just
+  // on the side of their respective midpoint nearest 1+2^-52.
+  for (bool negative : {false, true}) {
+    const double u = 0x1p-599, r = 0x1p-299, s = negative ? 0x1p-899 : 0.;
+    const double expected = std::nextafter(1., 2.);
+    const double weights[] = {negative ? expected : 1., 0x1p-53};
+    const double x[] = {u, s, 0, u, s, 0}, y[] = {u, s, 1, 1, r, 0};
+    const deblais::Cloud X{x, 2, weights}, Y{y, 2, weights};
+    const auto plan = deblais::solve<3>(X, Y, o);
+    check(plan.cost == expected && deblais::certify<3>(X, Y, plan).primal == expected,
+          "powered arc correction lost before weighting");
+  }
+
+  // The change in the powered price is itself below binary64. Opposite
+  // unit-price shipments cancel, exposing the representable weighted change.
+  const double points[] = {1, 0, 1, 0x1p-800};
+  deblais::Plan signed_plan;
+  signed_plan.p = 0x1p500;
+  signed_plan.source = {0, 0};
+  signed_plan.target = {0, 1};
+  signed_plan.mass = {-0x1p700, 0x1p700};
+  signed_plan.potential_source = {0};
+  signed_plan.potential_target = {0, 0};
+  const auto signed_cost = deblais::certify<2>(A, {points, 2}, signed_plan);
+  check(signed_cost.primal == 0x1p-401 && !signed_cost.optimal(), "underflowed weighted price correction");
+
+  // Cancel the linear terms too: (1+4d)^n - 4(1+d)^n + 3 has
+  // leading coefficient 6n(n-1)d² for d=2^-1530 and n=2^501.
+  const double three[] = {1, 0, 1, 0x1p-765, 1, 0x1p-764};
+  signed_plan.p = 0x1p502;
+  signed_plan.source = {0, 0, 0};
+  signed_plan.target = {0, 1, 2};
+  signed_plan.mass = {3 * 0x1p1020, -0x1p1022, 0x1p1020};
+  signed_plan.potential_target = {0, 0, 0};
+  const auto second = deblais::certify<2>(A, {three, 3}, signed_plan);
+  check(second.primal == 6 * 0x1p-1038 && !second.optimal(), "signed quadratic change in powered shipments");
+}
+
 void underflowedSimplexPrices() {
   const double d = 0x1p-600;
   const double x[] = {0, 0, d, 0}, y[] = {d, 0, 0, 0}, m[] = {0x1p700, 0x1p700};
@@ -412,6 +473,7 @@ int main() {
   poweredNorm();
   geometricCostRange<1>();
   geometricCostRange<2>();
+  poweredUnitResiduals();
   underflowedSimplexPrices();
   simplexPriceRange();
   strictMassTolerance();

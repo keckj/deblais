@@ -292,7 +292,7 @@ namespace deblais {
     }
     if (primal_range && plan.p == 2) {
       r.primal = detail::roundedDyadicRatio(detail::squaredObjective<D>(source, target, plan), detail::DyadicObjective(1));
-    } else if (primal_range) {
+    } else if (primal_range || detail::sensitivePower(plan.p)) {
       const double tiny = std::numeric_limits<double>::min();
       const bool subnormal = std::abs(primal.value()) <= tiny;
       r.primal = detail::roundedGeometricCost<D>(source, target, plan, subnormal);
