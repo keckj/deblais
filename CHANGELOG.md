@@ -56,7 +56,8 @@ the 1.2.0 section below.
   nearly cancel and when only their intermediate product overflows.
 - The squared-cost grid transform now contracts axes before expanding others.
   Its temporary grids stay within the larger input cell count even for two
-  narrow images oriented along different axes.
+  narrow images oriented along different axes. Parallel grid detection also
+  handles coincident coordinates without racing on a shared cell.
 - Local auctions can terminate on clouds with a constant first coordinate.
   Geometric distances with a positive power avoid overflow and underflow
   from squaring coordinates before taking the requested power.

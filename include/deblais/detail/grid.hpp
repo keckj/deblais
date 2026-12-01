@@ -83,11 +83,14 @@ namespace deblais {
           c += (std::size_t)(it - L.axis[d].begin()) * L.stride[d];
         }
         L.cell[i] = (std::int64_t)c;
-        L.point[c] = i;
       }
-      // two points on the same cell: one of them lost its cell
-      for (std::size_t i = 0; i < n; ++i)
-        if (L.point[L.cell[i]] != (std::int64_t)i) return std::nullopt;
+      // Invert the map while checking uniqueness: different points can
+      // occupy the same rounded coordinate, including on an affine grid.
+      for (std::size_t i = 0; i < n; ++i) {
+        auto& point = L.point[L.cell[i]];
+        if (point >= 0) return std::nullopt;
+        point = (std::int64_t)i;
+      }
       return L;
     }
 
