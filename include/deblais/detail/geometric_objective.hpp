@@ -12,7 +12,7 @@
 
 #include "../plan.hpp"
 #include "certificate_power.hpp"
-#include "ordinary_power_objective.hpp"
+#include "signed_power_objective.hpp"
 
 namespace deblais::detail {
 
@@ -24,7 +24,7 @@ namespace deblais::detail {
   };
 
   inline double roundedUnitPowers(DyadicObjective sum, DyadicObjective divisor, std::vector<UnitPowerTerm>& terms,
-                                  double half_p, int tail) {
+                                  double half_p, int tail, bool signed_plan = false) {
     // Combine equal prices before expanding. Opposite shipments on the
     // same route can leave an exact midpoint with no correction at all.
     std::sort(terms.begin(), terms.end(), [](const auto& a, const auto& b) { return a.delta.compare(b.delta) < 0; });
@@ -74,6 +74,8 @@ namespace deblais::detail {
       // At an algebraic equality the two bounds can straddle the same
       // midpoint indefinitely. After more than the binary64 exponent
       // span of guard bits, resolve that last boundary with ties to even.
+      if (signed_plan && k >= std::numeric_limits<double>::max_exponent)
+        return std::numeric_limits<double>::quiet_NaN();
       if (k >= std::numeric_limits<double>::max_exponent &&
           (a == b || std::nextafter(a, std::numeric_limits<double>::infinity()) == b)) {
         std::uint64_t encoding;
@@ -81,6 +83,40 @@ namespace deblais::detail {
         return (encoding & 1) ? b : a;
       }
     }
+  }
+
+  template <int D>
+  double roundedSignedPowerCost(const Cloud& source, const Cloud& target, const Plan& plan) {
+    if (smallPower(plan.p)) return roundedSmallPowerCost<D>(source, target, plan);
+    const DyadicObjective one(1), h(.5 * plan.p), quarter(.25);
+    std::vector<WeightedSquare> routes;
+    bool near_unit = sensitivePower(plan.p);
+    for (std::size_t k = 0; k < plan.size(); ++k) {
+      if (!plan.mass[k]) continue;
+      const auto* x = source.points + std::size_t(plan.source[k]) * D;
+      const auto* y = target.points + std::size_t(plan.target[k]) * D;
+      auto square = dyadicSquaredCost<D>(x, y);
+      if (!square.sign()) continue;
+      if (near_unit) {
+        auto delta = square;
+        delta.add(one, -1);
+        DyadicObjective absolute;
+        absolute.add(delta, delta.sign());
+        near_unit = objectiveProduct(absolute, h).compare(quarter) <= 0;
+      }
+      routes.push_back({std::move(square), DyadicObjective(plan.mass[k])});
+    }
+    if (near_unit) {
+      DyadicObjective sum;
+      std::vector<UnitPowerTerm> terms;
+      for (auto& route : routes) {
+        sum.add(route.mass);
+        route.square.add(one, -1);
+        if (route.square.sign()) terms.push_back({std::move(route.square), std::move(route.mass)});
+      }
+      return roundedUnitPowers(std::move(sum), one, terms, .5 * plan.p, 0, true);
+    }
+    return enclosedSignedObjective(std::move(routes), plan.p);
   }
 
   // Rare path for a subnormal total or an underflowed shipment. Keep

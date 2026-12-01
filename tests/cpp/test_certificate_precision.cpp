@@ -415,6 +415,54 @@ void costlyMarginalRepair() {
   check(valid.primal == 1 && valid.marginal_cost_bound == 0 && valid.optimal(), "exact flow on a feasible forest");
 }
 
+void signedRadicalObjectives() {
+  const double zero[] = {0, 0}, radius = 0x1p850;
+  const double x[] = {radius, radius, 3 * radius, 3 * radius, 1, 0};
+  deblais::Plan q;
+  q.p = 9;
+  q.source = {0, 1, 2};
+  q.target = {0, 0, 0};
+  q.mass = {19683, -1, 1};
+  q.potential_source = {0, 0, 0};
+  q.potential_target = {0};
+  for (bool full : {false, true}) {
+    const auto c = deblais::certify<2>({x, 3}, {zero, 1}, q, full);
+    check(c.primal == 1 && !c.optimal(), "signed rationally proportional radicals");
+  }
+
+  const double s = 1 + 0x1p-40, close[] = {s, 0x1p-150, s, 0};
+  q.p = 0x1p40;
+  q.source = {0, 1};
+  q.target = {0, 0};
+  q.mass = {0x1p256, -0x1p256};
+  q.potential_source = {0, 0};
+  for (bool full : {false, true}) {
+    const auto c = deblais::certify<2>({close, 2}, {zero, 1}, q, full);
+    check(c.primal == 0x1.5bf0a8b14210cp-4 && !c.optimal(), "signed high powers away from unit price");
+  }
+
+  // A tenth difference of (R^2 + k^2*t^2)^20 is positive and exceeds
+  // binary64: its first surviving term is binom(20,5)*10!*R^30*t^10.
+  // An exhausted precision budget must not give an unproved point value.
+  const double R = 0x1p1000, t = std::numeric_limits<double>::denorm_min();
+  std::vector<double> many;
+  q = deblais::Plan();
+  q.p = 40;
+  int choose = 1;
+  for (int k = 0; k <= 10; ++k) {
+    many.insert(many.end(), {R, k * t});
+    q.source.push_back(k);
+    q.target.push_back(0);
+    q.mass.push_back(k % 2 ? -choose : choose);
+    q.potential_source.push_back(0);
+    choose = choose * (10 - k) / (k + 1);
+  }
+  q.potential_target = {0};
+  const auto unresolved = deblais::certify<2>({many.data(), 11}, {zero, 1}, q, false);
+  check(!unresolved.optimal() && (std::isnan(unresolved.primal) ||
+        unresolved.primal == std::numeric_limits<double>::infinity()), "unproved signed result at precision limit");
+}
+
 void ordinaryPowerObjectives() {
   const double x[] = {1, 0x1p-50, 1, 0}, y[] = {0, 0};
   deblais::Plan q;
@@ -474,6 +522,7 @@ int main() {
   poweredCostTails();
   smallPowerObjectives();
   ordinaryPowerObjectives();
+  signedRadicalObjectives();
   localMarginals();
   normalizedMarginalRange();
   pairCostRange();
