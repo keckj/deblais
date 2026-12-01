@@ -51,6 +51,9 @@ the 1.2.0 section below.
   individually. On the line, the merge retains small positive flows and
   checks the returned potentials in linear time after sorting. On unequal
   totals, the monotone merge retains the original target mass ratios.
+- C++ and Python grids round each coordinate after adding the origin to the
+  index times the spacing. This preserves coordinates when the two terms
+  nearly cancel and when only their intermediate product overflows.
 - Local auctions can terminate on clouds with a constant first coordinate.
   Geometric distances with a positive power avoid overflow and underflow
   from squaring coordinates before taking the requested power.
