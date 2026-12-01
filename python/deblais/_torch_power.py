@@ -53,89 +53,114 @@ class _BinaryProduct(torch.autograd.Function):
         return gx, gy, None, gw
 
 
-def _exact_radial_hvp(x, y, direction, mass, p, upstream):
-    """Apply the radial Hessian after cancelling its polynomial numerator exactly."""
-    from decimal import Decimal, localcontext
-    from fractions import Fraction
+def _sum_at_endpoint(raw, indices, n, sign, nonzero, x, y, mass, p, upstream, directions=None):
+    if sign < 0:
+        raw = -raw
+    if indices is None:
+        return raw
+    result = raw.new_zeros(n, raw.shape[1]).index_add(0, indices, raw)
+    # Detect cancellation, overflow or subnormal rounding before the sum.
+    with torch.no_grad():
+        summed = result[indices]
+        low = (raw.abs() < torch.finfo(raw.dtype).tiny) & nonzero & (upstream != 0)
+        # A Hessian contraction has already multiplied and projected each arc.
+        threshold = 1e-8 if directions is None else .01
+        suspect = (~torch.isfinite(summed) | (raw.abs() * threshold > summed.abs()) | low).any(-1)
+    if bool(suspect.any()):
+        from ._torch_reduce import recover_rows
 
-    displacement = [Fraction(a) - Fraction(b) for a, b in zip(x, y)]
-    vector = list(map(Fraction, direction))
-    squared = sum(d*d for d in displacement)
-    if not squared:
-        return [0.] * len(x)
-    # H v = m*p*r**(p-4) * [r²*v + (p-2)*d*(d·v)]. Its bracket
-    # is rational for the input binary floats, including an exact null space.
-    radial = (Fraction(p) - 2) * sum(d*v for d, v in zip(displacement, vector))
-    numerators = [squared*v + d*radial for d, v in zip(displacement, vector)]
-    if not any(numerators):
-        return [0.] * len(x)
-
-    def decimal(q):
-        return Decimal(q.numerator) / Decimal(q.denominator)
-
-    power = Decimal(p)
-    with localcontext() as ctx:
-        # Keep the low digits of a squared norm close to one when a large
-        # power amplifies them. The components above are already cancelled.
-        ctx.prec = 48 + max(0, power.adjusted())
-        factor = Decimal(upstream) * Decimal(mass) * power * decimal(squared)**(power/2 - 2)
-        return [float(factor * decimal(t)) if t else 0. for t in numerators]
+        result = recover_rows(result, indices, suspect, x, y, mass, p, sign, upstream, directions)
+    return result
 
 
 class _RadialGradient(torch.autograd.Function):
-    """Keep the first derivative and evaluate its Jacobian only when requested."""
+    """Apply the coordinate Hessian of the fixed shipments on the second backward."""
 
     @staticmethod
-    def forward(ctx, x, y, gradient, upstream, mantissa, exponent, mass, p):
-        ctx.save_for_backward(x, y, upstream, mantissa, exponent)
+    def forward(ctx, x, y, gx, gy, upstream, mantissa, exponent, mass, p, source, target):
+        ctx.set_materialize_grads(False)
+        ctx.save_for_backward(x, y, upstream, mantissa, exponent, source, target)
         ctx.mass = mass
         ctx.p = p
-        return gradient
+        return gx, gy
 
     @staticmethod
-    def backward(ctx, direction):
-        x, y, upstream, mantissa, exponent = ctx.saved_tensors
-        delta = x - y
-        halve = (~torch.isfinite(delta)).any(-1, keepdim=True)
-        d = torch.where(halve, x * .5 - y * .5, delta)
-        scale = d.detach().abs().amax(-1, keepdim=True)
-        scaled = d / torch.where(scale > 0, scale, torch.ones_like(scale))
-        norm = scaled.square().sum(-1, keepdim=True).sqrt()
-        norm = torch.where(norm > 0, norm, torch.ones_like(norm))
-        unit = scaled / norm
-        products = unit * direction
-        dot = products.sum(-1, keepdim=True)
-        correction = (ctx.p - 2) * dot * unit
-        projection = direction + correction
-        h = _BinaryProduct.apply(projection, mantissa[:, None], exponent[:, None], upstream)
-        if torch.is_grad_enabled():
-            # The saved coefficient is its value at this point. Restore its
-            # dependence on distance for ordinary third and higher derivatives.
-            h = h * (norm / norm.detach()).pow(ctx.p - 2)
+    def backward(ctx, ux, uy):
+        endpoints_x, endpoints_y, upstream, mantissa, exponent, source, target = ctx.saved_tensors
+        x = endpoints_x if source is None else endpoints_x[source]
+        y = endpoints_y if target is None else endpoints_y[target]
+        vx = ux if ux is None or source is None else ux[source]
+        vy = uy if uy is None or target is None else uy[target]
+        directions = (vx, vy)
+        if vx is None:
+            direction = -vy
+        elif vy is None:
+            direction = vx
+        else:
+            direction = vx - vy
+        if ctx.p == 2:
+            h = _BinaryProduct.apply(direction, mantissa[:, None], exponent[:, None], upstream)
+            nonzero = direction != 0
+            suspect = (~torch.isfinite(direction)).any(-1)
+        else:
+            h, nonzero, suspect = _radial_hvp(x, y, direction, ctx.p, mantissa, exponent, upstream)
 
-        with torch.no_grad():
-            tiny = torch.finfo(d.dtype).tiny
-            # Re-evaluate components that lose more than two decimal digits
-            # in either the radial projection or its underlying dot product.
-            cancel = (direction.abs() + correction.abs()) * .01 > projection.abs()
-            lost = ((x != y) & (unit.abs() < tiny)) | (
-                (unit != 0) & (direction != 0) & (products.abs() < tiny)) | (
-                (unit != 0) & (dot != 0) & (correction.abs() < tiny))
-            suspect = (cancel | lost | ~torch.isfinite(h)).any(-1)
-            suspect |= dot.squeeze(-1).abs() < .01 * products.abs().sum(-1)
-            suspect &= (direction != 0).any(-1)
         if bool(suspect.any()):
-            from ._torch_reduce import _RoundedValue
+            from ._torch_reduce import _RoundedValue, _hessian_sum
 
             with torch.no_grad():
-                xs, ys, vs = (v[suspect].cpu().numpy() for v in (x, y, direction))
+                xs, ys = (v[suspect].cpu().numpy() for v in (x, y))
+                vectors = [v[suspect].cpu().numpy() if v is not None else None for v in directions]
                 masses = ctx.mass[suspect.cpu().numpy()]
+                values = []
                 weight = upstream.item()
-                values = [_exact_radial_hvp(a, b, v, m, ctx.p, weight) for a, b, v, m in zip(xs, ys, vs, masses)]
+                for i, m in enumerate(masses):
+                    pair = [v[i:i+1] if v is not None else None for v in vectors]
+                    values.append(_hessian_sum(xs[i:i+1], ys[i:i+1], pair, [m], ctx.p, weight))
                 values = torch.as_tensor(np.asarray(values), device=x.device)
             h = h.index_copy(0, torch.where(suspect)[0], _RoundedValue.apply(h[suspect], values))
-        # gradient carries the dependence on the incoming scalar loss weight.
-        return h, -h, direction, None, None, None, None, None
+            nonzero = nonzero | suspect[:, None]
+
+        def accumulate(indices, n, sign):
+            return _sum_at_endpoint(h, indices, n, sign, nonzero, x, y, ctx.mass, ctx.p, upstream, directions)
+
+        gx = accumulate(source, len(endpoints_x), 1) if ctx.needs_input_grad[0] else None
+        gy = accumulate(target, len(endpoints_y), -1) if ctx.needs_input_grad[1] else None
+        # The input gradients carry the dependence on the incoming scalar loss weight.
+        return gx, gy, ux, uy, None, None, None, None, None, None, None
+
+
+def _radial_hvp(x, y, direction, p, mantissa, exponent, upstream):
+    delta = x - y
+    halve = (~torch.isfinite(delta)).any(-1, keepdim=True)
+    d = torch.where(halve, x * .5 - y * .5, delta)
+    scale = d.detach().abs().amax(-1, keepdim=True)
+    scaled = d / torch.where(scale > 0, scale, torch.ones_like(scale))
+    norm = scaled.square().sum(-1, keepdim=True).sqrt()
+    norm = torch.where(norm > 0, norm, torch.ones_like(norm))
+    unit = scaled / norm
+    products = unit * direction
+    dot = products.sum(-1, keepdim=True)
+    correction = (p - 2) * dot * unit
+    projection = direction + correction
+    h = _BinaryProduct.apply(projection, mantissa[:, None], exponent[:, None], upstream)
+    if torch.is_grad_enabled():
+        # The saved coefficient is its value at this point. Restore its
+        # dependence on distance for ordinary third and higher derivatives.
+        h = h * (norm / norm.detach()).pow(p - 2)
+
+    with torch.no_grad():
+        tiny = torch.finfo(d.dtype).tiny
+        # Re-evaluate components that lose more than two decimal digits
+        # in either the radial projection or its underlying dot product.
+        cancel = (direction.abs() + correction.abs()) * .01 > projection.abs()
+        lost = ((x != y) & (unit.abs() < tiny)) | (
+            (unit != 0) & (direction != 0) & (products.abs() < tiny)) | (
+            (unit != 0) & (dot != 0) & (correction.abs() < tiny))
+        suspect = (cancel | lost | ~torch.isfinite(h)).any(-1)
+        suspect |= dot.squeeze(-1).abs() < .01 * products.abs().sum(-1)
+        suspect &= (direction != 0).any(-1)
+    return h, (projection != 0) & (mantissa[:, None] != 0), suspect
 
 
 class _PoweredVariation(torch.autograd.Function):
@@ -166,7 +191,7 @@ class _PoweredVariation(torch.autograd.Function):
         ay = y if target is None else y[target]
         delta = ax - ay
         absolute_line = ctx.p == 1 and delta.shape[1] == 1
-        radial_graph = torch.is_grad_enabled() and ctx.p != 2 and not absolute_line
+        radial_graph = torch.is_grad_enabled() and not absolute_line
         if absolute_line:
             # The derivative of |x-y| is locally constant. Form it directly
             # so higher derivatives do not subtract two terms of order 1/r.
@@ -178,7 +203,7 @@ class _PoweredVariation(torch.autograd.Function):
                 gradient = delta.sign() * mantissa[:, None] * upstream
         elif exponent is None and not upstream.requires_grad and bool(torch.isfinite(delta).all() & (upstream == 1)):
             diff = delta
-            gradient = diff * mantissa[:, None]
+            gradient = (diff.detach() if radial_graph else diff) * mantissa[:, None]
         else:
             if exponent is None:
                 mantissa, exponent = torch.frexp(mantissa)
@@ -189,28 +214,19 @@ class _PoweredVariation(torch.autograd.Function):
             scaled_exponent = exponent[:, None] + halve.to(exponent.dtype)
             gradient = _BinaryProduct.apply(diff.detach() if radial_graph else diff, mantissa[:, None],
                                             scaled_exponent, upstream)
-        if radial_graph:
-            gradient = _RadialGradient.apply(ax, ay, gradient, upstream, mantissa, exponent, ctx.mass, ctx.p)
 
         def accumulate(indices, n, sign):
-            raw = gradient if sign == 1 else -gradient
             if indices is None:
-                return raw
-            result = gradient.new_zeros(n, gradient.shape[1]).index_add(0, indices, raw)
-            # Detect significant cancellation, overflow or rounding to a
-            # subnormal before the sum. Most rows stay entirely on device.
-            with torch.no_grad():
-                summed = result[indices]
-                low = (raw.abs() < torch.finfo(raw.dtype).tiny) & (diff != 0) & (mantissa[:, None] != 0) & (upstream != 0)
-                suspect = (~torch.isfinite(summed) | (raw.abs() * 1e-8 > summed.abs()) | low).any(-1)
-            if bool(suspect.any()):
-                from ._torch_reduce import recover_rows
-
-                result = recover_rows(result, indices, suspect, ax, ay, ctx.mass, ctx.p, sign, upstream)
-            return result
+                return gradient if sign == 1 else -gradient
+            nonzero = (diff != 0) & (mantissa[:, None] != 0)
+            return _sum_at_endpoint(gradient, indices, n, sign, nonzero, ax, ay, ctx.mass, ctx.p, upstream)
 
         gx = accumulate(source, x.shape[0], 1) if ctx.needs_input_grad[0] else None
         gy = accumulate(target, y.shape[0], -1) if ctx.needs_input_grad[1] else None
+        if radial_graph:
+            if exponent is None:
+                mantissa, exponent = torch.frexp(mantissa)
+            gx, gy = _RadialGradient.apply(x, y, gx, gy, upstream, mantissa, exponent, ctx.mass, ctx.p, source, target)
         return gx, gy, None, None, None, None
 
 

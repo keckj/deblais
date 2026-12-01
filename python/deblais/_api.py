@@ -175,7 +175,10 @@ class Plan:
     :ivar cost: transport objective \(\sum_k \mathrm{mass}_k C_{\mathrm{source}_k,\mathrm{target}_k}\).
         For PyTorch the supported gradients depend on the input. Geometric
         costs support point gradients, dense costs support cost-entry gradients,
-        and mass gradients require potentials. Balanced mass variations use
+        and mass gradients require potentials. Second coordinate derivatives
+        use the returned shipments held fixed. They describe the objective
+        locally wherever that coupling stays optimal and the arc costs are
+        twice differentiable. Balanced mass variations use
         the dual potentials. When the solver rescales the target marginal,
         its gradients include the derivative of that rescaling.
     :ivar source: indices of the source points of the arcs (int64).
