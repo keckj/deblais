@@ -490,26 +490,16 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
     double = dict(device=ref.device, dtype=torch.float64)
     if any(_is_torch(v) and v.requires_grad for v in (x, y)):
         if p is None:  # dense cost entries
+            arc_mass = torch.as_tensor(r["mass"], **double)
             prices = x[src, tgt].to(**double)
+            variation = ((prices - prices.detach()) * arc_mass).sum()
         else:
-            tx = torch.as_tensor(_torch_input(x), **double).reshape(shape[0], -1)
-            ty = torch.as_tensor(y if _is_torch(y) else py, **double).reshape(py.shape)
-            delta = tx[src] - ty[tgt]
-            if p == 2:
-                prices = delta.square().sum(-1)
-            else:
-                # Scale each arc before squaring: its requested cost can be finite
-                # even when its squared norm overflows or underflows in double.
-                scale = delta.detach().abs().amax(dim=-1)
-                nonzero = scale > 0
-                scale = torch.where(nonzero, scale, torch.ones_like(scale))
-                unit_sq = (delta / scale[:, None]).square().sum(-1)
-                # Select a finite derivative at coincident points, also for p <= 1.
-                unit_sq = torch.where(nonzero, unit_sq, torch.ones_like(unit_sq))
-                radius = scale * unit_sq.sqrt()
-                prices = torch.where(nonzero, radius.pow(p), torch.zeros_like(scale))
-        arc_mass = torch.as_tensor(r["mass"], **double)
-        cost = cost + ((prices - prices.detach()) * arc_mass).sum().to(dtype)
+            tx = torch.as_tensor(_torch_input(x), **double).reshape(shape[0], -1)[src]
+            ty = torch.as_tensor(y if _is_torch(y) else py, **double).reshape(py.shape)[tgt]
+            from ._torch_power import geometric_variation
+
+            variation = geometric_variation(tx, ty, r["mass"], p)
+        cost = cost + variation.to(dtype)
     if any(_is_torch(v) and v.requires_grad for v in (a, b)):
         if f is None:
             raise ValueError("deblais: mass gradients need potentials=True")
