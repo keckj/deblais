@@ -106,8 +106,17 @@ changes.
 The rule above was measured for the squared Euclidean cost, \(p = 2\), and
 the automatic mode applies it to every exponent (except `line` with
 \(p < 1\), where the closed form does not hold and the simplex runs
-instead). Only \(p = 2\) keeps the single precision filter of the pricing;
-the other exponents compute every candidate cost in double precision.
+instead). Only \(p = 2\) uses the single-precision filter when comparing
+candidate arcs.
+
+For \(0 < p \le 2^{-12}\), positive distances can have nearly identical
+prices. The simplex subtracts their common constant when comparing routes
+and handles coincident points separately. It checks the resulting basis in
+the original cost units and increases precision on ambiguous cycles. This
+check can examine every source–target pair, including when the initial
+plan already has optimal cost. A resolved basis receives a full check of
+the physical dual prices, even when `potentials=False` omits them from the
+returned plan.
 
 Very large exponents amplify rounding in distances close to one. For
 \(p > 1024\), the geometric solver recomputes the shipped costs from the
@@ -120,7 +129,7 @@ price per unit exceeds the range of a double. If the working simplex fails
 to recover the required flows or the resulting objective overflows, the
 solver can run a simplex pass that stores price exponents separately and
 computes the available flow on each cut exactly.
-The solver checks the dual against the original prices on
+For very large exponents, the solver checks the dual against the original prices on
 problems with at most one million source–target pairs when potentials are
 available. Check `plan.status` before using the objective as an optimum.
 
