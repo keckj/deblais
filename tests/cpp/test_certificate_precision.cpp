@@ -38,6 +38,66 @@ void gaugeInvariance() {
   check(deblais::certify<1>({x, 1, one}, {x, 1, three}, p).optimal(0), "rounded target rescaling");
 }
 
+void implicitProbabilities() {
+  const double x[] = {0, 0, 0}, y[] = {1, 1, 1, 1, 1}, ones[] = {1, 1, 1, 1, 1};
+  deblais::Plan p;
+  p.source = {0, 1, 2};
+  p.target = {0, 0, 0};
+  p.mass.assign(3, 1. / 3);
+  p.potential_source.assign(3, 1);
+  p.potential_target = {0};
+  for (bool full : {false, true}) {
+    // The three binary64 shipments sum to 1 - 2^-54, while the
+    // requested masses are exactly 1/3 per source and 1 at the target.
+    const auto c = deblais::certify<1>({x, 3}, {y, 1, ones}, p, full);
+    check(c.primal == 1 && c.dual == 1 && c.gap == 0x1p-54, "implicit probability objective residual");
+    check(c.marginal_error == 0x1p-54 && c.local_marginal_error == 0x1p-54, "implicit probability residual");
+    check(!c.optimal(0) && c.optimal(), "implicit probability strict verdict");
+    if (full) {
+      check(c.feasible_gap == c.gap && c.dual_violation == 0 && c.marginal_cost_bound == c.gap,
+            "implicit probability full diagnostics");
+    } else {
+      check(std::isnan(c.feasible_gap) && std::isnan(c.dual_violation) && std::isnan(c.marginal_cost_bound),
+            "implicit probability partial diagnostics");
+    }
+  }
+
+  p.source.clear();
+  p.target.clear();
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 5; ++j) {
+      p.source.push_back(i);
+      p.target.push_back(j);
+    }
+  p.potential_target.assign(5, 0);
+  for (bool implicit_source : {false, true}) {
+    for (bool implicit_target : {false, true}) {
+      const double total = implicit_source ? 1 : 3;
+      p.mass.assign(15, total / 16);
+      const auto c = deblais::certify<1>({x, 3, implicit_source ? nullptr : ones},
+                                         {y, 5, implicit_target ? nullptr : ones}, p);
+      // Rows contain 5/16 and columns 3/16 of the requested total.
+      check(c.primal == total * 15 / 16 && c.dual == total, "normalized uniform objectives");
+      check(c.marginal_error == 1. / 48 && c.local_marginal_error == 1. / 16, "normalized uniform marginals");
+      check(c.gap == 1. / 15 && c.feasible_gap == c.gap && c.marginal_cost_bound == c.gap && c.dual_violation == 0,
+            "normalized uniform cost and dual repairs");
+    }
+  }
+
+  // At prices (1,1,4), restoring 1/3 on each forest edge costs 1/2
+  // above the reported 3/2. Bounding all prices by the squared diameter
+  // would give an extra cost of 9/4.
+  const double forest[] = {0, 0, 3};
+  p.source = {0, 1, 2};
+  p.target = {0, 0, 0};
+  p.mass.assign(3, .25);
+  p.potential_source = {1, 1, 4};
+  p.potential_target = {0};
+  const auto repaired = deblais::certify<1>({forest, 3}, {y, 1}, p);
+  check(repaired.primal == 1.5 && repaired.dual == 2 && repaired.marginal_cost_bound == 1. / 3,
+        "implicit forest repair units");
+}
+
 void objectiveTails() {
   const double r = 0x1p40, x[] = {0, r}, y[] = {r + 1, 0}, a[] = {1, 1};
   deblais::Plan p;
@@ -174,6 +234,7 @@ void costlyMarginalRepair() {
 int main() {
   costlyMarginalRepair();
   gaugeInvariance();
+  implicitProbabilities();
   objectiveTails();
   poweredCostTails();
   localMarginals();

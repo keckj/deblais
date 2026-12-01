@@ -152,7 +152,8 @@ namespace deblais {
       v.addScaled(enclosedCost(i, j).lower, -1);
       return v;
     };
-    const auto mass = [](const Cloud& c, std::size_t i) { return c.masses ? c.masses[i] : 1.0 / (double)c.size; };
+    const auto weight = [](const Cloud& c, std::size_t i) { return c.masses ? c.masses[i] : 1.; };
+    const long double source_divisor = source.masses ? 1 : n1;
 
     const auto relative = [](long double value, long double denominator) {
       const double result = (double)(value / denominator);
@@ -162,18 +163,21 @@ namespace deblais {
 
     Certificate r;
     Sum total_a, total_b;
-    for (std::size_t i = 0; i < n1; ++i) total_a.add(mass(source, i));
-    for (std::size_t j = 0; j < n2; ++j) total_b.add(mass(target, j));
+    for (std::size_t i = 0; i < n1; ++i) total_a.add(weight(source, i));
+    for (std::size_t j = 0; j < n2; ++j) total_b.add(weight(target, j));
     if (!(total_a.value() > 0 && total_b.value() > 0))
       throw std::invalid_argument("deblais: certify() requires a positive total mass on both sides");
 
-    // The target marginal is b_j A/B. Work with numerators over B, so a
-    // rounded ratio cannot break gauge invariance. Cancel B for equal totals.
+    // With raw weights a,b and their totals A,B, physical row and column
+    // masses are a_i/d and b_j A/(B d). An implicit source has d=n and
+    // unit weights. The implicit target divisor cancels in normalization.
     Sum imbalance = total_a;
     imbalance.addScaled(total_b, -1);
     const bool balanced = imbalance.value() == 0;
     const Sum source_scale = balanced ? Sum(1) : total_b;
     const Sum target_scale = balanced ? Sum(1) : total_a;
+    Sum flow_scale;
+    flow_scale.addScaled(source_scale, source_divisor);
     const auto marginal = [&](long double error, long double expected, long double total) {
       r.marginal_error = std::max(r.marginal_error, relative(error, total));
       if (error > 0)
@@ -195,27 +199,29 @@ namespace deblais {
       primal_uncertainty.product(arc.width, std::abs(plan.mass[k]));
       if (plan.mass[k] < 0) r.marginal_error = std::numeric_limits<double>::infinity();
     }
-    const long double total = total_a.value(), denominator = source_scale.value();
+    const long double total = total_a.value(), scaled_total = total * source_scale.value(), denominator = flow_scale.value();
     for (std::size_t i = 0; i < n1; ++i) {
-      const double a = mass(source, i);
-      row[i].add(-a);
-      if (row[i].value() < 0) row_deficit.addScaled(row[i], -1);
-      marginal(std::abs(row[i].value()), a, total);
+      const double a = weight(source, i);
+      Sum residual(-a);
+      residual.addScaled(row[i], source_divisor);
+      const long double error = residual.value();
+      if (error < 0) row_deficit.addScaled(residual, -1);
+      marginal(std::abs(error), a, total);
       source_dual.product(a, plan.potential_source[i]);
     }
     for (std::size_t j = 0; j < n2; ++j) {
-      const double b = mass(target, j);
+      const double b = weight(target, j);
       Sum residual;
-      residual.addProduct(col[j], source_scale);
+      residual.addProduct(col[j], flow_scale);
       residual.addScaled(target_scale, -b);
       if (residual.value() > 0) col_surplus.addScaled(residual, 1);
-      marginal(std::abs(residual.value()), b * target_scale.value(), total * denominator);
+      marginal(std::abs(residual.value()), b * target_scale.value(), scaled_total);
       target_dual.product(b, plan.potential_target[j]);
     }
     Sum dual, difference;
     dual.addProduct(source_dual, source_scale);
     dual.addProduct(target_dual, target_scale);
-    difference.addProduct(primal, source_scale);
+    difference.addProduct(primal, flow_scale);
     const long double scaled_primal = difference.value();
     const long double scale = scaled_primal > 0 ? scaled_primal : denominator;
     difference.addScaled(dual, -1);
@@ -265,7 +271,7 @@ namespace deblais {
       if (best == n2) return -std::numeric_limits<long double>::infinity();
       const Sum violation = exactViolation(i, best);
       const long double value = violation.value();
-      if (value > 0) repairs[i].addScaled(violation, mass(source, i));
+      if (value > 0) repairs[i].addScaled(violation, weight(source, i));
       return value;
     };
     const auto finish = [&]() {
@@ -306,10 +312,10 @@ namespace deblais {
           // arcs. Bound the exact cost change using each arc's price interval.
           Sum corrected;
           const bool feasible = detail::normalizedForestFlows(n1, n2, plan.source, plan.target,
-              [&](std::size_t i) { return mass(source, i); }, [&](std::size_t j) { return mass(target, j); },
+              [&](std::size_t i) { return weight(source, i); }, [&](std::size_t j) { return weight(target, j); },
               false, [&](std::size_t k, const Sum& flow, long double) {
                 Sum delta = flow;
-                delta.addScaled(source_scale, -plan.mass[k]);
+                delta.addScaled(flow_scale, -plan.mass[k]);
                 const auto arc = enclosedCost(plan.source[k], plan.target[k]);
                 corrected.addProduct(arc.lower, delta);
                 if (delta.value() > 0) corrected.addScaled(delta, arc.width);
@@ -350,7 +356,7 @@ namespace deblais {
             best_value = best.value();
           }
         }
-        if (best_value > 0) repairs[i].addScaled(best, mass(source, i));
+        if (best_value > 0) repairs[i].addScaled(best, weight(source, i));
         worst = std::max(worst, best_value);
         largest = std::max(largest, enclosedCost(i, far).lower.value());
       }
