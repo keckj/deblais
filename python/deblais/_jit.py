@@ -23,7 +23,7 @@ import weakref
 import numpy as np
 
 from . import _core
-from ._api import Plan, _inputs, _is_torch, _plan
+from ._api import Plan, _common_settings, _inputs, _is_torch, _option_scalar, _plan
 
 
 _SQUARED = """[](const double* x, const double* y) {
@@ -65,8 +65,9 @@ def symbols(dim: int, backend: str = "sympy") -> tuple[np.ndarray, np.ndarray]:
     these symbols directly to `solve_jit`, for example
     ``cost=((u - v)**2).sum()`` after ``u, v = deblais.symbols(2)``.
     """
-    if isinstance(dim, (bool, np.bool_)) or operator.index(dim) < 1:
-        raise ValueError("deblais: dim must be a positive integer")
+    dim = _option_scalar(dim)
+    if isinstance(dim, (bool, np.bool_)) or not 1 <= operator.index(dim) <= np.iinfo(np.intc).max:
+        raise ValueError("deblais: dim must fit in a positive C++ int")
     if backend not in ("sympy", "symox"):
         raise ValueError("deblais: backend must be 'sympy' or 'symox'")
     try:
@@ -240,6 +241,7 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
     Marginals and return values follow `solve`. Custom native costs support
     PyTorch mass gradients; coordinate gradients require the default cost.
     """
+    settings = _common_settings(flows, threads, potentials, mass_tolerance)
     px, py, ma, mb = _inputs(x, y, a, b, jit=True)
     n, dim = px.shape
     m = py.shape[0]
@@ -253,5 +255,5 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
     cache = _cache_dir()
     with _locked_cache(cache, exclusive=False):
         kernel = _load(dim, source, os.environ.get("CXX", "c++"), cache)
-    r = _core.solve_jit(px, py, ma, mb, dim, kernel.address, flows, int(threads), bool(potentials), float(mass_tolerance))
+    r = _core.solve_jit(px, py, ma, mb, dim, kernel.address, *settings)
     return _plan(r, x, y, a, b, (n, m), py, 2.0 if cost is None else None, (ma, mb))

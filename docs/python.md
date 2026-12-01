@@ -13,7 +13,8 @@ Coordinates, masses, matrix prices, grid axes and projection labels take real sc
 values. NumPy records with a single scalar field use that field, including nested
 one-field records. For multi-field records, pass the desired field explicitly,
 such as `samples["height"]`. Complex, datetime and timedelta arrays require an
-explicit conversion to the real quantity you intend to use.
+explicit conversion to the real quantity you intend to use. Numerical options
+such as the cost exponent, mass tolerance and thread count also take real scalars.
 
 ::: deblais.solve
 
