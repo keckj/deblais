@@ -409,6 +409,19 @@ void simplexPriceRange() {
   }
 }
 
+void smallPowerShipments() {
+  const double x[] = {1.5, 2}, y[] = {0}, a[] = {1, 0x1p-53}, b[] = {1};
+  deblais::Options o;
+  o.p = 0x1p-100;
+  o.threads = 1;
+  o.flows = deblais::Flows::real;
+  for (auto orientation : {deblais::Orientation::as_given, deblais::Orientation::swapped}) {
+    o.orientation = orientation;
+    const auto q = deblais::solve<1>({x, 2, a}, {y, 1, b}, o);
+    check(q.cost == std::nextafter(1., 2.) && q.size() == 2, "small-power physical shipment rounding");
+  }
+}
+
 void separatedPoweredRoutes() {
   deblais::Options o;
   o.threads = 1;
@@ -652,6 +665,7 @@ int main() {
   geometricCostRange<2>();
   poweredUnitResiduals();
   weightedUnitMidpoints();
+  smallPowerShipments();
   underflowedSimplexPrices();
   simplexPriceRange();
   separatedPoweredRoutes();
