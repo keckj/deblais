@@ -236,6 +236,94 @@ void poweredUnitResiduals() {
   check(second.primal == 6 * 0x1p-1038 && !second.optimal(), "signed quadratic change in powered shipments");
 }
 
+void weightedUnitMidpoints() {
+  deblais::Options o;
+  o.p = 0x1p90;
+  o.threads = 1;
+  for (int exponent : {-500, -1021}) {
+    const double base = std::ldexp(1., exponent);
+    const double weights[] = {base, std::ldexp(base, -53)};
+    for (double d : {-0x1p-740, 0x1p-740}) {
+      const double x[] = {d, 0, d, 0}, y[] = {d, 1, 1, 0};
+      const deblais::Cloud X{x, 2, weights}, Y{y, 2, weights};
+      const auto plan = deblais::solve<2>(X, Y, o);
+      const double expected = d < 0 ? std::nextafter(base, 1.) : base;
+      check(plan.cost == expected && deblais::certify<2>(X, Y, plan).primal == expected,
+            "a weighted change from unit price did not resolve the midpoint");
+    }
+  }
+
+  deblais::Plan plan;
+  plan.p = o.p;
+  plan.potential_source = {0};
+  plan.potential_target = {0, 0};
+  for (double d : {-0x1p-590, 0x1p-590}) {
+    const double x[] = {d, 0}, y[] = {d, 1, 1, 0};
+    const deblais::Cloud X{x, 1}, Y{y, 2};
+    for (double sign : {-1., 1.}) {
+      // The signed price difference times 2^-575 has magnitude just
+      // above half a subnormal for d < 0 and just below it for d > 0.
+      plan.source = {0, 0};
+      plan.target = {0, 1};
+      plan.mass = {-sign * 0x1p-575, sign * 0x1p-575};
+      const double small = d < 0 ? sign * std::numeric_limits<double>::denorm_min() : -sign * 0.;
+      const auto low = deblais::certify<2>(X, Y, plan, false);
+      check(low.primal == small && std::signbit(low.primal) == std::signbit(small),
+            "signed weighted change at half a subnormal");
+
+      // Start at the overflow midpoint and add the same signed price
+      // difference. The partial base sum can overflow before the change.
+      const double max = std::numeric_limits<double>::max();
+      plan.source = {0, 0, 0, 0};
+      plan.target = {0, 0, 0, 1};
+      plan.mass = {sign * max, sign * 0x1p970, -sign * 0x1p-575, sign * 0x1p-575};
+      const auto high = deblais::certify<2>(X, Y, plan, false);
+      check(high.primal == sign * (d < 0 ? std::numeric_limits<double>::infinity() : max),
+            "signed weighted change at the overflow midpoint");
+    }
+  }
+
+  // The competing shipment on the last route lies below binary64
+  // range. Its magnitude determines which change wins at the midpoint.
+  const double d = 0x1p-740, pair[] = {d, 0, 0, 0}, targets[] = {d, 1, 1, 0, .5, 0};
+  plan.p = 2049;
+  plan.source = {0, 0, 1};
+  plan.target = {0, 1, 2};
+  plan.potential_source = {0, 0};
+  plan.potential_target = {0, 0, 0};
+  for (double sign : {-1., 1.}) {
+    for (int exponent : {700, 900}) {
+      plan.mass = {sign * 0x1p-500, sign * 0x1p-553, std::ldexp(sign, exponent)};
+      const auto mixed = deblais::certify<2>({pair, 2}, {targets, 3}, plan, false);
+      check(mixed.primal == sign * (exponent == 700 ? 0x1p-500 : std::nextafter(0x1p-500, 1.)),
+            "underflowed competing shipment at a unit-price midpoint");
+    }
+  }
+
+  // The departure from unit radius spans several ulps. Subtract the
+  // two shipments before rounding 1 - (1-3*2^-51)^1025.5.
+  const double offsets[] = {0, 3 * 0x1p-51}, endpoint = 1.;
+  plan.p = 1025.5;
+  plan.source = {0, 1};
+  plan.target = {0, 0};
+  plan.mass = {1, -1};
+  plan.potential_target = {0};
+  const auto fractional = deblais::certify<1>({offsets, 2}, {&endpoint, 1}, plan, false);
+  check(fractional.primal == 0x1.808ffffffedf7p-40, "signed near-unit noninteger power");
+
+  // Weights cancel the constant, linear and quadratic terms of (1+i²d)^n.
+  // The leading cubic is 60*n*(n-1)*(n-2)*d³ with d=2^-600.
+  const double r = 0x1p-300, x[] = {0, 0}, y[] = {1, 0, 1, r, 1, 2 * r, 1, 3 * r};
+  plan.p = 0x1p91;
+  plan.potential_source = {0};
+  plan.source = {0, 0, 0, 0};
+  plan.target = {0, 1, 2, 3};
+  plan.mass = {-10 * 0x1p500, 15 * 0x1p500, -6 * 0x1p500, 0x1p500};
+  plan.potential_target = {0, 0, 0, 0};
+  const auto cubic = deblais::certify<2>({x, 1}, {y, 4}, plan, false);
+  check(cubic.primal == 60 * 0x1p-1030, "cancelled weighted unit-price corrections");
+}
+
 void underflowedSimplexPrices() {
   const double d = 0x1p-600;
   const double x[] = {0, 0, d, 0}, y[] = {d, 0, 0, 0}, m[] = {0x1p700, 0x1p700};
@@ -516,6 +604,7 @@ int main() {
   geometricCostRange<1>();
   geometricCostRange<2>();
   poweredUnitResiduals();
+  weightedUnitMidpoints();
   underflowedSimplexPrices();
   simplexPriceRange();
   strictMassTolerance();

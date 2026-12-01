@@ -67,6 +67,15 @@ namespace deblais::detail {
       return result;
     }
 
+    // Scale even when the result lies outside the floating-point exponent range.
+    DyadicObjective shifted(int exponent) const {
+      const int pos = exponent / bits - (exponent % bits < 0);
+      const auto factor = std::int64_t{1} << (exponent - pos * bits);
+      DyadicObjective result;
+      for (const auto& [i, digit] : digits_) result.addDigit(i + pos, digit * factor);
+      return result;
+    }
+
     int sign() const { return digits_.empty() ? 0 : (digits_.rbegin()->second > 0 ? 1 : -1); }
 
     void add(const DyadicObjective& other, int sign = 1) {
