@@ -400,6 +400,71 @@ def test_rescaled_mass_gradients(method, implicit):
         assert (m.grad @ m.detach()).item() == pytest.approx(expected, abs=1e-12)
 
 
+@pytest.mark.parametrize("method", ["dense", "csr", "jit"])
+def test_normalized_signed_mass_gradients_are_permutation_invariant(method):
+    for order in ([0, 1, 2], [0, 2, 1]):
+        prices = np.array([-1e16, -1., 1e16])[order]
+        a = torch.tensor([3.75], dtype=torch.float64, requires_grad=True)
+        b = torch.ones(3, dtype=a.dtype, requires_grad=True)
+        if method == "jit":
+            plan = deblais.solve_jit([0.], prices, a, b, cost="[](auto x, auto y){ return y[0]; }",
+                                     mass_tolerance=.3)
+        else:
+            cost = prices[None, :]
+            if method == "csr":
+                cost = pytest.importorskip("scipy.sparse").csr_matrix(cost)
+            plan = deblais.solve_matrix(cost, a, b, mass_tolerance=.3)
+        ga, gb = torch.autograd.grad(plan.cost, (a, b))
+        assert plan.cost.item() == -1.25
+        assert ga.item() == pytest.approx(-1/3, rel=1e-14)
+        expected = b.new_tensor([-1.25e16, -5/6, 1.25e16])[order]
+        torch.testing.assert_close(gb, expected, rtol=2e-15, atol=0)
+
+
+def test_normalized_mass_gradient_keeps_weight_times_price():
+    a = torch.tensor([1.25e200], dtype=torch.float64, requires_grad=True)
+    b = torch.tensor([1e-200, 1e200], dtype=a.dtype, requires_grad=True)
+    plan = deblais.solve_matrix([[1e200, 0.]], a, b, mass_tolerance=.3)
+    ga, gb = torch.autograd.grad(plan.cost, (a, b))
+    assert ga.item() == pytest.approx(1e-200, rel=2e-15, abs=0)
+    torch.testing.assert_close(gb, b.new_tensor([1.25e200, -1.25e-200]), rtol=2e-15, atol=0)
+
+
+@pytest.mark.parametrize("binary64", [False, True])
+def test_normalized_mass_gradient_keeps_centered_dual_residuals(monkeypatch, binary64):
+    from deblais import _api
+
+    if binary64:
+        monkeypatch.setattr(_api.np, "longdouble", np.float64)
+    # This mean is 1e16 + 1 and has no binary64 representation. Combining
+    # the source or target potential with the rounded mean would lose a unit.
+    f = np.array([-1e16, 1e16])
+    g = np.array([1e16, 1e16 + 2.])
+    ga, gb = _api._mass_gradients(f, g, np.array([.6, .65]), None)
+    np.testing.assert_array_equal(ga, [1., 2e16])
+    np.testing.assert_array_equal(gb, [-1.25, 1.25])
+    # Division by the target total can also put the mean below binary64
+    # before the source-to-target ratio restores a finite derivative.
+    ga, gb = _api._mass_gradients(np.array([0.]), np.array([1., 0.]),
+                                  np.array([1e300]), np.array([1e-300, 1e100]))
+    np.testing.assert_allclose(gb, [1e200, -1e-200], rtol=3e-15, atol=0)
+
+
+def test_mass_gradient_balanced_roundoff_convention():
+    from deblais import _api
+
+    f, g = np.array([0.]), np.array([4.])
+    for ulps in (1, 4, 5, 12):
+        b = np.array([1. + ulps * np.finfo(float).eps])
+        ga, gb = _api._mass_gradients(f, g, None, b)
+        if ulps <= 4:
+            np.testing.assert_array_equal(ga, f)
+            np.testing.assert_array_equal(gb, g)
+        else:
+            np.testing.assert_array_equal(ga, [4.])
+            np.testing.assert_array_equal(gb, [0.])
+
+
 def test_gradient_descent_reaches_the_target():
     g = torch.Generator().manual_seed(3)
     x = torch.rand(200, 2, generator=g, dtype=torch.float64).requires_grad_(True)
