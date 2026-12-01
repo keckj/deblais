@@ -409,6 +409,53 @@ void simplexPriceRange() {
   }
 }
 
+void separatedPoweredRoutes() {
+  deblais::Options o;
+  o.threads = 1;
+  for (auto orientation : {deblais::Orientation::as_given, deblais::Orientation::swapped}) {
+    o.orientation = orientation;
+    // The true cost scale is set by the four one-unit shipments. The
+    // price of the unused seven-unit route cannot fit into binary64.
+    o.p = 1000;
+    o.potentials = false;
+    const double x[] = {0, 0, 2, 0, 4, 0, 6, 0}, y[] = {7, 0, 5, 0, 3, 0, 1, 0};
+    const auto shifted = deblais::solve<2>({x, 4}, {y, 4}, o);
+    check(shifted.cost == 1, "unused far route hid a finite powered assignment");
+
+    o.p = 3;
+    o.potentials = true;
+    const double far[] = {0, 0, 0x1p342, 0, 0x1p742, 0};
+    const double mass[] = {1, 1, 1};
+    const auto identity = deblais::solve<2>({far, 3, mass}, {far, 3, mass}, o);
+    check(identity.cost == 0 && identity.status == deblais::Status::optimal, "artificial nonzero identity route");
+
+    // The rounded squared norms of all four routes are one. Their actual
+    // powered prices are one on the diagonal and approximately exp(.5) off it.
+    o.p = 0x1p100;
+    const double d = 0x1p-50, left[] = {0, 0, 0, d}, right[] = {1, 0, 1, d};
+    const double weights[] = {1, 1};
+    const deblais::Cloud X{left, 2, weights}, Y{right, 2, weights};
+    const auto near = deblais::solve<2>(X, Y, o);
+    check(near.cost == 2 && near.mass.size() == 2 && deblais::certify<2>(X, Y, near).optimal(),
+          "lost a powered price difference near unit radius");
+
+    // The projections on each coordinate can cross between separated
+    // clusters. All supplies have a distinct nearby target at radius sqrt(.5).
+    o.p = 1000;
+    const double grid[] = {0, 0, 0, 10, 10, 0, 10, 10};
+    const double displaced[] = {9.5, 9.5, .5, 9.5, 10.5, .5, -.5, .5};
+    const auto matched = deblais::solve<2>({grid, 4}, {displaced, 4}, o);
+    check(std::abs(matched.cost / 0x1p-500 - 1) < 1e-14, "displaced powered grid assignment");
+
+    // A row's nearest target cannot receive its full mass. Each cluster
+    // must move one surplus to its neighbour; crossing clusters costs 10^p.
+    const double source_mass[] = {2, 1, 1, 2}, target_mass[] = {1, 2, 2, 1};
+    const double clusters[] = {0, 0, 1, 0, 0, 10, 1, 10};
+    const auto split = deblais::solve<2>({clusters, 4, source_mass}, {clusters, 4, target_mass}, o);
+    check(split.cost == 2, "powered coupling required split shipments");
+  }
+}
+
 void strictMassTolerance() {
   const double positions[] = {0, 0, 0, 0}, a[] = {1, 0x1p-53, 0x1p-64, 0x1p-64};
   const double b[] = {a[3], a[2], a[1], a[0]}, high[] = {1, 0x1p-60};
@@ -607,6 +654,7 @@ int main() {
   weightedUnitMidpoints();
   underflowedSimplexPrices();
   simplexPriceRange();
+  separatedPoweredRoutes();
   strictMassTolerance();
   costlyMarginalCut();
   roundedCyclePrices();
