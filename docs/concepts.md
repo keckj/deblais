@@ -109,8 +109,15 @@ tails of coordinate differences and squares. For Euclidean distance it refines t
 norm using the residual of its square. For other powers it encloses ambiguous
 costs with bounds on roots and products. Any unresolved width on shipped arcs
 enters the reported gaps, and row repairs use lower cost bounds, so an uncertain
-cost can give a conservative gap. Both the total-mass and local
-marginal errors enter `optimal(tol)`. For example, with three equally
+cost can give a conservative gap. On platforms with binary64 `long double`,
+the solver refines the weighted objective when distances close to one place
+that objective near a rounding boundary.
+If 1,024 refinements still leave two adjacent values for the displayed
+objective, the solver uses the one with an even significand. The certificate
+checks the cost bounds independently.
+
+Both the total-mass and local marginal errors enter `optimal(tol)`.
+For example, with three equally
 weighted sources and one target, each exact shipment is \(1/3\). Three
 copies of the nearest double sum to \(1-2^{-54}\). The verifier reports
 the residual \(2^{-54}\), which passes the default marginal tolerance
