@@ -122,6 +122,11 @@ corrections separately to retain differences that would disappear when
 rounding each price. If a binary64 rounding boundary is still ambiguous
 after 6,144 bits of refinement, they round the final objective estimate.
 
+A plan supplied to `certify` can contain a negative shipment. The
+verifier rejects such a plan and still tries to report its signed primal
+value. If cancellation prevents it from determining that value at its
+precision limit, the diagnostic is `NaN`.
+
 Both the total-mass and local marginal errors enter `optimal(tol)`.
 For example, with three equally
 weighted sources and one target, each exact shipment is \(1/3\). Three
