@@ -538,10 +538,7 @@ def _grid_parameters(shape: tuple, spacing, origin, name: str):
             value = _with_shape(value)
             if tuple(value.shape) not in ((), (1,), (d,)):
                 raise ValueError
-        array = _numpy(value)
-        if np.iscomplexobj(array) or (array.dtype.kind == "O" and any(np.iscomplexobj(v) for v in array.flat)):
-            raise ValueError
-        return np.broadcast_to(np.asarray(array, dtype=np.float64), (d,))
+        return np.broadcast_to(np.asarray(_numpy(value), dtype=np.float64), (d,))
 
     try:
         sp, org = as_axes(spacing), as_axes(origin)
