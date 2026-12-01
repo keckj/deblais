@@ -1450,12 +1450,13 @@ namespace deblais {
     int coordinate_exponent = 0;
     bool range_refined = false;
     std::vector<double> shift_s, shift_t;  // centres of mass, see below
+    const bool small_power = detail::smallPower(options.p);
     bool attempted_range_forest = false, small_basis_resolved = true;
     const auto recover_range = [&]() {
       if (line || attempted_range_forest || detail::stopRequested(stop)) return false;
       attempted_range_forest = true;
       if (!detail::recoverRangeForest<D>(source, s, target, t, options.p, integer, transposed, raw, plan.stats, stop,
-              detail::smallPower(options.p) ? &small_basis_resolved : nullptr))
+              small_power ? &small_basis_resolved : nullptr))
         return false;
       shift_s.clear();
       shift_t.clear();
@@ -1521,7 +1522,7 @@ namespace deblais {
           if (!recover_range()) throw;
         }
       }
-      if (!range_refined && detail::smallPower(options.p) && !detail::stopRequested(stop)) {
+      if (!range_refined && small_power && !detail::stopRequested(stop)) {
         // The ordinary simplex can lose every price difference near one.
         // Price its feasible forest in the original coordinates and units.
         if (!recover_range()) {
