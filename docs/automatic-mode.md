@@ -38,7 +38,9 @@ Two more decisions are taken from the masses, whatever the method:
   the squared distance, the potentials of the empty cells are completed by a
   separable \(c\)-transform, linear in the number of cells, and the last
   pricing pass of the simplex is skipped when that transform shows that no
-  arc is violated.
+  arc is violated. For grids of different shapes, the transform contracts
+  axes before expanding them. Each intermediate grid has at most as many
+  cells as the larger input, even for a row of pixels mapped to a column.
 
 Inside the simplex, the dynamic trees and the pricing helper threads switch on
 by themselves on large problems.
