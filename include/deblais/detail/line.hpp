@@ -210,34 +210,52 @@ namespace deblais::detail {
           ? 0 : std::clamp(std::numeric_limits<long double>::max_exponent - 4 - mass_exponent,
                            0, std::numeric_limits<double>::digits + 1);
       const int output_exponent = mass_exponent + guard;
-      const long double denominator = _normalize_source ? a_total.value() : b_total.value();
-      auto shipment = [denominator, guard](long double numerator) {
-        const long double wide = numerator / denominator;
-        const double mass = (double)(guard ? std::scalbn(wide, -guard) : wide);
-        if (numerator > 0 && mass == 0)
+      const Wide& total = _normalize_source ? a_total : b_total;
+      Wide denominator;
+      denominator.addScaled(total, std::scalbn(1.L, guard));
+      const long double total_value = total.value();
+      auto shipment = [&](const Wide& numerator) {
+        const long double amount = std::abs(numerator.value());
+        const long double lifted = amount / total_value;
+        const long double estimate = std::scalbn(lifted, -guard);
+        double mass = (double)estimate;
+        // A wide estimate well inside its binary64 rounding interval is
+        // sufficient. At a midpoint, or without extra precision, keep the
+        // tails of both the shipment numerator and the normalization total.
+        bool exact = true;
+        if constexpr (!narrow_precision) {
+          const double neighbor = std::nextafter(mass, estimate < mass ? 0. : std::numeric_limits<double>::infinity());
+          const long double margin = 0.5L * std::abs((long double)neighbor - mass) - std::abs(estimate - mass);
+          exact = !std::isfinite(neighbor) || !(margin > 8 * std::numeric_limits<long double>::epsilon() * estimate);
+        }
+        if (exact) mass = std::abs(roundedQuotient(numerator, denominator));
+        if (amount != 0 && mass == 0)
           throw std::underflow_error("deblais: positive normalized line shipment is below the floating-point range");
         if (std::fpclassify(mass) == FP_SUBNORMAL &&
-            std::abs(std::scalbn((long double)mass, guard) / wide - 1) > 1e-9L)
+            std::abs(std::scalbn((long double)mass, guard) / lifted - 1) > 1e-9L)
           throw std::underflow_error("deblais: a normalized line shipment loses precision in the subnormal range");
         return mass;
       };
 
-      Wide residual;
+      Wide residual, a, b;
       int i = 0, j = 0;
       long double remaining = 0;
       while (i < _n1 && j < _n2) {
-        long double a = remaining, b = -remaining;
-        if (remaining <= 0) {
+        // Positive source and negative target numerators share units. The
+        // unfinished side takes over the exact residual of the previous arc.
+        if (remaining > 0) std::swap(a, residual);
+        else {
           _lo[i] = j;
-          const long double weight = scaled(source(_sx[i].i), output_exponent - ea);
-          a = weight * b_total.value();
-          residual.addScaled(b_total, weight);
+          a.clear();
+          a.addScaled(b_total, scaled(source(_sx[i].i), output_exponent - ea));
         }
-        if (remaining >= 0) {
-          const long double weight = scaled(target(_sy[j].i), output_exponent - eb);
-          b = weight * a_total.value();
-          residual.addScaled(a_total, -weight);
+        if (remaining < 0) std::swap(b, residual);
+        else {
+          b.clear();
+          b.addScaled(a_total, -scaled(target(_sy[j].i), output_exponent - eb));
         }
+        residual = a;
+        residual.addScaled(b, 1);
         remaining = residual.value();
         if (remaining <= 0) {
           _A[i] = shipment(a);
