@@ -33,7 +33,9 @@ the 1.2.0 section below.
   disappear on a very long arc. For other positive powers, uncertainty in
   evaluating an arc enters the reported gap. Near unit distance, the solver
   and verifier preserve the distance correction before raising it to a very
-  large power.
+  large power. On platforms with binary64 `long double`, the full check
+  also examines squared prices above the floating-point range and retains
+  small residuals when checking a Euclidean distance against the dual.
 - Geometric simplex pricing tightens its final reduced-cost threshold when a
   distant point makes the usual threshold large relative to the cost shipped.
   The squared-distance filter sends borderline candidates to double precision
@@ -74,10 +76,16 @@ the 1.2.0 section below.
   overflows and preserve distance corrections magnified by a large exponent.
   Contributions from multiple routes at the same point are summed with
   extra precision when cancellation would erase the gradient.
+  Normalized mass gradients retain small terms in weighted sums of signed
+  potentials. Second derivatives of the Euclidean cost preserve curvature
+  near coordinate axes, including the zero curvature of absolute distance
+  away from the origin in one dimension.
   Point clouds, masses and dense cost matrices accept bfloat16 tensors.
   `Plan.assignment()` checks both endpoints of the permutation.
   `Plan.map()` retains representable barycentres for half-precision inputs
-  and for rows with very different mass and coordinate scales. Mixed inputs
+  and for rows with very different mass and coordinate scales. It also
+  handles cancellation between signed target values and between gradient
+  contributions at a common target. Mixed inputs
   accept NumPy views with reversed strides or a non-native byte order,
   extended-precision floats and arrays of decimal numbers.
 - Symox JIT costs support expressions containing named constants. SymPy
