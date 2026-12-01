@@ -90,15 +90,19 @@ namespace deblais::detail {
   // Coordinates differ on at least one axis. Scaling by the largest
   // displacement keeps the norm near one, even across opposite endpoints
   // whose subtraction overflows before scaling.
-  template <int D>
-  int displacementExponent(const double* x, const double* y) {
+  inline int displacementExponent(const double* x, const double* y, int dim) {
     int exponent = std::numeric_limits<int>::min();
-    for (int d = 0; d < D; ++d) {
+    for (int d = 0; d < dim; ++d) {
       if (x[d] == y[d]) continue;
       const long double diff = (long double)x[d] - y[d];
       exponent = std::max(exponent, std::isfinite(diff) ? std::ilogb(diff) : std::numeric_limits<double>::max_exponent);
     }
     return exponent;
+  }
+
+  template <int D>
+  int displacementExponent(const double* x, const double* y) {
+    return displacementExponent(x, y, D);
   }
 
   inline EnclosedCost enclosedNorm(const CertificateSum& squared) {
