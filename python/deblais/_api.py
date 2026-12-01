@@ -444,21 +444,73 @@ def _inputs(x, y, a, b):
     return px, py, _masses(a, px.shape[0], "a"), _masses(b, py.shape[0], "b")
 
 
+def _exact_mass_gradients(f, g, a, b, grad_a, grad_b, repair_a, repair_b):
+    from fractions import Fraction
+
+    def total(m):
+        return sum(map(Fraction, m)) if m is not None else Fraction(1)
+
+    a_total, b_total = total(a), total(b)
+    if b is None:
+        mean = sum(map(Fraction, g)) / len(g)
+    else:
+        mean = sum(Fraction(w) * Fraction(price) for w, price in zip(b, g) if w) / b_total
+    scale = a_total / b_total
+
+    def rounded(value):
+        try:
+            return float(value)
+        except OverflowError:
+            return np.inf if value > 0 else -np.inf
+
+    for prices, result, repair, is_source in ((f, grad_a, repair_a, True), (g, grad_b, repair_b, False)):
+        if repair.any():
+            unique, inverse = np.unique(prices[repair], return_inverse=True)
+            values = [rounded(Fraction(t) + mean if is_source else scale * (Fraction(t) - mean)) for t in unique]
+            result[repair] = np.asarray(values)[inverse]
+
+
 def _mass_gradients(f, g, a, b):
     """Differentiate target normalization, keeping the balanced dual representative at equal totals."""
-    total_a = 1.0 if a is None else float(a.sum(dtype=np.longdouble))
-    total_b = 1.0 if b is None else float(b.sum(dtype=np.longdouble))
-    if abs(total_a - total_b) <= 4 * np.finfo(float).eps * max(total_a, total_b):
+    total_a = np.longdouble(1) if a is None else a.sum(dtype=np.longdouble)
+    total_b = np.longdouble(1) if b is None else b.sum(dtype=np.longdouble)
+    # Keep the balanced convention at equal totals up to double roundoff.
+    da, db = float(total_a), float(total_b)
+    if abs(da - db) <= 4 * np.finfo(float).eps * max(da, db):
         return f, g
-    mean_g = float(g.mean(dtype=np.longdouble)) if b is None else np.dot(b / total_b, g)
-    # Combine the powers of two last: a finite derivative can survive even
-    # when the ratio of the two totals does not fit in a float.
-    mantissa_a, exponent_a = np.frexp(total_a)
-    mantissa_b, exponent_b = np.frexp(total_b)
-    mantissa, exponent = np.frexp(g - mean_g)
-    with np.errstate(over="ignore"):
-        grad_b = np.ldexp(mantissa * (mantissa_a / mantissa_b), exponent + exponent_a - exponent_b)
-    return f + mean_g, grad_b
+    if np.all(g == g[0]):
+        with np.errstate(over="ignore"):
+            return f + g[0], np.zeros_like(g)
+
+    wide = np.finfo(np.longdouble)
+    prices = np.asarray(g, dtype=np.longdouble)
+    denominator = len(g) if b is None else total_b
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        # Weight prices before dividing. A tiny normalized weight can round
+        # to zero while its contribution to the mean remains representable.
+        terms = prices if b is None else b * prices
+        mean = terms.sum(dtype=np.longdouble) / denominator
+        magnitude = np.abs(terms).sum(dtype=np.longdouble) / denominator
+        ratio = total_a / total_b
+        source = f + mean
+        centered = prices - mean
+        grad_a = source.astype(np.float64)
+        grad_b = (centered * ratio).astype(np.float64)
+        # When contributions almost cancel, neither an intermediate mean nor
+        # a change of dual gauge may determine which bits survive. Recover
+        # only the affected returned entries from the original binary inputs.
+        threshold = min(0.01, 4 * wide.eps / np.finfo(float).eps)
+        repair_a = ~np.isfinite(grad_a) | (np.abs(source) < threshold * (np.abs(f) + magnitude))
+        repair_b = ~np.isfinite(grad_b) | (np.abs(centered) < threshold * (np.abs(prices) + magnitude))
+        # Also works on ABIs where long double has binary64 range.
+        lost_terms = b is not None and ((b != 0) & (prices != 0) & (np.abs(terms) < wide.tiny)).any()
+        if not np.isfinite(magnitude) or lost_terms or (magnitude < wide.tiny and terms.any()):
+            repair_a[:] = repair_b[:] = True
+        if not np.isfinite(ratio) or ratio < wide.tiny:
+            repair_b[:] = True
+    if repair_a.any() or repair_b.any():
+        _exact_mass_gradients(f, g, a, b, grad_a, grad_b, repair_a, repair_b)
+    return grad_a, grad_b
 
 
 def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | None, raw_masses: tuple) -> Plan:
