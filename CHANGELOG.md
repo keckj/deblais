@@ -23,6 +23,7 @@ the 1.2.0 section below.
 - The full certificate checks each site's marginal relative to its own mass.
   Its objective and marginal sums retain rounding residuals, including when
   the two input totals differ or the potentials share a large offset.
+  At zero tolerance, omitted masses are checked as exact uniform probabilities.
   The new `marginal_cost_bound` accounts for the cost of restoring tiny
   missing shipments across expensive routes.
 - For Euclidean distance, the verifier retains small differences that can

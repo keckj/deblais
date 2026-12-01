@@ -110,8 +110,11 @@ norm using the residual of its square. For other powers it encloses ambiguous
 costs with bounds on roots and products. Any unresolved width on shipped arcs
 enters the reported gaps, and row repairs use lower cost bounds, so an uncertain
 cost can give a conservative gap. Both the total-mass and local
-marginal errors enter `optimal(tol)`. A tolerance of zero still uses floating-point
-arithmetic.
+marginal errors enter `optimal(tol)`. For example, with three equally
+weighted sources and one target, each exact shipment is \(1/3\). Three
+copies of the nearest double sum to \(1-2^{-54}\). The verifier reports
+the residual \(2^{-54}\), which passes the default marginal tolerance
+and fails a tolerance of zero.
 
 The full check covers all point pairs. On grids with the squared cost,
 it skips groups of target cells using bounds on their distances and
