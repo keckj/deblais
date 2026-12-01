@@ -367,6 +367,41 @@ def test_solve_grid_shapes_before_materializing_either_cloud(monkeypatch):
             deblais.solve_grid(a, b)
 
 
+def test_solve_grid_parameters_before_materializing_either_cloud(monkeypatch):
+    virtual = np.broadcast_to(np.float64(1), (12_000_000, 2))
+    small = np.ones((1, 2))
+
+    class WrongShape:
+        shape = (12_000_000,)
+
+        def __array__(self, *args, **kwargs):
+            pytest.fail("incompatible axis parameter converted to an array")
+
+    def unexpected(*args):
+        pytest.fail("grid axis allocated before validating both grids")
+
+    monkeypatch.setattr("deblais._api._core.grid_axis", unexpected)
+    step = 2.**1023
+    for a, b, side, prefix in ((virtual, small, "b", "target_"), (small, virtual, "a", "")):
+        for key in ("spacing", "origin"):
+            for value in (WrongShape(), [WrongShape()], ((1., 2.),), np.array(1. + 2.j),
+                          np.array([1. + 2.j]), np.array([np.complex128(1. + 2.j)], dtype=object)):
+                with pytest.raises(ValueError, match=f"origin of {side} must be numbers"):
+                    deblais.solve_grid(a, b, **{prefix + key: value})
+        for key, value in (("spacing", [1., 0.]), ("spacing", np.inf), ("origin", [0., np.nan])):
+            with pytest.raises(ValueError, match=f"spacing of {side} must be positive"):
+                deblais.solve_grid(a, b, **{prefix + key: value})
+        with pytest.raises(ValueError, match="coordinate.*range"):
+            deblais.solve_grid(a, b, **{prefix + "spacing": [1., step], prefix + "origin": [0., step]})
+
+
+def test_solve_grid_broadcast_axis_parameters():
+    a, b = np.zeros((2, 1)), np.zeros((1, 2))
+    a[1, 0] = b[0, 1] = 1.
+    plan = deblais.solve_grid(a, b, spacing=[2.], origin=np.array([1.]), target_origin=(4., -3.))
+    assert plan.cost == 5. and plan.map()[1].tolist() == [4., -1.]
+
+
 def test_solve_grid_images():
     """Two images with large empty regions, as in DOTmark."""
     rng = np.random.default_rng(7)

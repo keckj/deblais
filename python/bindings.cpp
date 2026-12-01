@@ -27,11 +27,15 @@ namespace {
     return a;
   }
 
-  py::array_t<double> gridAxis(py::ssize_t size, double spacing, double origin) {
+  void checkGridAxis(py::ssize_t size, double spacing, double origin) {
     if (size <= 0 || size >= (py::ssize_t{1} << 29))
       throw py::value_error("deblais: expected a grid axis with 1 to 2^29-1 cells");
     if (!std::isfinite(deblais::detail::gridCoordinate(size - 1, spacing, origin)))
       throw py::value_error("deblais: a grid coordinate exceeds the float64 range");
+  }
+
+  py::array_t<double> gridAxis(py::ssize_t size, double spacing, double origin) {
+    checkGridAxis(size, spacing, origin);
     py::array_t<double> axis(size);
     double* out = axis.mutable_data();
     for (py::ssize_t i = 0; i < size; ++i)
@@ -319,6 +323,7 @@ PYBIND11_MODULE(_core, m) {
 #else
   m.attr("openmp") = false;
 #endif
+  m.def("check_grid_axis", &checkGridAxis);
   m.def("grid_axis", &gridAxis);
   m.def("solve_jit", &solveJit);
   m.def("powered_arc_slopes", &poweredArcSlopes);
