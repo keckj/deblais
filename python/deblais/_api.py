@@ -342,7 +342,8 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
     """Solve balanced transport with a precomputed rectangular cost matrix.
 
     Pass a dense real array, a dense PyTorch tensor, or a SciPy sparse matrix
-    or sparse array. Costs may be negative and must be finite. For sparse
+    or sparse array. Costs may be negative. Their absolute values must be
+    finite and at most ``np.finfo(float).max / (4 * (n + m))``. For sparse
     inputs the coordinates list the allowed routes. A route listed with
     price zero is free. An omitted route cannot carry mass.
     Duplicate entries are summed following SciPy convention. The network

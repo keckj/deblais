@@ -232,7 +232,8 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
     simplex supports dimensions beyond ``deblais.max_dim``. It scans every
     pair for a cost bound, then evaluates blocks on demand during pricing.
 
-    The lambda must be deterministic, thread-safe and return finite costs.
+    The lambda must be deterministic and thread-safe. Each price must be
+    finite with absolute value at most ``np.finfo(float).max / (4 * (n + m))``.
     Its source runs as native code in the calling process. Linux and a C++17
     compiler (``CXX``, default ``c++``) are required. Compiled kernels are
     cached under ``$XDG_CACHE_HOME/deblais/jit`` (default ``~/.cache/deblais/jit``).
