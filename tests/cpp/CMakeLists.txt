@@ -25,3 +25,7 @@ add_executable(deblais_certificate_precision test_certificate_precision.cpp)
 target_link_libraries(deblais_certificate_precision PRIVATE deblais::deblais)
 add_test(NAME deblais_certificate_precision COMMAND deblais_certificate_precision)
 set_tests_properties(deblais_certificate_precision PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=2")
+
+add_executable(deblais_matrix_precision test_matrix_precision.cpp)
+target_link_libraries(deblais_matrix_precision PRIVATE deblais::deblais)
+add_test(NAME deblais_matrix_precision COMMAND deblais_matrix_precision)
