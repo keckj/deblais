@@ -52,8 +52,8 @@ namespace deblais::detail {
         y = scaled_y;
         const long double exponent = (long double)e * plan.p;
         const int whole = (int)std::floor(exponent);
-        const long double tail = std::fma((long double)e, (long double)plan.p, -exponent);
-        fraction_mass *= std::exp2((exponent - whole) + tail);
+        const long double exponent_error = std::fma((long double)e, (long double)plan.p, -exponent);
+        fraction_mass *= std::exp2((exponent - whole) + exponent_error);
         mass_exponent += whole;
       }
 
