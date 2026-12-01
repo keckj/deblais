@@ -79,6 +79,8 @@ the 1.2.0 section below.
   arrays or converting sparse costs to CSR. An invalid shape on a NumPy view
   or a sparse matrix with very few entries could previously trigger a large
   allocation. Grid solves check both input shapes before building coordinates.
+  Complex coordinates, masses, prices and projected labels now raise
+  `ValueError` before conversion to real numbers.
 - Normalizing unequal mass totals preserves representable target masses,
   including when their scaling factor overflows or underflows in double
   precision. The balance check resolves differences near the requested mass
