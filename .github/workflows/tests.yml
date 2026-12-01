@@ -39,14 +39,14 @@ jobs:
           cmake --build build && ./build/main
 
   precision-arm64:
-    name: Geometric and certificate precision (Apple Silicon)
+    name: Transport and certificate precision (Apple Silicon)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       # On Apple Silicon, long double has the same exponent range as double.
       - run: cmake -S . -B build -DDEBLAIS_OPENMP=OFF -DDEBLAIS_BUILD_EXAMPLES=OFF
-      - run: cmake --build build --target deblais_certificate_precision deblais_geometric_edges
-      - run: ctest --test-dir build -R '^deblais_(certificate_precision|geometric_edges)$' --output-on-failure
+      - run: cmake --build build --target deblais_certificate_precision deblais_geometric_edges deblais_matrix_precision
+      - run: ctest --test-dir build -R '^deblais_(certificate_precision|geometric_edges|matrix_precision)$' --output-on-failure
 
   python:
     name: Python ${{ matrix.python }}${{ matrix.torch && ', PyTorch' || '' }}
