@@ -141,8 +141,11 @@ namespace deblais {
     using Sum = detail::CertificateSum;
     const detail::CertificatePower power(plan.p);
     const auto enclose = [&](const double* x, const double* y) -> detail::EnclosedCost {
-      if (plan.p == 1) return detail::certificateNorm<D>(x, y);
-      if (!detail::canExpandSquares<D>(x, y)) return detail::unresolvedPower<D>(x, y, plan.p);
+      if (plan.p == 1) {
+        auto norm = detail::certificateNorm<D>(x, y);
+        if (std::isfinite(norm.width)) return norm;
+      }
+      if (!detail::canExpandSquares<D>(x, y)) return detail::scaledCertificatePower<D>(x, y, plan.p, power);
       auto squared = detail::squaredCertificateCost<D>(x, y);
       if (plan.p == 2) return {std::move(squared)};
       return power(squared);
@@ -223,7 +226,7 @@ namespace deblais {
         // An enclosure extending into the subnormal range can lose the
         // unit price even before multiplication by the shipped mass.
         const bool uncertain_price = arc.width != 0 &&
-            (!std::isfinite(arc.width) || arc.lower.value() <= std::numeric_limits<double>::min());
+            (plan.p == 2 || !std::isfinite(arc.width) || arc.lower.value() <= std::numeric_limits<double>::min());
         uncertainty_range = uncertainty_range || riskyProduct(arc.width, plan.mass[k]);
         primal_range = primal_range || (plan.mass[k] != 0 && uncertain_price) ||
                        arc.lower.anyTerm([&](long double x) { return riskyProduct(x, plan.mass[k]); }) ||

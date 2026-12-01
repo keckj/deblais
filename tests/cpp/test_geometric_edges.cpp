@@ -216,8 +216,25 @@ void simplexPriceRange() {
               "range-limited geometric objective or status");
       }
     }
-    o.p = 2;
+    // The distance in this 3-4-5 triangle can be raised in normalized
+    // coordinates even if its square or its unit price is out of range.
     o.potentials = true;
+    for (double p : {.5, 1., 1.1, 1.5, 2.1, 3.}) {
+      o.p = p;
+      for (int e : {-601, 601}) {
+        const double r = std::ldexp(1., e), x[] = {3 * r, 4 * r}, y[] = {0, 0};
+        const int mass_exponent = (int)(-e * p / 2);
+        const double m = std::ldexp(1., mass_exponent);
+        const double expected = std::pow(5., p) * std::exp2(e * p + mass_exponent);
+        const deblais::Cloud X{x, 1, &m}, Y{y, 1, &m};
+        const auto plan = deblais::solve<2>(X, Y, o);
+        const auto c = deblais::certify<2>(X, Y, plan);
+        check(std::abs(plan.cost / expected - 1) < 3e-13 && std::abs(c.primal / expected - 1) < 3e-13,
+              "normalized powered shipment");
+        check(plan.status != deblais::Status::optimal || c.optimal(), "unverified powered shipment");
+      }
+    }
+    o.p = 2;
     o.flows = deblais::Flows::real;
     for (int exponent : {-500, -537}) {
       const double d = std::ldexp(1., exponent);

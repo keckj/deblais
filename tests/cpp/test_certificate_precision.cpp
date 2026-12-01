@@ -116,6 +116,20 @@ void objectiveTails() {
       check(c.primal == rounded && c.dual == -rounded, "subnormal objective midpoint");
     }
   }
+  // The two unit prices agree to binary64 precision. Their difference
+  // times 2^512 rounds to -2^-287, even though the last squared coordinate
+  // (2^-600)^2 cannot be stored before the signed shipments cancel.
+  {
+    const double x[] = {0x1p-200, 0x1p-200}, y[] = {0, 0, 0, 0x1p-600};
+    deblais::Plan plan;
+    plan.source = {0, 0};
+    plan.target = {0, 1};
+    plan.mass = {-0x1p512, 0x1p512};
+    plan.potential_source = {0};
+    plan.potential_target = {0, 0};
+    const auto c = deblais::certify<2>({x, 1}, {y, 2}, plan);
+    check(c.primal == -0x1p-287 && !c.optimal(), "signed cancellation of normalized squared prices");
+  }
   // The target average is -u/2; scaling it to the exact source total
   // 1+2^-100 puts it just below the negative midpoint. Keep the signed
   // primal diagnostic on this invalid externally supplied plan as well.

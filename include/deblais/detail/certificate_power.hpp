@@ -55,6 +55,20 @@ namespace deblais::detail {
     return {CertificateSum(0), std::numeric_limits<long double>::infinity(), std::pow(norm, (long double)p)};
   }
 
+  // Coordinates differ on at least one axis. Scaling by the largest
+  // displacement keeps the norm near one, even across opposite endpoints
+  // whose subtraction overflows before scaling.
+  template <int D>
+  int displacementExponent(const double* x, const double* y) {
+    int exponent = std::numeric_limits<int>::min();
+    for (int d = 0; d < D; ++d) {
+      if (x[d] == y[d]) continue;
+      const long double diff = (long double)x[d] - y[d];
+      exponent = std::max(exponent, std::isfinite(diff) ? std::ilogb(diff) : std::numeric_limits<double>::max_exponent);
+    }
+    return exponent;
+  }
+
   inline EnclosedCost enclosedNorm(const CertificateSum& squared) {
     const long double h = std::sqrt(squared.value());
     if (h == 0) return {CertificateSum(0)};
@@ -273,6 +287,74 @@ namespace deblais::detail {
       return {CertificateSum(result.low), width, offset};
     }
   };
+
+  // Enclose a price whose squared norm cannot be formed in the working
+  // type. Change coordinate units exactly and restore their p-th power
+  // after evaluating the normalized cost.
+  template <int D>
+  EnclosedCost scaledCertificatePower(const double* x, const double* y, double p, const CertificatePower& power) {
+    const auto unresolved = [&] { return unresolvedPower<D>(x, y, p); };
+    const int e = displacementExponent<D>(x, y);
+    const long double z = (long double)e * p;
+    if (!std::isfinite(z) || std::abs(z) > 2 * std::numeric_limits<double>::max_exponent) return unresolved();
+    double nx[D], ny[D];
+    for (int d = 0; d < D; ++d) {
+      nx[d] = ny[d] = 0;
+      if (x[d] == y[d]) continue;
+      nx[d] = std::ldexp(x[d], -e);
+      ny[d] = std::ldexp(y[d], -e);
+      if (std::ldexp(nx[d], e) != x[d] || std::ldexp(ny[d], e) != y[d]) return unresolved();
+    }
+    if (!canExpandSquares<D>(nx, ny)) return unresolved();
+    const auto squared = squaredCertificateCost<D>(nx, ny);
+    auto price = p == 2 ? EnclosedCost{squared} : p == 1 ? enclosedNorm(squared) : power(squared);
+    if (!std::isfinite(price.lower.value()) || !std::isfinite(price.width)) return unresolved();
+
+    const long double infinity = std::numeric_limits<long double>::infinity();
+    const long double residual = std::fma((long double)e, (long double)p, -z);
+    const long double low = residual < 0 ? std::nextafter(z, -infinity) : z;
+    const long double high = residual > 0 ? std::nextafter(z, infinity) : z;
+    const int whole = (int)std::floor(low);
+    if (low != whole || high != whole) {
+      // The exact fractional power of two lies between the enclosures
+      // for 4^(fraction/2) at the two outward-rounded exponents.
+      const auto fraction = [&](long double t, bool upper) {
+        double f = (double)(t - whole);
+        if (upper && f < t - whole) f = std::nextafter(f, 2.);
+        if (!upper && f > t - whole) f = std::nextafter(f, 0.);
+        if (f == 0) return 1.L;
+        const auto factor = CertificatePower(f)(CertificateSum(4));
+        return upper ? std::nextafter(factor.lower.value() + factor.width, infinity) : factor.lower.value();
+      };
+      const long double lower = std::nextafter(price.lower.value(), 0.L);
+      const long double upper = std::nextafter(std::nextafter(price.lower.value(), infinity) + price.width, infinity);
+      const auto interval = multiplyPower({lower, upper}, {fraction(low, false), fraction(high, true)});
+      const long double estimate = (price.lower.value() + price.offset) * std::exp2((z - whole) + residual);
+      price.lower = CertificateSum(interval.low);
+      price.width = std::nextafter(interval.high - interval.low, infinity);
+      price.offset = std::clamp(estimate, interval.low, interval.high) - interval.low;
+    }
+    bool exact = true;
+    const auto restore = [&](long double v) {
+      const long double out = std::ldexp(v, whole);
+      if (!std::isfinite(out) || std::ldexp(out, -whole) != v) exact = false;
+      return out;
+    };
+    EnclosedCost result;
+    price.lower.forEachTerm([&](long double v) { result.lower.add(restore(v)); });
+    result.width = restore(price.width);
+    result.offset = restore(price.offset);
+    if (exact && std::isfinite(result.lower.value())) return result;
+    // The price can be normal even when the last term of its enclosure
+    // underflows. Restore outward-rounded endpoints instead of dropping
+    // that term or losing the entire certificate.
+    const long double lo = std::nextafter(std::ldexp(std::nextafter(price.lower.value(), 0.L), whole), 0.L);
+    const long double top = std::nextafter(std::nextafter(price.lower.value(), infinity) + price.width, infinity);
+    const long double hi = std::nextafter(std::ldexp(top, whole), infinity);
+    if (!std::isfinite(lo) || !std::isfinite(hi)) return unresolved();
+    const long double estimate = std::ldexp(price.lower.value() + price.offset, whole);
+    return {CertificateSum(lo), std::nextafter(hi - lo, infinity), std::clamp(estimate, lo, hi) - lo};
+  }
 
 }  // namespace deblais::detail
 
