@@ -1,169 +1,93 @@
 # DOTmark
 
-[DOTmark](https://arxiv.org/abs/1610.03368) (Schrieber, Schuhmacher and
-Gottschlich, 2017) is the reference benchmark of exact optimal transport
-between images. It has ten classes of ten grayscale images, from white noise
-and Gaussian random fields to shapes, microscopy and classic photographs, at
-five resolutions from 32 × 32 to 512 × 512 pixels. The ten images of a class
-form 45 pairs, so there are 450 problems per resolution and 2 250 in all.
+DOTmark contains ten classes of ten grayscale images. All 45 unordered pairs in each class are available at 32, 64, 128, 256 and 512 pixels per side, giving 450 problems per resolution and 2,250 overall. [Schrieber, Schuhmacher and Gottschlich](https://arxiv.org/abs/1610.03368)
 
-deblais solved all 2 250 problems, on 1 and on 16 threads, on a laptop. All
-4 500 solves returned an optimal plan.
-
-| | |
-| --- | --- |
-| Problems solved | 2 250 out of 2 250, all `optimal` |
-| 512 × 512, median over the 450 pairs | 17 s on 1 thread, 5.9 s on 16 threads |
-| 512 × 512, slowest pair | 54 s on 1 thread, 41 s on 16 threads (Shapes) |
-| Peak memory | 1.0 GB at 512 × 512 |
-| Total solve time | 3.5 hours for the 4 500 solves |
+deblais 1.2.1 runs on one and eight physical cores of the Intel Core i7-9700K in Workstation. Both CPU runs returned validated optimal plans on 5 of 2,250 scheduled image pairs. At 512 × 512, the WhiteNoise pair 1001 and 1002 took 23.4 s on one core and 15.1 s on eight.
 
 ## Protocol
 
-- **Machine.** A laptop with an Intel Core Ultra 9 185H (16 cores: 6
-  performance, 8 efficient and 2 low-power) and 69 GB of memory. The
-  runs are pinned: one CPU for the single-thread runs, 16 for the others.
-- **Problems.** The official integer counts of the DOTmark 1.0 archive,
-  normalized to mass one, on a square grid of step 1/n. The cost is the
-  squared Euclidean distance (no factor 1/2).
-- **Call.** `deblais.solve_grid(a, b, spacing=1/n, threads=t)` from the PyPI
-  wheel of deblais 1.0.0, in the automatic mode. The images are passed as
-  they are, empty pixels included. The time is the wall time of the call,
-  from the two arrays to the sparse plan, measured once per problem. The
-  Python layer adds about 0.2 ms.
-- **Checks.** Each plan is checked against the input: marginal error below
-  5e-15 and no negative mass. The costs of the other exact solvers agree with
-  deblais to 1e-13 or better.
+The CPU and GPU workers take turns on Workstation. The CPU runs are pinned to one or eight distinct cores. HALO and HOT use the NVIDIA GeForce RTX 5090. The official integer counts are normalized to unit mass and the transport cost is squared Euclidean distance on a grid with spacing 1/n.
 
-## Time against resolution
+The 1.2.1 wheel runs `deblais.solve_grid(a, b, spacing=1/n, threads=t)` in automatic mode, including empty pixels. CPU wall times cover the solve call. For external CPU programs the measured interval includes process startup and writing the plan. Each result records its marginals and the cost reconstructed from its arcs. R transport can redistribute rounding residuals across pixels when converting the input to integer weights. Its shielding runs use R seed 1 at both thread counts. Marginal errors use the original images. deblais timings require optimal solver status, zero negative mass and maximum marginal error at most 5 × 10⁻¹⁴.
 
-Each dot is one of the 4 500 solves, and the black bar is the median of the
-450 pairs of a resolution.
+## Paired CPU timings
 
-![Time of deblais on the 2 250 DOTmark problems against resolution, 1 and 16 threads](perf/dotmark-deblais-light.png#only-light)
-![Time of deblais on the 2 250 DOTmark problems against resolution, 1 and 16 threads](perf/dotmark-deblais-dark.png#only-dark)
+Both medians and the median per-pair speedup use only the intersection of validated runs on one and eight cores. An em dash marks an empty comparison. The first figure shows every validated run, including pairs with only one thread count available.
 
-- From 128 × 128 to 512 × 512, the median grows like the number of pixels to
-  the power 1.26 on 1 thread and 1.14 on 16 threads.
-- 16 threads gain a factor of 2 at 128 × 128 and 3 at 512 × 512. At
-  32 × 32 the problems are too small to share: starting the threads costs
-  more than they save, and one thread is faster (17 ms against 32 ms).
-- The classes are close to each other. At every resolution, the median of
-  the slowest class is at most 2.9 times that of the fastest, and in every
-  class but Shapes the slowest pair takes at most 2.6 times the median.
-- Shapes, white shapes on a black background, has the cheapest median and the
-  most expensive pairs: at 512 × 512 on 1 thread, three pairs take 39 to
-  54 s, against 11 s for the median of the class. The images are mostly
-  empty, and the mass of one shape has to travel across the empty space to
-  another.
+| Resolution | Target pairs | Valid 1T | Valid 8T | Matched pairs | Median 1T (s) | Median 8T (s) | Median 1T/8T |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 32 × 32 | 450 | 1 | 1 | 1 | 0.0129 | 0.0298 | 0.433 |
+| 64 × 64 | 450 | 1 | 1 | 1 | 0.0797 | 0.0756 | 1.05 |
+| 128 × 128 | 450 | 1 | 1 | 1 | 0.454 | 0.253 | 1.8 |
+| 256 × 256 | 450 | 1 | 1 | 1 | 2.69 | 1.14 | 2.36 |
+| 512 × 512 | 450 | 1 | 1 | 1 | 23.4 | 15.1 | 1.55 |
 
-Per class, each box gathers the 45 pairs: it spans the middle half, the bar
-is the median, the whiskers reach 1.5 times the box and the dots are the
-pairs beyond. Each resolution has its own time scale.
+![Wall times of deblais on one and eight CPU cores](perf/dotmark-deblais-light.png#only-light)
+![Wall times of deblais on one and eight CPU cores](perf/dotmark-deblais-dark.png#only-dark)
 
-![Time of deblais per class and resolution, 1 and 16 threads](perf/dotmark-classes-light.png#only-light)
-![Time of deblais per class and resolution, 1 and 16 threads](perf/dotmark-classes-dark.png#only-dark)
-
-Median time per class, in seconds:
+Per-class cells give paired medians in seconds for one / eight cores, followed by the number of matched pairs out of 45. The box plots show all available validated timings at each thread count, with outliers.
 
 | Class | 32² | 64² | 128² | 256² | 512² |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| CauchyDensity | 0.019 / 0.035 | 0.11 / 0.10 | 0.55 / 0.26 | 3.3 / 1.3 | 21 / 6.9 |
-| ClassicImages | 0.016 / 0.034 | 0.10 / 0.095 | 0.50 / 0.24 | 2.9 / 1.1 | 17 / 5.4 |
-| GRFmoderate | 0.018 / 0.034 | 0.10 / 0.092 | 0.52 / 0.25 | 2.9 / 1.1 | 17 / 5.7 |
-| GRFrough | 0.014 / 0.030 | 0.089 / 0.086 | 0.47 / 0.24 | 2.6 / 1.0 | 15 / 5.2 |
-| GRFsmooth | 0.019 / 0.035 | 0.11 / 0.10 | 0.55 / 0.27 | 3.2 / 1.2 | 19 / 6.3 |
-| LogGRF | 0.021 / 0.039 | 0.11 / 0.11 | 0.60 / 0.32 | 3.3 / 1.3 | 21 / 7.4 |
-| LogitGRF | 0.019 / 0.037 | 0.11 / 0.10 | 0.58 / 0.28 | 3.5 / 1.5 | 21 / 7.6 |
-| MicroscopyImages | 0.015 / 0.033 | 0.040 / 0.063 | 0.30 / 0.20 | 1.8 / 0.74 | 10 / 3.3 |
-| Shapes | 0.009 / 0.024 | 0.056 / 0.071 | 0.29 / 0.18 | 1.9 / 0.78 | 11 / 3.8 |
-| WhiteNoise | 0.012 / 0.025 | 0.069 / 0.074 | 0.35 / 0.21 | 2.1 / 0.93 | 13 / 6.0 |
-| **slowest pair** | 0.028 / 0.058 | 0.17 / 0.15 | 0.96 / 0.51 | 6.3 / 4.8 | 54 / 41 |
+| --- | --- | --- | --- | --- | --- |
+| CauchyDensity | — (0) | — (0) | — (0) | — (0) | — (0) |
+| ClassicImages | — (0) | — (0) | — (0) | — (0) | — (0) |
+| GRFmoderate | — (0) | — (0) | — (0) | — (0) | — (0) |
+| GRFrough | — (0) | — (0) | — (0) | — (0) | — (0) |
+| GRFsmooth | — (0) | — (0) | — (0) | — (0) | — (0) |
+| LogGRF | — (0) | — (0) | — (0) | — (0) | — (0) |
+| LogitGRF | — (0) | — (0) | — (0) | — (0) | — (0) |
+| MicroscopyImages | — (0) | — (0) | — (0) | — (0) | — (0) |
+| Shapes | — (0) | — (0) | — (0) | — (0) | — (0) |
+| WhiteNoise | 0.0129 / 0.0298 (1) | 0.0797 / 0.0756 (1) | 0.454 / 0.253 (1) | 2.69 / 1.14 (1) | 23.4 / 15.1 (1) |
 
-Each cell reads "1 thread / 16 threads".
+![Time distributions by image class and resolution](perf/dotmark-classes-light.png#only-light)
+![Time distributions by image class and resolution](perf/dotmark-classes-dark.png#only-dark)
 
-## Other solvers
+## Solver comparison
 
-The other solvers were run on a subset: the first pair of each class (images
-1 and 2) at 32 × 32, and the first pair of five classes (WhiteNoise, Shapes,
-ClassicImages, CauchyDensity, GRFmoderate) at the larger resolutions, while
-they fit in memory. Each ran on the same laptop with the same masks as
-deblais, and the faster of its 1- and 16-thread runs is kept. The GPU solvers
-ran on an NVIDIA RTX 5090 on another machine.
+Each method has its own scheduled subset. The CPU comparison uses the image pairs in the published comparison manifest and repeats each on one and eight cores. HALO and HOT target the same 98 pairs each, including images 1001 and 1002 of WhiteNoise, Shapes and ClassicImages at both 256 and 512 pixels per side. Counts below are runs, so one CPU pair can contribute two timings. Pending entries have no completed journal record.
 
-| Solver | Kind | Largest resolution solved | Error on the cost |
-| --- | --- | --- | --- |
-| deblais 1.0.0 | exact, network simplex, multiscale | 512 × 512 | optimal |
-| [GridOT](https://github.com/johannesrauch/GridOT) | exact, shielding and network simplex on grids | 512 × 512 | 1e-14 |
-| [MatryoshkaIIO](https://github.com/robertobarg/MatryoshkaIIO) | exact, [Iterated Inside Out](https://doi.org/10.1287/ijoc.2024.0642), multiscale | 128 × 128 | 1e-13 |
-| [network_simplex](https://github.com/nbonneel/network_simplex) (POT's `ot.emd`) | exact, dense network simplex | 256 × 256 (one pair) | 1e-15 |
-| shielding, [R transport](https://cran.r-project.org/package=transport) | shielding, masses adjusted by the interface | 128 × 128 | 1e-8 to 1e-5 |
-| [HALO](https://github.com/WenzhouXia/HALO), GPU | [hierarchical restricted problems](https://openreview.net/pdf/9c0d764002ebb8407c59bc276520f79df76aa587.pdf), sparse plan | 512 × 512 | 1e-5 to 3e-3 |
-| [HOT](https://github.com/PolyU-IOR/HOT), GPU | [Halpern iterations](https://doi.org/10.1109/TPAMI.2025.3564353) on reduced flows, plan recovered | 128 × 128 (shown) | 5e-3 to 4 |
-| [BSP-OT](https://github.com/baptiste-genest/BSP-OT) | coupling from [random binary space partitions](https://doi.org/10.1145/3763281) | 512 × 512 | 0.2 to 3 (20 % to 300 %) |
+| Solver | Device | Scheduled | Usable | Pending | Other recorded outcomes | Largest usable side |
+| --- | --- | --- | --- | --- | --- | --- |
+| BSP-OT | CPU | 422 | 2 | 420 | — | 32 |
+| GridOT | CPU | 422 | 1 | 421 | — | 32 |
+| MatryoshkaIIO | CPU | 422 | 0 | 422 | — | — |
+| R transport shielding | CPU | 422 | 0 | 422 | — | — |
+| deblais 1.2.1 | CPU | 4,500 | 10 | 4,490 | — | 512 |
+| network_simplex | CPU | 418 | 0 | 418 | — | — |
+| HALO | GPU | 98 | 8 | 90 | — | 512 |
+| HOT | GPU | 98 | 5 | 93 | — | 128 |
 
-The error is relative to the optimal cost found by deblais. network_simplex
-stores the cost matrix: 34 GB at 256 × 256, which failed on all but one pair,
-and 550 GB at 512 × 512, beyond the 60 GB limit. MatryoshkaIIO and the R
-shielding ran out of memory at 256 × 256.
+The solver curves follow WhiteNoise images 1001 and 1002. CPU curves retain their thread count. The GPU curves include plan recovery. Gaps indicate missing or unusable observations.
 
-The figure follows one pair, images 1 and 2 of WhiteNoise, the only pair that
-every solver ran at every resolution it reached.
+![CPU and GPU wall time for WhiteNoise images 1001 and 1002](perf/dotmark-solvers-light.png#only-light)
+![CPU and GPU wall time for WhiteNoise images 1001 and 1002](perf/dotmark-solvers-dark.png#only-dark)
 
-![Time of each solver on the pair 1-2 of WhiteNoise against resolution](perf/dotmark-solvers-light.png#only-light)
-![Time of each solver on the pair 1-2 of WhiteNoise against resolution](perf/dotmark-solvers-dark.png#only-dark)
+Relative cost error is the absolute difference from the reference divided by its absolute cost. Each pair uses a validated deblais 1.2.1 result from Workstation, preferring one core. Until a validated local run is available, the archived deblais 1.0.0 optimum is used if available. A disagreement between the two local references leaves the relative errors undefined. The reference sources for completed comparison runs are deblais 1.2.1 Workstation 1 thread (11 comparison runs), archived deblais 1.0.0 (5 comparison runs).
 
-- Among the exact solvers, GridOT is the fastest up to 64 × 64 (6 ms against
-  10 ms at 32 × 32), deblais is faster from 128 × 128 on: 12 times on 1
-  thread and 24 times on 16 threads at 512 × 512 (14 s and 7.2 s against
-  176 s).
-- At 128 × 128, deblais on 1 thread is 10 times faster than MatryoshkaIIO and
-  470 times faster than network_simplex.
-- HALO on the RTX 5090 takes 28 s at 512 × 512, four times the 7.2 s of
-  deblais on the laptop, for a cost within 3e-3 of the optimum.
-- BSP-OT is the fastest by far, 0.17 s at 512 × 512, but its coupling costs
-  about three times the optimum on WhiteNoise.
+HOT reports its internal objective in squared-pixel units. Dividing by n² converts it to the benchmark grid units. The second cost is measured from the returned coupling. The tradeoff chart places HOT’s reported objective at its optimization time and the recovered plan at its end-to-end time. Up to side 128, HOT uses its dense recovery. At 256 and 512, sparse ordered gluing reconstructs the plan from its two reduced flow arrays. The chart displays errors below 10⁻¹⁵ at its left boundary.
 
-The same pair, time against accuracy: the exact solvers sit in the left band,
-the approximate ones further right the less accurate they are.
+![Wall time and relative cost error, including both HOT objectives](perf/dotmark-tradeoff-light.png#only-light)
+![Wall time and relative cost error, including both HOT objectives](perf/dotmark-tradeoff-dark.png#only-dark)
 
-![Time against relative error on the cost for each solver, pair 1-2 of WhiteNoise at 128 × 128 and 512 × 512](perf/dotmark-tradeoff-light.png#only-light)
-![Time against relative error on the cost for each solver, pair 1-2 of WhiteNoise at 128 × 128 and 512 × 512](perf/dotmark-tradeoff-dark.png#only-dark)
+The following rows use images 1001 and 1002. Times are seconds. HOT’s two errors are for the reported and reconstructed objectives, in that order.
 
-The six problems of the official subset, at 256 and 512 pixels per side
-(time, then relative error on the cost when the result is not exact):
-
-| Pair 1-2 | deblais, 1 thread | deblais, 16 threads | GridOT | network_simplex | HALO (GPU) | BSP-OT |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| WhiteNoise 256² | 2.3 s | 0.99 s | 10 s | out of memory | 6.2 s (2e-3) | 0.041 s (2) |
-| WhiteNoise 512² | 14 s | 7.2 s | 176 s | out of memory | 28 s (3e-3) | 0.17 s (3) |
-| Shapes 256² | 2.1 s | 0.69 s | 3.4 s | 544 s | 2.4 s (4e-6) | 0.028 s (7e-4) |
-| Shapes 512² | 15 s | 4.4 s | 50 s | out of memory | 12 s (4e-5) | 0.11 s (2e-4) |
-| ClassicImages 256² | 3.2 s | 1.3 s | 10 s | out of memory | 3.9 s (2e-4) | 0.040 s (0.2) |
-| ClassicImages 512² | 19 s | 8.1 s | 197 s | out of memory | 16 s (8e-6) | 0.17 s (0.5) |
-
-Notes on the comparison:
-
-- The times of the external programs include their launch and the writing
-  of the plan to a file, which weighs on the smallest problems.
-- HOT is shown up to 128 × 128 only. Above, its own plan recovery is dense
-  in the number of pixels squared and does not fit in memory; the benchmark
-  had to replace it, and these results are left out.
-- The GPU and the laptop are different machines: the comparison says how
-  long each takes on hardware one would use for it, not which algorithm does
-  less work.
+| Class | Side | deblais 1T | deblais 8T | GridOT 1T / 8T | HALO total | HOT total | HOT relative errors |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| WhiteNoise | 256 | 2.69 | 1.14 | pending / pending | 6.11 | pending | — |
+| WhiteNoise | 512 | 23.4 | 15.1 | pending / pending | 28 | pending | — |
+| Shapes | 256 | pending | pending | pending / pending | pending | pending | — |
+| Shapes | 512 | pending | pending | pending / pending | pending | pending | — |
+| ClassicImages | 256 | pending | pending | pending / pending | pending | pending | — |
+| ClassicImages | 512 | pending | pending | pending / pending | pending | pending | — |
 
 ## Data
 
-Every measurement of this page, one solve per line:
+- [CPU runs, objectives, status and resource use](data/dotmark-cpu-1.2.1.csv)
+- [GPU runs, both HOT objectives and recovery times](data/dotmark-gpu-1.2.1.csv)
+- [Coverage by solver and outcome](data/dotmark-coverage-1.2.1.csv)
+- [Completion by resolution and thread count](data/dotmark-completion-1.2.1.csv)
+- [WhiteNoise comparison rows, including missing results](data/dotmark-whitenoise-1.2.1.csv)
+- [Class medians over all available runs at each thread count](data/dotmark-class-medians-1.2.1.csv)
 
-- [dotmark-cpu.csv](data/dotmark-cpu.csv): the 4 500 solves of deblais and
-  the runs of the other CPU solvers on the laptop, failures included;
-- [dotmark-gpu.csv](data/dotmark-gpu.csv): HALO and HOT on the RTX 5090
-  (HOT up to 128 × 128).
-
-`first` and `second` are the numbers of the two images in the DOTmark
-archive (1001 to 1010), `n` the number of pixels per side. `cost` is the
-transport cost on the grid of step 1/n, `relative_cost_error` its distance to
-the optimal cost found by deblais, `marginal_error_max` the largest error on
-a pixel mass, and `note` the reason of a failure.
+Run `python reports/benchmarks-1.2.1/figures.py --series dotmark` from the repository root to redraw the figures from the CSVs with pandas and Matplotlib. The raw files identify the class, image numbers, grid size, hardware, thread count and outcome of each case. `cost` is the coupling cost. For HOT, `reported_pixel_cost` is the original optimizer output and `reported_cost` is its conversion to grid units. The reference source, marginal errors and failure detail remain attached to each row.

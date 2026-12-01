@@ -71,11 +71,7 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   sizes and the masses. `deblais.tune` times a few solves of your clouds and
   returns the fastest options; run it once for an exponent other than 2
   ([Automatic mode](https://keckj.github.io/deblais/automatic-mode/)).
-- **Images and volumes.** `deblais.solve_grid` takes two grids of masses as
-  they are, empty cells included. It solves all 2 250 problems of the
-  [DOTmark](https://keckj.github.io/deblais/dotmark/) benchmark on a laptop,
-  17 s on 1 thread and 5.9 s on 16 threads for the median pair at
-  512 × 512.
+- **Images and volumes.** `deblais.solve_grid` takes grids of masses, including empty cells. Both CPU runs returned validated optimal plans on 5 of 2,250 scheduled image pairs. At 512 × 512, the WhiteNoise pair 1001 and 1002 took 23.4 s on one core and 15.1 s on eight. [DOTmark timings](https://keckj.github.io/deblais/dotmark/)
 - **C++, NumPy and PyTorch.** Header-only C++17 with no dependency (CMake
   target `deblais::deblais`, or just `-I include`). Tensors go in on any
   device and come back on it. PyTorch can differentiate geometric costs
@@ -266,10 +262,7 @@ The default relative tolerance is `1e-9`. [Certificate diagnostics](https://keck
 
 ## Performance
 
-The figures and timings in this release snapshot come from the earlier
-benchmark campaigns. Their hardware and solver versions are listed in the
-[performance guide](https://keckj.github.io/deblais/performance/) and the
-[DOTmark protocol](https://keckj.github.io/deblais/dotmark/#protocol).
+The point-cloud figures currently show the earlier Cluster campaign. The DOTmark measurements below use deblais 1.2.1 on Workstation.
 
 Against [network_simplex](https://github.com/nbonneel/network_simplex), the
 implementation deblais started from (the one behind POT's `ot.emd`), on its
@@ -341,20 +334,11 @@ these numbers are on the [Performance](https://keckj.github.io/deblais/performan
 
 ### DOTmark
 
-On [DOTmark](https://arxiv.org/abs/1610.03368), the reference benchmark of
-optimal transport between images, deblais solves all 2 250 problems, from
-32 × 32 to 512 × 512 pixels, on a laptop (Intel Core Ultra 9 185H). At
-512 × 512 the median pair takes 17 s on 1 thread and 5.9 s on 16 threads,
-3 to 24 times less than GridOT, the fastest other exact solver at that size,
-on the pairs where both ran;
-the dense network simplex runs out of memory on most pairs at 256 × 256. The details,
-per class, and the comparison with GridOT, MatryoshkaIIO, the R shielding,
-BSP-OT and the GPU solvers HALO and HOT are on the
-[DOTmark](https://keckj.github.io/deblais/dotmark/) page.
+deblais 1.2.1 targets the 2,250 DOTmark image pairs at five resolutions from 32 × 32 to 512 × 512 pixels, with one and eight physical cores of the Intel Core i7-9700K on Workstation. Both CPU runs returned validated optimal plans on 5 of 2,250 scheduled image pairs. At 512 × 512, the WhiteNoise pair 1001 and 1002 took 23.4 s on one core and 15.1 s on eight. The comparison covers GridOT, MatryoshkaIIO, R shielding, network_simplex and BSP-OT on CPU, and HALO and HOT on the RTX 5090. [Measurements and coverage](https://keckj.github.io/deblais/dotmark/)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/dotmark-deblais-dark.png">
-  <img alt="Time of deblais on the 2 250 DOTmark problems against resolution, 1 and 16 threads" src="docs/perf/dotmark-deblais-light.png">
+  <img alt="DOTmark wall times on Workstation using one and eight cores" src="docs/perf/dotmark-deblais-light.png">
 </picture>
 
 ## deblais and remblais

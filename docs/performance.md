@@ -1,5 +1,8 @@
 # Performance
 
+<!-- Cluster 1.2.1 status -->
+The deblais 1.2.1 point-cloud campaign has been submitted to Cluster for dimensions 1–4 and sizes through 100 million points per cloud. The four AMD EPYC 9655 job requests are 1838619, 1838620, 1838621, 1838622. At the time of this snapshot, no timings from those jobs have returned. The point-cloud figures below still show the earlier campaigns.
+
 The deblais timings below cover the complete `solve()`, including input
 validation, point ordering, the multiscale start and the final simplex with
 its optimality check when applicable. Runs use automatic mode unless a
