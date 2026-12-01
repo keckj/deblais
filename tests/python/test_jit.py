@@ -49,6 +49,15 @@ def test_absolute_coordinates_and_sub_float32_spacing():
     np.testing.assert_array_equal(p.assignment(), np.arange(256, -1, -1))
 
 
+def test_jit_offset_cost_selects_correct_basis():
+    cost = """[](const double* x, const double* y) {
+        return x[0] == 0 ? 0x1p52 + y[0] : -0x1p52;
+    }"""
+    p = deblais.solve_jit([0., 1.], [0., 1.], [2., 4.], [3., 3.], cost=cost)
+    assert p.status == "optimal" and p.cost == -2.**53
+    np.testing.assert_array_equal(p.dense(), [[2., 0.], [1., 3.]])
+
+
 def test_failed_compilations_and_nonfinite_costs(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     with pytest.raises(ValueError, match="compilation failed"):

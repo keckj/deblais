@@ -92,6 +92,26 @@ def test_dense_tensor_gradient():
     torch.testing.assert_close(a.grad, plan.f)
 
 
+def test_offset_matrix_selects_exact_cost_gradient():
+    torch = pytest.importorskip("torch")
+    k = float(2**52)
+    c = torch.tensor([[k, k + 1], [-k, -k]], dtype=torch.float64, requires_grad=True)
+    plan = deblais.solve_matrix(c, a=[2., 4.], b=[3., 3.])
+    plan.cost.backward()
+    expected = torch.tensor([[2., 0.], [1., 3.]], dtype=c.dtype)
+    assert plan.status == "optimal" and plan.cost.item() == -2*k
+    torch.testing.assert_close(c.grad, expected, rtol=0, atol=0)
+
+
+def test_offset_assignment_between_disconnected_shipments():
+    k = float(2**50)
+    # The two positive basic arcs are in different support components.
+    c = np.array([[4*k + 7, 2*k - 2], [k - 1, -k + 6]])
+    plan = deblais.solve_matrix(c, a=[1., 1.], b=[1., 1.])
+    assert plan.status == "optimal" and plan.cost == 3*k - 3
+    np.testing.assert_array_equal(plan.assignment(), [1, 0])
+
+
 def test_signed_tensor_cost_keeps_native_objective():
     torch = pytest.importorskip("torch")
     c = torch.tensor([[300.], [-300.]], dtype=torch.float16, requires_grad=True)
