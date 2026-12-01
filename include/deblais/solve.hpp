@@ -38,7 +38,7 @@
 #include "detail/curve.hpp"
 #include "detail/geometric_dual.hpp"
 #include "detail/geometric_objective.hpp"
-#include "detail/relative_power_cost.hpp"
+#include "detail/range_transport.hpp"
 #include "detail/grid.hpp"
 #include "detail/line.hpp"
 #include "detail/mass.hpp"
@@ -912,6 +912,50 @@ namespace deblais {
       return candidate;
     }
 
+    template <int D>
+    void rangePotentials(const Cloud& X, const Cloud& Y, double p, Raw& raw) {
+      // Original-unit prices on the selected routes provide row potentials
+      // for the final independent check, including a zero dual for identity.
+      raw.v.assign(Y.size, 0);
+      raw.u.assign(X.size, -std::numeric_limits<double>::infinity());
+      Plan arc;
+      arc.p = p;
+      arc.mass = {1};
+      arc.source.resize(1);
+      arc.target.resize(1);
+      for (std::size_t k = 0; k < raw.flow.size(); ++k) {
+        const int i = raw.i[k];
+        arc.source[0] = i;
+        arc.target[0] = raw.j[k];
+        const double price = roundedGeometricCost<D>(X, Y, arc, false);
+        raw.u[i] = std::max(raw.u[i], -price);
+      }
+    }
+
+    template <int D>
+    bool recoverRangeForest(const Cloud& source, const Side& s, const Cloud& target, const Side& t,
+                            double p, bool integer, bool transposed, Raw& raw, Stats& stats,
+                            const std::atomic<bool>* stop) {
+      const auto x = gather<D>(source, s.index), y = gather<D>(target, t.index);
+      const Cloud& adjusted = transposed ? source : target;
+      const auto unscaled = [&](int k) { return adjusted.masses ? adjusted.masses[k] : 1. / adjusted.size; };
+      Raw candidate;
+      if (!rangeTransportForest(x, (int)s.index.size(), y, (int)t.index.size(), D, p,
+            [&](int i) { return !integer && transposed ? unscaled(s.index[i]) : s.mass[i]; },
+            [&](int j) { return !integer && !transposed ? unscaled(t.index[j]) : t.mass[j]; },
+            raw.i, raw.j, stats, stop, [&](int i, int j) {
+              candidate.i.push_back(i);
+              candidate.j.push_back(j);
+              candidate.flow.push_back(1);  // the forest uniquely determines the shipments below
+            })) return false;
+      const bool feasible = integer ? integerFlowsOnForest(s, t, candidate) :
+          restoreGeometricFlows(candidate, s, t, adjusted, transposed, true);
+      if (!feasible) return false;
+      rangePotentials<D>({x.data(), s.index.size()}, {y.data(), t.index.size()}, p, candidate);
+      raw = std::move(candidate);
+      return true;
+    }
+
     // Ill-scaled working costs can make a representable physical coupling
     // indistinguishable from routes whose powered prices overflow. Check
     // feasible forests in original coordinates before replacing the result.
@@ -1060,22 +1104,7 @@ namespace deblais {
       }
       if (replacement.flow.empty()) return false;
       raw = std::move(replacement);
-      // Original-unit prices on the selected routes provide row potentials
-      // for the final independent check, including a zero dual for identity.
-      raw.v.assign(m, 0);
-      raw.u.assign(n, -std::numeric_limits<double>::infinity());
-      Plan arc;
-      arc.p = p;
-      arc.mass = {1};
-      arc.source.resize(1);
-      arc.target.resize(1);
-      for (std::size_t k = 0; k < raw.flow.size(); ++k) {
-        const int i = raw.i[k];
-        arc.source[0] = i;
-        arc.target[0] = raw.j[k];
-        const double price = roundedGeometricCost<D>(X, Y, arc, false);
-        raw.u[i] = std::max(raw.u[i], -price);
-      }
+      rangePotentials<D>(X, Y, p, raw);
       plan.status = Status::stalled;
       return true;
     }
@@ -1401,6 +1430,18 @@ namespace deblais {
     int coordinate_exponent = 0;
     bool range_refined = false;
     std::vector<double> shift_s, shift_t;  // centres of mass, see below
+    bool attempted_range_forest = false;
+    const auto recover_range = [&]() {
+      if (line || attempted_range_forest || detail::stopRequested(stop)) return false;
+      attempted_range_forest = true;
+      if (!detail::recoverRangeForest<D>(source, s, target, t, options.p, integer, transposed, raw, plan.stats, stop))
+        return false;
+      shift_s.clear();
+      shift_t.clear();
+      range_refined = true;
+      plan.status = Status::stalled;
+      return true;
+    };
     if (line) {
       const std::vector<double> x = detail::gather<D>(source, s.index), y = detail::gather<D>(target, t.index);
       if (integer)
@@ -1447,13 +1488,20 @@ namespace deblais {
           feasible = detail::runSimplexFor<D, std::int32_t>(x, s.mass, y, t.mass, r, options, raw, plan, stop);
         }
       }
-      if (!feasible)
+      if (!feasible && !recover_range())
         throw std::runtime_error("deblais: the simplex did not reach a feasible plan, please report this problem");
       const Cloud& original_target = transposed ? source : target;
-      if (!integer && !detail::restoreGeometricFlows(raw, s, t, original_target, transposed))
-        detail::recoverGeometricMasses<D>(x, s, y, t, r, options, raw, plan, stop, original_target, transposed);
-      if (coordinate_exponent) detail::unscaleGeometricDual(raw, plan.stats, coordinate_exponent, scale.divisor, options.p);
-      if (!lossless_shifts && options.p == 2 &&
+      if (!range_refined && !integer && !detail::restoreGeometricFlows(raw, s, t, original_target, transposed)) {
+        try {
+          detail::recoverGeometricMasses<D>(x, s, y, t, r, options, raw, plan, stop, original_target, transposed);
+        } catch (const std::underflow_error&) {
+          throw;  // preserve a diagnosed unrepresentable physical shipment
+        } catch (const std::runtime_error&) {
+          if (!recover_range()) throw;
+        }
+      }
+      if (!range_refined && coordinate_exponent) detail::unscaleGeometricDual(raw, plan.stats, coordinate_exponent, scale.divisor, options.p);
+      if (!range_refined && !lossless_shifts && options.p == 2 &&
           (raw.tightened_pricing || raw.mean_transport_cost == 0 || plan.status == Status::stalled)) {
         long double displacement = 0;
         for (int d = 0; d < D; ++d)
@@ -1463,7 +1511,7 @@ namespace deblais {
         if (displacement > 1e-10L * scale.divisor * std::ldexp((long double)std::sqrt(raw.mean_transport_cost), coordinate_exponent))
           return detail::solveAsGiven<D>(source, target, options, stop, true, transposed);
       }
-      if ((coordinate_exponent || detail::sensitivePower(options.p) || raw.tightened_pricing || plan.status == Status::stalled) &&
+      if (!range_refined && (coordinate_exponent || detail::sensitivePower(options.p) || raw.tightened_pricing || plan.status == Status::stalled) &&
           detail::refineRangeSupport<D>(source, s, target, t, options.p, unit, integer, transposed, raw, plan, stop)) {
         shift_s.clear();
         shift_t.clear();
@@ -1472,56 +1520,60 @@ namespace deblais {
     }
 
     // Back to the indices and to the mass units of the caller, sorted by source then target
-    const std::size_t m = raw.flow.size();
-    std::vector<std::size_t> order(m);
-    std::iota(order.begin(), order.end(), (std::size_t)0);
-    std::sort(order.begin(), order.end(), [&](std::size_t p, std::size_t q) {
-      const int ip = s.index[raw.i[p]], iq = s.index[raw.i[q]];
-      return ip != iq ? ip < iq : t.index[raw.j[p]] < t.index[raw.j[q]];
-    });
-    plan.source.resize(m);
-    plan.target.resize(m);
-    plan.mass.resize(m);
+    const auto publish = [&](const auto& account) {
+      const std::size_t m = raw.flow.size();
+      std::vector<std::size_t> order(m);
+      std::iota(order.begin(), order.end(), (std::size_t)0);
+      std::sort(order.begin(), order.end(), [&](std::size_t p, std::size_t q) {
+        const int ip = s.index[raw.i[p]], iq = s.index[raw.i[q]];
+        return ip != iq ? ip < iq : t.index[raw.j[p]] < t.index[raw.j[q]];
+      });
+      plan.source.resize(m);
+      plan.target.resize(m);
+      plan.mass.resize(m);
+      for (std::size_t k = 0; k < m; ++k) {
+        const int i = s.index[raw.i[order[k]]], j = t.index[raw.j[order[k]]];
+        plan.source[k] = i;
+        plan.target[k] = j;
+        plan.mass[k] = raw.flow[order[k]] * unit;
+        if (plan.mass[k] != 0) account(i, j, plan.mass[k]);
+      }
+    };
     long double cost = 0;
     // A large power can magnify a lost distance bit on an unused route
     // as well. Verify the original prices before accepting the basis.
     const bool sensitive_power = detail::sensitivePower(options.p);
     bool check_price_range = sensitive_power || coordinate_exponent != 0 || range_refined;
     bool positive_underflow = false, scaled_objective = false;
-    for (std::size_t k = 0; k < m; ++k) {
-      const int i = s.index[raw.i[order[k]]], j = t.index[raw.j[order[k]]];
-      plan.source[k] = i;
-      plan.target[k] = j;
-      plan.mass[k] = raw.flow[order[k]] * unit;
-      if (plan.mass[k] == 0) continue;
+    publish([&](int i, int j, double weight) {
       const double* x = source.points + (std::size_t)i * D;
       const double* y = target.points + (std::size_t)j * D;
       if (sensitive_power) {
         // Accumulate the change from unit cost separately on near-unit
         // routes before rounding the total of all weighted shipments.
         if (!std::equal(x, x + D, y)) scaled_objective = true;
-        continue;
+        return;
       }
       long double shipment;
       const double c = detail::geometricCost<D>(x, y, options.p);
-      if (c == 0 && std::equal(x, x + D, y)) continue;
+      if (c == 0 && std::equal(x, x + D, y)) return;
       if (!(c >= std::numeric_limits<double>::min() && std::isfinite(c))) {
         // A rounded unit price can be zero or infinite even when the
         // shipment makes a representable contribution to the objective.
         if constexpr (std::numeric_limits<long double>::max_exponent == std::numeric_limits<double>::max_exponent)
           scaled_objective = true;
-        shipment = options.p == 2 ? detail::weightedSquaredDistance<D>(x, y, plan.mass[k])
-            : plan.mass[k] * detail::certificateCost<D>(x, y, options.p);
+        shipment = options.p == 2 ? detail::weightedSquaredDistance<D>(x, y, weight)
+            : weight * detail::certificateCost<D>(x, y, options.p);
         check_price_range = true;
       } else {
-        shipment = (long double)plan.mass[k] * c;
+        shipment = (long double)weight * c;
       }
       if (shipment == 0 && !std::equal(x, x + D, y)) {
         positive_underflow = true;
         check_price_range = true;
       }
       cost += shipment;
-    }
+    });
     // A unit price can overflow the working type before a small mass
     // brings its shipment back into range. Combine their binary exponents
     // before deciding whether the total objective is representable.
@@ -1535,6 +1587,23 @@ namespace deblais {
           detail::roundedDyadicRatio(detail::squaredObjective<D>(source, target, plan), detail::DyadicObjective(1)) :
           detail::roundedGeometricCost<D>(source, target, plan, false);
       if (cost == 0) positive_underflow = true;
+    }
+    if ((!std::isfinite(cost) || cost > std::numeric_limits<double>::max()) && recover_range()) {
+      // The total can overflow even with individually representable prices.
+      // Retry from the original marginal cuts before rejecting that total.
+      publish([](int, int, double) {});
+      check_price_range = true;
+      cost = options.p == 2 ? detail::roundedDyadicRatio(detail::squaredObjective<D>(source, target, plan),
+                                                         detail::DyadicObjective(1))
+                            : detail::roundedGeometricCost<D>(source, target, plan, false);
+      positive_underflow = false;
+      for (std::size_t k = 0; cost == 0 && k < plan.size(); ++k) {
+        const auto* x = source.points + (std::size_t)plan.source[k] * D;
+        if (!std::equal(x, x + D, target.points + (std::size_t)plan.target[k] * D)) {
+          positive_underflow = true;
+          break;
+        }
+      }
     }
     if (!std::isfinite(cost) || cost > std::numeric_limits<double>::max())
       throw std::overflow_error("deblais: geometric transport cost exceeds the double range");
