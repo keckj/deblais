@@ -899,6 +899,27 @@ namespace {
       return p;
     };
     {
+      // Exercise the parallel cell search. One duplicate in the other
+      // half of the input still leaves both complete coordinate axes.
+      constexpr std::size_t n = 100000;
+      for (bool duplicate : {false, true}) {
+        const auto coord = [&](std::size_t i, int d) {
+          const auto k = duplicate && i == n - 1 ? 0 : (81 * i) % n;
+          return (double)(d == 0 ? k % 500 : k / 500);
+        };
+        const auto found = deblais::detail::findLattice<2>(n, coord, 1.);
+        CHECK(found.has_value() == !duplicate);
+        if (found) {
+          bool inverse = true;
+          for (std::size_t i = 0; i < n; ++i) {
+            const auto c = (81 * i) % n;
+            inverse &= found->cell[i] == (std::int64_t)c && found->point[c] == (std::int64_t)i;
+          }
+          CHECK(inverse);
+        }
+      }
+    }
+    {
       // Only inspect extents here. The wrong order requires 4096² temporary
       // cells for two 4096-cell grids. No such allocation is made by this test.
       deblais::detail::Lattice<3> a, b;
