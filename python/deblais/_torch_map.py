@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Adjoint of the barycentric map on the labels carried by the targets."""
+"""Barycentric projection of target labels and its adjoint on PyTorch tensors."""
 import math
 from fractions import Fraction
 
 import numpy as np
 import torch
 
-from ._api import _cancelling_sums
-from ._torch_power import _BinaryProduct
-from ._torch_reduce import _RoundedValue
+from ._api import _cancelling_sums, _numpy, _numpy_barycenter
 
 
 def _recover(result, source, target, mass, upstream, suspect):
@@ -47,7 +45,39 @@ def _recover(result, source, target, mass, upstream, suspect):
             start += count
         indices = torch.as_tensor(ids, device=result.device)
         values = torch.as_tensor(corrected, device=result.device)
-    return result.index_copy(0, indices, _RoundedValue.apply(result[indices], values))
+    return result.index_copy(0, indices, values)
+
+
+def project_labels(labels, source, target, mass, row, weights, original=None):
+    """Apply the row-normalized transport matrix; empty rows map linearly to zero."""
+    with torch.no_grad():
+        flat = labels.detach()
+        out = flat.new_zeros(row.shape[0], flat.shape[1])
+        moments = weights[:, None] * flat[target]
+        out.index_add_(0, source, moments)
+        precision = torch.finfo(weights.dtype)
+        magnitude = torch.zeros_like(out).index_add_(0, source, moments.abs())
+        counts = torch.zeros_like(row).index_add_(0, source, torch.ones_like(mass))
+        suspect = _cancelling_sums(out, magnitude, counts, precision.eps).any(dim=1)
+        tiny = ((moments.abs() < precision.tiny) & (flat[target] != 0)).any(dim=1)
+        suspect[source[tiny | (weights < precision.tiny)]] = True
+        if original is not None and not original.is_floating_point() and original.element_size() >= 8:
+            # Even positive labels can cross an output midpoint when converting
+            # their low integer bits to binary64 before the weighted sum.
+            suspect[source[(flat[target].abs() >= 2**53).any(dim=1)]] = True
+        suspect |= (~torch.isfinite(out)).any(dim=1) | ~torch.isfinite(row)
+        if bool(suspect.any()):
+            rows = torch.nonzero(suspect).flatten()
+            selected = suspect[source]
+            local = torch.searchsorted(rows, source[selected])
+            targets = target[selected]
+            values = (_numpy(flat[targets]) if original is None or original.is_floating_point()
+                      else _numpy(original)[_numpy(targets)])
+            raw = _numpy_barycenter(_numpy(local), np.arange(len(values)), _numpy(mass[selected]), values, len(rows))
+            out.index_copy_(0, rows, torch.as_tensor(raw, device=labels.device))
+    if labels.requires_grad:
+        return BarycentricLabels.apply(labels, out, source, target, mass, row, weights)
+    return out
 
 
 class BarycentricLabels(torch.autograd.Function):
@@ -59,21 +89,29 @@ class BarycentricLabels(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, upstream):
-        source, target, mass, row, weights = ctx.saved_tensors
+        return _BarycentricAdjoint.apply(upstream, ctx.n, *ctx.saved_tensors), None, None, None, None, None, None
+
+
+class _BarycentricAdjoint(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, upstream, n, source, target, mass, row, weights):
+        ctx.save_for_backward(source, target, mass, row, weights)
         g = upstream[source]
         terms = g * weights[:, None]
         precision = torch.finfo(weights.dtype)
         tiny_weight = weights < precision.tiny
         if bool(tiny_weight.any()):
+            from ._torch_power import _BinaryProduct
+
             # Multiply by the incoming derivative before rounding a tiny ratio.
             m, me = torch.frexp(mass[tiny_weight])
             a, ae = torch.frexp(row[source[tiny_weight]])
             wide = _BinaryProduct.apply(g[tiny_weight], (m / a)[:, None], (me - ae)[:, None])
             terms = terms.index_copy(0, torch.nonzero(tiny_weight).flatten(), wide)
-        result = g.new_zeros(ctx.n, g.shape[1]).index_add(0, target, terms)
+        result = g.new_zeros(n, g.shape[1]).index_add(0, target, terms)
         with torch.no_grad():
             magnitude = torch.zeros_like(result).index_add_(0, target, terms.abs())
-            counts = g.new_zeros(ctx.n).index_add_(0, target, torch.ones_like(weights))
+            counts = g.new_zeros(n).index_add_(0, target, torch.ones_like(weights))
             suspect = _cancelling_sums(result, magnitude, counts, precision.eps) | ~torch.isfinite(result)
             suspect[target[tiny_weight]] = True
             low = (terms.abs() < precision.tiny) & (g != 0)
@@ -81,4 +119,10 @@ class BarycentricLabels(torch.autograd.Function):
             suspect[target[arcs], columns] = True
         if bool(suspect.any()):
             result = _recover(result, source, target, mass, upstream, suspect)
-        return result, None, None, None, None, None, None
+        return result
+
+    @staticmethod
+    def backward(ctx, direction):
+        # The adjoint of the adjoint is the same normalized map. Using the
+        # forward projection retains small signed residuals on shared sources.
+        return project_labels(direction, *ctx.saved_tensors), None, None, None, None, None, None

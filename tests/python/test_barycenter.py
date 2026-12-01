@@ -91,3 +91,62 @@ def test_torch_label_gradient_combines_tiny_weight_with_large_multiplier(device)
     expected = float(Fraction(h) * Fraction(1e300) / (Fraction(1e100) + Fraction(h)))
     assert projected.item() == expected
     assert grad[1].item() == expected
+
+
+@pytest.mark.parametrize("backend", ["numpy", "cpu", "cuda"])
+def test_wide_external_labels_are_rounded_after_the_map(backend):
+    from decimal import Decimal
+
+    points = np.array([0.])
+    if backend != "numpy":
+        torch = pytest.importorskip("torch")
+        if backend == "cuda" and not torch.cuda.is_available():
+            pytest.skip("CUDA unavailable")
+        points = torch.tensor(points, device=backend)
+
+    def mapped(labels):
+        n = len(labels)
+        plan = deblais.solve(points, np.arange(n), [float(n)], [1.]*n)
+        return plan.map(labels).item()
+
+    assert mapped(np.array([Decimal(2**60 + 1), Decimal(-2**60)], dtype=object)) == .5
+    assert mapped(np.array([Decimal("1e400"), Decimal("-1e400"), Decimal(1)], dtype=object)) == 1/3
+    assert mapped(np.array([2**53 + 1, 2**53 + 2], dtype=np.int64)) == 2**53 + 2
+    if np.finfo(np.longdouble).nmant > np.finfo(float).nmant:
+        assert mapped(np.array([2**60 + 1, -2**60], dtype=np.longdouble)) == .5
+    if np.finfo(np.longdouble).maxexp > np.finfo(float).maxexp:
+        assert mapped(np.array(["1e400", "-1e400", "1"], dtype=np.longdouble)) == 1/3
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_adjoint_of_label_adjoint_uses_same_normalized_map(device):
+    torch = pytest.importorskip("torch")
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    x = torch.zeros(2, dtype=torch.float64, device=device)
+    plan = deblais.solve(x, [0., 1., 2.], [3., 0.], [1., 1., 1.])
+    labels = x.new_ones(3, requires_grad=True)
+    u = x.new_tensor([1., 0.], requires_grad=True)
+    v = x.new_tensor([2.**60, 1., -2.**60], requires_grad=True)
+    g, = torch.autograd.grad(plan.map(labels), labels, u, create_graph=True)
+    jv, = torch.autograd.grad(g, u, v, create_graph=True)
+    # Empty rows are constant NaN in the public map and have zero variation.
+    torch.testing.assert_close(jv, x.new_tensor([1/3, 0.]), rtol=0, atol=0)
+    assert plan.map(v)[0].item() == jv[0].item()
+    again, = torch.autograd.grad(jv, v, x.new_tensor([3., 7.]))
+    torch.testing.assert_close(again, torch.ones_like(v), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_adjoint_of_label_adjoint_keeps_tiny_weight(device):
+    torch = pytest.importorskip("torch")
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    h = float(np.nextafter(0., 1.))
+    x = torch.zeros(1, dtype=torch.float64, device=device)
+    plan = deblais.solve(x, [0., 0.], [1e100], [1e100, h], flows="real")
+    labels = x.new_ones(2, requires_grad=True)
+    u = x.new_ones(1, requires_grad=True)
+    g, = torch.autograd.grad(plan.map(labels), labels, u, create_graph=True)
+    jv, = torch.autograd.grad(g, u, x.new_tensor([0., 1e300]))
+    assert jv.item() == float(Fraction(h) * Fraction(1e300) / (Fraction(1e100) + Fraction(h)))
