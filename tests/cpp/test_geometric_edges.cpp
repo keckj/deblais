@@ -559,6 +559,34 @@ void roundedCyclePrices() {
   }
 }
 
+void relayShipments() {
+  const double delta = 0x1p-52, x[] = {0, 0, 0, 2, 2, 2, 2, 4};
+  const double y[] = {0, 0, 2, 4, 2, 2, 0, 2}, a[] = {1, 1, 1, 1}, b[] = {1-delta, 1+delta, 1, 1};
+  const deblais::Cloud X{x, 4, a}, Y{y, 4, b};
+  deblais::Options o;
+  o.p = 1060;
+  o.threads = 1;
+  for (auto orientation : {deblais::Orientation::as_given, deblais::Orientation::swapped}) {
+    o.orientation = orientation;
+    const auto plan = deblais::solve<2>(X, Y, o);
+    // Each unit price 2^1060 overflows. Three adjacent relays each move
+    // only 2^-52; any longer hop costs more than all three moves combined.
+    check(plan.cost == 3 * 0x1p1008, "finite cost of a relayed cut");
+    const auto cert = deblais::certify<2>(X, Y, plan);
+    check(cert.primal == plan.cost && cert.local_marginal_error == 0 &&
+          (plan.status == deblais::Status::stalled || cert.optimal()), "relay marginals and certificate");
+  }
+  const double t = 0x1p-950, supply[] = {t, 1, t, t};
+  const double ports[] = {2.5, 1.5, 0, 0, 2.5, .5, 1.5, -2.5};
+  const double berths[] = {1.5, 0, 0, 0, 2, -1, 1.5, -2};
+  o.p = 1280;
+  const auto plan = deblais::solve<2>({ports, 4, supply}, {berths, 4, supply}, o);
+  // The diagonal is optimal. Its three nonzero prices are (13/4)^640,
+  // (5/2)^640, and (1/4)^640, each carrying exactly 2^-950 units.
+  const double expected = 0x1.3723d08f9585ap+138;
+  check(std::abs(plan.cost - expected) < 1e-13 * expected, "finite optimum of the small remote shipments");
+}
+
 void terminalPricingResidual() {
   const double d = 0x1p-50, x[] = {0, 0, 0, d}, y[] = {1, 0, 1, d}, mass[] = {1, 1};
   const deblais::Cloud X{x, 2, mass}, Y{y, 2, mass};
@@ -672,6 +700,7 @@ int main() {
   strictMassTolerance();
   costlyMarginalCut();
   roundedCyclePrices();
+  relayShipments();
   terminalPricingResidual();
   verticalAuction();
 }
