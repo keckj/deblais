@@ -99,6 +99,23 @@ void implicitProbabilities() {
 }
 
 void objectiveTails() {
+  // Both objectives straddle binary64 midpoints. The positive tail of the
+  // exact sum is smaller than one long-double ulp of its leading term.
+  const double u = std::numeric_limits<double>::denorm_min();
+  for (double main_mass : {0.5, 2.5}) {
+    for (double tail : {0., 0x1p-100}) {
+      const double weights[] = {main_mass, tail};
+      const double zero[] = {0, 0}, points[] = {0x1p-537, 0x1p-538};
+      deblais::Plan plan;
+      plan.source = plan.target = {0, 1};
+      plan.mass = {main_mass, tail};
+      plan.potential_source = {0, 0};
+      plan.potential_target = {-u, -u};
+      const auto c = deblais::certify<1>({zero, 2, weights}, {points, 2, weights}, plan);
+      const double rounded = (std::floor(main_mass) + (tail > 0 ? 1 : 0)) * u;
+      check(c.primal == rounded && c.dual == -rounded, "subnormal objective midpoint");
+    }
+  }
   const double r = 0x1p40, x[] = {0, r}, y[] = {r + 1, 0}, a[] = {1, 1};
   deblais::Plan p;
   p.source = {0, 1};
