@@ -43,7 +43,9 @@ the 1.2.0 section below.
   The squared-distance filter sends borderline candidates to double precision
   when its single-precision comparison would underflow or overflow. A
   change of coordinate scale lets the simplex handle extreme unit prices
-  and check the returned plan in the original cost units.
+  and check the returned plan in the original cost units. When an unused
+  route overflows, the solver can retry with a price scale taken from a
+  feasible plan. This recovers finite objectives on separated point clouds.
 - A geometric solve retries with exactly representable shifts when centering
   merges distinct points. The simplex checks small real marginal masses
   individually. On the line, the merge retains small positive flows and
