@@ -177,6 +177,57 @@ void underflowedSimplexPrices() {
   }
 }
 
+void simplexPriceRange() {
+  for (auto orientation : {deblais::Orientation::as_given, deblais::Orientation::swapped}) {
+    deblais::Options o;
+    o.orientation = orientation;
+    o.threads = 1;
+    o.method = deblais::Method::simplex;
+    for (double p : {1.5, 2., 7.}) {
+      o.p = p;
+      const double r = p == 1.5 ? 1e250 : p == 2 ? 1e172 : 1e75;
+      const double m = p == 1.5 ? 1e-90 : p == 2 ? 1e-130 : 1e-300;
+      const double x[] = {r, 0, 4 * r, 0}, y[] = {3 * r, 0, 0, 0}, a[] = {m, 2 * m}, b[] = {2 * m, m};
+      const double expected = p == 1.5 ? 1e285 : p == 2 ? 1e214 : 1e225;
+      for (bool potentials : {true, false}) {
+        o.potentials = potentials;
+        const auto single = deblais::solve<2>({x, 1, a}, {y + 2, 1, a}, o);
+        check(std::abs(single.cost / expected - 1) < 1e-13, "range-limited singleton price");
+        check(single.status == deblais::Status::stalled, "unrepresentable singleton dual");
+        const auto plan = deblais::solve<2>({x, 2, a}, {y, 2, b}, o);
+        check(plan.size() == 2 && plan.target[0] == 1 && plan.target[1] == 0 &&
+              plan.mass[0] == m && plan.mass[1] == 2 * m, "range-limited weighted assignment");
+        check(std::abs(plan.cost / (3 * expected) - 1) < 1e-13 && plan.status == deblais::Status::stalled,
+              "range-limited geometric objective or status");
+      }
+    }
+    o.p = 2;
+    o.potentials = true;
+    o.flows = deblais::Flows::real;
+    for (int exponent : {-500, -537}) {
+      const double d = std::ldexp(1., exponent);
+      const double x[] = {0, 0}, y[] = {2 * d, d};
+      const double mass[] = {0x1p-100, exponent == -537 ? .75 : .5};
+      const auto plan = deblais::solve<1>({x, 2, mass}, {y, 2, mass}, o);
+      const double expected = exponent == -537 ? std::numeric_limits<double>::denorm_min() : 0x1p-1001;
+      check(plan.cost == expected, "small simplex prices discarded a feasible basis");
+    }
+    const double d = 0x1p66, x[] = {-d, 0, d, 0}, y[] = {0, d, 0, -d};
+    const deblais::Cloud X{x, 2}, Y{y, 2};
+    const auto normal = deblais::solve<2>(X, Y, o);
+    check(normal.cost == 2 * d * d && normal.status == deblais::Status::optimal &&
+          deblais::certify<2>(X, Y, normal).optimal(), "float overflow screened all routes");
+
+    // The artificial price exceeds double, but the original dual fits.
+    o.p = 1.5;
+    const double far[] = {0x1p682, 0}, near[] = {0, 0}, m[] = {0x1p-700};
+    const deblais::Cloud A{far, 1, m}, B{near, 1, m};
+    const auto certified = deblais::solve<2>(A, B, o);
+    check(certified.cost == 0x1p323 && certified.status == deblais::Status::optimal &&
+          deblais::certify<2>(A, B, certified).optimal(), "rescaled representable dual");
+  }
+}
+
 void strictMassTolerance() {
   const double positions[] = {0, 0, 0, 0}, a[] = {1, 0x1p-53, 0x1p-64, 0x1p-64};
   const double b[] = {a[3], a[2], a[1], a[0]}, high[] = {1, 0x1p-60};
@@ -275,6 +326,7 @@ int main() {
   geometricCostRange<1>();
   geometricCostRange<2>();
   underflowedSimplexPrices();
+  simplexPriceRange();
   strictMassTolerance();
   costlyMarginalCut();
   verticalAuction();

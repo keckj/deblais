@@ -190,9 +190,12 @@ namespace deblais::detail {
         }
         for (int i = 0; i < n1; ++i) M = std::max(M, std::abs(cost.xs[d][i]));
       }
+      const double float_limit = std::numeric_limits<float>::max() / 4.;
+      bool float_range = M <= std::sqrt(float_limit / (4. * D));
       for (int j = 0; j < n2; ++j) {
         v0f[j] = (float)in.v0[j];
         v1f[j] = (float)in.v1[j];
+        float_range = float_range && std::abs(in.v0[j]) <= float_limit && std::abs(in.v1[j]) <= float_limit;
       }
       // bounding box and largest potentials of every block of targets
       const bool prune = DEBLAIS_CPU_BLOCK_PRUNE;
@@ -239,7 +242,10 @@ namespace deblais::detail {
       //   (s + u) - v: <= e (|u| + |v|) + e |s + u| + e |rc| <= 3 e (|u| + |v|) + 2 e s
       // total <= e (33 D M^2 + 3 |u| + 3 |v|). Twice that is used, rounded up:
       //   2^-23 * 40 D M^2 + 2^-21 (|u| + |v|)
-      const float margin_coord = (float)(1.0000001 * 40.0 * D * M * M / 8388608.0);
+      // Near float underflow the error has an absolute component. In
+      // particular a negative double reduced cost can screen as zero.
+      const float margin_coord = std::max(std::numeric_limits<float>::min(),
+                                          (float)(1.0000001 * 40.0 * D * M * M / 8388608.0));
       const float c21 = 4.76837158203125e-07f;
 #ifdef DEBLAIS_PRICER_STATS
 DEBLAIS_OMP(parallel reduction(+ : st_bound, st_float, st_exact))
@@ -320,7 +326,9 @@ DEBLAIS_OMP(parallel num_threads(passThreads(n1)))
                 continue;
               }
               const int j1 = std::min<int>(n2, j0 + FB);
-              if constexpr (!H::squared) {
+              // An overflowing float intermediate can hide a negative
+              // double reduced cost. Keep box pruning and price in double.
+              if (!H::squared || !float_range || aui > float_limit) {
                 priceBlock(cost, i, j0, j1, ui, v, cb, rb, top);
                 continue;
               }

@@ -387,29 +387,90 @@ namespace deblais {
       return r;
     }
 
-    /// Sorts both sides along the Hilbert curve of their common bounding box,
-    /// each side translated by -shift (its centre of mass, see solve()).
     template <int D>
-    void sortAlongCurve(const Cloud& S, const Cloud& T, Side& s, Side& t, const double* shift_s,
-                        const double* shift_t) {
+    struct SimplexScale {
+      int exponent = 0;
+      long double divisor = 1;
+      std::array<double, D> origin{};
+    };
+
+    // Order ordinary clouds along the Hilbert curve. When the radial
+    // simplex cannot represent its working prices, choose coordinate units
+    // for the solve and leave both clouds in their original index order.
+    template <int D>
+    SimplexScale<D> prepareSimplexGeometry(const Cloud& S, const Cloud& T, Side& s, Side& t,
+                                           const double* shift_s, const double* shift_t, double p) {
+      SimplexScale<D> scale;
       const std::vector<double> ps = gather<D>(S, s.index, shift_s), pt = gather<D>(T, t.index, shift_t);
-      double lo[D], hi[D];
-      for (int d = 0; d < D; ++d) lo[d] = std::numeric_limits<double>::infinity(), hi[d] = -lo[d];
-      for (const std::vector<double>* p : {&ps, &pt})
-        for (std::size_t k = 0; k < p->size(); k += D)
+      double low[2][D], high[2][D];
+      for (int k = 0; k < 2; ++k) {
+        const auto& points = k ? pt : ps;
+        std::copy_n(points.data(), D, low[k]);
+        std::copy_n(points.data(), D, high[k]);
+        for (std::size_t i = D; i < points.size(); i += D)
           for (int d = 0; d < D; ++d) {
-            lo[d] = std::min(lo[d], (*p)[k + d]);
-            hi[d] = std::max(hi[d], (*p)[k + d]);
+            low[k][d] = std::min(low[k][d], points[i + d]);
+            high[k][d] = std::max(high[k][d], points[i + d]);
           }
-      double side = 0;
-      for (int d = 0; d < D; ++d) side = std::max(side, hi[d] - lo[d]);
-      for (auto [p, sd] : {std::pair<const std::vector<double>*, Side*>{&ps, &s}, {&pt, &t}}) {
-        const std::vector<double>& pts = *p;
+      }
+      double lo[D], width = 0, extent[D], zero[D]{};
+      for (int d = 0; d < D; ++d) {
+        lo[d] = std::min(low[0][d], low[1][d]);
+        const double hi = std::max(high[0][d], high[1][d]);
+        width = std::max(width, hi - lo[d]);
+        extent[d] = std::max(std::abs(high[0][d] - low[1][d]), std::abs(high[1][d] - low[0][d]));
+        scale.origin[d] = std::clamp(0., lo[d], hi);
+      }
+      // The unscaled simplex uses an artificial price of 2*(n+m)*maxCost().
+      // Its box bound uses these same cross-cloud extents. A subnormal bound
+      // also loses pricing increments. Change units before entering auctions
+      // or pricing when this arithmetic cannot resolve the supplied prices.
+      const double bound = geometricCost<D>(extent, zero, p);
+      const bool too_large = !std::isfinite(2. * (s.index.size() + t.index.size()) * bound);
+      const bool too_small = width > 0 && bound < std::numeric_limits<double>::min();
+      if (too_large || too_small) {
+        long double radius = 0;
+        for (double e : extent) radius = std::hypot(radius, (long double)e);
+        const long double log_radius = std::isfinite(radius) ? std::log2(radius) :
+                                       std::numeric_limits<double>::max_exponent + 1 + 0.5L * std::log2(D);
+        // Leave headroom for squared intermediates and the artificial price.
+        scale.exponent = too_small ? std::min(-1, (int)std::ceil(log_radius)) :
+                             std::max(1, (int)std::ceil(log_radius - std::min(128.L, 32.L / p)));
+        // One coordinate bit can span the whole price range for a steep
+        // power. In that case also divide by the normalized box radius.
+        if (std::abs((log_radius - scale.exponent) * p) > 512 && std::isfinite(radius))
+          scale.divisor = std::ldexp(radius, -scale.exponent) * (1 + 8.L * D * std::numeric_limits<double>::epsilon());
+        return scale;
+      }
+      if (!std::isfinite(width) || (width != 0 && !std::isfinite(1. / width))) return scale;
+      for (auto [points, sd] : {std::pair<const std::vector<double>*, Side*>{&ps, &s}, {&pt, &t}}) {
         std::vector<int> order;
-        hilbertOrder<D>(pts.data(), (int)sd->index.size(), lo, side, order);
+        hilbertOrder<D>(points->data(), (int)sd->index.size(), lo, width, order);
         sd->index = permuted(sd->index, order);
         sd->mass = permuted(sd->mass, order);
       }
+      return scale;
+    }
+
+    template <int D>
+    std::vector<double> scaledCoordinates(const Cloud& cloud, const Side& side, const double* shift,
+                                          const SimplexScale<D>& scale) {
+      if (!scale.exponent) return gather<D>(cloud, side.index, shift);
+      std::vector<double> points(side.index.size() * D);
+      for (std::size_t k = 0; k < side.index.size(); ++k)
+        for (int d = 0; d < D; ++d) {
+          const double x = cloud.points[(std::size_t)side.index[k] * D + d];
+          if (scale.exponent > 0)
+            points[k * D + d] = (double)((std::ldexp((long double)x, -scale.exponent) -
+                                            std::ldexp((long double)shift[d], -scale.exponent)) / scale.divisor);
+          else {
+            // Remove a common origin before scaling up. A large constant
+            // coordinate has no effect on a tiny displacement on another axis.
+            const long double delta = ((long double)x - shift[d]) - scale.origin[d];
+            points[k * D + d] = (double)(std::ldexp(delta, -scale.exponent) / scale.divisor);
+          }
+        }
+      return points;
     }
 
     /// Raw result of a solver, in solver order and flow units, with the
@@ -421,6 +482,25 @@ namespace deblais {
       double mean_transport_cost = 0, price_bound = 0;
       bool recovered_marginals = false;
     };
+
+    // A common offset of u and v does not affect the transport dual. Center
+    // both sides together to use all available range in the public units.
+    inline void unscaleGeometricDual(Raw& raw, Stats& stats, int exponent, long double divisor, double p) {
+      double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+      for (const auto* side : {&raw.u, &raw.v})
+        for (double v : *side) { lo = std::min(lo, v); hi = std::max(hi, v); }
+      const long double center = 0.5L * lo + 0.5L * hi;
+      const long double power = (exponent + std::log2(divisor)) * p;
+      // Beyond this shift every nonzero binary64 price rounds to infinity
+      // or to zero. Clip before converting the exponent to an integer.
+      constexpr int limit = 2 * std::numeric_limits<double>::max_exponent + std::numeric_limits<double>::digits + 2;
+      const int whole = (int)std::clamp(power, -(long double)limit, (long double)limit);
+      const long double fraction = std::abs(power) <= limit ? std::exp2(power - whole) : 1;
+      const auto restore = [&](long double value) { return (double)std::ldexp(value * fraction, whole); };
+      for (auto* side : {&raw.u, &raw.v})
+        for (double& v : *side) v = restore((long double)v - center);
+      stats.max_violation = restore(stats.max_violation);
+    }
 
     template <int D, typename Fl, typename H>
     bool runSimplex(const std::vector<double>& x, const std::vector<double>& supply, const std::vector<double>& y,
@@ -1072,6 +1152,7 @@ namespace deblais {
     plan.stats.integer_flows = integer;
 
     detail::Raw raw;
+    int coordinate_exponent = 0;
     std::vector<double> shift_s, shift_t;  // centres of mass, see below
     if (line) {
       const std::vector<double> x = detail::gather<D>(source, s.index), y = detail::gather<D>(target, t.index);
@@ -1103,9 +1184,10 @@ namespace deblais {
           else if (!detail::shiftError<D>(source, s, d, -delta)) shift_s[d] = -delta;
         }
       }
-      detail::sortAlongCurve<D>(source, target, s, t, shift_s.data(), shift_t.data());
-      const std::vector<double> x = detail::gather<D>(source, s.index, shift_s.data()),
-                                y = detail::gather<D>(target, t.index, shift_t.data());
+      const auto scale = detail::prepareSimplexGeometry<D>(source, target, s, t, shift_s.data(), shift_t.data(), options.p);
+      coordinate_exponent = scale.exponent;
+      const auto x = detail::scaledCoordinates<D>(source, s, shift_s.data(), scale);
+      const auto y = detail::scaledCoordinates<D>(target, t, shift_t.data(), scale);
       plan.stats.seconds_start = detail::seconds(t1);
       bool feasible;
       if (!integer) {
@@ -1123,6 +1205,7 @@ namespace deblais {
       const Cloud& original_target = transposed ? source : target;
       if (!integer && !detail::restoreGeometricFlows(raw, s, t, original_target, transposed))
         detail::recoverGeometricMasses<D>(x, s, y, t, r, options, raw, plan, stop, original_target, transposed);
+      if (coordinate_exponent) detail::unscaleGeometricDual(raw, plan.stats, coordinate_exponent, scale.divisor, options.p);
       if (!lossless_shifts && options.p == 2 &&
           (raw.tightened_pricing || raw.mean_transport_cost == 0 || plan.status == Status::stalled)) {
         long double displacement = 0;
@@ -1130,7 +1213,7 @@ namespace deblais {
           displacement += detail::shiftError<D>(source, s, d, shift_s[d]) + detail::shiftError<D>(target, t, d, shift_t[d]);
         // An error e in displacement changes a mean squared distance m by
         // at most 2 e sqrt(m) + e^2. Retry once when it affects the solve.
-        if (displacement > 1e-10L * std::sqrt(raw.mean_transport_cost))
+        if (displacement > 1e-10L * scale.divisor * std::ldexp((long double)std::sqrt(raw.mean_transport_cost), coordinate_exponent))
           return detail::solveAsGiven<D>(source, target, options, stop, true, transposed);
       }
     }
@@ -1150,7 +1233,7 @@ namespace deblais {
     // A large power can magnify a lost distance bit on an unused route
     // as well. Verify the original prices before accepting the basis.
     const bool sensitive_power = detail::sensitivePower(options.p);
-    bool check_price_range = sensitive_power;
+    bool check_price_range = sensitive_power || coordinate_exponent != 0;
     bool positive_underflow = false;
     for (std::size_t k = 0; k < m; ++k) {
       const int i = s.index[raw.i[order[k]]], j = t.index[raw.j[order[k]]];
@@ -1216,12 +1299,14 @@ namespace deblais {
         for (int d = 0; d < D; ++d) delta[d] = shift_s[d] - shift_t[d], dd += delta[d] * delta[d];
         for (int i : s.index) {
           double e = dd;
-          for (int d = 0; d < D; ++d) e += 2 * (source.points[(std::size_t)i * D + d] - shift_s[d]) * delta[d];
+          for (int d = 0; d < D; ++d)
+            if (delta[d] != 0) e += 2 * (source.points[(std::size_t)i * D + d] - shift_s[d]) * delta[d];
           plan.potential_source[i] += e;
         }
         for (int j : t.index) {
           double e = 0;
-          for (int d = 0; d < D; ++d) e -= 2 * (target.points[(std::size_t)j * D + d] - shift_t[d]) * delta[d];
+          for (int d = 0; d < D; ++d)
+            if (delta[d] != 0) e -= 2 * (target.points[(std::size_t)j * D + d] - shift_t[d]) * delta[d];
           plan.potential_target[j] += e;
         }
       }
@@ -1236,6 +1321,8 @@ namespace deblais {
           std::fill(plan.potential_source.begin(), plan.potential_source.end(), 0);
           std::fill(plan.potential_target.begin(), plan.potential_target.end(), 0);
           plan.status = plan.cost == 0 && detail::originalCertificate<D>(source, target, plan, transposed, false).optimal() ? Status::optimal : Status::stalled;
+          if (coordinate_exponent && plan.status == Status::stalled)
+            plan.stats.max_violation = std::numeric_limits<double>::infinity();
         } else if (check_price_range) {
           // Rounded unit prices can hide improving arcs. Confirm against the
           // original coordinates when a full independent check fits.
