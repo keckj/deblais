@@ -313,6 +313,54 @@ def test_solve_grid(dim):
     assert plan.potential_source.reshape(sa).shape == sa
 
 
+@pytest.mark.parametrize("scale", [1., 2.**52])
+def test_solve_grid_affine_coordinates_round_once(scale):
+    # The last source coordinate is -scale*2^-52. Rounding the product
+    # first would place that cell at zero, coinciding with the only target.
+    spacing = scale * np.nextafter(1., 2.)
+    origin = -float(3 * spacing)
+    residual = -(scale * 2.**-52)
+    source = np.zeros((2, 4))
+    source[1, 3] = 1.
+    target = np.zeros((3, 1))
+    target[1, 0] = 1.
+    source_options = dict(spacing=(.25, spacing), origin=(.5, origin))
+    target_options = dict(target_spacing=(.5, 1.), target_origin=(.25, 0.))
+    for reverse in (False, True):
+        if reverse:
+            plan = deblais.solve_grid(target, source, spacing=(.5, 1.), origin=(.25, 0.),
+                                      target_spacing=(.25, spacing), target_origin=(.5, origin))
+            assert plan.source.tolist() == [1] and plan.target.tolist() == [7]
+            assert plan.map()[1].tolist() == [.75, residual]
+        else:
+            plan = deblais.solve_grid(source, target, **source_options, **target_options)
+            assert plan.source.tolist() == [7] and plan.target.tolist() == [1]
+            assert plan.map()[7].tolist() == [.75, 0.]
+        assert plan.status == "optimal" and plan.cost == residual**2
+
+
+def test_solve_grid_intermediate_overflow():
+    step = 2.**1023
+    plan = deblais.solve_grid([1., 1., 1.], [1., 1., 1.], spacing=step, origin=-step, p=.5)
+    assert plan.cost == 0. and plan.map()[:, 0].tolist() == [-step, 0., step]
+    for options in (dict(origin=step), dict(origin=-step, target_origin=step)):
+        with pytest.raises(ValueError, match="coordinate.*range"):
+            deblais.solve_grid([1., 1.], [1., 1.], spacing=step, **options)
+
+
+def test_solve_grid_size_before_materializing_either_cloud(monkeypatch):
+    virtual = np.broadcast_to(np.float64(1), (2**16, 2**13))
+    normal = np.ones((1, 1))
+
+    def unexpected(*args):
+        pytest.fail("grid axes constructed before validating the point limit")
+
+    monkeypatch.setattr("deblais._api._grid_points", unexpected)
+    for a, b in ((normal, virtual), (virtual, normal)):
+        with pytest.raises(ValueError, match=r"2\^29"):
+            deblais.solve_grid(a, b)
+
+
 def test_solve_grid_images():
     """Two images with large empty regions, as in DOTmark."""
     rng = np.random.default_rng(7)
