@@ -263,3 +263,28 @@ def test_torch_matrix_dimensions_before_device_or_dtype_copy(monkeypatch):
                     deblais.solve_matrix(base.expand(shape))
             with pytest.raises(ValueError, match="one mass per point"):
                 deblais.solve_matrix(sparse.eye(2, format="csr"), a=base.expand(1 << 29))
+
+
+def test_mismatched_marginals_before_materializing_any_input(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("storage converted before checking both marginal shapes")
+
+    # A legitimate axis below the native limit; all fixtures use O(1) storage.
+    n = (1 << 29) - 1
+    mass = np.broadcast_to(np.float32(1.), (n,))
+    short = np.ones(1)
+    wrong = np.ones(2)
+    monkeypatch.setattr("deblais._api._numpy", unexpected)
+    monkeypatch.setattr("deblais._api._dia_cost_csr", unexpected)
+    monkeypatch.setattr(sparse.coo_array, "tocsr", unexpected)
+    for count, other, a, b in ((n, 1, short, short), (n, 1, mass, wrong),
+                               (1, n, wrong, mass), (1, n, short, short)):
+        shape = (count, other)
+        for cost in (np.broadcast_to(np.float32(0.), shape), sparse.coo_array(shape),
+                     sparse.dia_matrix(([[0.]], [0]), shape=shape)):
+            with pytest.raises(ValueError, match="one mass per point"):
+                deblais.solve_matrix(cost, a, b)
+        x, y = (np.broadcast_to(np.float32(0.), (size, 1)) for size in shape)
+        for method in (deblais.solve, deblais.solve_jit, deblais.tune):
+            with pytest.raises(ValueError, match="one mass per point"):
+                method(x, y, a, b)

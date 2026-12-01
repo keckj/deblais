@@ -53,8 +53,8 @@ def _with_shape(v):
     return v if hasattr(v, "shape") else np.asarray(v)
 
 
-def _points(x, y, *, jit=False):
-    """Check both cloud shapes before materializing contiguous float64 arrays."""
+def _inputs(x, y, a, b, *, jit=False):
+    """Check the cloud and marginal shapes before copying any of their arrays."""
     inputs = (_with_shape(x), _with_shape(y))
     shapes = []
     for v, name in zip(inputs, ("x", "y")):
@@ -73,17 +73,18 @@ def _points(x, y, *, jit=False):
     elif not 1 <= dim <= _core.max_dim:
         raise ValueError(f"deblais: solve supports dimensions 1 to {_core.max_dim}, got {dim}. "
                          "Use solve_jit for larger dimensions.")
-    return tuple(np.ascontiguousarray(_numpy(v), dtype=np.float64).reshape(shape) for v, shape in zip(inputs, shapes))
+    ma, mb = _masses(a, b, shapes[0][0], shapes[1][0])
+    px, py = (np.ascontiguousarray(_numpy(v), dtype=np.float64).reshape(s) for v, s in zip(inputs, shapes))
+    return px, py, ma, mb
 
 
-def _masses(v: Any, n: int, name: str) -> np.ndarray | None:
-    if v is None:
-        return None
-    m = _with_shape(v)
-    if tuple(m.shape) != (n,):
-        raise ValueError(f"deblais: {name} must have shape ({n},), one mass per point, got {tuple(m.shape)}")
-    return np.ascontiguousarray(_numpy(m), dtype=np.float64)
-
+def _masses(a, b, n, m):
+    """Validate both marginal shapes before their dtype or device conversions."""
+    masses = [None if v is None else _with_shape(v) for v in (a, b)]
+    for v, size, name in zip(masses, (n, m), ("a", "b")):
+        if v is not None and tuple(v.shape) != (size,):
+            raise ValueError(f"deblais: {name} must have shape ({size},), one mass per point, got {tuple(v.shape)}")
+    return tuple(None if v is None else np.ascontiguousarray(_numpy(v), dtype=np.float64) for v in masses)
 
 
 def _cancelling_sums(total, magnitude, counts, epsilon):
@@ -472,6 +473,7 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
     if not (0 < n < 1 << 29 and 0 < m < 1 << 29):
         raise ValueError("deblais: matrix dimensions must be positive and below 2^29")
 
+    ma, mb = _masses(a, b, n, m)
     sparse = hasattr(matrix, "tocsr")
     if sparse:
         matrix = _dia_cost_csr(matrix) if getattr(matrix, "format", None) == "dia" else matrix.tocsr()
@@ -484,7 +486,6 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
         values = matrix
     if np.iscomplexobj(values):
         raise ValueError("deblais: cost must be a two-dimensional real matrix")
-    ma, mb = _masses(a, n, "a"), _masses(b, m, "b")
     args = (ma, mb, flows, int(threads), bool(potentials), float(mass_tolerance))
     if sparse:
         r = _core.solve_csr(values, matrix.indptr, matrix.indices, n, m, *args)
@@ -552,12 +553,6 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
                      origin if target_origin is None else target_origin, "b")
     flat = lambda m: m.reshape(-1) if _is_torch(m) else np.asarray(m).reshape(-1)  # noqa: E731
     return solve(x, y, flat(a), flat(b), **options)
-
-
-def _inputs(x, y, a, b):
-    """Points and masses as float64 NumPy arrays, checked."""
-    px, py = _points(x, y)
-    return px, py, _masses(a, px.shape[0], "a"), _masses(b, py.shape[0], "b")
 
 
 def _exact_mass_gradients(f, g, a, b, grad_a, grad_b, repair_a, repair_b):
