@@ -59,6 +59,8 @@ the 1.2.0 section below.
 - When a geometric unit cost lies outside the normal range of a double, the
   solver retains representable weighted objectives and reports a range error
   if the objective itself overflows or a positive objective rounds to zero.
+  Small shipments are combined before rounding the total, including when a
+  contribution decides between two adjacent subnormal values.
 - PyTorch preserves the native objective with gradients enabled, including
   mixed input types, and differentiates the target mass normalization.
   Coordinate gradients retain the shipment mass when a geometric unit cost
