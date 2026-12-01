@@ -409,6 +409,21 @@ void simplexPriceRange() {
   }
 }
 
+void ordinaryPowerShipments() {
+  const double x[] = {1, 0x1p-50, 1, 0}, y[] = {0, 0}, a[] = {1, 0x1p-53}, b[] = {1};
+  const deblais::Cloud source{x, 2, a}, target{y, 1, b};
+  deblais::Options o;
+  o.threads = 1;
+  o.flows = deblais::Flows::real;
+  for (double p : {.5, 1., 2., 4., 16., 1024.}) {
+    o.p = p;
+    const auto q = deblais::solve<2>(source, target, o);
+    check(q.mass.size() == 2 && q.mass[0] == 1 && q.mass[1] == 0x1p-53, "forced ordinary shipments");
+    check(q.cost == std::nextafter(1., 2.) && deblais::certify<2>(source, target, q).primal == q.cost,
+          "rounded ordinary-power physical objective");
+  }
+}
+
 void smallPowerShipments() {
   const double x[] = {1.5, 2}, y[] = {0}, a[] = {1, 0x1p-53}, b[] = {1};
   deblais::Options o;
@@ -739,6 +754,7 @@ int main() {
   weightedUnitMidpoints();
   smallPowerShipments();
   smallPowerAssignment();
+  ordinaryPowerShipments();
   underflowedSimplexPrices();
   simplexPriceRange();
   separatedPoweredRoutes();

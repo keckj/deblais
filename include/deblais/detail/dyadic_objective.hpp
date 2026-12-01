@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <vector>
@@ -80,6 +81,21 @@ namespace deblais::detail {
     // requested precision is a multiple of the radix digit width.
     void truncateFraction(int precision) {
       digits_.erase(digits_.begin(), digits_.lower_bound(-precision / bits));
+    }
+
+    // Round toward the indicated endpoint, keeping at least precision
+    // significant bits. The omitted radix digits can have either sign.
+    DyadicObjective roundedMantissa(int precision, bool upper) const {
+      if (digits_.empty()) return DyadicObjective();
+      const int bit = binaryExponent() - precision;
+      const int digit = bit / bits - (bit % bits < 0);
+      auto first = digits_.lower_bound(digit);
+      if (first == digits_.begin()) return *this;
+      DyadicObjective result;
+      result.digits_.insert(first, digits_.end());
+      const bool positive = std::prev(first)->second > 0;
+      if (positive == upper) result.addDigit(digit, positive ? 1 : -1);
+      return result;
     }
 
     DyadicObjective divideSmall(int divisor, int precision) const {

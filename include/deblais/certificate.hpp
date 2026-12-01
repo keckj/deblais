@@ -316,6 +316,20 @@ namespace deblais {
     }
     if (detail::smallPower(plan.p)) {
       r.primal = detail::roundedSmallPowerCost<D>(source, target, plan);
+    } else if (plan.p != 2 && !detail::sensitivePower(plan.p)) {
+      // If the entire enclosure rounds to one value it already decides the
+      // published objective. Otherwise price the weighted routes separately.
+      bool decided = false;
+      if (!primal_range && !uncertainty_range && std::isfinite(primal.value()) &&
+          std::isfinite(primal_uncertainty.value())) {
+        Sum low = primal, high = primal;
+        low.addScaled(primal_uncertainty, -1);
+        high.addScaled(primal_uncertainty, 1);
+        r.primal = detail::roundedQuotient(low, Sum(1));
+        const double upper = detail::roundedQuotient(high, Sum(1));
+        decided = r.primal == upper && std::signbit(r.primal) == std::signbit(upper);
+      }
+      if (!decided) r.primal = detail::roundedOrdinaryPowerCost<D>(source, target, plan);
     } else if (primal_range && plan.p == 2) {
       r.primal = detail::roundedDyadicRatio(detail::squaredObjective<D>(source, target, plan), detail::DyadicObjective(1));
     } else if (primal_range || detail::sensitivePower(plan.p)) {
