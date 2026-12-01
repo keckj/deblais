@@ -7,6 +7,22 @@ import pytest
 import deblais
 
 
+@pytest.mark.parametrize("backend", ["numpy", "torch"])
+def test_map_checks_label_count_before_reading_values(backend):
+    class UnreadLabels:
+        shape = (3,)
+
+        def __array__(self, *args, **kwargs):
+            raise AssertionError("map read labels with the wrong number of targets")
+
+    x = np.arange(2.)
+    if backend == "torch":
+        x = pytest.importorskip("torch").as_tensor(x)
+    plan = deblais.solve(x, x)
+    with pytest.raises(ValueError, match="one value per target"):
+        plan.map(UnreadLabels())
+
+
 def test_numpy_signed_labels_recover_each_coordinate():
     mass = [0.6, 0.4]
     labels = np.array([[1000000000000029.0, 1e-260], [-1500000000000043.0, 2e-260]])
