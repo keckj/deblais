@@ -1,0 +1,22 @@
+device,solver,threads,status,rows
+cpu,BSP-OT,1,pending,210
+cpu,BSP-OT,1,returned,1
+cpu,BSP-OT,8,pending,210
+cpu,BSP-OT,8,returned,1
+cpu,GridOT,1,pending,210
+cpu,GridOT,1,returned,1
+cpu,GridOT,8,pending,211
+cpu,MatryoshkaIIO,1,pending,211
+cpu,MatryoshkaIIO,8,pending,211
+cpu,R transport shielding,1,pending,211
+cpu,R transport shielding,8,pending,211
+cpu,deblais 1.2.1,1,optimal,5
+cpu,deblais 1.2.1,1,pending,2245
+cpu,deblais 1.2.1,8,optimal,5
+cpu,deblais 1.2.1,8,pending,2245
+cpu,network_simplex,1,pending,209
+cpu,network_simplex,8,pending,209
+gpu,HALO,,pending,90
+gpu,HALO,,returned,8
+gpu,HOT,,pending,93
+gpu,HOT,,returned,5
