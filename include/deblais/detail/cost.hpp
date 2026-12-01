@@ -35,12 +35,39 @@ namespace deblais::detail {
     static Distance of(double) { return {}; }
     double operator()(double s) const { return std::sqrt(s); }
   };
+  // For binary64 coordinates and an int dimension, |log(radius)| < 760
+  // on every positive route. Thus |p log(radius)| < 0.19 on this path.
+  inline bool smallPower(double p) { return p <= 0x1p-12; }
+
+  template <class T>
+  T smallPowerCorrection(T log_radius, T p) {
+    const T z = p * log_radius;
+    return std::abs(z) < std::numeric_limits<T>::epsilon() ? log_radius : log_radius * (std::expm1(z) / z);
+  }
+
   /// Any other p > 0.
   struct Power {
     static constexpr bool squared = false;
     double p = 2;
-    static Power of(double p) { return {p}; }
-    double operator()(double s) const { return std::pow(s, p / 2); }
+    bool centered = false;
+    static Power of(double p) { return {p, smallPower(p)}; }
+
+    // Preprice a feasible basis without the common unit hiding every
+    // distance difference. A bounded shift leaves positive working prices,
+    // with an exact zero for coincident sites. The final cycle check uses
+    // the physical unit term even when the candidate contains both kinds.
+    template <class T>
+    T fromRadius(T radius) const {
+      if (!centered) return std::pow(radius, (T)p);
+      if (radius == 0 || !std::isfinite(radius)) return radius;
+      return 1024 + smallPowerCorrection(std::log(radius), (T)p);
+    }
+
+    double operator()(double s) const {
+      if (!centered) return std::pow(s, p / 2);
+      if (s == 0 || !std::isfinite(s)) return s;
+      return 1024 + smallPowerCorrection(0.5 * std::log(s), p);
+    }
   };
 
   // The requested power can be representable even when the intermediate
@@ -48,7 +75,7 @@ namespace deblais::detail {
   template <int D, typename H, typename Difference>
   inline double radialValue(H h, Difference delta) {
     if constexpr (D == 1 && std::is_same_v<H, Distance>) return std::abs(delta(0));
-    if constexpr (D == 1 && std::is_same_v<H, Power>) return std::pow(std::abs(delta(0)), h.p);
+    if constexpr (D == 1 && std::is_same_v<H, Power>) return h.fromRadius(std::abs(delta(0)));
     double s = 0;
     for (int d = 0; d < D; ++d) {
       const double t = delta(d);
@@ -58,7 +85,7 @@ namespace deblais::detail {
       if (!(s >= std::numeric_limits<double>::min() && std::isfinite(s))) {
         long double norm = 0;
         for (int d = 0; d < D; ++d) norm = std::hypot(norm, (long double)delta(d));
-        if constexpr (std::is_same_v<H, Power>) return (double)std::pow(norm, (long double)h.p);
+        if constexpr (std::is_same_v<H, Power>) return (double)h.fromRadius(norm);
         return (double)norm;
       }
     }
@@ -70,7 +97,7 @@ namespace deblais::detail {
     const auto delta = [&](int d) { return x[d] - y[d]; };
     if (p == 2) return radialValue<D>(Squared{}, delta);
     if (p == 1) return radialValue<D>(Distance{}, delta);
-    return radialValue<D>(Power::of(p), delta);
+    return radialValue<D>(Power{p}, delta);  // the public objective uses the physical unit price
   }
 
   // Used only when the unit price is outside the normal double range.
