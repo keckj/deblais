@@ -410,6 +410,28 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
     return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, float(p), (ma, mb))
 
 
+def _dia_cost_csr(cost):
+    """Preserve zero-priced routes inside each stored SciPy DIA band."""
+    from scipy.sparse import csr_matrix
+
+    n, m = cost.shape
+    rows, cols, prices = [], [], []
+    for offset, band in zip(cost.offsets, cost.data):
+        # DIA uses column-aligned storage: band[j] prices (j - offset, j).
+        # Columns beyond the band buffer and out-of-shape padding are absent.
+        offset = int(offset)
+        start = max(0, offset)
+        stop = min(m, band.size, n + offset)
+        if start < stop:
+            j = np.arange(start, stop, dtype=np.intp)
+            rows.append(j - offset)
+            cols.append(j)
+            prices.append(band[start:stop])
+    if not prices:
+        return csr_matrix(cost.shape, dtype=cost.dtype)
+    return csr_matrix((np.concatenate(prices), (np.concatenate(rows), np.concatenate(cols))), shape=cost.shape)
+
+
 def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
                  potentials: bool = True, mass_tolerance: float = 1e-6) -> Plan:
     """Solve balanced transport with a precomputed rectangular cost matrix.
@@ -429,7 +451,7 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
     """
     sparse = hasattr(cost, "tocsr")
     if sparse:
-        matrix = cost.tocsr()
+        matrix = _dia_cost_csr(cost) if getattr(cost, "format", None) == "dia" else cost.tocsr()
         if not matrix.has_canonical_format:
             matrix = matrix.copy()
             matrix.sum_duplicates()
