@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+import deblais
+
+
+def test_numpy_signed_labels_recover_each_coordinate():
+    mass = [0.6, 0.4]
+    labels = np.array([[1000000000000029.0, 1e-260], [-1500000000000043.0, 2e-260]])
+    expected = [float(sum(Fraction(w) * Fraction(v) for w, v in zip(mass, column))) for column in labels.T]
+    for order in ([0, 1], [1, 0]):
+        plan = deblais.solve([0.], [1., 2.], [1.], np.asarray(mass)[order])
+        np.testing.assert_array_equal(plan.map(labels[order])[0], expected)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "cpu", "cuda"])
+def test_integer_barycenter_keeps_low_bits(backend):
+    labels = [[2**60 + 1], [-2**60]]
+    if backend != "numpy":
+        torch = pytest.importorskip("torch")
+        if backend == "cuda" and not torch.cuda.is_available():
+            pytest.skip("CUDA unavailable")
+        points = torch.tensor([0.], dtype=torch.float64, device=backend)
+        labels = torch.tensor(labels, dtype=torch.int64, device=backend)
+    else:
+        points = np.array([0.])
+        labels = np.asarray(labels, dtype=np.int64)
+    plan = deblais.solve(points, [0., 1.], [2.], [1., 1.])
+    assert plan.map(labels).item() == 0.5
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_torch_barycenter_recovers_split_rows_and_preserves_label_gradients(device):
+    torch = pytest.importorskip("torch")
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    b = 2.**50
+    x = torch.tensor([0., 10., 20.], dtype=torch.float64, device=device)
+    plan = deblais.solve(x, [0., 1., 10., 11., 20.], [3., 2., 0.], [1., 2., 1., 1., 0.])
+    labels = torch.tensor([[b, 1e-260], [-b/2 + 0.25, 2e-260], [2., 3.], [4., 7.], [0., 0.]],
+                          dtype=x.dtype, device=device).reshape(5, 1, 2).requires_grad_()
+    mapped = plan.map(labels)
+    assert mapped[0, 0, 0].item() == 1/6
+    torch.testing.assert_close(mapped[:2, 0], x.new_tensor([[1/6, 5e-260/3], [3., 5.]]), rtol=2e-15, atol=0)
+    assert torch.isnan(mapped[2]).all()
+    grad, = torch.autograd.grad(mapped[:2].sum(), labels)
+    torch.testing.assert_close(grad[:, 0], x.new_tensor([1/3, 2/3, .5, .5, 0])[:, None].expand(-1, 2),
+                               rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_torch_barycenter_combines_subnormal_moments(device):
+    torch = pytest.importorskip("torch")
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    h = float(np.nextafter(0., 1.))
+    x = torch.tensor([0.], dtype=torch.float64, device=device)
+    plan = deblais.solve(x, [0., 1., 2.], [3.], [1., 1., 1.])
+    assert plan.map(x.new_full((3,), h)).item() == h
