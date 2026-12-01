@@ -85,7 +85,8 @@ namespace deblais::detail {
     }
   };
 
-  inline double roundedDyadicRatio(const DyadicObjective& numerator, const DyadicObjective& denominator) {
+  // At a midpoint the sign of a known infinitesimal tail resolves the tie.
+  inline double roundedDyadicRatio(const DyadicObjective& numerator, const DyadicObjective& denominator, int tail = 0) {
     const int sign = numerator.sign();
     if (sign == 0) return 0;
     DyadicObjective absolute;
@@ -113,19 +114,23 @@ namespace deblais::detail {
     auto twice = absolute;
     twice.add(absolute);
     twice.addProduct(denominator, neighbors, -1);
-    const int side = twice.sign();
+    const int side = twice.sign() != 0 ? twice.sign() : sign * tail;
     return sign * value(side > 0 || (side == 0 && (low & 1)) ? high : low);
   }
 
-  template <int D>
-  DyadicObjective dyadicSquaredCost(const double* x, const double* y) {
+  inline DyadicObjective dyadicSquaredCost(const double* x, const double* y, int dim) {
     DyadicObjective price;
-    for (int d = 0; d < D; ++d) {
+    for (int d = 0; d < dim; ++d) {
       DyadicObjective delta(x[d]);
       delta.add(DyadicObjective(y[d]), -1);
       price.addProduct(delta, delta);
     }
     return price;
+  }
+
+  template <int D>
+  DyadicObjective dyadicSquaredCost(const double* x, const double* y) {
+    return dyadicSquaredCost(x, y, D);
   }
 
   template <int D>

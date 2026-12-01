@@ -1297,25 +1297,25 @@ namespace deblais {
       if (plan.mass[k] == 0) continue;
       const double* x = source.points + (std::size_t)i * D;
       const double* y = target.points + (std::size_t)j * D;
+      if (sensitive_power) {
+        // Accumulate the change from unit cost separately on near-unit
+        // routes before rounding the total of all weighted shipments.
+        if (!std::equal(x, x + D, y)) scaled_objective = true;
+        continue;
+      }
       long double shipment;
-      if (sensitive_power && detail::canExpandSquares<D>(x, y)) {
-        const long double price = detail::poweredSquareEstimate(detail::squaredCertificateCost<D>(x, y),
-                                                                  0.5L * options.p);
-        shipment = plan.mass[k] * price;
+      const double c = detail::geometricCost<D>(x, y, options.p);
+      if (c == 0 && std::equal(x, x + D, y)) continue;
+      if (!(c >= std::numeric_limits<double>::min() && std::isfinite(c))) {
+        // A rounded unit price can be zero or infinite even when the
+        // shipment makes a representable contribution to the objective.
+        if constexpr (std::numeric_limits<long double>::max_exponent == std::numeric_limits<double>::max_exponent)
+          scaled_objective = true;
+        shipment = options.p == 2 ? detail::weightedSquaredDistance<D>(x, y, plan.mass[k])
+            : plan.mass[k] * detail::certificateCost<D>(x, y, options.p);
+        check_price_range = true;
       } else {
-        const double c = detail::geometricCost<D>(x, y, options.p);
-        if (c == 0 && std::equal(x, x + D, y)) continue;
-        if (!(c >= std::numeric_limits<double>::min() && std::isfinite(c))) {
-          // A rounded unit price can be zero or infinite even when the
-          // shipment makes a representable contribution to the objective.
-          if constexpr (std::numeric_limits<long double>::max_exponent == std::numeric_limits<double>::max_exponent)
-            scaled_objective = true;
-          shipment = options.p == 2 ? detail::weightedSquaredDistance<D>(x, y, plan.mass[k])
-              : plan.mass[k] * detail::certificateCost<D>(x, y, options.p);
-          check_price_range = true;
-        } else {
-          shipment = (long double)plan.mass[k] * c;
-        }
+        shipment = (long double)plan.mass[k] * c;
       }
       if (shipment == 0 && !std::equal(x, x + D, y)) {
         positive_underflow = true;
