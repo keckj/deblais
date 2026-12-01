@@ -795,6 +795,40 @@ namespace {
     o.p = 1075;
     const double midpoint[] = {0x1p-20, 2.5};
     CHECK(deblais::solve<1>({x, 2, mass}, {midpoint, 2, mass}, o).cost == std::numeric_limits<double>::denorm_min());
+
+    // The total lies exactly at a binary64 midpoint until a much smaller
+    // shipment breaks the tie. Both orders must keep that contribution.
+    const double h = std::numeric_limits<double>::denorm_min();
+    const double origin_pair[] = {0, 0};
+    for (int power : {1, 2, 3, 4}) {
+      o.p = power;
+      const int distance_exponent = -1074 / power;
+      const double d = std::ldexp(1., distance_exponent);
+      const double price_in_units = std::ldexp(1., 1074 + power * distance_exponent);
+      if (power > 1) {
+        const double left[] = {std::ldexp(d, -100)}, right[] = {d};
+        const double weight[] = {1.5 / price_in_units};
+        // The small coordinate moves this price just below 1.5 units.
+        CHECK(deblais::solve<1>({left, 1, weight}, {right, 1, weight}, o).cost == h);
+      }
+      for (bool reverse : {true, false}) {
+        const double other = power == 1 ? d : 0.5 * d;
+        const double routes[] = {reverse ? other : d, reverse ? d : other};
+        for (double base : {0.5, 1.5, 2.5}) for (double tail : {0., 0x1p-100}) {
+          const double main = base / price_in_units;
+          const double weights[] = {reverse ? tail : main, reverse ? main : tail};
+          const Cloud source{origin_pair, 2, weights}, target{routes, 2, weights};
+          for (Method method : {Method::line, Method::simplex}) for (const auto orientation :
+               {deblais::Orientation::as_given, deblais::Orientation::swapped}) {
+            o.method = method;
+            o.orientation = orientation;
+            const double expected = tail ? std::ceil(base) : std::nearbyint(base);
+            if (expected == 0) CHECK(throws<std::underflow_error>([&] { deblais::solve<1>(source, target, o); }));
+            else CHECK(deblais::solve<1>(source, target, o).cost == expected * h);
+          }
+        }
+      }
+    }
   }
 
   void translatedSmallAtoms() {

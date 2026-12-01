@@ -37,6 +37,7 @@
 #include "detail/cost.hpp"
 #include "detail/curve.hpp"
 #include "detail/geometric_dual.hpp"
+#include "detail/geometric_objective.hpp"
 #include "detail/grid.hpp"
 #include "detail/line.hpp"
 #include "detail/mass.hpp"
@@ -1150,29 +1151,7 @@ namespace deblais {
     // as well. Verify the original prices before accepting the basis.
     const bool sensitive_power = detail::sensitivePower(options.p);
     bool check_price_range = sensitive_power;
-    constexpr int subnormal_shift = std::numeric_limits<double>::digits - std::numeric_limits<double>::min_exponent;
-    bool positive_underflow = false, positive_tail = false;
-    long double tiny_units = 0;
-    const auto addUnderflow = [&](const double* x, const double* y, double mass) {
-      positive_underflow = true;
-      // A large mass may rescue a price rounded to zero. Compute its
-      // square root first, and combine exponents in binary64 subnormal units.
-      long double root_price;
-      if (detail::canExpandSquares<D>(x, y)) {
-        root_price = detail::poweredSquareEstimate(detail::squaredCertificateCost<D>(x, y), 0.25L * options.p);
-      } else {
-        long double radius = 0;
-        for (int d = 0; d < D; ++d) radius = std::hypot(radius, (long double)x[d] - y[d]);
-        root_price = std::pow(radius, 0.5L * options.p);
-      }
-      int price_exp, mass_exp;
-      const long double price_fraction = std::frexp(root_price, &price_exp);
-      const long double weight_fraction = std::frexp(mass, &mass_exp);
-      const long double units = std::ldexp(weight_fraction * price_fraction * price_fraction, mass_exp + 2 * price_exp + subnormal_shift);
-      const long double sum = tiny_units + units;
-      positive_tail = positive_tail || sum == tiny_units || (tiny_units > 0 && sum == units);
-      tiny_units = sum;
-    };
+    bool positive_underflow = false;
     for (std::size_t k = 0; k < m; ++k) {
       const int i = s.index[raw.i[order[k]]], j = t.index[raw.j[order[k]]];
       plan.source[k] = i;
@@ -1200,7 +1179,7 @@ namespace deblais {
         }
       }
       if (shipment == 0 && !std::equal(x, x + D, y)) {
-        addUnderflow(x, y, plan.mass[k]);
+        positive_underflow = true;
         check_price_range = true;
       }
       cost += shipment;
@@ -1208,22 +1187,9 @@ namespace deblais {
     if (!std::isfinite(cost) || cost > std::numeric_limits<double>::max())
       throw std::overflow_error("deblais: geometric transport cost exceeds the double range");
     plan.cost = (double)cost;
-    if (positive_underflow) {
-      // Work in binary64 subnormal units near zero, so several individually
-      // unrepresentable shipments can still round to a positive objective.
-      const int shift = cost < std::numeric_limits<double>::min() ? subnormal_shift : 0;
-      const long double base = std::ldexp(cost, shift), extra = std::ldexp(tiny_units, shift - subnormal_shift);
-      const long double sum = base + extra;
-      positive_tail = positive_tail || (tiny_units > 0 && sum == base);
-      cost = std::ldexp(sum, -shift);
-      plan.cost = (double)cost;
-      const long double rounded = std::ldexp((long double)plan.cost, shift);
-      if (positive_tail && sum > rounded) {
-        // Any omitted positive contribution breaks a tie towards the upper double.
-        const double next = std::nextafter(plan.cost, std::numeric_limits<double>::infinity());
-        if (sum - rounded == std::ldexp((long double)next, shift) - sum) plan.cost = next;
-      }
-    }
+    const bool subnormal_total = cost <= std::numeric_limits<double>::min();
+    if (positive_underflow || (subnormal_total && cost > 0))
+      plan.cost = detail::roundedGeometricCost<D>(source, target, plan, subnormal_total);
     if ((cost > 0 || positive_underflow) && plan.cost == 0)
       throw std::underflow_error("deblais: positive geometric transport cost rounds to zero in double");
     if (check_price_range) plan.status = Status::stalled;
