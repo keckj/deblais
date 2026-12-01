@@ -348,16 +348,22 @@ def test_solve_grid_intermediate_overflow():
             deblais.solve_grid([1., 1.], [1., 1.], spacing=step, **options)
 
 
-def test_solve_grid_size_before_materializing_either_cloud(monkeypatch):
+def test_solve_grid_shapes_before_materializing_either_cloud(monkeypatch):
     virtual = np.broadcast_to(np.float64(1), (2**16, 2**13))
     normal = np.ones((1, 1))
 
     def unexpected(*args):
-        pytest.fail("grid axes constructed before validating the point limit")
+        pytest.fail("grid axes constructed before validating both shapes")
 
     monkeypatch.setattr("deblais._api._grid_points", unexpected)
     for a, b in ((normal, virtual), (virtual, normal)):
         with pytest.raises(ValueError, match=r"2\^29"):
+            deblais.solve_grid(a, b)
+
+    empty = np.empty((1, 0))
+    large = np.broadcast_to(np.float64(1), (12_000_000, 1))
+    for a, b, side in ((large, empty, "b"), (empty, large, "a"), (empty, empty, "a")):
+        with pytest.raises(ValueError, match=f"{side} must have at least one cell per axis"):
             deblais.solve_grid(a, b)
 
 

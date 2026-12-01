@@ -504,8 +504,6 @@ def _grid_points(shape: tuple, spacing, origin, name: str) -> np.ndarray:
         raise ValueError(f"deblais: the spacing and the origin of {name} must be numbers or one per axis ({d})") from None
     if not (np.all(sp > 0) and np.all(np.isfinite(sp)) and np.all(np.isfinite(org))):
         raise ValueError(f"deblais: the spacing of {name} must be positive and finite, and its origin finite")
-    if min(shape, default=0) == 0:
-        raise ValueError(f"deblais: {name} must have at least one cell per axis, got shape {shape}")
     axes = [_core.grid_axis(n, step, start) for n, step, start in zip(shape, sp, org)]
     return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, d)
 
@@ -546,8 +544,11 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
         raise ValueError(f"deblais: a and b must be grids of the same number of dimensions, got shapes {sa} and {sb}")
     if len(sa) > _core.max_dim:
         raise ValueError(f"deblais: solve_grid supports dimensions 1 to {_core.max_dim}, got {len(sa)}")
-    if max(prod(sa), prod(sb)) >= 1 << 29:
-        raise ValueError("deblais: grid shapes must have fewer than 2^29 cells each")
+    for name, shape in (("a", sa), ("b", sb)):
+        if min(shape) <= 0:
+            raise ValueError(f"deblais: {name} must have at least one cell per axis, got shape {shape}")
+        if prod(shape) >= 1 << 29:
+            raise ValueError("deblais: grid shapes must have fewer than 2^29 cells each")
     x = _grid_points(sa, spacing, origin, "a")
     y = _grid_points(sb, spacing if target_spacing is None else target_spacing,
                      origin if target_origin is None else target_origin, "b")
