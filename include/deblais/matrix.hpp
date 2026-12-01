@@ -4,6 +4,8 @@
 #ifndef DEBLAIS_MATRIX_HPP
 #define DEBLAIS_MATRIX_HPP
 
+#include <deque>
+
 #include "detail/forest_marginals.hpp"
 #include "solve.hpp"
 
@@ -369,6 +371,101 @@ namespace deblais {
       bool rounding = false;
     };
 
+    // A tolerance on rounded public potentials can hide a genuine improving
+    // cycle under large row/column offsets. Reconstruct exactly tight prices
+    // on the occupied forest and check dual feasibility in the original units.
+    template <class Cost>
+    bool matrixSupportOptimal(const Cost& cost, const Plan& plan, int n, int m) {
+      std::vector<std::vector<std::pair<int, double>>> edges(n + m);
+      for (std::size_t k = 0; k < plan.size(); ++k) {
+        const int i = plan.source[k], j = plan.target[k];
+        const double price = cost.cost(i, j);
+        edges[i].emplace_back(n + j, price);
+        edges[n + j].emplace_back(i, price);
+      }
+      std::vector<MatrixSum> potential(n + m);
+      std::vector<int> component(n + m, -1), stack;
+      std::vector<std::vector<int>> rows;
+      for (int j = 0; j < m; ++j) {
+        const int root = n + j;
+        if (component[root] >= 0 || edges[root].empty()) continue;
+        const int id = (int)rows.size();
+        rows.emplace_back();
+        potential[root].add(plan.potential_target[j]);
+        component[root] = id;
+        stack.push_back(root);
+        while (!stack.empty()) {
+          const int u = stack.back();
+          stack.pop_back();
+          if (u < n) rows[id].push_back(u);
+          for (const auto& [v, price] : edges[u]) {
+            if (component[v] >= 0) continue;
+            potential[v].add(price);
+            potential[v].addScaled(potential[u], -1);
+            component[v] = id;
+            stack.push_back(v);
+          }
+        }
+      }
+
+      // Each component c admits an arbitrary shift +h[c] on its sources
+      // and -h[c] on its targets. An arc (i,j) gives a difference constraint
+      // h[target] >= h[source] + f[i] + g[j] - price. Relax these using
+      // exact expansions. A positive cycle rules out this support; an
+      // empty queue gives a feasible dual with equality on every shipment.
+      const auto upperBound = [](const MatrixSum& value) {
+        long double hi = 0;
+        value.forEachTerm([&](long double t) {
+          hi = std::nextafter(hi + t, std::numeric_limits<long double>::infinity());
+        });
+        return hi;
+      };
+      std::vector<long double> target_upper(m);
+      for (int j = 0; j < m; ++j) target_upper[j] = upperBound(potential[n + j]);
+
+      const int count = (int)rows.size();
+      std::vector<MatrixSum> shift(count);
+      std::vector<int> depth(count, 0);
+      std::deque<int> queue(count);
+      std::iota(queue.begin(), queue.end(), 0);
+      std::vector<bool> queued(count, true);
+      while (!queue.empty()) {
+        const int c = queue.front();
+        queue.pop_front();
+        queued[c] = false;
+        for (int i : rows[c]) {
+          MatrixSum source = potential[i];
+          source.addScaled(shift[c], 1);
+          const long double source_upper = upperBound(source);
+          bool feasible = true;
+          matrixRow(cost, m, i, [&](int j, double price) {
+            const int d = component[n + j];
+            // Zero-mass sites can lower their dual without changing the objective.
+            // Every shift is nonnegative, so target_upper remains an upper bound.
+            if (!feasible || d < 0 || price > source_upper + target_upper[j]) return;
+            MatrixSum violation = source;
+            violation.addScaled(potential[n + j], 1);
+            violation.add(-price);
+            violation.addScaled(shift[d], -1);
+            const long double v = violation.value();
+            if (v <= 0) return;
+            if (!std::isfinite(v) || c == d || depth[c] + 1 >= count) {
+              feasible = false;
+              return;
+            }
+            shift[d].addScaled(violation, 1);
+            depth[d] = depth[c] + 1;
+            if (!queued[d]) {
+              queue.push_back(d);
+              queued[d] = true;
+            }
+          });
+          if (!feasible) return false;
+        }
+      }
+      return true;
+    }
+
     // Tighten each source potential for the returned target potentials. Rounding
     // down on the limiting arc also enforces every allowed dual inequality.
     template <class Cost, class Sum>
@@ -428,8 +525,8 @@ namespace deblais {
       difference.addProduct(target_dual, marginals.target_scale);
       plan.cost = matrixRatio(scaled_primal, marginals.denominator);
       const bool gap_ok = std::isfinite(plan.cost) && matrixWithinTolerance(difference, scaled_primal);
-      check.optimal = tight && gap_ok;
-      check.rounding = !tight && gap_ok && check.slack <= price_resolution;
+      check.optimal = tight && gap_ok && (check.slack == 0 || matrixSupportOptimal(cost, plan, n, m));
+      check.rounding = !check.optimal && gap_ok && check.slack <= price_resolution;
       return check;
     }
 

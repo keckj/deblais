@@ -91,6 +91,25 @@ int main() {
     check(flow(implicit_target, 1, 0) == s * 0x1p-53 && implicit_target.cost == 128*s, "implicit target cut");
   }
 
+  // Large affine offsets preserve the optimizer. The one-unit cycle price
+  // is smaller than the absolute tolerance on either row's public duals.
+  const double K = 0x1p52, shifted[] = {K, K + 1, -K, -K};
+  const double supply[] = {2, 4}, demand[] = {3, 3};
+  for (int sign : {-1, 1}) for (bool transposed : {false, true}) {
+    double prices[4];
+    for (int i = 0; i < 2; ++i) for (int j = 0; j < 2; ++j)
+      prices[2*i+j] = sign * shifted[transposed ? 2*j+i : 2*i+j];
+    const auto* a = transposed ? demand : supply;
+    const auto* b = transposed ? supply : demand;
+    for (const auto& p : {deblais::solveMatrix(deblais::DenseMatrix{prices, 2, 2}, a, b, o),
+                          deblais::solveMatrix(deblais::CsrMatrix{prices, offsets, indices, 4, 2, 2}, a, b, o),
+                          deblais::solveCost(2, 2, [&](int i, int j) { return prices[2*i+j]; }, a, b, o)}) {
+      check(p.status == deblais::Status::optimal && p.stats.max_violation == 0, "offset price certificate");
+      check(flow(p, 0, 0) == (sign > 0 ? 2 : 0) && p.cost == (sign > 0 ? -2*K : 2*K-2),
+            "signed one-unit cycle selects the correct basis");
+    }
+  }
+
   const double large[] = {0x1p600, 0x1p600}, small[] = {0x1p-600, 0x1p-600};
   const double signed_prices[] = {-0x1p600, 0x1p600};
   const auto cancel = deblais::solveMatrix(deblais::CsrMatrix{signed_prices, diag_offsets, diag_indices, 2, 2, 2},
