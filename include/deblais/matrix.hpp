@@ -205,7 +205,7 @@ namespace deblais {
         bool underflow = false;
         const bool feasible = normalizedForestFlows(n, m, plan.source, plan.target,
             [&](int i) { return source(i); }, [&](int j) { return target(j); }, false,
-            [&](std::size_t k, const MatrixSum& numerator, long double) {
+            [&](std::size_t k, const MatrixSum& numerator, const MatrixSum&) {
               if (numerator.value() == 0) return;
               // Use the same exact units for the objective and the public
               // shipment. Rounding either operand before division can turn

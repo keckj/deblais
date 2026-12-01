@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "dyadic_objective.hpp"
 #include "expansion.hpp"
 
 namespace deblais::detail {
@@ -38,6 +39,40 @@ namespace deblais::detail {
            (total_a.value() * total_b.value());
   }
 
+  // Eliminate leaves once in either arithmetic representation. A component
+  // is feasible exactly when its last node has zero remaining demand.
+  template <class Sum, class Sources, class Targets, class Sign, class Add, class Emit>
+  bool eliminateMarginalForest(std::size_t n, std::size_t m, const Sources& rows, const Targets& cols,
+                               std::vector<Sum>& net, Sign sign, Add add, Emit emit) {
+    std::vector<std::size_t> degree(n + m), incident(n + m);
+    for (std::size_t k = 0; k < rows.size(); ++k) {
+      const std::size_t i = rows[k], j = n + cols[k];
+      ++degree[i];
+      ++degree[j];
+      incident[i] ^= k;
+      incident[j] ^= k;
+    }
+    for (std::size_t start = 0; start < net.size(); ++start) {
+      std::size_t u = start;
+      while (degree[u] == 1) {
+        const std::size_t k = incident[u], v = u < n ? n + cols[k] : rows[k];
+        Sum shipment;
+        add(shipment, net[u], u < n ? 1 : -1);
+        if (sign(shipment) < 0) return false;
+        emit(k, shipment);
+        add(net[v], net[u], 1);
+        net[u] = Sum();
+        degree[u] = 0;
+        --degree[v];
+        incident[v] ^= k;
+        u = v;
+      }
+    }
+    for (std::size_t u = 0; u < net.size(); ++u)
+      if (degree[u] || sign(net[u]) != 0) return false;
+    return true;
+  }
+
   // On a forest, the leaf's marginal uniquely determines its shipment.
   // Compute all flows in common numerator units, so a rounded normalization
   // factor cannot change the balance of a connected component. Mass getters
@@ -55,37 +90,30 @@ namespace deblais::detail {
     const bool balanced = difference.value() == 0;
     const Sum row_scale = balanced ? Sum(1) : total_b;
     const Sum col_scale = balanced ? Sum(1) : total_a;
-    const long double denominator = transposed ? col_scale.value() : row_scale.value();
+    const Sum& denominator = transposed ? col_scale : row_scale;
     std::vector<Sum> net(n + m);
     for (std::size_t i = 0; i < n; ++i) net[i].addScaled(row_scale, a(i));
     for (std::size_t j = 0; j < m; ++j) net[n + j].addScaled(col_scale, -b(j));
-    std::vector<std::size_t> degree(n + m), incident(n + m);
-    for (std::size_t k = 0; k < rows.size(); ++k) {
-      const std::size_t i = rows[k], j = n + cols[k];
-      ++degree[i];
-      ++degree[j];
-      incident[i] ^= k;
-      incident[j] ^= k;
-    }
-    for (std::size_t start = 0; start < net.size(); ++start) {
-      std::size_t u = start;
-      while (degree[u] == 1) {
-        const std::size_t k = incident[u], v = u < n ? n + cols[k] : rows[k];
-        Sum shipment;
-        shipment.addScaled(net[u], u < n ? 1 : -1);
-        if (shipment.value() < 0) return false;
-        emit(k, shipment, denominator);
-        net[v].addScaled(net[u], 1);
-        net[u].clear();
-        degree[u] = 0;
-        --degree[v];
-        incident[v] ^= k;
-        u = v;
-      }
-    }
-    for (std::size_t u = 0; u < net.size(); ++u)
-      if (degree[u] || net[u].value() != 0) return false;
-    return true;
+    return eliminateMarginalForest(n, m, rows, cols, net,
+        [](const Sum& v) { return v.value(); },
+        [](Sum& v, const Sum& delta, int sign) { v.addScaled(delta, sign); },
+        [&](std::size_t k, const Sum& flow) { emit(k, flow, denominator); });
+  }
+
+  template <class Sources, class Targets, class SourceMass, class TargetMass, class Emit>
+  bool normalizedDyadicForestFlows(std::size_t n, std::size_t m, const Sources& rows, const Targets& cols,
+                                   SourceMass a, TargetMass b, bool transposed, Emit emit) {
+    DyadicObjective A, B;
+    for (std::size_t i = 0; i < n; ++i) A.add(DyadicObjective(a(i)));
+    for (std::size_t j = 0; j < m; ++j) B.add(DyadicObjective(b(j)));
+    const auto& divisor = transposed ? A : B;
+    std::vector<DyadicObjective> net(n + m);
+    for (std::size_t i = 0; i < n; ++i) net[i].addProduct(DyadicObjective(a(i)), B);
+    for (std::size_t j = 0; j < m; ++j) net[n + j].addProduct(DyadicObjective(b(j)), A, -1);
+    return eliminateMarginalForest(n, m, rows, cols, net,
+        [](const DyadicObjective& v) { return v.sign(); },
+        [](DyadicObjective& v, const DyadicObjective& delta, int sign) { v.add(delta, sign); },
+        [&](std::size_t k, const DyadicObjective& flow) { emit(k, flow, divisor); });
   }
 
 }  // namespace deblais::detail
