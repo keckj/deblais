@@ -25,7 +25,7 @@ Both medians and the median per-pair speedup use only the intersection of valida
 ![Wall times of deblais on one and eight CPU cores](perf/dotmark-deblais-light.png#only-light)
 ![Wall times of deblais on one and eight CPU cores](perf/dotmark-deblais-dark.png#only-dark)
 
-Per-class cells give paired medians in seconds for one / eight cores, followed by the number of matched pairs out of 45. The box plots show all available validated timings at each thread count, with outliers.
+Per-class cells give paired medians in seconds for one / eight cores, followed by the number of matched pairs out of 45. Each class panel shows a box plot when several timings are available and a point for a single timing. Empty rows mark classes awaiting results.
 
 | Class | 32² | 64² | 128² | 256² | 512² |
 | --- | --- | --- | --- | --- | --- |
