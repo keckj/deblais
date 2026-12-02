@@ -16,9 +16,9 @@ SciPy sparse matrices or PyTorch tensors.
 
 The geometric solver is a network simplex that computes distances on demand, started by
 a multiscale scheme and by parallel sweeps of a domain decomposition. It
-solves a million points against a million in the plane in 13 to 31 seconds
-on 8 threads depending on the masses, in linear memory, and returns a certificate of
-optimality.
+uses linear memory. On Kraken, a million points per cloud in the plane took
+9.21 s with random integer masses, 14.3 s for assignment and 23.9 s with
+random real masses on 192 cores.
 
 deblais is the twin of [remblais](https://github.com/keckj/remblais), which
 computes geometric losses (Sinkhorn divergences, kernel norms, Hausdorff
@@ -59,12 +59,9 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   result means the solver could not establish optimality at working
   precision. In C++, `deblais::certify` independently checks a geometric
   plan and its dual potentials.
-- **Fast.** Wall time grows almost linearly with the number of points in
-  dimensions 1 to 4: a million points against a million take 13 to 31 s in
-  the plane on 8 threads. At 100 000 points, deblais is 450 times faster than
-  the network simplex it started from on one thread, 1 000 times on 16 cores.
-  These are uniform clouds: clusters, or clouds of different shapes, can take
-  20 to 50 times longer ([Performance](https://keckj.github.io/deblais/performance/)).
+- **Fast.** On the original network simplex benchmark at 20,000 points per cloud,
+  deblais was 41× faster on one thread and 85× on 16. The [performance guide](https://keckj.github.io/deblais/performance/)
+  shows how runtime changes with point count, mass type and geometry.
 - **Large problems.** The geometric solver uses linear memory. An explicit
   float64 cost matrix for a million points per side takes 8 TB.
 - **Automatic.** `method="auto"` picks the algorithm from the dimension, the
@@ -262,15 +259,9 @@ The default relative tolerance is `1e-9`. [Certificate diagnostics](https://keck
 
 ## Performance
 
-The point-cloud figures currently show the earlier Kraken campaign. The DOTmark measurements below use deblais 1.2.1 on Ares.
+The following point-cloud timings use deblais 1.2.1 on Kraken nodes with two AMD EPYC 9655 processors each.
 
-Against [network_simplex](https://github.com/nbonneel/network_simplex), the
-implementation deblais started from (the one behind POT's `ot.emd`), on its
-own test case (dimension 2, random masses, two AMD EPYC 9655).
-
-network_simplex grows like $n^{2.5}$ and stores the cost matrix (80 GB at
-100 000 points); deblais grows like $n$ in linear memory, and on a single
-thread it is 450 times faster at 100 000 points.
+The first figure compares deblais with [network_simplex](https://github.com/nbonneel/network_simplex) on its own 2D test case, with identical source and target locations and independent random masses. At 20,000 points per cloud, the largest size where both solvers reported an optimum, deblais was 41× faster on one thread and 85× on 16. At 100,000 points the reference solver returned `INFEASIBLE` on both thread counts.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/comparison-dark.png">
@@ -278,40 +269,33 @@ thread it is 450 times faster at 100 000 points.
 </picture>
 
 | Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | deblais, 1 thread | deblais, 16 threads |
-| ---: | ---: | ---: | ---: | ---: |
-| 10 000 | 4.4 s | 3.4 s | 0.21 s | 0.092 s |
-| 100 000 | 1 385 s | 658 s | 3.1 s | 0.72 s |
-| 1 000 000 | | | 47 s | 8.4 s |
-
-Larger problems, in every dimension: wall time of a complete solve in the
-automatic mode, optimality certificate included, for a million points
-against a million drawn uniformly in the unit cube, 192 pinned threads.
-The 1.0.0 measurements used EPYC 9655 nodes. The new integer simplex path
-was benchmarked on EPYC 9654, with three seeds per dimension (median shown).
-
-| Masses | Dimension 1 | Dimension 2 | Dimension 3 | Dimension 4 |
 | --- | ---: | ---: | ---: | ---: |
-| uniform (assignment) | 0.15 s | 12.5 s | 8.6 s | 15 s |
-| random integers (1.0.0) | 0.26 s | 21.5 s | 29 s | 92 s |
-| random integers (perturbed simplex, EPYC 9654) | — | 7.32 s | 15.02 s | 66.98 s |
-| random reals | 0.28 s | 5.9 s | 12 s | 47 s |
+| 20,000 | 18.7 s | 14.3 s | 0.456 s | 0.169 s |
+| 100,000 | Infeasible | Infeasible | 3.24 s | 0.635 s |
+| 1,000,000 | — | — | 89.7 s | 48.8 s |
+| 100,000,000 | — | — | Pending | 4.12 h |
 
-On the same EPYC 9654 node the median times with integer arithmetic throughout
-were 24.81 s, 34.05 s and 106.52 s in dimensions 2, 3 and 4.
-Automatic mode recovers exact integer flows after breaking ties in the simplex.
-The 1D closed form computes integer flows directly.
+The four panels below use two independent clouds drawn uniformly in the unit cube, with 192 pinned cores. Purple denotes balanced integer masses. Each point shows the median across the scheduled seeds. At 100 million points there is one seed per case.
+
+| Points per cloud | Masses | 1D | 2D | 3D | 4D |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1,000,000 | Assignment | 0.214 s | 14.3 s | 9.17 s | 15.8 s |
+| 1,000,000 | Integer masses | 0.384 s | 9.21 s | 12.9 s | 53.7 s |
+| 1,000,000 | Real masses | 1.85 s | 23.9 s | 12.3 s | 47.2 s |
+| 100,000,000 | Assignment | 38.7 s | Pending | 5.13 h | 6.90 h |
+| 100,000,000 | Integer masses | 69.1 s | 3.30 h | 6.23 h | Pending |
+| 100,000,000 | Real masses | 4.26 min | 1.05 h | 2.32 h | Pending |
+
+[Per-run timings, solver statuses and cluster jobs](docs/data/point-clouds-1.2.1.csv)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/size-grid-dark.png">
   <img alt="Time against the number of points, one panel per dimension, log-log scale" src="docs/perf/size-grid-light.png">
 </picture>
 
-### Why is the time almost linear in dimensions 1 to 4?
+### How does runtime scale in dimensions 1 to 4?
 
-Fitting wall time to $n^\alpha$, with $n$ points per cloud, gives exponents
-from 1.03 to 1.40 over the sizes tested (up to thirty million points per
-cloud, a hundred million on the line and with random real masses in
-dimensions 2 and 3).
+Fitting wall time against point count from 100,000 points per cloud gives exponents from 1.01 to 1.46 across the 12 dimension and mass combinations. Each fit ends at its largest completed size, either 30 million or 100 million points.
 
 On the line, deblais sorts both clouds and matches their masses in order.
 In higher dimensions, the simplex refines a plan from coarser scales, so
