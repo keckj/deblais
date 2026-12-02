@@ -84,6 +84,8 @@ nav:
       - Sparse routes with SciPy: sparse-costs.md
       - Dense costs with PyTorch on GPU: dense-costs.md
   - 'Example: Paris to London': paris-london.md
+  - 'Example: from the Earth to a galaxy': earth-galaxy.md
+  - 'Example: a light show': drone-show.md
   - deblais and remblais: remblais.md
   - Performance: performance.md
   - 'Benchmark: DOTmark': dotmark.md

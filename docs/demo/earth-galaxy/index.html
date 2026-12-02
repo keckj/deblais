@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#04060b">
+  <meta name="description" content="One million city lights of the Earth travel in 3D to a spiral galaxy along the optimal transport plan computed by deblais.">
+  <title>From the Earth to a galaxy · deblais</title>
+  <script>if(/[?&]embed\b/.test(location.search)){document.documentElement.classList.add('embed');document.head.appendChild(Object.assign(document.createElement('base'),{target:'_blank'}));}</script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="sky" tabindex="0" aria-label="One million particles in 3D, from the night lights of the Earth to a spiral galaxy. Drag to turn, scroll or pinch to zoom."></canvas>
+  <header>
+    <a class="brand" href="../../" aria-label="deblais documentation">deblais<span aria-hidden="true">∴</span></a>
+    <span class="edition">OPTIMAL TRANSPORT <i>/</i> 3D <i>/</i> 10<sup>6</sup> × 10<sup>6</sup></span>
+    <button class="quiet" id="about" aria-haspopup="dialog">About <span aria-hidden="true">↗</span></button>
+  </header>
+  <div class="intro">
+    <p class="eyebrow"><span class="dot"></span>1,000,000 PARTICLES · 3D</p>
+    <h1>From our cities <em>to the stars.</em></h1>
+    <p class="subtitle">Every light of the Earth at night finds its own star. The pairing is the one that moves the lights the least.</p>
+  </div>
+  <div id="loading" role="status"><span class="loader"></span><span id="loadtext">Loading one million trajectories…</span></div>
+  <div class="scene" aria-live="polite"><span id="scene-title">The Earth at night</span><small id="scene-subtitle">NIGHT LIGHTS ON THE GLOBE</small></div>
+  <section class="console" aria-label="Animation controls">
+    <div class="timeline"><button id="earth">EARTH</button><output id="percent" for="progress">0 %</output><button id="galaxy">GALAXY</button></div>
+    <input id="progress" type="range" min="0" max="1000" value="0" aria-label="Progress from the Earth to the galaxy" disabled>
+    <div class="row">
+      <button id="play" class="play" disabled><span id="play-icon" aria-hidden="true">▶</span><span id="play-label">Play</span></button>
+      <div class="toggles" role="group" aria-label="Display">
+        <button id="colors" aria-pressed="true" class="on">Colours</button>
+        <button id="paths" aria-pressed="false">Paths</button>
+        <button id="spin" aria-pressed="true" class="on">Rotate</button>
+      </div>
+      <button id="reset" class="reset" title="Reset the view">Reset view</button>
+    </div>
+  </section>
+  <footer><span id="readout">deblais 1.2.1</span><span class="hint">DRAG TO TURN · SCROLL TO ZOOM · SPACE TO PLAY</span></footer>
+  <dialog id="details">
+    <button id="close" class="quiet" aria-label="Close">Close ×</button>
+    <p class="eyebrow">BEHIND THE JOURNEY</p>
+    <h2>Each light <em>has its star.</em></h2>
+    <p>One million points are drawn in proportion to the warm night lights of the Earth, on a sphere, and one million points from a spiral galaxy. With x<sub>i</sub> the lights and y<sub>j</sub> the stars, deblais solves exactly</p>
+    <p class="math">min over permutations σ of &nbsp;Σ<sub>i</sub> |x<sub>i</sub> − y<sub>σ(i)</sub>|²</p>
+    <p>a problem with 10<sup>12</sup> candidate pairs, in three dimensions. Each light then moves in a straight line to its star at constant speed: this is the displacement interpolation of the optimal plan. Every frame draws all one million particles; nothing is pre-rendered.</p>
+    <p>Halfway, the cloud tears along a dark sheet: lights above the plane of the galaxy go up, those below go down. A sphere cannot be flattened onto a disk continuously at the least cost, and the optimal map jumps there.</p>
+    <p>The dark globe is only a mask that hides the far side of the Earth during the first moments; the galaxy is <strong>synthetic</strong> (four logarithmic arms, an exponential disk with thickness and a bulge), not a reconstruction of a real galaxy. Colours are for display and do not enter the cost.</p>
+    <p id="solve-note"></p>
+    <div class="credits">
+      <p>Earth: <a href="https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/" rel="noopener">NASA Earth Observatory, Black Marble 2016</a>, weighted by the area of the sphere.</p>
+      <p>Reproduce: <a href="https://github.com/keckj/deblais/blob/main/examples/earth_galaxy.py" rel="noopener">examples/earth_galaxy.py</a> · <a href="metadata.json">metadata of the solve ↗</a></p>
+    </div>
+  </dialog>
+  <script type="module" src="viewer.js"></script>
+</body>
+</html>

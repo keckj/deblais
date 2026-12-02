@@ -1,0 +1,48 @@
+{
+  "version": "1.2.1",
+  "revision": "b0820fa84d9f7ad77c17b9ac593027879cb7520a",
+  "n": 1000000,
+  "dimension": 3,
+  "threads": 20,
+  "seconds": 1437.278823205,
+  "status": "optimal",
+  "bijection_verified": true,
+  "cost": 0.06989295009768924,
+  "primal_recomputed": 0.06989295009768924,
+  "relative_duality_gap": 6.023107220395264e-18,
+  "marginal_error": 4.525188817411374e-23,
+  "local_marginal_error": 4.525188817411374e-17,
+  "solver_max_violation": 0,
+  "independent_all_pairs_check": false,
+  "display_layout": "uint16 source xyz, uint16 target xyz, u8 source rgb, u8 target rgb",
+  "display_box": [
+    [
+      -0.5558339762152594,
+      -0.5026551499632683,
+      -0.33358877828939654
+    ],
+    [
+      0.5569574230268343,
+      0.5020196055574184,
+      0.3386229051050396
+    ]
+  ],
+  "display_data_sha256": "657934150376e8593b7df50c8e39f7eeceb0164661e67efe55f48b15b589344b",
+  "displacement": {
+    "rms": 0.26437274840211733,
+    "median": 0.2646652729690556,
+    "max": 0.45771069986522905
+  },
+  "sampling": {
+    "n": 1000000,
+    "seed": 20261202,
+    "dimension": 3,
+    "version": "1.2.1",
+    "status": "computing",
+    "source_url": "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144898/BlackMarble_2016_3km.jpg",
+    "source_sha256": "230aac448ae68c358be433dd518888cccb3a85ccf66f7b44326441c324ad6725",
+    "source_model": "Warm night-light intensity on a radius-0.34 sphere; cos(latitude) area weighting.",
+    "target_model": "Synthetic four-arm spiral, exponential disk, nonzero Gaussian thickness and 3D bulge.",
+    "colour_model": "Artistic warm Earth palette and gold/blue radial galaxy palette; colours do not enter the transport cost."
+  }
+}
