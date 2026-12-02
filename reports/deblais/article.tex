@@ -1,0 +1,670 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs,tabularx,array}
+\usepackage[a4paper,left=23mm,right=23mm,top=20mm,bottom=22mm]{geometry}
+\usepackage{tikz,float,caption}
+\input{figures}
+\usepackage[colorlinks=true,linkcolor=pine,citecolor=pine,urlcolor=pine]{hyperref}
+\hypersetup{pdftitle={deblais: Sparse Optimal Transport on Point Clouds and Cartesian Grids},pdfauthor={Jean-Baptiste Keck},pdfsubject={Algorithms for discrete optimal transport in deblais}}
+\captionsetup{font=small,labelfont={bf,color=pine},margin=6mm}
+\newcommand{\lib}{\texttt{deblais}}
+\newcommand{\U}{\mathcal U}
+\newcommand{\cost}{\mathcal C}
+\newcommand{\one}{\mathbf{1}}
+\newcommand{\dist}{\operatorname{dist}}
+\newcommand{\supp}{\operatorname{supp}}
+\newcommand{\fig}[3]{\begin{figure}[H]\centering #1\caption{#2}\label{#3}\end{figure}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{.46em}
+\setlength{\intextsep}{9pt}
+\setlength{\emergencystretch}{1.5em}
+\raggedbottom
+\begin{document}
+{\small\sffamily\color{pine} SOFTWARE AND METHODS \hfill 2 DECEMBER 2026}\par
+\vspace{2mm}
+{\LARGE\bfseries deblais: Sparse Optimal Transport on Point Clouds and Cartesian Grids\par}
+\vspace{2mm}
+{\large Jean-Baptiste Keck}\par
+\href{https://github.com/keckj/deblais/releases/tag/v1.2.1}{Software release 1.2.1}
+\quad\href{https://github.com/keckj/deblais/tree/b0820fa84d9f7ad77c17b9ac593027879cb7520a}{Source at b0820fa}\quad\href{https://keckj.github.io/deblais/}{Documentation}\quad\hyperref[sec:race]{Parallel auctions}\par
+\textbf{Abstract.}
+Deblais solves balanced, unregularized optimal transport in C++17 and returns sparse plans and dual potentials. Its point-cloud decomposition lifts a coarse plan, exchanges mass in local problems and prices omitted arcs with a network simplex. Quadratic grids admit separable pricing. Release 1.2.1 also solves problems with explicit sparse routes and user-defined costs. We derive the local feasibility conditions and show how the geometric verifier uses rowwise dual corrections and the cost of restoring the marginals. On a three-site example it rejects a feasible permutation whose cost exceeds the optimum by a factor of about 699\,052. The full historical DOTmark campaign used release 1.0.0. Release 1.2.1 measurements cover one WhiteNoise image pair at five resolutions on one and eight i7 cores. With 192 CPU threads allocated, a two-dimensional solve with 100 million sites per cloud and normalized random masses took 63.2 minutes.
+
+\section{What deblais computes}
+The call \texttt{deblais.solve(x, y, a, b)} takes point coordinates and nonnegative masses; omitting the masses selects uniform probabilities on each cloud. For gridded masses, \texttt{solve\_grid(a, b, spacing=h)} supplies the physical spacing. Both calls return sparse triplets in the original indices, the transport cost, numerical solver status and, by default, dual potentials. The solve runs on CPU. For PyTorch the wrapper keeps the native objective in the forward pass, casts it to the output floating dtype, and differentiates using the occupied arcs and potentials. The Python build exposes its largest precompiled geometric dimension as \texttt{deblais.max\_dim} (8 by default). Here we study dimensions $d\ge2$.
+
+Here half the mass moves one step of length $1/2$, giving squared-distance cost $1/8$.
+\begin{verbatim}
+import numpy as np, deblais
+a = np.array([[.75, 0.], [0., .25]])
+b = np.array([[.25, .50], [0., .25]])
+plan = deblais.solve_grid(a, b, spacing=.5)
+assert plan.cost == 0.125
+\end{verbatim}
+\fig{\resizebox{.78\linewidth}{!}{\roadmap}}{The decomposition path. Lifting and local sweeps propose the support on which the final simplex initializes its flows. Pricing searches the implicit graph for violated inequalities. A pivot changes the basis and its prices, so the global search must eventually run again. The direct simplex enters this loop without either geometric warm-start step.}{fig:route}
+
+\clearpage
+\section{The transport problem, units and orientation}
+Let $x_i,y_j\in\mathbb R^d$, $d\ge2$, with nonnegative masses $a_i,b_j$ of common total $M>0$. Write $c_{ij}=\|x_i-y_j\|_2^p$ for $p>0$. The balanced Kantorovich problem and its dual are~\cite{kantorovich,peyre}
+\begin{equation}
+ V=\min_{P\in\U(a,b)}\underbrace{\sum_{ij}P_{ij}c_{ij}}_{\cost(P)}
+ =\max_{f_i+g_j\le c_{ij}}\bigl(a^\mathsf T f+b^\mathsf T g\bigr),\qquad
+ \U(a,b)=\{P\ge0:P\one=a,\ P^\mathsf T\one=b\}.
+ \label{eq:lp}
+\end{equation}
+For $M=1$ and $p\ge1$, $V=W_p^p$. Define the reduced cost $r_{ij}=c_{ij}-f_i-g_j$. For a feasible plan the primal cost minus the dual objective at $(f,g)$ equals $\sum_{ij}P_{ij}r_{ij}$. Thus $r_{ij}\ge0$ everywhere and equality on the positive support prove optimality. For a basic plan that support is a forest of at most $n+m-1$ arcs. A numerical example and the stopping checks appear in Section~\ref{sec:cert}. Figure~\ref{fig:route} shows how these requirements divide the work.
+
+\textbf{Active sites and flow units.}
+A site of zero mass carries no flow. \lib{} removes it, keeps its original index and extends the dual after solving (Section~\ref{sec:grid}). When a discrepancy in the input totals is accepted by the relative balance tolerance (Python default \texttt{mass\_tolerance} $=10^{-6}$), it rescales the target masses to the source total. Equation~\eqref{eq:lp} then refers to the balanced data.
+
+On $n$ active sources and $m$ active targets, the marginal equations have rank $n+m-1$. A physical transportation basis is a bipartite spanning tree that may contain zero-flow arcs. For integral marginals its basic flows are integral: at a leaf the only incident arc carries the residual mass of that vertex, and removal of the leaf preserves integrality. For uniform marginals set $h=\gcd(n,m)$. Each unit carries mass $Mh/(nm)$; sources supply $m/h$ units and targets receive $n/h$. Multiplying the unit-flow objective by $Mh/(nm)$ restores the reported cost. In release 1.0.0, automatic selection uses integer flows for square uniform assignments and favours real flows for rectangular uniform problems. Geometric costs and potentials use floating-point arithmetic. Section~\ref{sec:integer} covers nonuniform integer masses in release 1.1.0.
+
+\textbf{Separate centring for squared distances.}
+Let $\bar x,\bar y$ be the respective mass-weighted means, $x_i'=x_i-\bar x$, $y_j'=y_j-\bar y$ and $\Delta=\bar x-\bar y$. Expanding the squared distance gives
+\begin{equation}
+ c_{ij}=c'_{ij}+s_i+t_j,\qquad
+ c'_{ij}=\|x_i'-y_j'\|^2,\quad
+ s_i=2x_i'\cdot\Delta+\|\Delta\|^2,\quad t_j=-2y_j'\cdot\Delta .
+ \label{eq:centre}
+\end{equation}
+On every feasible plan the change in objective is $a^\mathsf T s+b^\mathsf T t=M\|\Delta\|^2$. Consequently the same plans minimize the centred and original costs. Restoring $f_i=f_i'+s_i$ and $g_j=g_j'+t_j$ also preserves every reduced cost. This permits clustering clouds around their respective centres even when the means are far apart. For other exponents the solver translates both clouds by the same vector.
+
+\fig{\hilbertpic}{One orientation of a Hilbert traversal of a $4\times4$ grid. Four consecutive ranks form each shaded group. The solver can summarize a run of sorted sites by its barycentre during coarsening or by a containing box during pricing. Group sizes may differ between the two operations.}{fig:hilbert}
+\textbf{Ordering and transposition.}
+Coordinates are quantized in a common box to compute Hilbert keys~\cite{skilling}. The order in Figure~\ref{fig:hilbert} illustrates spatial locality. All transport costs still use the point coordinates. Poor locality can weaken a box bound without invalidating it. A second choice exploits the bijection $P\mapsto P^\mathsf T$ under exchange of the clouds and potentials. In certain large uniform assignments a sampled spacing heuristic chooses the bidding side once, before solving. The library maps the resulting plan and prices back to the user's orientation. Section~\ref{sec:cells} discusses a separate experiment that actually uses both orientations in a single round.
+
+\clearpage
+\subsection{Transport on supplied routes and costs}\label{sec:matrix}
+The geometric solver can use a distance bound to skip whole groups of targets. For a table of arbitrary unit costs, the structure available to the solver is the set of permitted routes $E$. The objective is $\sum_{(i,j)\in E}c_{ij}P_{ij}$ with the same marginal equations and $P_{ij}=0$ outside $E$. Permitted routes may carry finite signed prices. In the dual, only pairs in $E$ impose an inequality. Feasibility on a sparse graph additionally requires $\sum_{i\in S}a_i\le\sum_{j\in N(S)}b_j$ for every source subset $S$, where $N(S)$ contains its permitted targets.
+
+In 1.2.1, \texttt{solve\_matrix} accepts a dense price table or a SciPy sparse matrix. For a dense PyTorch cost tensor, an optimal coupling supplies the cost derivative at differentiability points. A stored zero in CSR is a free route. An omitted entry forbids shipment. Take supplies $(3,1)$, demands $(2,2)$ and the following prices and flows, with a dash for the absent route:
+\[
+ c=\begin{pmatrix}0&5\\ -&2\end{pmatrix},\qquad
+ P=\begin{pmatrix}2&1\\ 0&1\end{pmatrix}.
+\]
+The first target can receive mass only from the first source. This fixes both remaining shipments and the objective $0\cdot2+5\cdot1+2\cdot1=7$. The dual $f=(0,-3)$, $g=(0,5)$ has the same value. Constructing this graph by dropping zeros from a dense table would remove its only route to the first target.
+\begin{verbatim}
+from scipy.sparse import csr_matrix
+C = csr_matrix(([0., 5., 2.], ([0, 0, 1], [0, 1, 1])), shape=(2, 2))
+plan = deblais.solve_matrix(C, a=[3, 1], b=[2, 2])
+\end{verbatim}
+
+\textbf{Computing prices on demand.}
+A C++ callable passed to \texttt{solveCost} can instead evaluate $c(i,j)$ for any pair. Python's \texttt{solve\_jit} compiles a dimension-specific C++17 kernel on Linux, including expressions constructed with SymPy or Symox. For instance, $4(x_1-y_1)^2+(x_2-y_2)^2$ gives a horizontal displacement four times the price of an equal vertical displacement. The Python JIT supports mass gradients with potentials enabled. Coordinate gradients are available for the default squared cost; a custom JIT cost rejects them. The generic callable path checks a range of prices over all pairs before solving and evaluates rows on demand for pricing. It saves the dense cost array while retaining an $nm$ initial scan. CSR pricing examines permitted arcs. The geometric bounds in Section~\ref{sec:simplex} require additional structure on the cost.
+
+A coupling can be checked against its own cost representation by summing $c_{ij}P_{ij}$ over its support, checking the marginals and testing dual inequalities on permitted routes. Equality of the feasible primal and dual objectives then establishes optimality. The public \texttt{certify<D>} discussed in Section~\ref{sec:cert} takes geometric coordinates and a positive distance exponent. Matrix and callable results use their own checks in the solver.
+
+\clearpage
+\section{Pricing and pivoting on an implicit graph}\label{sec:simplex}
+The transportation network simplex~\cite{bonneel,cunningham} seeks an improving arc outside its tree. Pricing by reduced cost is an instance of column generation~\cite{dantzigwolfe}. The shortlist method first searches low-cost destinations~\cite{shortlist}. Here global pricing replenishes a bounded pool for each source.
+
+\textbf{One entering arc, one cycle.}
+On a cycle of physical transport arcs, choose tree potentials satisfying $f_i+g_j=c_{ij}$ on the basic arcs. Adding $(i,j)$ closes a unique cycle. Assign alternating signs along it, starting with $+1$ on the entering arc, to obtain a direction $D$ with zero row and column sums. The ratio test and the change in cost are
+\[
+ \theta=\min_{e:D_e=-1}P_e,\qquad P'=P+\theta D,\qquad
+ \cost(P')-\cost(P)=\theta r_{ij}.
+\]
+The last equality follows because all the tree arcs are tight and the potential terms cancel. A negative reduced cost improves the objective when $\theta>0$. A zero step changes the basis alone. The implementation uses a traversal order for tied leaving arcs. Cunningham's anti-cycling result assumes a strongly feasible basis~\cite{cunningham}. We use the pivot identity above without a termination claim for the pooled implementation.
+\fig{\pivotpic}{A pivot, drawn in matrix coordinates. With $C=\left(\begin{smallmatrix}0&2\\4&2\end{smallmatrix}\right)$, take $(2,2)$ as a zero-flow basic arc and enter $(1,1)$. The arrows trace the cycle. Each box gives its flow before and after the pivot. Arc $(2,1)$ limits the step to one unit and leaves the tree.}{fig:pivot}
+
+\textbf{Screening a whole target block.}
+For a block $B$ in a box $H_B$, let $G_B=\max_{j\in B}g_j$. Monotonicity of the distance power yields
+\begin{equation}
+ \min_{j\in B}r_{ij}\ \ge\ \dist(x_i,H_B)^p-f_i-G_B .
+ \label{eq:box}
+\end{equation}
+\fig{\prunepic}{Two target boxes seen by a source at the origin, with $p=2$, $f_i=0$ and $G_B=2$ for both. The near box needs inspection. Every arc to the far box has positive reduced cost and can be skipped. The closest point of a box need not be a target.}{fig:prune}
+
+Gerber and Maggioni prune target subtrees with distance and potential bounds~\cite[Sec.~3.4.1]{gerber}. Here~\eqref{eq:box} screens groups of Hilbert blocks, then individual blocks. A pass can still visit all $nm$ pairs. A guarded FP32 filter for $p=2$ sends uncertain cases to double precision. The pool can admit near-eligible arcs. The initial threshold for a full pass is $16\epsilon_{\rm mach}(C_{\rm box}+L)$, where $C_{\rm box}$ bounds the largest pair cost from the coordinate extrema and $L$ is the largest absolute finite tree-potential component. When this scale exceeds $10^{-9}$ times the positive mean shipped cost, 1.2.1 can tighten the final threshold to $10^{-10}$ times that mean and check the candidate cycle cost. Each pivot rechecks eligibility. Large bases use dynamic trees and blocked Euler tours for path and subtree updates~\cite{sleator}. Initialization can route flow through an artificial root. For a cycle through that root the pivot identity applies to the augmented objective. The code tracks artificial and finite costs separately. Its feasibility test accepts a maximum flow per costly artificial arc of at most $10^{-9}(\sum_i a_i+\sum_j b_j)$ in internal flow units. The returned plan\textquoteright s marginal error can be checked directly (Section~\ref{sec:cert}).
+
+\clearpage
+\section{Lifting a coarse transport plan}
+Let a source group $A$ comprise consecutive sites in the spatial order. Its mass and location are $a_A=\sum_{i\in A}a_i$ and $X_A=a_A^{-1}\sum_{i\in A}a_ix_i$. Target groups give $b_B,Y_B$ in the same way. A recursive solve with costs $\|X_A-Y_B\|^p$ returns the coarse plan $\bar P$. These centroid costs describe a different transport problem. The purpose of a coarse arc is to identify a group pair in which to distribute fine mass. Oberman and Ruan restrict a finer grid LP using the support on a coarser grid~\cite{oberman}. Gerber and Maggioni describe how to distribute coarse transport mass among descendants in an adaptive hierarchy~\cite[Sec.~3.3]{gerber}. HiRef constructs paired partitions from low-rank transport subproblems for assignments~\cite{hiref}. In \lib{} the coarse support is a forest, which permits an explicit lift by leaf elimination.
+
+\fig{\liftpic}{A coarse forest and one feasible lift. Circles and squares carry group totals in parentheses. Edge labels give coarse flows. The fine rows have masses $(1,2,2)$ and the columns $(1,1,1,2)$. Summing the four matrix blocks recovers the three coarse flows and the zero in block $B\times C$.}{fig:lift}
+
+\textbf{Why a leaf can be filled.}
+The positive support of a coarse basic plan is a forest. We seek a feasible fine plan satisfying
+\begin{equation}
+ \sum_{i\in A,\,j\in B}P_{ij}=\bar P_{AB}\quad\hbox{for all coarse pairs}.
+ \label{eq:lift}
+\end{equation}
+Take a residual leaf $A$ with neighbour $B$. Its remaining supply equals the flow on its only remaining coarse arc, and the residual demand of $B$ is at least that amount. Within $A\times B$, visit pairs in order of increasing distance and transfer the smaller of the remaining supply and demand at their endpoints. A complete visit exhausts the leaf: any two endpoints with mass left at the end would both have had mass when their pair was visited. Remove the leaf and repeat, exchanging supply and demand for a target leaf. Induction proves~\eqref{eq:lift} and the fine marginals in exact arithmetic. Every feasible lift supported on this coarse forest has the same block sums, uniquely determined by the coarse marginals. The greedy lift also has acyclic fine support: each positive transfer exhausts an endpoint permanently. The first edge of a putative positive cycle would exhaust a vertex before its second cycle edge could carry flow. Distance ordering can change the cost of the lift.
+
+\textbf{What is inherited from the coarse dual?}
+Let $T_A=a_A^{-1}\sum_B\bar P_{AB}Y_B$ be the barycentric image of the group. The source potential estimate passed to a finer level, in the sign convention of~\eqref{eq:lp}, is
+\[
+ \widehat f_i=f_A+2(x_i-X_A)\cdot(X_A-T_A)+\|x_i-X_A\|^2.
+\]
+The correction equals $\|x_i-T_A\|^2-\|X_A-T_A\|^2$. This identity explains the extrapolation for squared costs. The estimate helps align prices across components of the fine forest. Even for $p=2$, it supplies no guarantee that all fine inequalities hold. At other exponents the same rule is heuristic. Feasibility of the lifted \emph{flows} comes from leaf elimination, whereas verification of the final \emph{potentials} requires a global search.
+
+\clearpage
+\section{Local transport and reconciliation}\label{sec:cells}
+Given a feasible plan $P\in\U(a,b)$, partition its sources into cells $I$ and solve locally for
+\[
+ b_j^I=\sum_{i\in I}P_{ij},\qquad
+ Q^I\in\U\bigl((a_i)_{i\in I},b^I\bigr).
+\]
+Stacking feasible $Q^I$ preserves the marginals because the rows are disjoint and $\sum_I b^I=b$. Each old restriction is feasible, so an exact local solve cannot raise cost. For a complete local assignment satisfying $\varepsilon$-complementary slackness, the excess over the local optimum is at most $\varepsilon\sum_{i\in I}a_i$ (Section~\ref{sec:auction}).
+\fig{\sweeppic}{Heavy lines delimit cells. Shifting the partition lets the marked sources trade target shares.}{fig:sweep}
+The staggered cells follow domain decomposition for transport~\cite{benamou,bonafini}. They use up to three coordinates to group sites and all $d$ to evaluate costs. Cycle elimination preserves marginals without increasing cost.
+
+With $k$ positive arcs covering $k$ sources and $k$ targets, each vertex has degree one. The local auction writes the first arc's mass $q$ on every match, preserving all marginals exactly when every input arc carries $q$. Release 1.1.1 inferred eligibility from these counts without checking the masses. Revision \href{https://github.com/keckj/deblais/commit/84b17285bfadbb609387a6bace49fa5423055620}{\texttt{84b1728}} also compares the stored masses for exact equality. Unequal masses go to the local simplex with the incoming row and column sums (\hyperlink{weighted-cell-control}{control on p.~\pageref{par:weighted-cell}}).
+
+\textbf{An experimental two-sided update.}
+Starting twice from the same $P$, sweep its sources to obtain $Q$, then sweep the sources of $P^\mathsf T$ and transpose the result back to obtain $R$. On $E=\supp P\cup\supp Q\cup\supp R$, solve
+\[
+ P^+\in\arg\min\{\cost(S):S\in\U(a,b),\ \supp S\subseteq E\}.
+\]
+All three plans are feasible, so $\cost(P^+)\le\min\{\cost(P),\cost(Q),\cost(R)\}$. A fixed point can still be suboptimal. With identical two-site clouds a unit distance apart, unit masses and singleton cells on both sides, the crossed assignment survives both sweeps at cost 2. The omitted identity costs zero. For related methods see BSP-OT and SER-OT~\cite{bspot,serot} (p.~\pageref{sec:related}). The release timings exclude this prototype.
+\fig{\mergepic}{One reconciliation round on weighted clouds. The union gives cost 91, compared with 79 on the full graph. The function \texttt{weighted\_example} in \texttt{experience.py} supplies coordinates, partitions and primal--dual checks.}{fig:merge}
+
+\clearpage
+\section{Auction prices for uniform assignments}\label{sec:auction}
+For $N$ sites per cloud with common mass $q=M/N$, an optimal plan exists of the form $P_{ij}=q\,\mathbf 1_{j=\sigma(i)}$ for a permutation $\sigma$. Dividing by $q$ turns transport into assignment. At eligible levels and inside cells the hierarchy can use a Bertsekas auction with floating-point prices~\cite{bertsekas}. Bidder $i$ claims the target with smallest $w_{ij}=c_{ij}-v_j$, displacing its owner. Lowering the winning price $v_j$ makes that target more expensive for all bidders. In a reverse auction targets bid for sources~\cite{reverseauction}. With \texttt{reverse\_bids} enabled (off by default), release 1.0.0 can switch direction within a long phase, retaining the partial assignment, exchanging the price roles and rebuilding candidate lists. Both directions work on one assignment. Section~\ref{sec:cells} combines two feasible plans. Successive phases reduce $\varepsilon$.
+\fig{\auctionpic}{One bid with an exact runner-up and $\varepsilon=0.5$. The bars give one bidder's adjusted costs. Target 1 wins at cost 1. Its price decreases by $4-1+0.5=3.5$. The bidder now holds a target within $0.5$ of its best alternative.}{fig:auction}
+\textbf{The guarantee for a completed phase.}
+Suppose the assignment is complete and satisfies $\varepsilon$-complementary slackness, $w_{i,\sigma(i)}\le u_i+\varepsilon$ for every $i$, where $u_i=\min_jw_{ij}$. Then $(u,v)$ is dual feasible. Since the permutation uses each target exactly once,
+\[
+ 0\le\cost(P_\sigma)-V
+ \le\cost(P_\sigma)-q\Bigl(\sum_i u_i+\sum_jv_j\Bigr)\le M\varepsilon .
+\]
+For unit flows the bound is $N\varepsilon$; for probability masses it is $\varepsilon$. If all costs are multiples of $\Delta>0$, permutation objectives are spaced in multiples of $q\Delta$, so $N\varepsilon<\Delta$ suffices for exact optimality in exact arithmetic. Geometric inputs generally lack such a known spacing. An interrupted phase does not establish this estimate. The phase budget counts bids. Its exhaustion permits simplex fallback. Candidate-list refreshes are outside this count. If the first coordinate is constant, 1.2.1 tries the largest remaining source span. It aborts an auction with no positive scale.
+
+\textbf{Searching while the prices move.}
+A short candidate list for each bidder carries a lower bound $L_i$ on all adjusted costs outside the list. Within a forward bidding stage $v_j$ can only decrease, so a valid old lower bound remains valid. If the list fails to establish a winner, the solver refreshes it. At fixed prices, let $b_2$ be the smaller of the second listed cost and $L_i$. For a validated winner $j$, $w_{ij}\le b_2\le\min_{k\ne j}w_{ik}$. Lowering $v_j$ by $b_2-w_{ij}+\varepsilon$ gives the new owner adjusted cost $b_2+\varepsilon$, within $\varepsilon$ of its best alternative. Figure~\ref{fig:auction} uses an exact runner-up.
+
+For squared distances define $w(y_j)=\|y_j\|^2-v_j$. Given a slope $h$, setting $\beta=\min_{j\in B}(w(y_j)-h\cdot y_j)$ gives an affine lower bound on a block. Expanding the squared norm then gives
+\[
+ \min_{j\in B} (c_{ij}-v_j)
+ \ \ge\ \|x_i\|^2+\beta+\min_{z\in H_B}(h-2x_i)\cdot z .
+\]
+The last minimum is attained at a box corner. The code estimates the slope from sources assigned to the block; the bound holds for any slope. This and a distance-to-box bound can exclude whole blocks during refreshes. The final simplex prices the original problem.
+
+\clearpage
+\section{Transport with nonuniform integer masses}\label{sec:integer}
+An assignment moves one common unit per bidder. An integer-weighted source may instead send several units to one target and split the rest among others. In revision \href{https://github.com/keckj/deblais/commit/fd5611861e7ffb4e04133c627565c38a7b847b85}{\texttt{fd56118}}, included in release 1.1.0, the simplex exploits a small perturbation of the marginals to break ties in its ratio test. On the simplex path the automatic flow policy selects perturbation when at least one active marginal is nonuniform, both contain integer masses, and their common total is below $536\,870\,911$ units. The \texttt{flows="integer"} setting selects integer simplex arithmetic directly.
+
+\textbf{Perturb the masses, recover the flows.}
+Perturbing a linear program to handle degeneracy goes back to Charnes~\cite{charnes}. Here the solver generates fixed-seed positive increments $\alpha_i,\beta_j$, normalized to sum to $0.4$ on each side. It solves for $a+\alpha$ and $b+\beta$ in double precision with the original cost matrix. To see why the returned support can carry the original masses, consider an exact feasible forest for the perturbed problem. Write $d(K)=\sum_{i\in K}a_i-\sum_{j\in K}b_j$ for net supply in a vertex set $K$, and $\widetilde d(K)$ for its perturbed value. Then
+\[
+  |\widetilde d(K)-d(K)|=
+  \left|\sum_{i\in K}\alpha_i-\sum_{j\in K}\beta_j\right|\leq 0.4 .
+\]
+Each component has $\widetilde d(K)=0$, so its integer $d(K)$ is zero. Cut a forest edge and take $K$ on the source endpoint's side. Its perturbed flow is $\widetilde d(K)\ge0$. Its original flow $d(K)$ is an integer greater than $-1$, hence nonnegative. Peeling leaves implements these cut equations in linear time: assign the leaf's remaining mass to its sole edge, subtract it at the neighbour and discard the leaf. Zero-flow edges disappear.
+
+\fig{\integerforestpic}{Recovery on a tree. The original masses are $(2,1)$ on each side. Adding $(0.3,0.1)$ to the sources and $(0.1,0.3)$ to the targets gives the edge flows above the tree. The labels below it are recovered from the original masses. The middle edge disappears.}{fig:integerforest}
+
+An original flow of at least one unit implies a perturbed flow of at least $0.6$. Thus if a feasible dual is tight on the positive arcs of the perturbed optimum, it is tight on every positive recovered arc, with the same costs. Complementary slackness then proves optimality for the original marginals. In floating point the implementation requires solver status \texttt{optimal} and checks that leaf elimination balances every component with nonnegative flows. A failed attempt restarts the simplex on the original integers.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{rrrrr}\toprule
+Sites per cloud & Dimension & Integer simplex (s) & Perturbed (s) & Ratio\\\midrule
+$10^6$ & 2 & 24.81 & 7.32 & 3.39\\
+$10^6$ & 3 & 34.05 & 15.02 & 2.27\\
+$10^6$ & 4 & 106.52 & 66.98 & 1.59\\
+$10^7$ & 2 & 500.61 & 85.35 & 5.87\\
+$10^7$ & 3 & 519.25 & 133.38 & 3.89\\\bottomrule
+\end{tabular}
+\caption{Paired prototype measurements on random integer marginals, EPYC 9654 node, 192 pinned threads (Kraken job 1806852). Both settings see the same clouds for each seed. At $10^6$ we give median times across seeds 1--3 and their ratio; at $10^7$ only seed 1 was timed. All 11 pairs agree in objective at the recorded precision. \href{https://github.com/keckj/deblais/blob/fd5611861e7ffb4e04133c627565c38a7b847b85/docs/data/integer-perturbation.csv}{Per-seed timings, pivots and costs}.}\label{tab:integerflows}
+\end{table}
+
+\clearpage
+\section{Parallel bidding and the choice of a starting plan}\label{sec:race}
+At fixed prices, the greedy choice in Section~\ref{sec:auction} is the target with the lowest adjusted cost. Different sources can make that choice concurrently and bid for the same target. There are two distinct levels of parallelism in release 1.1.0. Within an auction, workers compete for individual targets. Across a solve, the optional \texttt{race\_auction} mode runs two independent decompositions on the same input.
+
+\textbf{Who gets the target?}
+Bertsekas and Casta\~non studied synchronous and asynchronous auctions for assignment~\cite{parauction}. In \lib{}, each worker takes a share of the unassigned sources and follows the chain of displaced owners. At fixed prices, let $w_1$ be the winning adjusted cost and let $b_2$ be the smaller of the second cost on the candidate list and the lower bound for omitted targets. For target $j$ the bidder proposes $v_j-(b_2-w_1)-\varepsilon$. It acquires the target's atomic lock and commits the offer only if it still lowers that target's price. On acceptance the target changes owner, and the worker queues its displaced owner to bid again. On rejection the bidder recomputes its offer. A small remaining queue runs serially. For example, suppose two workers propose prices $-2$ and $-3$ for a target priced at zero. If $-2$ commits first, $-3$ can displace its owner. If $-3$ commits first, the offer of $-2$ must be recomputed.
+
+The per-target lock serializes commits. In the \href{https://github.com/keckj/deblais/blob/63b64b2faf95f38748c2dba25e326d9e443896f1/include/deblais/detail/auction.hpp}{1.1.1 C++ code} and in 1.2.1, candidate scans also read ordinary \texttt{double} prices outside that lock while other workers can write them. Such conflicting accesses constitute a data race under the C++ memory model. The fixed-price bid example and the completed-phase bound in Section~\ref{sec:auction} are mathematical statements; they do not establish thread safety or convergence of that implementation.
+
+\textbf{Which starting plan pays off?}
+For an eligible assignment, \texttt{deblais.solve(x, y, threads=32, race\_auction=True)} gives 16 threads to each branch (Figure~\ref{fig:race}). Each branch constructs its own support and, if still active, runs a final simplex on the full graph. The first branch to publish numerical status \texttt{optimal} sets a shared stop flag. The other polls the flag; the caller waits for both branches to exit. If neither reports \texttt{optimal}, an available stalled plan may be returned. The plan carries one branch's arcs, prices and counters. Its elapsed time includes the other branch's shutdown.
+
+\fig{\auctionracepic}{Two independent solves for a total budget of $T$ threads. The first numerical optimum requests cancellation. The losing team can stop during initialization or final pricing. The caller waits for both teams.}{fig:race}
+
+The option is off by default. It requires OpenMP, auctions enabled, no active outer parallel region, and at least two available threads. Both active supports must be uniform with the same size $N\ge64$, the selected method must be decomposition and $N$ must exceed its coarsest-level size. In Python, \texttt{plan.stats["auction\_won"]} identifies the returned branch (\texttt{True} or \texttt{False}); a single solve reports \texttt{None}. In an active race the auction branch can try a full-assignment auction once at the finest level even if repeated local aborts closed its usual gate. Eligibility checks and bid limits still apply. Reverse bids are separately selectable.
+
+\clearpage
+\section{How geometry changes the winner}\label{sec:racebench}
+We compared three complete starting policies with the same total allocation: auction-enabled decomposition on 32 cores, simplex-only decomposition on 32, and a race with 16 cores per branch. Automatic orientation swapped the clouds in 10 of the 27 auction-enabled solo calls and none of the simplex-only calls. Each timing includes the final simplex of the returned solve and any wait for the other branch. Table~\ref{tab:race} uses the precursor with the ordinary finest-level gate. A second paired experiment below isolates the change to that gate included in release 1.1.0.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{lrrrrr}\toprule
+Geometry & $d$ & Auction (s) & Simplex (s) & Race (s) & Auction wins\\\midrule
+Uniform to uniform & 2 & 0.69 & 2.47 & 0.70 & 3/3\\
+Uniform to uniform & 3 & 0.68 & 3.27 & 0.79 & 3/3\\
+Uniform to uniform & 4 & 0.91 & 7.55 & 1.14 & 3/3\\
+Gaussian to uniform & 2 & 5.93 & 8.51 & 6.18 & 3/3\\
+Gaussian to uniform & 3 & 1.94 & 11.69 & 2.05 & 3/3\\
+Clusters to clusters & 2 & 13.09 & 10.65 & 10.78 & 0/3\\
+Clusters to clusters & 3 & 57.31 & 17.68 & 18.11 & 0/3\\
+Spiral to elongated clusters & 2 & 23.01 & 13.00 & 12.86 & 0/3\\
+Two sheets to elongated clusters & 3 & 14.37 & 9.32 & 9.45 & 0/3\\\bottomrule
+\end{tabular}
+\caption{All nine assignment geometries in the EPYC 9655 scaling suite at 100\,000 points per cloud and 32 cores. Times are medians over three matched seeds per row. Wins count races whose returned plan came from the auction branch. The two solo columns use the full allocation individually.}\label{tab:race}
+\end{table}
+On the 3D clustered pair family the race brought the median down from 57.31\,s for auction-enabled decomposition to 18.11\,s. Choosing simplex-only in advance took 17.68\,s. On uniform 3D clouds the auction branch won every race, yet running it alone took 0.68\,s versus 0.79\,s for the race. Memory can matter as much as latency: on 2D Gaussian-to-uniform inputs the median ratio of race peak resident memory to that of the faster solo call on each seed was 1.98. The two branches can reach their allocation peaks at different times.
+
+\textbf{One more auction on the full assignment.}
+On the same EPYC model we also compared two instrumented 32-core races using one million points per cloud. Both branches retained the same thread budgets. Only the auction branch's permission to try the finest level after local aborts changed. On the 2D Gaussian-to-uniform family, median wall time fell from 252.57 to 107.07\,s. Across three paired seeds the median speedup was $2.38\times$; all three additional auctions completed. The effect depended on geometry. On a 3D clustered pair (one seed), the simplex branch stopped the extra auction in progress. The paired race was slightly slower with the extra attempt.
+
+The nine-geometry sweep used the native precursor; the finest-level comparison used an instrumented build. Release 1.1.0 includes the extra attempt inside the race. The full historical DOTmark campaign and ModelNet release ablation use their original 1.0.0 binaries. The Kraken journals record the input digest, affinity, branch, wall time and allocation used for each observation. The study checked all dual inequalities for inputs up to 50\,000 points; at 100\,000 it recorded marginal and primal--dual diagnostics.
+
+\clearpage
+\section{Quadratic transport on Cartesian grids}\label{sec:grid}
+The \texttt{solve\_grid} interface places sites at physical coordinates determined by an origin and spacing along each axis. The two grids may have different shapes and spacings. Their active sites enter the same transport solver. Auricchio et al.\ exploit additive costs to reformulate the entire histogram problem as a flow on a layered graph~\cite{auricchio}. Jacobs and Léger use fast $c$-transforms in a back-and-forth dual solver on grids~\cite{jacobs}. Here one transform tests the inequalities at fixed prices during a simplex pass. Define the $c$-transform
+\[
+ (\mathcal T g)(x)=\min_{y\in Y}\bigl(\|x-y\|^2-g(y)\bigr).
+\]
+Dual feasibility is equivalent to $f(x)\le(\mathcal T g)(x)$ at every source. Although the marginal constraints couple transport across coordinates, this minimization at fixed prices separates across axes.
+
+For $Y=\prod_kY_k$, $X=\prod_kX_k$, start with $H_0(y)=-g(y)$ and set
+\[
+ H_k(x_{1:k},y_{k+1:d})=
+ \min_{t\in Y_k}\bigl\{(x_k-t)^2+H_{k-1}(x_{1:k-1},t,y_{k+1:d})\bigr\}.
+\]
+Nested minima give $H_d=\mathcal T g$. On each line the candidate sites define parabolas centred at $t$. The algorithm builds their lower envelope in order of centre and reads it at the ordered query coordinates~\cite{felzen}. It propagates an attaining target index along with the value. Number the axes in pass order. With $S_k=\prod_{\ell\le k}|X_\ell|\prod_{\ell>k}|Y_\ell|$, pass $k$ takes $O(S_{k-1}+S_k)$ operations. In 1.2.1 shrinking axes are processed before expanding axes, so intermediate arrays have at most $\max(|X|,|Y|)$ cells. Two grids of the same shape with $L$ cells take $O(dL)$ for the transform.
+\fig{\gridpic}{A squared-distance transform on a $3\times3$ unit grid. The two finite entries in $H_0$ have offsets 0 and 1. After the row pass only two rows are finite. After the column pass, for example, the rightmost entry of the middle row is $\min(4+1,1+1)=2$.}{fig:grid}
+\textbf{Extending the dual to empty sites.}
+First assign each empty source $f_i=\min_{j:b_j>0}(c_{ij}-g_j)$. Then assign each empty target $g_j=\min_i(c_{ij}-f_i)$ over \emph{all} sources. The order covers pairs of two empty sites as well. These variables have zero weight in the objective, and the extension preserves feasibility of an initially feasible dual.
+
+\textbf{Pricing the grid.}
+On a detected grid the pricer places $+\infty$ at empty target cells and transforms each applicable internal price field (up to two when artificial arcs are relevant). The resulting argument identifies a candidate minimizer for each row. The solver reevaluates its cost in double precision. When the numerical guard permits it to clear every row, pricing can terminate. If any row fails the guard, the block pricer searches the full problem to refill the pivot pool. The DOTmark journals record elapsed time, without per-instance counts of calls to either pricer.
+
+\textbf{Checking a returned plan.}
+In the public potential convention the largest signed violation is $\max_i(f_i-\mathcal T g(x_i))$. In 1.1.0 and 1.1.1 the verifier reevaluated one envelope-selected target per row, making the result sensitive to that selection (Section~\ref{sec:gridshift}). In 1.2.1 the full squared-grid check searches target blocks independently of the pricing envelope. Bounds exclude a block only when it cannot improve the row maximum. The transform's complexity estimate applies to pricing.
+
+\clearpage
+\subsection{Translation and the grid certificate}\label{sec:gridshift}
+Translating both grids by the same vector preserves every squared distance. It can nevertheless change a floating-point decision about which parabola attains the lower envelope. For two centres $c_p<c_r$ and finite heights $h_p,h_r$, let $s$ be the query at which $(s-c_p)^2+h_p=(s-c_r)^2+h_r$. Release 1.1.0 formed the absolute crossing by subtracting $h_p+c_p^2$ from $h_r+c_r^2$ and dividing by $2(c_r-c_p)$. For example, set $A=2^{40}$, $c_p=A$, $c_r=A+1$ and both heights to zero. Rounding $(A+1)^2$ to binary64 gives $A^2+2A$: the unit term is already lost before subtraction. The computed crossing is $A$, although the true crossing $A+1/2$ is representable.
+
+Release 1.1.1 writes $\Delta=c_r-c_p$ and $t=(h_r-h_p)/(2\Delta)$. The same equation gives
+\[
+  s-c_p=t+\Delta/2,\qquad s-c_r=t-\Delta/2 .
+\]
+When constructing the envelope, the routine compares the first offset to the start of the interval owned by $p$. If $r$ joins the envelope, it stores the second offset. Queries compare $x-c_r$ with the stored offset. For instance, at centres $2^{52}$ and $2^{52}+1$ with equal heights, the relative offsets are $+1/2$ and $-1/2$. Both are representable in binary64, even though the absolute crossing $2^{52}+1/2$ is not. Each centre still enters and leaves the envelope at most once.
+
+\fig{\crossingpic}{Equal-height parabolas in local coordinates. Their crossing at $u=1/2$ lies half a grid step from either centre. With $A=2^{40}$ the old squared-centre formula places it at $u=0$.}{fig:crossing}
+
+\textbf{A control with known primal and dual values.}
+Use the same $32\times16$ unit-spaced grid on both sides, with mass $1/512$ per site and zero-based grid indices. The identity coupling with zero prices is optimal. In the test coupling, exchange the destinations at $(1,0)$ and $(2,0)$, set $f_{(1,0)}=2$, and leave all other prices zero. The primal cost and the dual objective at the supplied prices both equal $2/512$. Both marginal residuals vanish, yet the diagonal inequality at $(1,0)$ is violated by 2. Their raw dual objective is therefore inadmissible as a lower bound. The identity costs zero. Enumerating all $512^2$ pairs gives a maximum dual violation of $2/(31^2+15^2)=2/1186$ after normalization by the largest pair cost.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{lccc}\toprule
+Common $x$ offset & Exhaustive & \texttt{certify} 1.1.0 & \texttt{certify} 1.1.1\\\midrule
+$0$ & $2/1186$ & $2/1186$ & $2/1186$\\
+$+2^{40}$ & $2/1186$ & $0$ & $2/1186$\\
+$-2^{40}$ & $2/1186$ & $0$ & $2/1186$\\
+$+2^{52}$ & $2/1186$ & $0$ & $2/1186$\\\bottomrule
+\end{tabular}
+\caption{Relative dual violation of the supplied swapped plan. The same test program was compiled against the two tags. At the default tolerance the verifier in 1.1.0 accepts the plan for the three nonzero offsets; 1.1.1 rejects it at all four. Both versions accept the valid identity control at every offset.}\label{tab:gridshift}
+\end{table}
+This comparison tests the verifier on supplied plans independently of how the solver constructs them. The same eight controls against 1.2.1 gave the 1.1.1 values in Table~\ref{tab:gridshift} using the independent block search. The comparison is a regression test at four representable origins. All calculations, including the crossing offsets, still use finite precision. The supplement gives the common program \path{grid_certificate.cpp}, the historical records and the new \path{grid_certificate_121.csv}.
+
+\clearpage
+\section{Using and checking the returned plan}\label{sec:cert}
+Return to the pivot in Figure~\ref{fig:pivot}. Put $x_1=(0,0)$, $x_2=(2,0)$, $y_1=(0,0)$, $y_2=(1,1)$, with $a=(2,1)$ and $b=(1,2)$. The figure's cost matrix is exactly the matrix of squared distances. At the final plan, choosing the additive normalization $f_1=0$ gives
+\[
+ P^\star=\begin{pmatrix}1&1\\0&1\end{pmatrix},\qquad
+ f=(0,0),\quad g=(0,2),\qquad
+ (r_{ij})=\begin{pmatrix}0&0\\4&0\end{pmatrix}.
+\]
+\fig{\certpic}{The transport in Figure~\ref{fig:pivot} shown at its physical coordinates. A circle and a square coincide at the origin. The two solid arrows each have squared length 2, so the total cost is 4. The unused pair is the only one with positive dual slack.}{fig:cert}
+The positive arcs are tight, all reduced costs are nonnegative and both objective values are 4. These facts verify the result without replaying any pivot.
+
+\begin{verbatim}
+import numpy as np
+import deblais
+
+x = np.array([[0., 0.], [2., 0.]])
+y = np.array([[0., 0.], [1., 1.]])
+plan = deblais.solve(x, y, np.array([2., 1.]), np.array([1., 2.]))
+# plan.cost is 4. The arcs are in plan.source, plan.target, plan.mass.
+\end{verbatim}
+
+The C++ headers (MIT or Apache-2.0) implement the same CPU solver as the Python interface. For the dimensions studied here, \texttt{method="auto"} selects the direct simplex or cell decomposition by active size and dimension. Users can select either or request a multiscale lift without cell sweeps.
+
+\textbf{Interpreting floating-point output.}
+In 1.2.1, C++ \texttt{certify<D>} measures the geometric objective gap, the largest marginal error relative to total mass and the largest error relative to the requested mass of its own site. A nonzero residual at an empty site gives infinite local error. The full check measures dual violations and the cost of repairing both marginals (Section~\ref{sec:repair121}). A partial check skips the pair-dependent tests. Solver status \texttt{optimal} records numerical termination; \texttt{stalled} indicates an unresolved numerical solve.
+
+With the true maximum over all pairs in cost units, let $\delta=\max(0,\max_{ij}(f_i+g_j-c_{ij}))$. Subtracting $\delta$ from every $f_i$ gives a feasible dual in exact arithmetic. Thus for a feasible $P$,
+\[
+ a^\mathsf T f+b^\mathsf T g-M\delta\ \le\ V\ \le\ \cost(P).
+\]
+Approximate marginal satisfaction alone does not justify the upper bound. Floating-point residuals below are reported as measured quantities.
+
+\textbf{Sensitivity of the value.}
+For an optimal plan and $a_i>0$, put $T_i=a_i^{-1}\sum_jP_{ij}y_j$. At differentiability points for squared costs,
+$\nabla_{x_i} V=2\sum_jP_{ij}(x_i-y_j)=2a_i(x_i-T_i)$.
+The PyTorch interface uses the returned arcs to differentiate the cost. For already balanced masses an optimal dual pair is a subgradient along balanced variations. When the accepted totals $A,B$ differ beyond roundoff, let $\bar g=b^\mathsf{T}g/B$. Release 1.2.1 differentiates the rescaling $b\mapsto(A/B)b$. The resulting mass sensitivities are $f_i+\bar g$ and $(A/B)(g_j-\bar g)$. Sommerfeld and Munk characterize the directional derivative of $W_p^p$ on finite probability spaces using the set of optimal dual potentials~\cite{sommerfeld}.
+
+\clearpage
+\subsection{From certificate tolerance to objective error}\label{sec:certscale}
+Suppose $P$ is exactly feasible, $C=\cost(P)>0$, $C_{\max}=\max_{ij}c_{ij}>0$, and $D=a^\mathsf{T}f+b^\mathsf{T}g$. If the true objective discrepancy and all-pairs violation satisfy $|C-D|\le\tau C$ and $\delta\le\tau C_{\max}$, the dual shift on the preceding page gives
+\[
+ 0\le C-V\le C-D+M\delta\le\tau(C+MC_{\max}).
+\]
+The range of pair costs therefore matters even when the marginal errors vanish. Two small examples isolate the effect of this normalization and the effect of arithmetic on the costs themselves. Both use unit masses, squared distances, and supplied permutations checked on every pair by \texttt{certify<2>} in release 1.1.1.
+
+\textbf{A large pair cost can hide a poor permutation.}
+Put sources at $(0,0),(1,0),(2^{16},0)$ and translate each vertically by $s=2^{-10}$ to obtain the targets. Every unit travels the same vertical distance. The identity minimizes horizontal transport and costs $V=3s^2$. Swapping the first two targets adds 2. Set $f=(1+s^2,1+s^2,s^2)$ and $g=0$. The dual objective equals the cost of the swap, but the first two diagonal inequalities each have violation 1. The 1.1.1 verifier divides by $C_{\max}=2^{32}+s^2$. The resulting $2.33\times10^{-10}$ passes the default $10^{-9}$ tolerance, although $C/V=1+2/(3s^2)\simeq 699\,052$. At tolerance zero this plan fails.
+
+\textbf{Rounding can hide the difference before the check.}
+Now take just the first two sources and translate their targets vertically by $h=2^{28}$. The exact identity cost is $2h^2$. Each crossed edge has squared length $h^2+1$, so swapping the targets again adds 2. Binary64 rounds both $h^2$ and $h^2+1$ to $2^{56}$. With $f=(h^2,h^2)$ and $g=0$, 1.1.1 accepts the swap even at zero tolerance for these rounded costs. Accumulating its arc costs in extended precision cannot recover the unit lost on each crossed edge.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{lrrrr}\toprule
+& \multicolumn{2}{c}{1.1.1 accepts} & \multicolumn{2}{c}{1.2.1 accepts}\\
+Supplied swap & $10^{-9}$ & $0$ & $10^{-9}$ & $0$\\\midrule
+Three sites, $s=2^{-10}$ & Yes & No & No & No\\
+Two sites, $h=2^{28}$ & Yes & Yes & Yes & No\\\bottomrule
+\end{tabular}
+\caption{Full geometric checks on two exactly feasible swaps of excess cost 2. Identity controls pass at both tolerances on both tags. With 1.2.1 the respective repaired dual gaps are $0.99999857$ and $1.38778\times10^{-17}$. The latter is below the default tolerance.}\label{tab:certscale}
+\end{table}
+\fig{\certscalepic}{The two 1.1.1 decisions on the supplied swaps. At left the measured violation falls below the chosen tolerance. At right the exact crossed cost is one unit above $2^{56}$, inside the rounding interval for that binary64 value.}{fig:certscale}
+The supplement gives the common program \path{certificate_scale.cpp} and one CSV per release. Each plan is supplied to the verifier independently of the solver.
+
+\clearpage
+\subsection{Checking the cost of dual and marginal repairs in 1.2.1}\label{sec:repair121}
+A large cost on an unused arc affects the normalized violation in Section~\ref{sec:certscale}. A sharper lower estimate accounts for the amount of mass exposed to each violated row. Write $D=a^\mathsf{T} f+b^\mathsf{T}g$ and set
+\[
+ \delta_i=\max(0,\max_j(f_i+g_j-c_{ij})),\qquad
+ D_{\rm row}=D-\sum_i a_i\delta_i .
+\]
+Since $f_i-\delta_i+g_j\le c_{ij}$ on every pair, $D_{\rm row}\le V$. In the three-site swap only the first two source potentials need a unit correction. This lowers $D$ by exactly 2, exposing the full excess despite the distant third site. In the two-site swap the supplied dual already attains $V$. Release 1.2.1 accumulates residuals before rounding the gap for display, so the two extra units remain visible even when the displayed primal and dual objectives coincide.
+
+When a nonnegative trial plan $P$ has marginal residuals, let $U$ bound the additional cost of restoring feasibility. Trimming surplus mass and filling deficits on the complete graph gives one such bound from the missing mass and a bound on unit prices. A feasible correction along an existing forest can give a sharper estimate. A repaired coupling then has cost at most $C+U$ for $C=\cost(P)$. For $C>0$, the full check compares the sum of \texttt{feasible\_gap} and \texttt{marginal\_cost\_bound} to the requested tolerance. These terms measure the objective discrepancy from the row-corrected dual and the repair allowance relative to the shipped cost. It also checks the raw gap, both marginal errors and the normalized dual violation. Zero primal cost requires zero repair allowance. For general powered distances, unresolved cost-evaluation uncertainty enters the gap.
+
+\textbf{A small mass that must travel far.}
+Put sources at $(0,0),(L,0)$ and targets one unit above them, with $L=2^{16}$ and $e=2^{-32}$. Supplies are $(1,1)$ and demands $(1+e,1-e)$. The trial diagonal ships one unit on each arc and costs 2. Prices $f=(1,1)$, $g=(0,0)$ give a feasible dual with the same value. Both marginal errors are below $10^{-9}$. Yet at least $e$ units must travel from the right source to the left target. Each pays $L^2$ extra, so $V=2+eL^2=3$. The full check rejects the trial diagonal on its relative repair allowance of $0.5000000001164$. Moving exactly $e$ units across gives the optimal coupling. With $f=(1-L^2,1)$ and $g=(L^2,0)$ the repaired plan passes at zero tolerance. Figure~\ref{fig:repaircost} shows the change in shipments. The supplement gives the plans in \path{marginal_repair.cpp} and their measurements in \path{marginal_repair_121.csv}.
+\fig{\repaircostpic}{Each source supplies one unit. The squared vertical distance contributes 2 to either objective. Repairing the trial diagonal adds the horizontal cost $eL^2=1$. Arrow labels are flows. Distances are schematic.}{fig:repaircost}
+
+\clearpage
+\section{Weighted transport on DOTmark}\label{sec:dotmark}
+A point cloud assignment tests support discovery with equal atom masses. In a grayscale image, a single pixel can send mass to many destinations. DOTmark~\cite{dotmark} lets us measure this second regime over a complete finite collection. Its ten image classes each supply ten images. All 45 unordered pairs within each class are available at five resolutions, giving 450 instances per resolution. We normalized each image to mass one and used the squared Euclidean distance on the grid $(i/n,j/n)$, with $n$ the image side length.
+
+\textbf{Full CPU campaign.}
+For each of the 2\,250 instances we timed one call to \texttt{deblais.solve\_grid} from the 1.0.0 release at each of two CPU allocations on an Intel Core Ultra 9 185H. The single-thread mask selected a single physical core. The 16-thread mask assigned one hardware thread per physical core. Timing starts after image conversion and ends when the Python call returns its sparse plan. Every one of the 4\,500 calls reported \texttt{optimal}. We independently computed the marginal residual
+\[
+ e_1(P)=\max\{\|P\one-a\|_1,\|P^\mathsf T\one-b\|_1\}
+\]
+on the input masses. Its maximum over all calls was $4.99\times10^{-15}$ and every plan had zero measured negative mass. The journal contains no independent all-arc dual check for this full suite. For the six large-grid GPU comparisons we separately checked reference plans computed on the GPU host\textquoteright s CPU.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{rrrr}\toprule
+Image side $n$ & 1 thread (s) & 16 threads (s) & Paired speedup\\\midrule
+32 & 0.0171 & 0.0325 & 0.49\\
+64 & 0.101 & 0.0915 & 1.03\\
+128 & 0.511 & 0.249 & 1.95\\
+256 & 2.911 & 1.106 & 2.50\\
+512 & 16.962 & 5.856 & 2.88\\\bottomrule
+\end{tabular}
+\caption{DOTmark 1.0 timings for \lib{} 1.0.0. Time columns are medians across 450 image pairs at each resolution. Speedup is the median of the 450 within-pair ratios $t_1/t_{16}$. Individual pairs share images.}\label{tab:dot-full}
+\end{table}
+At $512\times512$, the slowest one-thread call took 54.41\,s and the slowest 16-thread call took 40.50\,s. The timings cover the complete solver, including initialization, pricing and pivoting. They do not identify which stage accounts for the change with thread count.
+
+\fig{\includegraphics[width=.97\linewidth]{dotmark.pdf}}{Left: median solve time across 450 pairs at each side length, with bands from the 10th to the 90th percentile. Right: one-core times across the 45 pairs of each class at side 512. Each line spans those percentiles, the dot gives the median, and the tick marks the maximum.}{fig:dotmark}
+\clearpage
+\subsection{First paired observations on release 1.2.1}\label{sec:ares121}
+On 1 December 2026 the \href{https://github.com/keckj/deblais/tree/e503856704200a0ce1360804af6f16e33ac31858/docs/data}{published Ares snapshot} contained ten validated \lib{} calls. Each used images 1001 and 1002 from WhiteNoise on an i7-9700K with one or eight physical cores. The five resolutions account for five of 2\,250 scheduled instances at each allocation. Eligibility includes agreement of the finite reported and reconstructed costs (relative tolerance $10^{-10}$, absolute tolerance $10^{-15}$), \texttt{optimal} status, zero negative mass and maximum individual marginal error at most $5\times10^{-14}$. The largest observed $e_1$ over the ten calls was $1.87\times10^{-16}$.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{rrrrr}\toprule
+Side & \lib{}, one core (s) & \lib{}, eight cores (s) & HALO (s) & HOT (s)\\\midrule
+32  & 0.0129 & 0.0298 & 0.733 & 1.460\\
+64  & 0.0797 & 0.0756 & 1.172 & 1.595\\
+128 & 0.454 & 0.253 & 1.872 & 2.522\\
+256 & 2.687 & 1.141 & 6.105 & ---\\
+512 & 23.378 & 15.095 & 27.987 & ---\\\bottomrule
+\end{tabular}
+\caption{One observation per configuration on the same pair of image IDs. GPU times include return of the coupling on the Ares RTX 5090. Dashes denote pending entries at the snapshot. At side 512 the observed one-to-eight-core time ratio was 1.55.}\label{tab:ares121}
+\end{table}
+\fig{\includegraphics[width=.94\linewidth]{dotmark-121.pdf}}{Ares return time and cost discrepancy relative to the archived, dual-checked CPU reference on the same normalized image pair. The plotting floor is $10^{-12}$. At side 512 the two CPU times and HALO were available. Each marker represents one completed call.}{fig:ares121}
+The new CPU journals include marginal checks and reconstructed costs. For a cross-check on these same inputs, we combined each new cost and its marginal repair allowance with the archived 1.0.0 shifted dual lower estimate (Sections~\ref{sec:exactcomparison} and~\ref{sec:dotgpu}). The largest resulting interval width divided by the new cost was $8.59\times10^{-11}$ in ordinary FP64. The ten calls have no new independent all-pairs dual audit. The 1.0.0 class medians above and the single-pair 1.2.1 observations use different hosts and allocations.
+
+\clearpage
+\section{Comparison with exact transport solvers}\label{sec:exactcomparison}
+We compare four implementations that target the unregularized transportation LP: GridOT~\cite{gridot}, Bonneel's network simplex~\cite{bonneel}, MatryoshkaIIO~\cite{matryoshka} and the shielding method~\cite{schmitzer} in R's \texttt{transport} package. These algorithms seek an optimum of the LP. The weighted BSP-OT routine constructs an approximate coupling for that same objective. The finite-precision cost, marginals and stopping rule still require examination. In R's \texttt{transport} 0.15-4, converting images to integer counts can require a random adjustment to balance the totals. Our wrapper saved neither the random seed nor the adjusted inputs. Calls on the same images can therefore solve different marginal problems.
+
+\fig{\includegraphics[width=.94\linewidth]{exact-solvers.pdf}}{One-core elapsed times on the Core Ultra for the same WhiteNoise image IDs, 1001 and 1002, at five resolutions. A line ends at the last returned coupling. The native comparators include process launch, input construction and plan export. Deblais receives and returns in-memory arrays. Each marker represents one call.}{fig:exactsolvers}
+\begin{table}[H]\centering\small
+\begin{tabular}{lrrrr}\toprule
+Solver, one core & $64^2$ & $128^2$ & $256^2$ & $512^2$\\\midrule
+\lib{} & 0.0687 & 0.343 & 2.261 & 14.182\\
+GridOT & 0.0435 & 0.555 & 10.638 & 177.641\\
+Bonneel simplex & 2.873 & 160.086 & A & P\\
+MatryoshkaIIO & 0.456 & 3.646 & A & A\\
+R shielding & 3.820 & 75.749 & A & A\\\bottomrule
+\end{tabular}
+\caption{WhiteNoise 1001--1002, elapsed seconds. The \lib{} row uses 1.0.0. Figure~\ref{fig:exactsolvers} also includes side 32. A indicates an allocation failure after launch. P indicates exclusion before launch because the cost array alone exceeded the process limit.}\label{tab:exact}
+\end{table}
+
+At $128^2$ on this pair, the GridOT, Bonneel and Matryoshka costs agree with the \lib{} cost within $2\times10^{-18}$ in absolute units. The R coupling has relative cost discrepancy $3.43\times10^{-6}$ and marginal error $e_1=8.24\times10^{-6}$ against the original masses. At $512^2$, GridOT took 12.53 times the one-core \lib{} time; at $64^2$, GridOT returned sooner.
+
+The journal also contains complete one-core GridOT and \lib{} timings for pair 1001--1002 in five classes at sides 64 through 512: WhiteNoise, Shapes, ClassicImages, CauchyDensity and GRFmoderate. Taking the median across the five paired ratios $t_{\rm GridOT}/t_{\rm deblais}$ gives 0.50, 1.20, 3.29 and 10.50 in order of increasing resolution. Deblais returned sooner on 0, 3, 5 and 5 of the five pairs, respectively. These are all classes with a returned one-core call from both solvers at every one of the four sizes for these image IDs. Calls were made once per configuration. WhiteNoise gives the largest of the five ratios at every size. At side 512 the range is 3.29--12.53. The common CPU--GPU set below uses three of these classes.
+
+\clearpage
+\textbf{Six large-grid instances shared with GPU solvers.}
+We retained images 1001 and 1002 of WhiteNoise, Shapes and ClassicImages at sides 256 and 512 as a common comparison set. Each of its six instances was attempted at both CPU allocations. GridOT~\cite{gridot} and BSP-OT~\cite{bspot} returned all twelve times. GridOT's absolute cost difference from the corresponding \lib{} call stayed below $7.12\times10^{-17}$. For BSP-OT the relative cost differences ranged from 0.016\% to 255\% over the twelve returns. Table~\ref{tab:dot-competitors} gives the individual one-core observations. BSP-OT's randomized weighted routine had no fixed seed. Its 512-pixel Shapes and WhiteNoise calls took fractions of a second, yet their excess raw costs were 0.016\% and 244\%, respectively.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{lrrrrr}\toprule
+Image class & Side & \lib{} (s) & GridOT (s) & BSP-OT (s) & BSP excess (\%)\\\midrule
+WhiteNoise    & 256 & 2.26 & 10.64 & 0.041 & 190.3\\
+Shapes        & 256 & 2.11 &  3.40 & 0.028 & 0.071\\
+ClassicImages & 256 & 3.23 & 10.63 & 0.040 & 20.1\\
+WhiteNoise    & 512 &14.18 &177.64 & 0.169 & 244.2\\
+Shapes        & 512 &15.15 & 49.88 & 0.108 & 0.016\\
+ClassicImages & 512 &19.20 &201.67 & 0.169 & 45.3\\\bottomrule
+\end{tabular}
+\caption{Single-core returns on the same Core Ultra host, one observation per configuration. Excess is $100(\cost(P)/V_{\rm ref}-1)$ using the matching \lib{} cost. Deblais takes normalized arrays and returns an in-memory plan. The external native executables read binary inputs and write a plan file. Their timings include launch, input construction and export. Rereading the exported plan and evaluating residuals are outside the timers.}\label{tab:dot-competitors}
+\end{table}
+
+Bonneel's network simplex~\cite{bonneel} completed both Shapes runs at side 256. The other four runs at that size failed allocation. All six at side 512 were screened before launch because the cost array alone exceeded the harness virtual address-space limit of 56.02\,GiB per process. MatryoshkaIIO~\cite{matryoshka} and the R \texttt{transport} shielding interface~\cite{schmitzer} each reported allocation errors on all twelve configurations. The R interface initializes a dense assignment matrix before calling the hierarchical solver. At side 512 that array alone requires 512\,GiB. The errors characterize the tested software path under the imposed limit. A 16-thread allocation specifies the cores available to an implementation, irrespective of how many it uses.
+
+
+\textbf{Interpreting a small marginal error.}
+For probability inputs and $0\le c_{ij}\le C_{\max}$, any nonnegative array $P$ gives the following allowance for marginal repair:
+\[
+ V\le \cost(P)+C_{\max}e_1(P).
+\]
+To see this, trim excess row mass and then excess column mass, as in the rounding procedure of Altschuler et al.~\cite{rounding}. Write $s=\sum_{ij}P_{ij}$ and let $d_r,d_c$ be the two marginal $L^1$ errors before trimming. The original row and column excesses are $(s-1+d_r)/2$ and $(s-1+d_c)/2$. Trimming rows can only reduce the column excess. The trimmed array therefore lacks at most $(d_r+d_c)/2\le e_1(P)$ mass. On the complete grid graph, the outer product of the two deficit vectors divided by their common mass fills both deficits (with no addition at zero mass). This adds at most $C_{\max}e_1(P)$ to its cost. On the normalized DOTmark grid of spacing $1/n$, $C_{\max}=2(1-1/n)^2$. For the six reference solves in Section~\ref{sec:dotgpu}, the largest difference between this upper estimate and the shifted dual lower estimate was $1.39\times10^{-15}$ in double precision. The allowance and dual shift follow in exact arithmetic. The journal evaluates the interval endpoints in ordinary FP64 without outward rounding.
+
+\clearpage
+\section{GPU plans on six DOTmark instances}\label{sec:dotgpu}
+We ran HALO's grid interface with cuPDLPx and HOT's Halpern solver~\cite{hot} on the RTX~5090 workstation. Table~\ref{tab:dot-gpu} compares one observed return time per configuration. The CPU column comes from the Core Ultra host. For the three image pairs at both resolutions we also obtained a \lib{} 1.0.0 reference on the GPU host's CPU. Outside the timer, a separate NumPy implementation minimized explicitly along every row and column to check the dual inequalities. For an $n\times n$ grid this costs $O(n^3)$ operations. The library's envelope implementation in Section~\ref{sec:grid} uses $O(n^2)$. Across the six references the greatest absolute difference between the recomputed primal cost and shifted dual lower estimate was below $3.77\times10^{-16}$. The six reference plans had $e_1\le6.94\times10^{-16}$ and zero measured negative mass.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{lrrrrrrr}\toprule
+& & \multicolumn{4}{c}{Elapsed time (s)} & \multicolumn{2}{c}{$e_1(P)$}\\
+Class & Side & 1 core & HALO & HOT solve & HOT + recovery & HALO & HOT\\\midrule
+WhiteNoise &256&2.26&6.19&6.96&7.85&$1.57\times10^{-6}$&$2.60\times10^{-3}$\\
+Shapes &256&2.11&2.42&6.57&7.47&$7.68\times10^{-5}$&$3.31\times10^{-3}$\\
+ClassicImages &256&3.23&3.86&7.16&7.96&$2.81\times10^{-5}$&$2.50\times10^{-3}$\\
+WhiteNoise &512&14.18&28.32&42.83&48.95&$4.83\times10^{-6}$&$2.74\times10^{-2}$\\
+Shapes &512&15.15&12.22&41.56&48.64&$1.91\times10^{-4}$&$2.91\times10^{-2}$\\
+ClassicImages &512&19.20&16.32&41.69&47.40&$1.90\times10^{-3}$&$2.56\times10^{-2}$\\\bottomrule
+\end{tabular}
+\caption{Image pair 1001--1002 within each class. The one-core times are the matching 1.0.0 calls from the complete Core Ultra campaign. HALO and HOT use the RTX~5090. The marginal residuals use the original normalized masses.}\label{tab:dot-gpu}
+\end{table}
+At side 256 the CPU returned first on all three pairs. At side 512 it returned first on WhiteNoise, while HALO returned first on Shapes and ClassicImages. HOT's times include the reduced solve at tolerance $10^{-6}$ and a host-side sparse implementation of the authors' ordered gluing step. The solve column includes initialization and ends after GPU synchronization. HOT reported reduced KKT residuals below $10^{-6}$ in all six runs. Its \href{https://github.com/PolyU-IOR/HOT/blob/4b0de44ed28622ece1ff63371828f0081cbb1580/HOT_Solver.py}{stopping routine} uses $\bar x$ for complementarity and omits the equality residual. The logged primal objective also uses $\bar x$. Recovery rescales and clips $x$, then matches flows at intermediate pixels. For WhiteNoise at side 512, the KKT residual was $9.16\times10^{-7}$. In the grid units used here, the logged objective was $-2.23\times10^{-4}$ and the recovered plan cost was $4.59\times10^{-3}$. Only the latter evaluates a nonnegative output coupling. We use the same matching order on the host to avoid a dense $n^2\times n^2$ plan. At side 64 we compared every entry of our reconstruction with the authors' dense recovery on the same reduced solution for all three image pairs. The arrays agreed entrywise in FP64. A dense comparison at sides 256 and 512 was outside the study. HALO returned a sparse coupling directly and logged \texttt{mgpd\_mainline\_converged} on all six inputs. The maximum absolute raw-cost differences from the checked reference were $1.10\times10^{-6}$ for HALO and $4.66\times10^{-3}$ for HOT. On WhiteNoise at side 512, whose reference cost was $4.337\times10^{-6}$, those differences were $1.37\times10^{-8}$ and $4.59\times10^{-3}$ respectively. Raw costs of couplings with marginal residuals do not establish primal bounds. The smallest CPU--HALO difference is 0.31\,s on Shapes at side 256. Each cell contains one observation on its stated platform. Repeated runs at a common accuracy would be needed to resolve such small timing differences.
+
+\clearpage
+\section{Time versus achieved precision}\label{sec:trade}
+A coupling can have the right marginals and still transport mass too far. Conversely, an infeasible coupling can have nearly optimal cost. On the same WhiteNoise pair we plot $|\cost(P)-V_{\rm ref}|/V_{\rm ref}$ and the marginal error $e_1(P)$ of Section~\ref{sec:dotmark}. A separate, dual-checked \lib{} solve on the GPU host's CPU supplies $V_{\rm ref}$.
+\fig{\includegraphics[width=.94\linewidth]{time-precision.pdf}}{DOTmark WhiteNoise 1001--1002, \lib{} 1.0.0. Top: relative raw-cost discrepancy. Bottom: maximum marginal $L^1$ error. Lower and farther left is better. The dashed step gives the fastest plotted return satisfying the horizontal threshold and an upper bound of $10^{-6}$ on the other error. Values at or below $10^{-12}$ share the leftmost position and some markers overlap (Table~\ref{tab:exact} gives the exact-solver times). CPU baselines use one thread, with a second marker for \lib{} on 16 threads pinned to distinct cores. HALO and HOT use the RTX~5090. HOT includes native plan recovery at side 128 (2.54\,s total) and adapted host recovery at 512, validated entrywise at side 64. Failed solves yield no marker.}{fig:timeprecision}
+
+At $128^2$, \lib{} (one core), GridOT, MatryoshkaIIO and Bonneel's simplex all fall below $10^{-12}$ relative cost discrepancy, with elapsed times spanning 0.343 to 160.09\,s. At $512^2$, BSP-OT returned in 0.169\,s with $e_1=1.60\times10^{-14}$, yet its cost was 3.44 times the reference. HALO took 28.32\,s with relative cost discrepancy 0.00316; the 16-thread \lib{} call took 7.25\,s and fell in the leftmost band for both measures. With both discrepancies limited to $10^{-6}$, the fastest observed configurations took 0.199 and 7.25\,s at sides 128 and 512 (\lib{}, 16 threads). These empirical steps use one observation per setting and the timing boundaries of Figure~\ref{fig:exactsolvers}. They describe achieved operating points rather than convergence trajectories.
+
+The reference uses the same library as the CPU series; a zero difference therefore measures reproducibility. GridOT provides a separate comparison, agreeing in relative cost to $2.91\times10^{-15}$ and $1.58\times10^{-14}$ at the two sizes. The relative widths of the marginal-repair and dual checks are $4.06\times10^{-12}$ and $7.91\times10^{-11}$ in FP64. The $10^{-12}$ plotting floor denotes agreement with the returned reference cost, not a certificate to twelve decimal places.
+
+\clearpage
+\section{A three-dimensional point-cloud case study}\label{sec:timing}
+HALO locates a sparse transport support hierarchically and solves restricted linear programs on a GPU with the first-order solver cuPDLPx~\cite{cupdlpx}. Xia et al.\ report 15.54\,s at $2^{14}$ points per cloud and 47.42\,s at $2^{16}$ in their ModelNet10 experiment (Table~7). The evaluation uses 30 pairs normalized to the unit cube (Appendix~E), two Xeon Gold 6330 processors and an RTX~4090D~\cite{halo}. We use the chair and toilet distributed with HALO to ask what happens on a single shared input. The published suite and our single pair differ in geometry, normalization and hardware. Their absolute times do not give a hardware-only speed ratio.
+\fig{\includegraphics[width=.53\linewidth]{modelnet.pdf}}{The two ModelNet10~\cite{modelnet} inputs distributed with HALO, shown using 4\,096 sampled sites per cloud in a common viewing direction. The solver receives the original three-dimensional coordinates and uniform probability masses.}{fig:clouds}
+\textbf{Measurement.}
+Below 65\,536 points we sample without replacement with NumPy seeds 0 (chair) and 1 (toilet) and sort the selected indices. At the largest size we use every point. Both solvers use squared distances on the original coordinates. We ran \lib{}~1.0.0 on one pinned Core Ultra 9 185H core and retain the historical 0.3.0 run on one i7-9700K core. Both used one solver thread. HALO \texttt{1671ae6} used an RTX~5090, CUDA~12.9, eight OpenMP/Numba host threads and one BLAS thread. For the main table we use HALO's released tree defaults for reproducibility: cuPDLPx, tolerance $10^{-6}$, objective stopping and approximate GPU pricing. The archived HALO logs give no final stop reason; we report time to return and independently measured residuals. We time the Python call returning a sparse coupling, synchronizing the GPU at the boundaries. Loading, imports, a 512-point warm-up and independent validation are excluded. The i7 and GPU ran in separate sessions on one workstation. The Core Ultra ran on a separate host. The automatic 3D recipe selects direct simplex at 512 points and decomposition at the three larger sizes.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{rrrr}\toprule
+Sites per cloud & \lib{} 1.0.0, Core Ultra & \lib{} 0.3.0, i7 & HALO, RTX 5090\\\midrule
+512 & 0.0138 & 0.0199 & 0.757\\
+4\,096 & 0.229 & 0.293 & 6.582\\
+16\,384 & 1.837 & 2.518 & 20.568\\
+65\,536 & 9.566 & 13.187 & 60.825\\\bottomrule
+\end{tabular}
+\caption{Seconds to return a sparse coupling on one chair--toilet pair, median of three calls per entry. At 65\,536 sites the ranges were 9.52--9.59\,s on the Core Ultra, 13.18--13.23\,s on the i7 and 60.64--61.01\,s on the GPU. Both hardware and software version differ between the CPU columns.}\label{tab:times}
+\end{table}
+\textbf{What did the solvers return?}
+At 65\,536 points \lib{} returned a permutation with cost 0.06606093. HALO returned 119\,493 positive arcs with recomputed cost 0.06606285. At each size we checked every pair in double precision for the last plan returned by each configuration. At 65\,536 points the maximum $f_i+g_j-c_{ij}$ was $1.67\times10^{-16}$ on CPU and $5.05\times10^{-3}$ on GPU. Relative to a single atom's mass, the largest marginal error, $\max_k|m_k-1/n|/(1/n)$ over all row and column sums $m_k$, was zero on CPU and $3.59\times10^{-4}$ on GPU. The GPU raw cost exceeds the CPU cost by $2.90\times10^{-5}$ in relative terms. Its marginal residual precludes using it as a certified upper bound. Applying the dual shift of Section~\ref{sec:cert} to the GPU prices gives a numerical lower estimate of 0.06101155. Section~\ref{sec:halocontrol} varies GPU pricing. The separate exhaustive check of the release plan at this size took 10.63\,s on the Core Ultra. Its primal and dual objectives agreed to $6\times10^{-17}$. Time to a common accuracy remains unmeasured even on this pair.
+
+\clearpage
+\section{Release 1.2.1 on point clouds up to 100 million sites}\label{sec:kraken121}
+Source and target sites were drawn independently in the unit cube. Each dimension, size and seed used the same coordinates for three mass regimes: equal weights $1/n$, integers drawn uniformly from 1 to 10 with target weights adjusted to balance supply, and independent weights $0.1+U(0,1)$ normalized on each side. All solves used squared distances and two AMD EPYC 9655 processors per node.
+
+\fig{\includegraphics[width=.94\linewidth]{kraken-121.pdf}}{Release 1.2.1, 192 OpenMP threads allocated. Markers give median solver times and bars the seed range. Each marker includes all scheduled seeds: three through 300\,000 sites, two at one and three million, one thereafter. Timing excludes input generation. \href{https://github.com/keckj/deblais/blob/68a0dd9dcbf841adbe695c0357e05cb3a381cec1/docs/data/point-clouds-1.2.1.csv}{Per-run data, 2 December snapshot}.}{fig:kraken121}
+
+All nine series reached 30 million sites per cloud. At 100 million, random real masses took 63.2 and 139.2 minutes in 2D and 3D, respectively. Integer inputs took 198.1 and 373.6 minutes. Their totals (549\,957\,899 and 550\,022\,583) exceed the limit in Section~\ref{sec:integer}, so both used real flows. Equal masses took 307.9 minutes in 3D and 414.2 minutes in 4D. The remaining three series ended at 30 million. All 222 independent-cloud calls reported \texttt{optimal}. The archived objectives alone cannot certify the returned plans.
+
+\textbf{Comparison on shared sites.}
+Both solvers used the same seed-zero sites in $[0,100]^2$ and the same two separately normalized mass vectors at each common size. Bonneel's network simplex~\cite{bonneel} used arc mixing with plan validation disabled. Table~\ref{tab:kraken121} includes all six matched optimal returns. Their reported costs agreed within $1.18\times10^{-12}$ in absolute units.
+
+At 2\,000, 10\,000, 50\,000 and 100\,000 sites the reference reported \texttt{INFEASIBLE} at both thread counts. If each marginal sums exactly to one, $P_{ij}=a_ib_j$ is feasible. Separate binary64 normalizations can leave unequal totals. The reference tests residual artificial flow against zero, while \lib{} can rescale the target marginal. The logs do not identify the cause of the eight returns.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{r rr rr}\toprule
+& \multicolumn{2}{c}{1 thread} & \multicolumn{2}{c}{16 threads}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Sites per cloud & \lib{} & Bonneel & \lib{} & Bonneel\\\midrule
+1\,000  & 0.039 & 0.039 & 0.013 & 0.082\\
+5\,000  & 0.096 & 1.174 & 0.051 & 1.014\\
+20\,000 & 0.456 & 18.723 & 0.169 & 14.338\\\bottomrule
+\end{tabular}
+\caption{Seconds on the shared-site instances, one observation per entry. The \lib{} timer covers the complete C++ \texttt{solve()} call. Bonneel's timer covers \texttt{run()} after dense costs and graph setup. Both exclude input generation.}\label{tab:kraken121}
+\end{table}
+
+\clearpage
+\section{Sensitivity to pricing and initialization}\label{sec:ablation}
+\textbf{Full GPU pricing in HALO.}\label{sec:halocontrol}
+We changed two settings together: full GPU violation search together with objective-and-violation stopping. At 4\,096 points the three-call median fell from 6.582 to 4.290\,s. The last plan's all-pairs dual violation fell from $2.14\times10^{-3}$ to $2.11\times10^{-4}$. At 16\,384 points the median fell from 20.568 to 17.805\,s and the dual violation from $2.39\times10^{-3}$ to $5.34\times10^{-4}$, while the relative marginal error rose from $4.10\times10^{-4}$ to $4.70\times10^{-4}$. At 65\,536 points the full violation check requested a 47.19\,GiB allocation during initialization, exceeding the available GPU memory. No plan was returned. This sets a limit on the full dense GPU checker in this revision of HALO. The default sampled checker completed on the same input.
+
+\textbf{What does a warm start buy?}
+On one 4\,096-point instance we can hold the data, binary, solver thread count and stopping test fixed and vary how the final simplex starts. All paths centre and sort the sites. Direct simplex skips the coarse solve and cell sweeps. The multiscale method builds its initial basis from a lifted coarse plan. Decomposition adds cell sweeps and can call auctions. Each path then has access to the complete graph.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{lrrrr}\toprule
+Initialization path & Start (s) & Final pivots & Pricing passes & Total (s)\\\midrule
+Direct simplex & 0.0014 & 284\,828 & 11 & 0.637\\
+Multiscale lift & 0.0298 & 105\,098 & 5 & 0.247\\
+Decomposition & 0.2119 & 319 & 6 & 0.228\\\bottomrule
+\end{tabular}
+\caption{Release 1.0.0 on the Core Ultra 9 185H. Three initializations on the same 4\,096-point chair--toilet assignment (Section~\ref{sec:timing}), one core each. Start is the library's initialization timer and is included in total wall time. Counters refer to the final simplex. Medians of three calls with rotated run order after warm-up.}\label{tab:starts}
+\end{table}
+Across all nine plans, exhaustive checks gave zero marginal error, maximum dual violation at most $1.12\times10^{-16}$ and absolute primal--dual gap below $3\times10^{-17}$. The decomposition initialization solved 23 local problems and used 895\,905 auction bids. Lifting alone removed six of the eleven pricing passes. The decomposition run took six passes but made only 319 pivots. Its start accounted for 93\% of the median time and left 16\,ms for the remaining solve and output.
+
+\fig{\startpic}{Where wall time goes on the 4\,096-point case. The light portion is the median initialization time. The dark portion is total median time minus that value and includes pricing, pivots and result assembly.}{fig:start}
+These timings compare complete initializations on one shape pair. They do not isolate the contributions of bounds, bids and cell updates or measure the two-sided prototype.
+
+\hypertarget{weighted-cell-control}{}\label{par:weighted-cell}\textbf{A weighted cell control.}
+Both clouds have sites $(i,0)$ for $0\le i<64$. We initialized one cell sweep with the identity. With masses $1,2,1,2,\ldots$, the 1.1.1 auction completed and returned 64 of 96 units; the largest absolute row and column errors were both 1. At \texttt{84b1728} and \texttt{19d4db8}, the cell skipped the auction and preserved every marginal. With mass 2 throughout, all three revisions completed one auction and preserved every marginal (128 units). Repeating both sweeps on 1.2.1 gave the same branch counts and exact marginals as the fix. All eight separate public decomposition calls returned the identity, cost zero and status \texttt{optimal} on the original clouds (real flows, one thread, \texttt{min\_size=16}). The supplement pairs \path{weighted_cell.csv} with \path{weighted_cell_121.csv}.
+
+\clearpage
+\section{Scalar losses and transport plans on the same clouds}\label{sec:entropic}
+A downstream application may need just one number. Using the same chair and toilet coordinates allows us to change the requested output while keeping the geometry fixed. For the cost $c(x,y)=\|x-y\|^2/2$, let $\operatorname{OT}_\varepsilon$ denote balanced transport with a penalty $\varepsilon\,\mathrm{KL}(P\mid a\otimes b)$ for probability masses. The debiased Sinkhorn divergence subtracts the two self-transport terms~\cite{cuturi,feydy},
+\[
+ S_\varepsilon(a,b)=\operatorname{OT}_\varepsilon(a,b)
+ -\tfrac12\operatorname{OT}_\varepsilon(a,a)-\tfrac12\operatorname{OT}_\varepsilon(b,b).
+\]
+Throughout this section $a,b$ also denote the measures on their respective sites. With $p=2$, \texttt{remblais.SamplesLoss} uses $\varepsilon=\texttt{blur}^2$. The exact quantity $2S_\varepsilon$ tends to the squared-distance objective $V$ as the blur tends to zero. Write $\widehat S_\varepsilon$ for the computed divergence. We report the signed scalar discrepancy $100(2\widehat S_\varepsilon/V-1)$. It includes the effect of finite regularization and of the numerical schedule.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{lrrrr}\toprule
+&\multicolumn{2}{c}{4\,096 sites per cloud}&\multicolumn{2}{c}{65\,536 sites per cloud}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Output and setting & Time (s) & Difference & Time (s) & Difference\\\midrule
+\lib{}, sparse plan and $V$ & 0.293 & reference & 13.559 & reference\\
+$2\widehat S_\varepsilon$, $(0.05,0.50)$ & 0.0109 & $-18.54\%$ & 0.0323 & $-15.01\%$\\
+$2\widehat S_\varepsilon$, $(0.05,0.90)$ & 0.0398 & $-7.19\%$ & 0.0685 & $-6.54\%$\\
+$2\widehat S_\varepsilon$, $(0.01,0.99)$ & 0.542 & $-0.18\%$ & 1.147 & $-0.19\%$\\\bottomrule
+\end{tabular}
+\caption{Time from host coordinates to a host scalar on the same workstation. The CPU call also constructs a sparse plan. Pairs in parentheses give (blur, scaling). Each entry is a median of three warmed calls. The CPU reference uses \lib{} 0.3.0 on the i7 with one solver thread.}\label{tab:remblais}
+\end{table}
+On the RTX~5090, \texttt{remblais}~2.2.0 used its automatic backend, dense at 4\,096 points and multiscale at 65\,536, with FP32 tensors and debiasing enabled. At fixed blur the exact $S_\varepsilon$ is unchanged; the first two settings vary the numerical cooling schedule. In the finest setting the rescaled scalar $2\widehat S_\varepsilon$ was within 0.2\% of $V$ at both sizes. On this pair that took longer than the historical one-core \lib{} 0.3.0 solve on the i7 at 4\,096 points and around one twelfth of its time at 65\,536. For scale, the 1.147\,s GPU scalar took about one eighth of the 9.566\,s release solve measured separately on the Core Ultra. A scalar discrepancy alone says nothing about marginal feasibility.
+
+\textbf{Requesting an entropic plan.}
+At 4\,096 points we also requested the dense FP64 coupling from \texttt{remblais.ot.solve\_sample} with squared distances and $\varepsilon=\operatorname{median}_{ij}\|x_i-y_j\|^2/250$. The CPU distance matrix and its median were computed before timing. The 100- and 400-step geometric cooling schedules ending at $\varepsilon$ took 0.193 and 0.749\,s, including dense plan construction and raw geometric cost evaluation. The maximum marginal error relative to an atom was respectively 9.09\% and 2.22\%. The raw costs were respectively 3.09\% below and 1.41\% above $V$. Neither plan attained the measured marginal accuracy of the CPU permutation.
+
+\clearpage
+\section*{Implementation and reproducibility}
+Paths in Table~\ref{tab:code} are relative to \path{include/deblais/}. The software is available under the MIT or Apache-2.0 license. The software reference is release 1.2.1 (\texttt{b0820fa}). Sections~\ref{sec:integer}--\ref{sec:racebench} identify the development measurements for its integer-flow and auction policies. The full historical DOTmark campaign and the release ModelNet results use 1.0.0 (\texttt{684a879}). The two-sided reconciliation in Section~\ref{sec:cells} is a companion prototype. The original i7 ModelNet timing records identify version 0.3.0 but do not establish which local changes the binary contained. The release timings and initialization experiment on the Core Ultra (host \texttt{raymapr}) use the same 1.0.0 extension as DOTmark, SHA-256 prefix \texttt{4e8a83fa}. Bonneel's solver and its LEMON ancestry~\cite{lemonflow} informed this C++ reimplementation. \href{https://github.com/keckj/deblais}{Library repository}.
+\begin{table}[H]\centering\small
+\begin{tabularx}{.98\linewidth}{@{}lX@{}}\toprule
+Source file & Operation\\\midrule
+\path{solve.hpp} & Balancing, orientation, centring and output restoration\\
+\path{matrix.hpp}, \path{custom_cost.hpp} & Explicit routes and matrix-free pricing\\
+\path{detail/curve.hpp} & Spatial ordering for aggregation and pricing\\
+\path{detail/pool_simplex.hpp} & Basis, pool pivots, internal prices and artificial flows\\
+\path{detail/pricing.hpp} & Geometric bounds and global candidate search\\
+\path{detail/multiscale.hpp} & Lifting, cell sweeps and forest extraction\\
+\path{detail/auction.hpp} & Bidder candidates, price reuse and auction phases\\
+\path{detail/grid.hpp} & Grid detection and separable lower envelopes\\
+\path{certificate.hpp} & Plan residuals, objectives and numerical dual checks\\\bottomrule
+\end{tabularx}
+\caption{From mathematical operations to their C++ implementations.}\label{tab:code}
+\end{table}
+The companion \path{supplement.zip} preserves the raw journals and scripts. Figure~\ref{fig:ares121} uses the CPU and GPU CSVs from snapshot \texttt{e503856} under \path{docs/data/}. The historical DOTmark figures read \path{reports/dotmark/raymapr/cpu.jsonl} and \path{reports/dotmark/gpu/measurements.jsonl}; the plotted marginal metric is the larger of the two $L^1$ errors. \path{deblais.bib} gives the software and manuscript citations. The \path{reproduction/} directory gives the scripts, input hashes and GPU build patch. At 65\,536 points, the historical i7 medians 13.187, 12.89 and 13.559\,s refer respectively to the primary, independent-check and entropic-comparison sessions. At 4\,096 points, 0.293\,s is the historical i7 timing; the release ablation uses a separate Core Ultra run. The original ModelNet CPU compiler flags were not recorded. The historical DOTmark campaign used the 1.0.0 wheel. The CPU affinity masks, component revisions, input archive checksum and wrappers for the grid runs are recorded in \path{reports/dotmark/README.txt}.
+
+\subsection*{How other sparse solvers choose arcs}\label{sec:related}
+Schmitzer's shielding neighbourhoods use the geometry of a current coupling to certify optimality from a sparse set of inequalities~\cite{schmitzer}. GridOT implements and refines this approach on regular grids~\cite{gridot}. GenCol searches among modifications of active configurations and updates a restricted linear program. For two marginals, Friesecke and Penka prove almost-sure convergence from a feasible initial set under their update rule with an edge budget $\beta(n+m)$, $\beta\ge2$~\cite{gencol}. In \lib{}, the box test in~\eqref{eq:box} excludes all targets in a block using a lower bound on their reduced costs at the current prices. After a pivot those prices can change.
+
+The experimental update of Section~\ref{sec:cells} has close precedents. BSP-OT builds couplings from matched binary space partitions. For two bijections it keeps the cheaper assignment on each alternating cycle, then tests local swaps that can introduce further edges~\cite{bspot}. The SER-OT preprint pools edges from multiple tree-generated matchings and solves an assignment on their union for equally weighted clouds of equal size~\cite{serot}. Our prototype obtains its two proposals by sweeping opposite marginals of one feasible coupling and solves a weighted transport problem on the retained arcs. Figure~\ref{fig:merge} shows how much the union improves on either proposal in one weighted instance. A different use of both sides appears in HELLO, which selects large dual violations in both rows and columns to expand a restricted problem~\cite{hello}.
+
+The objective matters when comparing solver families. Entropic transport adds an entropy term and computes a coupling by matrix scaling~\cite{cuturi}. At finite regularization the objective and optimizer can both differ from those of~\eqref{eq:lp}. Section~\ref{sec:entropic} illustrates the difference on the same points, including a setting in which a GPU scalar takes far less time than either sparse-coupling solver.
+
+\section*{Discussion}
+The sparse plan identifies the pairs that exchange mass. For squared costs it also gives the position gradient at differentiability points. The dual prices serve a different purpose: a violated inequality points to a potentially useful omitted arc, and a global upper bound on the violation gives a lower bound on optimal cost. In the archived 1.0.0 ablation, a geometric start traded initialization time for fewer final pivots. The DOTmark operating points illustrate a second distinction: marginal accuracy and objective accuracy can rank the same returned plans differently. The frozen 1.2.1 DOTmark snapshot supports comparisons on the measured WhiteNoise pair. A distribution across image classes requires more pairs.
+
+\begin{thebibliography}{37}\footnotesize
+\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\bibitem{kantorovich} L. V. Kantorovich. On the Translocation of Masses. 1942. English translation, \emph{Management Science} 5(1), 1--4, 1958. \href{https://doi.org/10.1287/mnsc.5.1.1}{Paper}.
+\bibitem{peyre} G. Peyré and M. Cuturi. Computational Optimal Transport. \emph{Foundations and Trends in Machine Learning}, 2019. \href{https://arxiv.org/abs/1803.00567}{Monograph}.
+\bibitem{skilling} J. Skilling. Programming the Hilbert curve. \emph{AIP Conference Proceedings}, 2004. \href{https://doi.org/10.1063/1.1751381}{Paper}.
+\bibitem{bonneel} N. Bonneel, M. van de Panne, S. Paris and W. Heidrich. Displacement Interpolation Using Lagrangian Mass Transport. \emph{ACM Transactions on Graphics}, 2011. \href{https://doi.org/10.1145/2070781.2024192}{Paper}.
+\bibitem{charnes} A. Charnes. Optimality and Degeneracy in Linear Programming. \emph{Econometrica} 20(2), 160--170, 1952. \href{https://doi.org/10.2307/1907845}{Paper}.
+\bibitem{cunningham} W. H. Cunningham. A network simplex method. \emph{Mathematical Programming}, 1976. \href{https://doi.org/10.1007/BF01580379}{Paper}.
+\bibitem{dantzigwolfe} G. B. Dantzig and P. Wolfe. Decomposition Principle for Linear Programs. \emph{Operations Research} 8(1), 101--111, 1960. \href{https://doi.org/10.1287/opre.8.1.101}{Paper}.
+\bibitem{shortlist} C. Gottschlich and D. Schuhmacher. The Shortlist Method for Fast Computation of the Earth Mover's Distance and Finding Optimal Solutions to Transportation Problems. \emph{PLOS ONE} 9(10), e110214, 2014. \href{https://doi.org/10.1371/journal.pone.0110214}{Paper}.
+\bibitem{gerber} S. Gerber and M. Maggioni. Multiscale Strategies for Computing Optimal Transport. \emph{Journal of Machine Learning Research} 18, 1--32, 2017. \href{https://jmlr.org/papers/volume18/16-108/16-108.pdf}{Paper}.
+\bibitem{sleator} D. D. Sleator and R. E. Tarjan. A data structure for dynamic trees. \emph{Journal of Computer and System Sciences}, 1983. \href{https://doi.org/10.1016/0022-0000(83)90006-5}{Paper}.
+\bibitem{oberman} A. M. Oberman and Y. Ruan. An efficient linear programming method for Optimal Transportation. \emph{arXiv:1509.03668}, 2015. \href{https://arxiv.org/abs/1509.03668}{Preprint}.
+\bibitem{hiref} P. Halmos, J. Gold, X. Liu and B. Raphael. Hierarchical Refinement: Optimal Transport to Infinity and Beyond. \emph{ICML}, 21629--21661, 2025. \href{https://proceedings.mlr.press/v267/halmos25a.html}{Paper}.
+\bibitem{benamou} J.-D. Benamou. A domain decomposition method for the polar factorization of vector-valued mappings. \emph{SIAM Journal on Numerical Analysis}, 1995. \href{https://doi.org/10.1137/0732082}{Paper}.
+\bibitem{bonafini} M. Bonafini and B. Schmitzer. Domain decomposition for entropy regularized optimal transport. \emph{Numerische Mathematik}, 2021. \href{https://doi.org/10.1007/s00211-021-01245-0}{Paper}.
+\bibitem{bspot} B. Genest, N. Bonneel, V. Nivoliers and D. Coeurjolly. BSP-OT: Sparse transport plans between discrete measures in loglinear time. \emph{ACM Transactions on Graphics} 44(6), article 246, 2025. \href{https://doi.org/10.1145/3763281}{Paper}.
+\bibitem{serot} Anonymous submission. Scalable Optimal Transport via Sparse Edge Recombination. \emph{ICLR 2027 submission}, posted 2026. \href{https://openreview.net/forum?id=rtb7cFyBXb}{Manuscript record}.
+\bibitem{bertsekas} D. P. Bertsekas. The auction algorithm: A distributed relaxation method for the assignment problem. \emph{Annals of Operations Research}, 1988. \href{https://doi.org/10.1007/BF02186476}{Paper}.
+\bibitem{parauction} D. P. Bertsekas and D. A. Casta\~non. Parallel synchronous and asynchronous implementations of the auction algorithm. \emph{Parallel Computing} 17, 707--732, 1991. \href{https://doi.org/10.1016/S0167-8191(05)80062-6}{Paper}.
+\bibitem{reverseauction} D. P. Bertsekas and D. A. Castañon. A Forward/Reverse Auction Algorithm for Asymmetric Assignment Problems. \emph{Computational Optimization and Applications} 1, 277--297, 1992. \href{https://www.mit.edu/~dimitrib/For_Rev_Asym_Auction.pdf}{Paper}.
+\bibitem{auricchio} G. Auricchio, F. Bassetti, S. Gualandi and M. Veneroni. Computing Kantorovich-Wasserstein Distances on $d$-dimensional histograms using $(d+1)$-partite graphs. \emph{NeurIPS}, 2018. \href{https://proceedings.neurips.cc/paper/2018/hash/b19aa25ff58940d974234b48391b9549-Abstract.html}{Paper}.
+\bibitem{jacobs} M. Jacobs and F. Léger. A fast approach to optimal transport: the back-and-forth method. \emph{Numerische Mathematik} 146, 513--544, 2020. \href{https://doi.org/10.1007/s00211-020-01154-8}{Paper}.
+\bibitem{felzen} P. F. Felzenszwalb and D. P. Huttenlocher. Distance Transforms of Sampled Functions. \emph{Theory of Computing}, 2012. \href{https://theoryofcomputing.org/articles/v008a019/}{Paper}.
+\bibitem{sommerfeld} M. Sommerfeld and A. Munk. Inference for empirical Wasserstein distances on finite spaces. \emph{Journal of the Royal Statistical Society, Series B} 80(1), 219--238, 2018. \href{https://doi.org/10.1111/rssb.12236}{Paper}.
+\bibitem{cupdlpx} H. Lu, Z. Peng and J. Yang. cuPDLPx: A Further Enhanced GPU-Based First-Order Solver for Linear Programming. \emph{arXiv:2507.14051}, 2025. \href{https://arxiv.org/abs/2507.14051}{Paper}.
+\bibitem{halo} W. Xia, Y.-N. Zhu, J. Liang and X. Zhang. A Memory-Efficient Hierarchical Algorithm for Large-Scale Optimal Transport Problems. \emph{ICLR}, 2026. \href{https://openreview.net/pdf/9c0d764002ebb8407c59bc276520f79df76aa587.pdf}{Paper}. \href{https://github.com/WenzhouXia/HALO/tree/1671ae690597deea1f17e3928d5ac282f8760d23}{Software revision}.
+\bibitem{dotmark} J. Schrieber, D. Schuhmacher and C. Gottschlich. DOTmark: A Benchmark for Discrete Optimal Transport. \emph{IEEE Access} 5, 271--282, 2017. \href{https://doi.org/10.1109/ACCESS.2016.2639065}{Paper}.
+\bibitem{hot} G. Zhang, Z. Gu, Y. Yuan and D. Sun. HOT: An Efficient Halpern Accelerating Algorithm for Optimal Transport Problems. \emph{IEEE Transactions on Pattern Analysis and Machine Intelligence}, 2025. \href{https://doi.org/10.1109/TPAMI.2025.3564353}{Paper}.
+\bibitem{matryoshka} R. Bargetto, F. Della Croce and R. Scatamacchia. Matryoshka Iterated Inside Out Algorithm. Authors' implementation for image transport, revision \texttt{74a0252}. \href{https://github.com/robertobarg/MatryoshkaIIO/tree/74a025221f70e88fc312edf97ca35da5be09ffdb}{Software}.
+\bibitem{modelnet} Z. Wu, S. Song, A. Khosla, F. Yu, L. Zhang, X. Tang and J. Xiao. 3D ShapeNets: A Deep Representation for Volumetric Shapes. \emph{CVPR}, 2015. \href{https://3dshapenets.cs.princeton.edu/}{Dataset and paper}.
+\bibitem{rounding} J. Altschuler, J. Weed and P. Rigollet. Near-linear time approximation algorithms for optimal transport via Sinkhorn iteration. \emph{NeurIPS}, 2017. \href{https://papers.nips.cc/paper_files/paper/2017/hash/491442df5f88c6aa018e86dac21d3606-Abstract.html}{Paper}.
+\bibitem{cuturi} M. Cuturi. Sinkhorn Distances: Lightspeed Computation of Optimal Transport. \emph{NeurIPS}, 2013. \href{https://proceedings.neurips.cc/paper/2013/hash/af21d0c97db2e27e13572cbf59eb343d-Abstract.html}{Paper}.
+\bibitem{feydy} J. Feydy, T. Séjourné, F.-X. Vialard, S.-I. Amari, A. Trouvé and G. Peyré. Interpolating between Optimal Transport and MMD using Sinkhorn Divergences. \emph{AISTATS}, 2681--2690, 2019. \href{https://proceedings.mlr.press/v89/feydy19a.html}{Paper}.
+\bibitem{lemonflow} Z. Király and P. Kovács. Efficient implementations of minimum-cost flow algorithms. \emph{Acta Universitatis Sapientiae, Informatica} 4(1), 67--118, 2012. \href{https://arxiv.org/abs/1207.6381}{Paper}.
+\bibitem{schmitzer} B. Schmitzer. A Sparse Multiscale Algorithm for Dense Optimal Transport. \emph{Journal of Mathematical Imaging and Vision}, 2016. \href{https://arxiv.org/abs/1510.05466}{Paper}.
+\bibitem{gridot} J. Rauch and L. Zanotti. GridOT -- a discrete optimal transport solver on grids. \emph{arXiv:2502.20905}, 2025. \href{https://arxiv.org/abs/2502.20905}{Preprint}.
+\bibitem{gencol} G. Friesecke and M. Penka. Convergence proof for the GenCol algorithm in the case of two-marginal optimal transport. \emph{Mathematics of Computation} 94, 263--275, 2025. \href{https://doi.org/10.1090/mcom/3968}{Paper}.
+\bibitem{hello} W. Xia, Q. Ding, J. Liang and X. Zhang. Dual-guided Hierarchical Edge Localization for Large-scale Optimal Transport Across Dimensions. \emph{arXiv:2609.13010}, 2026. \href{https://arxiv.org/abs/2609.13010}{Preprint}.
+\end{thebibliography}
+\end{document}

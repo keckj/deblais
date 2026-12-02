@@ -1,0 +1,7 @@
+revision,cell,auction_tries,aborts,input_mass,sweep_mass,max_row_error,max_col_error,public_mass,public_cost,public_identity,public_optimal
+63b64b2faf95f38748c2dba25e326d9e443896f1,alternating,1,0,96,64,1,1,96,0,1,1
+63b64b2faf95f38748c2dba25e326d9e443896f1,uniform,1,0,128,128,0,0,128,0,1,1
+84b17285bfadbb609387a6bace49fa5423055620,alternating,0,0,96,96,0,0,96,0,1,1
+84b17285bfadbb609387a6bace49fa5423055620,uniform,1,0,128,128,0,0,128,0,1,1
+19d4db83b54ece71a1847f0530934587ddeef02d,alternating,0,0,96,96,0,0,96,0,1,1
+19d4db83b54ece71a1847f0530934587ddeef02d,uniform,1,0,128,128,0,0,128,0,1,1
