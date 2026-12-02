@@ -68,7 +68,7 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   sizes and the masses. `deblais.tune` times a few solves of your clouds and
   returns the fastest options; run it once for an exponent other than 2
   ([Automatic mode](https://keckj.github.io/deblais/automatic-mode/)).
-- **Images and volumes.** `deblais.solve_grid` takes grids of masses, including empty cells. The December 2 Ares run has recorded 3,620 of 4,500 runs. Both core counts returned validated optimal plans on 1,810 of 2,250 pairs. At 512 × 512 the median across 10 matched pairs is 23.4 s on one core and 8.16 s on eight. [DOTmark timings](https://keckj.github.io/deblais/dotmark/)
+- **Images and volumes.** `deblais.solve_grid` takes grids of masses, including empty cells. The December 2 Ares run has recorded 3,790 of 4,500 runs. Both core counts returned validated optimal plans on 1,895 of 2,250 pairs. At 512 × 512 the median across 95 matched pairs is 23 s on one core and 8.48 s on eight. [DOTmark timings](https://keckj.github.io/deblais/dotmark/)
 - **C++, NumPy and PyTorch.** Header-only C++17 with no dependency (CMake
   target `deblais::deblais`, or just `-I include`). Tensors go in on any
   device and come back on it. PyTorch can differentiate geometric costs
@@ -319,7 +319,7 @@ these numbers are on the [Performance](https://keckj.github.io/deblais/performan
 
 ### DOTmark
 
-deblais 1.2.1 targets the 2,250 DOTmark image pairs at five resolutions from 32 × 32 to 512 × 512 pixels, with one and eight physical cores of the Intel Core i7-9700K on Ares. The December 2 Ares run has recorded 3,620 of 4,500 runs. Both core counts returned validated optimal plans on 1,810 of 2,250 pairs. At 512 × 512 the median across 10 matched pairs is 23.4 s on one core and 8.16 s on eight. The comparison covers GridOT, MatryoshkaIIO, R shielding, network_simplex and BSP-OT on CPU, and HALO and HOT on the RTX 5090. [Measurements and coverage](https://keckj.github.io/deblais/dotmark/)
+deblais 1.2.1 targets the 2,250 DOTmark image pairs at five resolutions from 32 × 32 to 512 × 512 pixels, with one and eight physical cores of the Intel Core i7-9700K on Ares. The December 2 Ares run has recorded 3,790 of 4,500 runs. Both core counts returned validated optimal plans on 1,895 of 2,250 pairs. At 512 × 512 the median across 95 matched pairs is 23 s on one core and 8.48 s on eight. The comparison covers GridOT, MatryoshkaIIO, R shielding, network_simplex and BSP-OT on CPU, and HALO and HOT on the RTX 5090. [Measurements and coverage](https://keckj.github.io/deblais/dotmark/)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/dotmark-deblais-dark.png">
