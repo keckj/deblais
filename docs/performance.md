@@ -1,12 +1,6 @@
 # Performance
 
-<!-- Cluster 1.2.1 status -->
-The deblais 1.2.1 point-cloud campaign has been submitted to Cluster for dimensions 1–4 and sizes through 100 million points per cloud. The four AMD EPYC 9655 job requests are 1838619, 1838620, 1838621, 1838622. At the time of this snapshot, no timings from those jobs have returned. The point-cloud figures below still show the earlier campaigns.
-
-The deblais timings below cover the complete `solve()`, including input
-validation, point ordering, the multiscale start and the final simplex with
-its optimality check when applicable. Runs use automatic mode unless a
-setting is specified. Every run ended with the status `optimal`.
+The deblais 1.2.1 campaign on Cluster has returned 297 of 300 size-sweep timings and 31 of 32 deblais timings for the comparison with network_simplex. Every completed deblais run reported an optimal plan. The four remaining cases have 100 million points per cloud. The CSV includes all 14 reference runs and their solver statuses. [Per-run data](data/point-clouds-1.2.1.csv)
 
 !!! warning "The geometry of the clouds matters as much as their size"
     Unless stated otherwise, the points are drawn uniformly in a cube: the
@@ -15,23 +9,6 @@ setting is specified. Every run ended with the status `optimal`.
     clusters separated by empty regions, or two clouds of different shapes,
     make the plan move mass far away, and can take 20 to 50 times longer at
     the same size (see [Clustered clouds](#clustered-clouds)).
-
-<div class="grid cards" markdown>
-
--   <span class="big">1 000 ×</span>
-    faster than the original network simplex on 16 threads, at 100 000
-    points (450 × on one thread)
-
--   <span class="big">13 to 31 s</span>
-    a million points against a million in the plane, 8 threads
-
--   <span class="big">\(n^{1.0}\) to \(n^{1.4}\)</span>
-    growth of the time with the number of points, dimensions 1 to 4
-
--   <span class="big">linear memory</span>
-    geometric costs are computed on demand: 8 TB saved at a million points
-
-</div>
 
 ## Against network_simplex
 
@@ -45,32 +22,24 @@ random masses. network_simplex is timed on `run()` only, as in its
 `main.cpp`; deblais on the whole `solve()`. Two AMD EPYC 9655, GCC 14.
 
 | Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | deblais, 1 thread | deblais, 16 threads |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 000 | 0.039 s | 0.091 s | 0.016 s | 0.012 s |
-| 10 000 | 4.4 s | 3.4 s | 0.21 s | 0.092 s |
-| 100 000 | 1 385 s | 658 s | 3.1 s | 0.62 s |
-| 1 000 000 | | | 48 s | 8.5 s |
-| 10 000 000 | | | 684 s | 142 s |
+| --- | ---: | ---: | ---: | ---: |
+| 1,000 | 0.039 s | 0.082 s | 0.0389 s | 0.0128 s |
+| 2,000 | Infeasible | Infeasible | 0.0304 s | 0.0305 s |
+| 5,000 | 1.17 s | 1.01 s | 0.0963 s | 0.051 s |
+| 10,000 | Infeasible | Infeasible | 0.212 s | 0.0829 s |
+| 20,000 | 18.7 s | 14.3 s | 0.456 s | 0.169 s |
+| 50,000 | Infeasible | Infeasible | 1.39 s | 0.301 s |
+| 100,000 | Infeasible | Infeasible | 3.24 s | 0.635 s |
+| 1,000,000 | — | — | 89.7 s | 48.8 s |
+| 10,000,000 | — | — | 20 min | 10.5 min |
+| 100,000,000 | — | — | Pending | 4.12 h |
 
-On one thread, deblais is 20 times faster at 10 000 points and 450 times
-faster at 100 000: the original solver grows like \(n^{2.5}\), deblais like
-\(n^{1.2}\). On 16 threads, deblais is 1 000 times faster at 100 000 points
-and grows like \(n\). The original solver gains little from the threads,
-2 times on 16 threads at 100 000 points, and it is slower on 16 threads than
-on one below 5 000 points: it opens a parallel region for every block of its
-pricing, which costs more than the block itself on small problems. The
-dense cost matrix takes 80 GB at 100 000 points and 8 TB at a million. The costs agree to \(3 \times 10^{-5}\) relative,
-the cost of network_simplex being the larger one: it accumulates the rounding
-errors of its real flows.
+At 20,000 points per cloud, the largest size where both solvers reported an optimum, deblais was 41× faster on one thread and 85× on 16. At 100,000 points the reference solver returned `INFEASIBLE` on both thread counts. The reference also returned `INFEASIBLE` at 2,000, 10,000 and 50,000 points. Its benchmark timed these attempts with independent plan validation disabled. The plot and speedups use only runs for which the solver reported an optimum. A dash marks a size outside the reference sweep. A dense float64 cost matrix alone needs 80 GB at 100,000 points and 8 TB at one million.
 
 <figure markdown>
 ![Time of network_simplex and deblais against the number of points](perf/comparison-light.png#only-light)
 ![Time of network_simplex and deblais against the number of points](perf/comparison-dark.png#only-dark)
-<figcaption>network_simplex against deblais on 1 and 16 threads, on the
-test case of network_simplex, log-log scale. The
-dashed lines are the slopes <em>n</em>, <em>n</em><sup>2</sup> and
-<em>n</em><sup>3</sup>; the exponent α of each curve is in the
-legend.</figcaption>
+<figcaption>Wall time on the same 2D instance. Circles denote one thread and squares denote 16. Orange markers show the three sizes where the reference solver reported an optimum.</figcaption>
 </figure>
 
 ## Nonuniform integer masses
@@ -108,93 +77,48 @@ done
 
 ## In short
 
-The time of a solve grows like \(C\, n^\alpha\) with the number \(n\) of
-points per cloud. The fits below use the deblais 1.0.0 measurements from
-\(10^5\) points up to the largest size, on 192 threads:
+Each exponent is the slope of log wall time against log point count for one family, using the median at each completed size from 100,000 through 100 million points. The 2D assignment and the 4D integer- and real-mass series currently end at 30 million.
 
-| Dimension | Masses | \(\alpha\) | \(C\) (s) | Fitted on | \(10^5\) | \(10^6\) | \(10^7\) |
-| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| 1 | assignment | 1.09 | \(4.4 \times 10^{-8}\) | \(10^5\) to \(10^8\) | 0.014 s | 0.15 s | 2.0 s |
-| 1 | random integer | 1.11 | \(6.2 \times 10^{-8}\) | \(10^5\) to \(10^8\) | 0.024 s | 0.26 s | 3.9 s |
-| 1 | random real | 1.12 | \(5.7 \times 10^{-8}\) | \(10^5\) to \(10^8\) | 0.024 s | 0.28 s | 4.2 s |
-| 2 | assignment | 1.40 | \(6.8 \times 10^{-8}\) | \(10^5\) to \(3 \times 10^7\) | 0.84 s | 12.5 s | 383 s |
-| 2 | random integer | 1.26 | \(5.9 \times 10^{-7}\) | \(10^5\) to \(3 \times 10^7\) | 1.2 s | 21.5 s | 404 s |
-| 2 | random real | 1.07 | \(2.6 \times 10^{-6}\) | \(10^5\) to \(10^8\) | 0.68 s | 5.9 s | 72 s |
-| 3 | assignment | 1.16 | \(9.5 \times 10^{-7}\) | \(10^5\) to \(3 \times 10^7\) | 0.66 s | 8.6 s | 116 s |
-| 3 | random integer | 1.17 | \(3.1 \times 10^{-6}\) | \(10^5\) to \(3 \times 10^7\) | 2.2 s | 29 s | 431 s |
-| 3 | random real | 1.08 | \(5.0 \times 10^{-6}\) | \(10^5\) to \(10^8\) | 1.6 s | 12.1 s | 110 s |
-| 4 | assignment | 1.32 | \(2.2 \times 10^{-7}\) | \(3 \times 10^4\) to \(3 \times 10^7\) | 0.91 s | 15 s | 303 s |
-| 4 | random integer | 1.15 | \(1.1 \times 10^{-5}\) | \(3 \times 10^4\) to \(10^7\) | 6.1 s | 92 s | 1 300 s |
-| 4 | random real | 1.03 | \(3.5 \times 10^{-5}\) | \(3 \times 10^4\) to \(3 \times 10^7\) | 5.0 s | 47 s | 403 s |
+| Dimension | Assignment exponent | Integer masses exponent | Real masses exponent |
+| --- | ---: | ---: | ---: |
+| 1 | 1.09 | 1.12 | 1.06 |
+| 2 | 1.41 | 1.30 | 1.26 |
+| 3 | 1.40 | 1.25 | 1.21 |
+| 4 | 1.46 | 1.07 | 1.01 |
 
-The exponent of a single fit hides a curvature. Measured decade by decade,
-from \(10^5\) to \(10^6\) points and from \(10^6\) to \(10^7\):
-
-| Dimension | Masses | \(10^5 \to 10^6\) | \(10^6 \to 10^7\) |
-| ---: | --- | ---: | ---: |
-| 1 | assignment | 1.02 | 1.13 |
-| 1 | random integer | 1.04 | 1.18 |
-| 1 | random real | 1.06 | 1.18 |
-| 2 | assignment | 1.17 | 1.49 |
-| 2 | random integer | 1.25 | 1.27 |
-| 2 | random real | 0.94 | 1.09 |
-| 3 | assignment | 1.11 | 1.13 |
-| 3 | random integer | 1.13 | 1.17 |
-| 3 | random real | 0.88 | 0.96 |
-| 4 | assignment | 1.22 | 1.31 |
-| 4 | random integer | 1.18 | 1.15 |
-| 4 | random real | 0.98 | 0.93 |
-
-- **On the line** the closed form is a sort: the time is linear, plus the
-  logarithm of the sort. Below a million points the threads are not all
-  busy, which flattens the first decade.
-- **General masses** (random real numbers) scale linearly up to ten
-  million points in dimensions 2 to 4: ten times more points cost ten times
-  more. The last decade, up to a hundred million points, is steeper:
-  \(n^{1.2}\) in the plane (20 minutes), \(n^{1.6}\) in space (79 minutes).
-- **Random integer masses in 1.0.0** scale like \(n^{1.15}\) to
-  \(n^{1.25}\) in dimensions 2 to 4: their optimal plans are degenerate, which
-  the simplex handles poorly (see [Three families of masses](#three-families-of-masses)).
-- **Assignments** are the fastest family in space and in dimension 4, thanks
-  to the auction. In the plane they are the steepest: from \(10^6\) to
-  \(10^7\) points their time grows like \(n^{1.5}\), and thirty million points
-  take 44 minutes. The auction on the levels of the multiscale start is the
-  sequential part of the solve, and its share grows with the size.
+| Points per cloud | Masses | 1D | 2D | 3D | 4D |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | Assignment | 0.0241 s | 0.796 s | 0.679 s | 0.88 s |
+| 100,000 | Integer masses | 0.0353 s | 0.684 s | 1.59 s | 5.04 s |
+| 100,000 | Real masses | 0.176 s | 0.709 s | 1.62 s | 4.92 s |
+| 1,000,000 | Assignment | 0.214 s | 14.3 s | 9.17 s | 15.8 s |
+| 1,000,000 | Integer masses | 0.384 s | 9.21 s | 12.9 s | 53.7 s |
+| 1,000,000 | Real masses | 1.85 s | 23.9 s | 12.3 s | 47.2 s |
+| 10,000,000 | Assignment | 3.18 s | 7.95 min | 117 s | 4.64 min |
+| 10,000,000 | Integer masses | 5.81 s | 106 s | 2.35 min | 8.27 min |
+| 10,000,000 | Real masses | 23.3 s | 5.07 min | 2.74 min | 6.84 min |
+| 100,000,000 | Assignment | 38.7 s | Pending | 5.13 h | 6.90 h |
+| 100,000,000 | Integer masses | 69.1 s | 3.30 h | 6.23 h | Pending |
+| 100,000,000 | Real masses | 4.26 min | 1.05 h | 2.32 h | Pending |
 
 <figure markdown>
 ![Time against the number of points, one panel per dimension](perf/size-grid-light.png#only-light)
 ![Time against the number of points, one panel per dimension](perf/size-grid-dark.png#only-dark)
-<figcaption>Time of a solve against the number of points per cloud, 192
-threads, median of the seeds, log-log scale. The dashed lines are the slopes
-<em>n</em> and <em>n</em><sup>2</sup>; the fitted exponent α of each curve,
-from the 1.0.0 table above, is in the corner. The purple series shows the
-perturbed integer simplex on EPYC 9654 at the measured sizes.</figcaption>
+<figcaption>Independent uniform clouds on 192 pinned cores. Blue denotes assignment, purple balanced integer masses and green random real masses. Each series ends at its largest completed size.</figcaption>
 </figure>
 
 ## Protocol
 
-- Machines for the 1.0.0 campaign: nodes with two AMD EPYC 9655 (Zen 5, \(2 \times 96\) cores),
-  deblais 1.0.0. The scaling with the threads was measured earlier, with
-  deblais 0.3, on nodes with two AMD EPYC 9654 (Zen 4, \(2 \times 96\)
-  cores), where the same solves take a quarter to a third more time. 192
-  threads unless stated otherwise.
-- Build: GCC 14.2, `-O3 -march=native -fopenmp`, GNU OpenMP runtime.
-- Threads pinned: `OMP_PLACES=cores OMP_PROC_BIND=spread`
-  (see [Thread placement](#thread-placement)).
-- Data: points drawn uniformly in the unit cube \([0, 1]^d\), \(n\) sources
-  against \(n\) targets.
-- Automatic mode: the only argument is the number of threads.
-- Three random instances (seeds) per point up to 300 000 points, two at one
-  and three million, one beyond; the curves show the median. Each family
-  stops at the first size predicted, or measured, over two hours. On a quiet node the times vary by a few percent from one run to the
-  next, and by 10 to 20 % from one instance to the next.
+The December 2026 run used the deblais 1.2.1 headers, GCC 14.2.0 and `-O3 -march=native -fopenmp` on four dual-socket AMD EPYC 9655 nodes (192 physical cores each). Jobs 1838619–1838622 ran the size sweep in automatic mode with `OMP_PLACES=cores` and `OMP_PROC_BIND=spread`. Each instance has equally many source and target points, drawn independently in the unit cube.
 
-Everything is reproducible with the benchmark built by the examples:
+For the size sweep, each marker uses all three seeds through 300,000 points, both seeds at one and three million, and one seed above three million. Times cover the entire solve, including preprocessing and the terminal optimality checks. The upstream comparison uses seed 0. To redraw both figures from the CSV, run `python reports/benchmarks-1.2.1/figures.py --series clouds` at the repository root.
+
+To reproduce a size-sweep run:
 
 ```bash
 cmake -B build -DDEBLAIS_BUILD_EXAMPLES=ON -DDEBLAIS_NATIVE=ON && cmake --build build
 export OMP_PLACES=cores OMP_PROC_BIND=spread
-./build/examples/deblais_bench --dim=2 --n=1e6 --masses=random --seed=1
+./build/examples/deblais_bench --dim=2 --n=1e6 --masses=random --seed=1 --threads=192
 ```
 
 ## Three families of masses
@@ -212,21 +136,7 @@ Many integer partial sums tie, so the simplex can pivot without moving
 mass. The perturbed simplex reduces these degenerate pivots. Assignments
 use an auction on the multiscale levels. [Integer and real flows](concepts.md#integer-and-real-flows)
 
-Dimension 2, 192 threads, median of the seeds, in seconds. The perturbed
-column uses EPYC 9654. The other columns use the 1.0.0 campaign on EPYC 9655.
-
-| Points per cloud | Assignment | Random integer masses | Random real masses | Integer with perturbation |
-| ---: | ---: | ---: | ---: | ---: |
-| 10 000 | 0.10 | 0.14 | 0.12 |  |
-| 100 000 | 0.84 | 1.22 | 0.68 |  |
-| 1 000 000 | 12.5 | 21.5 | 5.9 | 7.32 |
-| 3 000 000 | 54 | 89 | 18.6 |  |
-| 10 000 000 | 383 | 404 | 72 | 85.35 |
-| 30 000 000 | 2 630 | 1 630 | 219 |  |
-| 100 000 000 | | | 1 204 |  |
-
-Rectangular problems follow the larger side: 100 000 sources against
-1 000 000 targets with random masses take 3.7 s.
+The [cross-dimensional table](#in-short) gives median wall times for the three mass families. In 2D at one million points, the integer case took 9.21 s, assignment 14.3 s and the real-mass case 23.9 s.
 
 ## Dimension
 
@@ -242,52 +152,20 @@ runtime grew as \(n^{2.04}\) for assignment and \(n^{1.97}\) for random real
 masses. Each fit uses median timings over three seeds on 16 CPU cores with
 the simplex method forced. [Benchmark and timings](https://github.com/keckj/deblais/tree/main/reports/d10000-simplex)
 
-The same instance generator in every dimension (uniform points in the unit
-cube), 192 threads:
-
-| Masses | Points per cloud | Dimension 2 | Dimension 3 | Dimension 4 |
-| --- | ---: | ---: | ---: | ---: |
-| assignment | 10 000 | 0.10 s | 0.095 s | 0.13 s |
-| | 100 000 | 0.84 s | 0.66 s | 0.91 s |
-| | 1 000 000 | 12.5 s | 8.6 s | 15 s |
-| | 10 000 000 | 383 s | 116 s | 303 s |
-| random integer (1.0.0) | 10 000 | 0.14 s | 0.22 s | 0.34 s |
-| | 100 000 | 1.2 s | 2.2 s | 6.1 s |
-| | 1 000 000 | 21.5 s | 29 s | 92 s |
-| | 10 000 000 | 404 s | 431 s | 1 300 s |
-| random integer (perturbed, EPYC 9654) | 1 000 000 | 7.32 s | 15.02 s | 66.98 s |
-| | 10 000 000 | 85.35 s | 133.38 s | — |
-| random real | 10 000 | 0.12 s | 0.21 s | 0.32 s |
-| | 100 000 | 0.68 s | 1.6 s | 5.0 s |
-| | 1 000 000 | 5.9 s | 12.1 s | 47 s |
-| | 10 000 000 | 72 s | 110 s | 403 s |
-
-Up to ten million points the exponent hardly moves with the dimension, the
-constant does: with random masses, a solve costs up to twice as much in
-space as in the plane, and dimension 4 costs again three to four times more.
-Assignments are the exception: thanks to the auction, they are cheaper in
-space than in the plane. Thirty million points take 9 minutes in space for
-an assignment or random real masses, 38 minutes with the 1.0.0 integer solver;
-in dimension 4, 45 minutes for an assignment and 51 minutes with random real
-masses. A hundred million points with random real masses take 79 minutes in
-space.
+The [Cluster size sweep](#in-short) uses the same coordinate generator across dimensions 1–4. Within each dimension and seed, the three families share the same coordinates.
 
 ## The line
 
 In dimension 1 the automatic mode uses the closed form: two sorts and a
 linear pass. There is no simplex, and the masses only change the linear pass.
 
-| Points per cloud | Assignment | Random integer masses | Random real masses |
-| ---: | ---: | ---: | ---: |
-| 1 000 000 | 0.15 s | 0.26 s | 0.28 s |
-| 10 000 000 | 2.0 s | 3.9 s | 4.2 s |
-| 100 000 000 | 26 s | 48 s | 53 s |
+| Points per cloud | Assignment | Integer masses | Real masses |
+| --- | ---: | ---: | ---: |
+| 1,000,000 | 0.214 s | 0.384 s | 1.85 s |
+| 10,000,000 | 3.18 s | 5.81 s | 23.3 s |
+| 100,000,000 | 38.7 s | 69.1 s | 4.26 min |
 
-192 threads. On one thread (deblais 0.3, EPYC 9654), a hundred million
-points took 59 s for an assignment and 88 s with random integer masses.
-
-The parallel sort gains a factor of two at most: the line is bound by the
-memory bandwidth.
+Wall times on 192 cores, using the same seeds as the other dimensions.
 
 ## Threads
 

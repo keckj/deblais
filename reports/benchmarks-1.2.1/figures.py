@@ -91,7 +91,7 @@ def render_clouds(raw, out):
                         ax.plot(
                             d.n,
                             d.seconds,
-                            linestyle=linestyle,
+                            linestyle="none" if kind == "reference" else linestyle,
                             marker=marker,
                             ms=4,
                             color=color,
