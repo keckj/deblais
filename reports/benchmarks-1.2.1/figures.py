@@ -10,325 +10,464 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-colors = {"uniform": "#4285d4", "integer": "#bc67a2", "random": "#269d78"}
-labels = {"uniform": "Assignment", "integer": "Integer masses", "random": "Real masses"}
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+from matplotlib.ticker import FixedLocator, FuncFormatter, LogLocator, NullFormatter, NullLocator
+
+# Palette of the original README and DOTmark figures.
+THEMES = {
+    "light": dict(
+        text="#191919",
+        axis="#666666",
+        grid="#e2e2e2",
+        guide="#9a9a9a",
+        blue="#257de0",
+        orange="#f47230",
+        green="#00b894",
+        purple="#934cbb",
+        pink="#d6457a",
+    ),
+    "dark": dict(
+        text="#efefef",
+        axis="#9c9c9c",
+        grid="#3a3a3a",
+        guide="#7a7a7a",
+        blue="#338ced",
+        orange="#e76624",
+        green="#00a888",
+        purple="#cd96ef",
+        pink="#e05a8a",
+    ),
+}
+SIDES = np.array([32, 64, 128, 256, 512])
+FAMILIES = [
+    ("uniform", "assignment (uniform masses)", "blue"),
+    ("random", "random real masses", "green"),
+    ("integer", "integer (auto)", "purple"),
+]
 
 
-def axes_style(ax):
-    ax.set_xscale("log")
-    ax.set_yscale("log")
-    ax.grid(which="major", alpha=0.21)
+def axes_style(ax, theme, grid_axis="both"):
+    ax.set_axisbelow(True)
     ax.spines[["top", "right"]].set_visible(False)
-    ax.set_xlabel("Points per cloud")
-    ax.set_ylabel("Wall time (s)")
+    ax.spines[["left", "bottom"]].set_color(theme["axis"])
+    ax.tick_params(colors=theme["axis"], labelsize=8)
+    ax.tick_params(which="minor", length=2, colors=theme["grid"])
+    ax.grid(which="major", axis=grid_axis, color=theme["grid"], lw=0.8)
+    ax.grid(which="minor", axis=grid_axis, color=theme["grid"], lw=0.4, alpha=0.6)
+    ax.xaxis.label.set_color(theme["text"])
+    ax.yaxis.label.set_color(theme["text"])
+    ax.title.set_color(theme["text"])
+
+
+def log_axes(ax, theme):
+    ax.set(xscale="log", yscale="log")
+    for axis in (ax.xaxis, ax.yaxis):
+        axis.set_minor_locator(LogLocator(subs=np.arange(2, 10), numticks=100))
+        axis.set_minor_formatter(NullFormatter())
+    ax.yaxis.set_major_locator(LogLocator(numticks=30))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}"))
+    axes_style(ax, theme)
+
+
+def pixel_axes(ax, theme):
+    log_axes(ax, theme)
+    ax.set_xticks(SIDES**2, [f"{n}²" for n in SIDES])
+    ax.xaxis.set_minor_locator(NullLocator())
+    ax.set_xlabel("pixels per image")
+
+
+def slope_guides(ax, theme, x0, y0, powers):
+    xmax = ax.get_xlim()[1]
+    ymax = ax.get_ylim()[1]
+    for k in powers:
+        end = min(xmax, x0 * (ymax / y0) ** (1 / k))
+        yend = y0 * (end / x0) ** k
+        ax.plot(
+            [x0, end],
+            [y0, yend],
+            "--",
+            color=theme["guide"],
+            lw=1,
+            scalex=False,
+            scaley=False,
+            zorder=0,
+        )
+        right = end == xmax
+        ax.annotate(
+            "$n$" if k == 1 else f"$n^{k}$",
+            (end, yend),
+            xytext=(-2 if right else 4, -3),
+            textcoords="offset points",
+            va="top",
+            ha="right" if right else "left",
+            fontsize=9,
+            color=theme["guide"],
+        )
+
+
+def exponent(x, y, minimum):
+    keep = x >= minimum
+    if np.count_nonzero(keep) < 3:
+        return None
+    return np.polyfit(np.log(x[keep]), np.log(y[keep]), 1)[0]
+
+
+def save(fig, out, name, mode, dpi=180):
+    fig.savefig(out / f"{name}-{mode}.png", dpi=dpi, transparent=True)
+    plt.close(fig)
 
 
 def render_clouds(raw, out):
     finished = raw[(raw.kind == "cloud") & (raw.status == "ok")]
-    groups = finished.groupby(["dimension", "masses", "n"])
-    cloud = groups.seconds.median()
-    for key, seeds in groups.seed:
-        n = key[2]
+    medians = {}
+    for (dim, mass, n), group in finished.groupby(["dimension", "masses", "n"]):
         expected = 3 if n <= 300_000 else 2 if n <= 3_000_000 else 1
-        if set(seeds) != set(range(1, expected + 1)):
-            cloud = cloud.drop(key)
-    compare = raw[(raw.kind != "cloud") & (raw.status == "ok")].copy()
-    for theme in ["light", "dark"]:
-        with plt.style.context("dark_background" if theme == "dark" else "default"):
-            bg = "#1e2129" if theme == "dark" else "white"
-            fig, axs = plt.subplots(
-                2, 2, figsize=(10, 6.6), layout="constrained", facecolor=bg
+        if sorted(group.seed) == list(range(1, expected + 1)):
+            medians.setdefault((dim, mass), {})[n] = group.seconds.median()
+
+    compare = raw[(raw.kind != "cloud") & (raw.status == "ok")]
+    for mode, theme in THEMES.items():
+        fig, axs = plt.subplots(2, 2, figsize=(7.6, 6.2), sharey=True, layout="constrained")
+        origins = []
+        for dim, ax in enumerate(axs.flat, 1):
+            log_axes(ax, theme)
+            ax.set_title(f"dimension {dim}", fontsize=10)
+            ax.set_xlim(600, 1.65e8)
+            fits = []
+            starts = []
+            for family, label, color in FAMILIES:
+                values = medians.get((dim, family))
+                if not values:
+                    continue
+                points = pd.Series(values).sort_index()
+                x, y = points.index.to_numpy(), points.to_numpy()
+                ax.plot(x, y, "-o", lw=2, ms=4, mec="none", color=theme[color], label=label)
+                starts.append((x[0], y[0]))
+                alpha = exponent(x, y, 100_000)
+                if alpha is not None:
+                    fits.append(
+                        Line2D([], [], lw=2, color=theme[color], label=rf"$\alpha$ = {alpha:.2f}")
+                    )
+            origins.append(min(starts) if starts else None)
+            ax.legend(
+                handles=fits,
+                loc="lower right",
+                frameon=False,
+                handlelength=1.6,
+                fontsize=8,
+                labelcolor=theme["text"],
             )
-            for dim, ax in enumerate(axs.flat, 1):
-                ax.set_facecolor(bg)
-                axes_style(ax)
-                ax.set_title(
-                    f"{dim} dimension" + ("s" if dim > 1 else ""),
-                    loc="left",
-                    fontweight="bold",
-                    fontsize=12,
-                )
-                for mode in labels:
-                    if (dim, mode) not in cloud.index.droplevel("n"):
-                        continue
-                    a = cloud.loc[dim, mode].sort_index()
-                    ax.plot(
-                        a.index,
-                        a.values,
-                        "o-",
-                        color=colors[mode],
-                        ms=3,
-                        label=labels[mode],
-                    )
-                ax.set_xlim(700, 1.4e8)
-                if not ax.lines:
-                    ax.set_ylim(0.001, 1)
-                    ax.text(
-                        0.5,
-                        0.5,
-                        "Awaiting a complete seed set",
-                        transform=ax.transAxes,
-                        ha="center",
-                        va="center",
-                        fontsize=9,
-                    )
-                elif dim == 1:
-                    ax.legend(frameon=False, fontsize=8)
-            fig.savefig(out / f"size-grid-{theme}.png", dpi=180, facecolor=bg)
-            plt.close(fig)
-            fig, ax = plt.subplots(figsize=(8, 4.6), layout="constrained", facecolor=bg)
-            ax.set_facecolor(bg)
-            axes_style(ax)
-            for kind, label, color in [
-                ("same", "deblais", "#4285d4"),
-                ("reference", "network_simplex", "#da8152"),
-            ]:
-                for t, linestyle, marker in [(1, "-", "o"), (16, "--", "s")]:
-                    d = compare[
-                        (compare.kind == kind) & (compare.threads == t)
-                    ].sort_values("n")
-                    if len(d):
-                        ax.plot(
-                            d.n,
-                            d.seconds,
-                            linestyle="none" if kind == "reference" else linestyle,
-                            marker=marker,
-                            ms=4,
-                            color=color,
-                            label=f"{label}, {t} thread" + ("s" if t != 1 else ""),
-                        )
-            if ax.lines:
-                ax.legend(frameon=False)
+        for ax, start in zip(axs.flat, origins):
+            if start:
+                slope_guides(ax, theme, start[0], start[1] * 0.5, (1, 2))
+        for ax in axs[1]:
+            ax.set_xlabel("points per cloud $n$", fontsize=9)
+        for ax in axs[:, 0]:
+            ax.set_ylabel("time (s), 192 threads", fontsize=9)
+        handles = [
+            Line2D([], [], color=theme[c], lw=2, marker="o", ms=4, label=label)
+            for _, label, c in FAMILIES
+        ]
+        fig.legend(
+            handles=handles,
+            loc="outside upper center",
+            ncols=3,
+            frameon=False,
+            fontsize=8.5,
+            labelcolor=theme["text"],
+        )
+        save(fig, out, "size-grid", mode, dpi=160)
+
+        fig, ax = plt.subplots(figsize=(7.2, 4.6), layout="constrained")
+        log_axes(ax, theme)
+        for kind, threads, label, color, line, marker in [
+            ("reference", 1, "network_simplex, 1 thread", "axis", "", "o"),
+            ("reference", 16, "network_simplex, 16 threads", "axis", "", "^"),
+            ("same", 1, "deblais, 1 thread", "blue", "-", "o"),
+            ("same", 16, "deblais, 16 threads", "orange", "-", "^"),
+        ]:
+            d = compare[(compare.kind == kind) & (compare.threads == threads)].sort_values("n")
+            if d.empty:
+                continue
+            alpha = exponent(d.n.to_numpy(), d.seconds.to_numpy(), 100_000)
+            if alpha is not None:
+                label += rf"   $\alpha$ = {alpha:.2f}"
+            ax.plot(
+                d.n,
+                d.seconds,
+                linestyle=line,
+                marker=marker,
+                lw=2,
+                ms=4.5,
+                color=theme[color],
+                label=label,
+            )
+        ax.set(xlim=(650, 1.6e8), xlabel="points per cloud $n$", ylabel="time (s)")
+        ax.set_title("random masses, dimension 2 (test case of network_simplex)", fontsize=10)
+        if not compare.empty:
+            slope_guides(ax, theme, 1000, 0.01, (1, 2, 3))
+            ax.legend(loc="upper left", frameon=False, fontsize=8, labelcolor=theme["text"])
+        save(fig, out, "comparison", mode)
+
+
+def dotmark_times(ours, theme):
+    fig, ax = plt.subplots(figsize=(7, 4.2), layout="constrained")
+    pixel_axes(ax, theme)
+    rng = np.random.default_rng(0)
+    for t, factor, color in [(1, 0.80, "blue"), (8, 1.25, "orange")]:
+        medians = []
+        centers = SIDES**2 * factor
+        for n, x in zip(SIDES, centers):
+            times = ours[(ours.n == n) & (ours.threads == t)].wall_seconds
+            medians.append(times.median())
+            if times.empty:
+                continue
+            ax.scatter(
+                x * np.exp(rng.uniform(-0.11, 0.11, len(times))),
+                times,
+                s=5,
+                lw=0,
+                alpha=0.35,
+                color=theme[color],
+            )
+            ax.hlines(times.median(), x * 0.84, x * 1.19, color=theme["text"], lw=1.6, zorder=3)
+        ax.plot(centers, medians, color=theme[color], lw=1.2)
+        ax.scatter([], [], s=25, color=theme[color], label=f"{t} thread" + ("s" if t > 1 else ""))
+    counts = ours.groupby(["n", "threads"]).size()
+    median_label = "median of available pairs"
+    if len(counts) == 2 * len(SIDES) and counts.nunique() == 1:
+        count = counts.iloc[0]
+        median_label = f"median ({count} pair{'s' if count > 1 else ''} per resolution)"
+    ax.plot([], [], color=theme["text"], lw=1.6, label=median_label)
+    ax.set_xlim(32**2 * 0.55, 512**2 * 1.8)
+    ax.set_ylim(min(0.004, ours.wall_seconds.min() * 0.8), max(100, ours.wall_seconds.max() * 1.25))
+    x = np.array([128**2, 512**2 * 1.3])
+    y = 0.06 * x / x[0]
+    ax.plot(x, y, "--", color=theme["guide"], lw=1)
+    ax.annotate(
+        "linear",
+        (x[-1], y[-1]),
+        xytext=(-2, -3),
+        textcoords="offset points",
+        ha="right",
+        va="top",
+        fontsize=8,
+        color=theme["guide"],
+    )
+    ax.set_ylabel("wall time (s)")
+    ax.legend(loc="upper left", frameon=False, fontsize=8.5, labelcolor=theme["text"])
+    return fig
+
+
+def dotmark_classes(ours, classes, theme):
+    fig, axs = plt.subplots(1, len(SIDES), figsize=(10.5, 5.2), sharey=True, layout="constrained")
+    ys = np.arange(len(classes))[::-1]
+    for ax, n in zip(axs, SIDES):
+        ax.set_xscale("log")
+        axes_style(ax, theme, grid_axis="x")
+        for y in ys[1::2]:
+            ax.axhspan(y - 0.5, y + 0.5, color=theme["grid"], alpha=0.35, lw=0, zorder=0)
+        samples = ours[ours.n == n]
+        for (cl, t), group in samples.groupby(["class", "threads"]):
+            color = theme["blue" if t == 1 else "orange"]
+            pos = ys[classes.index(cl)] + (0.18 if t == 1 else -0.18)
+            if len(group) == 1:
+                ax.plot(group.wall_seconds.iloc[0], pos, marker="o", ms=4, color=color)
             else:
-                ax.set_ylim(0.001, 1)
-                ax.text(
-                    0.5,
-                    0.5,
-                    "Awaiting matched-instance timings",
-                    transform=ax.transAxes,
-                    ha="center",
-                    va="center",
-                    fontsize=9,
+                ax.boxplot(
+                    group.wall_seconds,
+                    positions=[pos],
+                    vert=False,
+                    widths=0.3,
+                    patch_artist=True,
+                    manage_ticks=False,
+                    boxprops=dict(facecolor=color, edgecolor=color, alpha=0.45, lw=0.8),
+                    medianprops=dict(color=theme["text"], lw=1.4),
+                    whiskerprops=dict(color=color),
+                    capprops=dict(color=color),
+                    flierprops=dict(marker="o", ms=2.2, mfc=color, mec="none", alpha=0.7),
                 )
-            ax.set_xlim(700, 1.4e8)
-            fig.savefig(out / f"comparison-{theme}.png", dpi=180, facecolor=bg)
-            plt.close(fig)
+        if not samples.empty:
+            lo, hi = samples.wall_seconds.min(), samples.wall_seconds.max()
+            ax.set_xlim(lo / 1.5, hi * 1.5)
+            ticks = matplotlib.ticker.MaxNLocator(3, steps=[1, 2, 5, 10]).tick_values(
+                lo / 1.5, hi * 1.5
+            )
+            ax.xaxis.set_major_locator(
+                FixedLocator([t for t in ticks if lo / 1.5 <= t <= hi * 1.5])
+            )
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}"))
+        ax.xaxis.set_minor_formatter(NullFormatter())
+        ax.set_title(f"{n} × {n}", fontsize=10)
+        ax.set_xlabel("wall time (s)", fontsize=8.5)
+    axs[0].set(yticks=ys, yticklabels=classes, ylim=(-0.6, len(classes) - 0.4))
+    handles = [
+        Patch(facecolor=theme[c], alpha=0.6, label=lab)
+        for c, lab in [("blue", "1 thread"), ("orange", "8 threads")]
+    ]
+    fig.legend(
+        handles=handles,
+        loc="outside upper center",
+        ncols=2,
+        frameon=False,
+        fontsize=8.5,
+        labelcolor=theme["text"],
+    )
+    return fig
 
 
-palette = [
-    "#368bd6",
-    "#cc7c3d",
-    "#ab66af",
-    "#259a83",
-    "#a58a2a",
-    "#bb5e69",
-    "#53aebe",
-    "#898aaa",
-]
-sizes = [32, 64, 128, 256, 512]
+def solver_label(row):
+    if row.device == "gpu":
+        return f"{row.solver} (GPU)"
+    name = "deblais" if row.method == "deblais" else row.solver
+    return f"{name}, {int(row.threads)}T"
+
+
+def dotmark_solvers(good, theme):
+    fig, axs = plt.subplots(1, 2, figsize=(9.6, 4.2), sharey=True, layout="constrained")
+    styles = {
+        "deblais": ("blue", "o"),
+        "gridot": ("orange", "s"),
+        "matryoshka": ("green", "^"),
+        "network_simplex": ("purple", "D"),
+        "shielding": ("orange", "s"),
+        "halo": ("green", "^"),
+        "hot": ("purple", "D"),
+        "bspot": ("pink", "v"),
+    }
+    panels = [
+        ("exact solvers", ["deblais", "gridot", "matryoshka", "network_simplex"]),
+        ("approximate solvers", ["deblais", "shielding", "halo", "hot", "bspot"]),
+    ]
+    for ax, (title, methods) in zip(axs, panels):
+        pixel_axes(ax, theme)
+        ax.set_title(title, fontsize=10)
+        endpoints = {}
+        for (method, _, _), series in good.groupby(["method", "device", "threads"], dropna=False):
+            row = series.iloc[0]
+            if method not in methods or (
+                title == "approximate solvers" and method == "deblais" and row.threads == 1
+            ):
+                continue
+            color, marker = styles[method]
+            times = series.set_index("n").wall_seconds.reindex(SIDES)
+            ax.plot(
+                SIDES**2,
+                times,
+                "--" if row.threads == 1 else "-",
+                color=theme[color],
+                lw=2,
+                marker=marker,
+                ms=4,
+                mec="none",
+            )
+            n = times.last_valid_index()
+            endpoints.setdefault(n, []).append((times[n], solver_label(row)))
+        for n, items in endpoints.items():
+            previous = -np.inf
+            for seconds, label in sorted(items):
+                label_y = max(seconds, previous * 1.65)
+                ax.annotate(
+                    label,
+                    (n**2, label_y),
+                    xytext=(4, 0),
+                    textcoords="offset points",
+                    va="center",
+                    fontsize=7.5,
+                    color=theme["text"],
+                )
+                previous = label_y
+        ax.set_xlim(32**2 * 0.7, 512**2 * 11)
+    axs[0].set_ylim(
+        min(0.001, good.wall_seconds.min() * 0.7), max(1000, good.wall_seconds.max() * 2)
+    )
+    axs[0].set_ylabel("wall time (s)")
+    return fig
+
+
+def dotmark_tradeoff(good, theme):
+    fig, axs = plt.subplots(1, 2, figsize=(9.6, 4.2), sharey=True, layout="constrained")
+    floor = 1e-15
+    for ax, n in zip(axs, [128, 512]):
+        ax.set(
+            xscale="log",
+            yscale="log",
+            title=f"{n} × {n} pixels, WhiteNoise 1001–1002",
+            xlabel="relative error on the cost",
+            xlim=(floor / 30, 30),
+        )
+        axes_style(ax, theme)
+        ax.title.set_fontsize(10)
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}"))
+        ax.set_xticks(
+            [floor, 1e-12, 1e-9, 1e-6, 1e-3, 1], ["≤ 1e-15", "1e-12", "1e-9", "1e-6", "1e-3", "1"]
+        )
+        ax.xaxis.set_minor_locator(NullLocator())
+        ax.axvspan(floor / 6, floor * 6, color=theme["grid"], alpha=0.5, lw=0, zorder=0)
+        for row in good[good.n == n].itertuples():
+            name = solver_label(row)
+            points = [
+                (
+                    row.relative_cost_error,
+                    row.wall_seconds,
+                    name + " plan" if row.method == "hot" else name,
+                    "o",
+                )
+            ]
+            if row.method == "hot":
+                points.append(
+                    (row.relative_reported_cost_error, row.solve_seconds, "HOT reported", "x")
+                )
+            for error, seconds, label, marker in points:
+                if pd.isna(error) or pd.isna(seconds):
+                    continue
+                x = max(error, floor)
+                ours = row.method == "deblais"
+                ax.scatter(
+                    x,
+                    seconds,
+                    marker=marker,
+                    s=48 if ours else 30,
+                    zorder=3,
+                    color=theme["blue" if ours else "axis"],
+                )
+                left = error >= 1e-3
+                dy = 0
+                if ours:
+                    dy = 4 if row.threads == 1 else -4
+                elif row.method == "hot":
+                    dy = -9 if marker == "x" else 10
+                ax.annotate(
+                    label,
+                    (x, seconds),
+                    xytext=(-6 if left else 6, dy),
+                    textcoords="offset points",
+                    va="center",
+                    ha="right" if left else "left",
+                    fontsize=7.5,
+                    color=theme["text"],
+                    weight="bold" if ours else "normal",
+                )
+    axs[0].set_ylim(
+        min(0.001, good.wall_seconds.min() * 0.7), max(1000, good.wall_seconds.max() * 2)
+    )
+    axs[0].set_ylabel("wall time (s)")
+    return fig
 
 
 def render_dotmark(data, out):
-    data = data.sort_values(
-        ["device", "solver", "class", "n", "first", "second", "threads"]
-    )
-    ours = data[(data.method == "deblais") & data.usable]
+    data = data.sort_values(["device", "solver", "class", "n", "first", "second", "threads"])
+    classes = sorted(data.loc[data.method == "deblais", "class"].unique())
+    ours = data[data.usable & data.method.eq("deblais")]
     good = data[
-        data.usable
-        & data["first"].eq(1001)
-        & data.second.eq(1002)
-        & data["class"].eq("WhiteNoise")
-    ].copy()
-    # Show each CPU timing with its actual affinity. Missing/failed samples break the line.
-    good["series"] = [
-        f"{r.solver} · {int(r.threads)}T"
-        if r.device == "cpu"
-        else f"{r.solver} · RTX 5090"
-        for r in good.itertuples()
+        data.usable & data["class"].eq("WhiteNoise") & data["first"].eq(1001) & data.second.eq(1002)
     ]
-    labels = sorted(good.series.unique())
-    colors = {s: plt.get_cmap("tab20")(i % 20) for i, s in enumerate(labels)}
-    for theme in ["light", "dark"]:
-        dark = theme == "dark"
-        bg = "#1e2129" if dark else "white"
-        with plt.style.context("dark_background" if dark else "default"):
-
-            def make(*args, **kw):
-                f, a = plt.subplots(*args, layout="constrained", facecolor=bg, **kw)
-                for ax in np.ravel(a):
-                    ax.set_facecolor(bg)
-                    ax.grid(axis="y", alpha=0.2, which="major")
-                    ax.spines[["top", "right"]].set_visible(False)
-                return f, a
-
-            def save(f, key):
-                for axis in f.axes:
-                    missing = False
-                    if axis.get_yscale() == "log" and not np.isfinite(
-                        axis.dataLim.minposy
-                    ):
-                        axis.set_ylim(0.001, 1)
-                        missing = True
-                    if axis.get_xscale() == "log" and not np.isfinite(
-                        axis.dataLim.minposx
-                    ):
-                        axis.set_xlim(
-                            (0.001, 1) if key != "dotmark-solvers" else (28, 590)
-                        )
-                        missing = True
-                    if missing:
-                        axis.text(
-                            0.5,
-                            0.5,
-                            "No completed measurements",
-                            transform=axis.transAxes,
-                            ha="center",
-                            va="center",
-                            fontsize=8,
-                        )
-                if key in ("dotmark-classes", "dotmark-deblais"):
-                    total = data[data.method == "deblais"].scheduled.sum()
-                    f.suptitle(
-                        f"deblais 1.2.1 on Ares · {len(ours):,} of {total:,} validated CPU runs",
-                        fontsize=11,
-                    )
-                else:
-                    f.suptitle("Ares · WhiteNoise images 1001 and 1002", fontsize=11)
-                f.savefig(out / f"{key}-{theme}.png", dpi=180, facecolor=bg)
-                plt.close(f)
-
-            fig, ax = make(figsize=(8, 4.7))
-            rng = np.random.default_rng(42)
-            for idx, t in enumerate((1, 8)):
-                pts = ours[ours.threads == t]
-                for si, n in enumerate(sizes):
-                    samples = pts[pts.n == n].wall_seconds
-                    pos = si + (idx - 0.5) * 0.25
-                    ax.scatter(
-                        pos + rng.uniform(-0.075, 0.075, len(samples)),
-                        samples,
-                        s=3,
-                        color=palette[idx],
-                        alpha=0.3,
-                    )
-                    if len(samples):
-                        med = samples.median()
-                        ax.hlines(
-                            med,
-                            pos - 0.093,
-                            pos + 0.093,
-                            colors="white" if dark else "#16181b",
-                            lw=2,
-                            zorder=3,
-                        )
-                ax.scatter(
-                    [],
-                    [],
-                    color=palette[idx],
-                    s=20,
-                    label=f"{t} thread" + ("s" if t > 1 else ""),
-                )
-            ax.legend(frameon=False)
-            ax.set(
-                yscale="log",
-                xticks=range(5),
-                xticklabels=[f"{n} × {n}" for n in sizes],
-                xlabel="Image resolution",
-                ylabel="Wall time per solve (s)",
-            )
-            save(fig, "dotmark-deblais")
-            classes = sorted(ours["class"].unique())
-            fig, axs = make(1, 5, figsize=(12, 5.6), sharey=True)
-            for ax, n in zip(axs, sizes):
-                for ci, cl in enumerate(classes):
-                    for ti, t in enumerate((1, 8)):
-                        d = ours[
-                            (ours["class"] == cl) & (ours.threads == t) & (ours.n == n)
-                        ].wall_seconds
-                        if d.empty:
-                            continue
-                        bp = ax.boxplot(
-                            d,
-                            vert=False,
-                            positions=[ci + (ti - 0.5) * 0.30],
-                            widths=0.25,
-                            patch_artist=True,
-                            showfliers=True,
-                            manage_ticks=False,
-                        )
-                        bp["boxes"][0].set_facecolor(palette[ti])
-                        bp["medians"][0].set_color("white" if dark else "black")
-                ax.set(title=f"{n} × {n}", xscale="log", xlabel="Seconds")
-            axs[0].set_yticks(range(len(classes)), classes)
-            axs[0].invert_yaxis()
-            save(fig, "dotmark-classes")
-            fig, ax = make(figsize=(11, 6))
-            for solver, d in good.groupby("series", sort=True):
-                values = d.set_index("n").wall_seconds.reindex(sizes)
-                ax.plot(sizes, values, "o-", ms=4, color=colors[solver], label=solver)
-            ax.set(
-                xscale="log",
-                yscale="log",
-                xticks=sizes,
-                xticklabels=sizes,
-                xlabel="Pixels per side",
-                ylabel="Wall time (s)",
-            )
-            if labels:
-                ax.legend(frameon=False, fontsize=8, ncol=2)
-            save(fig, "dotmark-solvers")
-            fig, axs = make(1, 2, figsize=(10, 4.8))
-            for ax, n in zip(axs, (128, 512)):
-                for solver, d in good.groupby("series", sort=True):
-                    d = d[d.n == n]
-                    if d.empty:
-                        continue
-                    if d.relative_cost_error.notna().any():
-                        plan_label = (
-                            solver + " · recovered plan"
-                            if d.method.iloc[0] == "hot"
-                            else solver
-                        )
-                        ax.scatter(
-                            d.relative_cost_error.clip(lower=1e-15),
-                            d.wall_seconds,
-                            s=40,
-                            color=colors[solver],
-                            label=plan_label,
-                        )
-                    if (
-                        d.method.iloc[0] == "hot"
-                        and d.relative_reported_cost_error.notna().any()
-                    ):
-                        ax.scatter(
-                            d.relative_reported_cost_error.clip(lower=1e-15),
-                            d.solve_seconds,
-                            s=55,
-                            marker="x",
-                            color=colors[solver],
-                            label="HOT · reported, solve only",
-                        )
-                ax.set(
-                    xscale="log",
-                    yscale="log",
-                    title=f"{n} × {n}",
-                    xlabel="Relative cost error (floor 10⁻¹⁵)",
-                    ylabel="Wall time (s)",
-                )
-            handles = {}
-            for ax in axs:
-                for h, l in zip(*ax.get_legend_handles_labels()):
-                    handles[l] = h
-            if handles:
-                fig.legend(
-                    handles.values(),
-                    handles,
-                    loc="outside lower center",
-                    ncols=3,
-                    fontsize=8,
-                    frameon=False,
-                )
-            save(fig, "dotmark-tradeoff")
+    for mode, theme in THEMES.items():
+        save(dotmark_times(ours, theme), out, "dotmark-deblais", mode)
+        save(dotmark_classes(ours, classes, theme), out, "dotmark-classes", mode)
+        save(dotmark_solvers(good, theme), out, "dotmark-solvers", mode)
+        save(dotmark_tradeoff(good, theme), out, "dotmark-tradeoff", mode)
 
 
 def main():
@@ -346,15 +485,11 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     if args.series in ("all", "clouds"):
-        data = pd.read_csv(
-            args.data / "point-clouds-1.2.1.csv", float_precision="round_trip"
-        )
+        data = pd.read_csv(args.data / "point-clouds-1.2.1.csv", float_precision="round_trip")
         render_clouds(data, args.output)
     if args.series in ("all", "dotmark"):
         parts = [
-            pd.read_csv(
-                args.data / f"dotmark-{device}-1.2.1.csv", float_precision="round_trip"
-            )
+            pd.read_csv(args.data / f"dotmark-{device}-1.2.1.csv", float_precision="round_trip")
             for device in ("cpu", "gpu")
         ]
         render_dotmark(pd.concat(parts, ignore_index=True), args.output)

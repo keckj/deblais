@@ -39,7 +39,7 @@ At 20,000 points per cloud, the largest size where both solvers reported an opti
 <figure markdown>
 ![Time of network_simplex and deblais against the number of points](perf/comparison-light.png#only-light)
 ![Time of network_simplex and deblais against the number of points](perf/comparison-dark.png#only-dark)
-<figcaption>Wall time on the same 2D instance. Circles denote one thread and squares denote 16. Orange markers show the three sizes where the reference solver reported an optimum.</figcaption>
+<figcaption>Wall time on the same 2D instance. Circles denote one thread and triangles denote 16. Grey markers show the three sizes where the reference solver reported an optimum. Dashed grey lines give the slopes <em>n</em>, <em>n</em>² and <em>n</em>³. The legend gives the fitted deblais exponents from 100,000 points per cloud.</figcaption>
 </figure>
 
 ## Nonuniform integer masses
@@ -104,7 +104,7 @@ Each exponent is the slope of log wall time against log point count for one fami
 <figure markdown>
 ![Time against the number of points, one panel per dimension](perf/size-grid-light.png#only-light)
 ![Time against the number of points, one panel per dimension](perf/size-grid-dark.png#only-dark)
-<figcaption>Independent uniform clouds on 192 pinned cores. Blue denotes assignment, purple balanced integer masses and green random real masses. Each series ends at its largest completed size.</figcaption>
+<figcaption>Independent uniform clouds on 192 pinned cores. Blue denotes assignment, purple balanced integer masses and green random real masses. The dashed guides show <em>n</em> and <em>n</em>². Each panel gives the fitted exponents from the table above. Each series ends at its largest completed size.</figcaption>
 </figure>
 
 ## Protocol
