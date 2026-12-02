@@ -2,7 +2,7 @@
 
 DOTmark contains ten classes of ten grayscale images. All 45 unordered pairs in each class are available at 32, 64, 128, 256 and 512 pixels per side, giving 450 problems per resolution and 2,250 overall. [Schrieber, Schuhmacher and Gottschlich](https://arxiv.org/abs/1610.03368)
 
-deblais 1.2.1 runs on one and eight physical cores of the Intel Core i7-9700K in Workstation. The December 2 Workstation run has recorded 1,872 of 4,500 runs. Both core counts returned validated optimal plans on 936 of 2,250 pairs. At 512 × 512 the median across 1 matched pair is 22.3 s on one core and 14 s on eight.
+deblais 1.2.1 runs on one and eight physical cores of the Intel Core i7-9700K in Workstation. The December 2 Workstation run has recorded 2,714 of 4,500 runs. Both core counts returned validated optimal plans on 1,357 of 2,250 pairs. At 512 × 512 the median across 1 matched pair is 22.3 s on one core and 14 s on eight.
 
 ## Protocol
 
@@ -18,8 +18,8 @@ The table uses pairs with validated plans on both core counts to calculate the t
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 32 × 32 | 450 | 450 | 450 | 450 | 0.0191 | 0.0196 | 0.978 |
 | 64 × 64 | 450 | 450 | 450 | 450 | 0.118 | 0.08 | 1.42 |
-| 128 × 128 | 450 | 34 | 34 | 34 | 0.649 | 0.275 | 2.22 |
-| 256 × 256 | 450 | 1 | 1 | 1 | 2.55 | 1.1 | 2.33 |
+| 128 × 128 | 450 | 450 | 450 | 450 | 0.613 | 0.269 | 2.18 |
+| 256 × 256 | 450 | 6 | 6 | 6 | 3.72 | 1.36 | 2.51 |
 | 512 × 512 | 450 | 1 | 1 | 1 | 22.3 | 14 | 1.6 |
 
 ![Wall times of deblais on one and eight CPU cores](perf/dotmark-deblais-light.png#only-light)
@@ -29,16 +29,16 @@ Per-class cells give paired medians in seconds for one / eight cores, followed b
 
 | Class | 32² | 64² | 128² | 256² | 512² |
 | --- | --- | --- | --- | --- | --- |
-| CauchyDensity | 0.0214 / 0.0222 (45) | 0.134 / 0.0946 (45) | 0.749 / 0.327 (4) | — (0) | — (0) |
-| ClassicImages | 0.0185 / 0.0186 (45) | 0.118 / 0.0809 (45) | 0.637 / 0.284 (4) | — (0) | — (0) |
-| GRFmoderate | 0.0194 / 0.0198 (45) | 0.122 / 0.0823 (45) | 0.667 / 0.277 (4) | — (0) | — (0) |
-| GRFrough | 0.0157 / 0.0163 (45) | 0.103 / 0.0728 (45) | 0.602 / 0.306 (4) | — (0) | — (0) |
-| GRFsmooth | 0.0214 / 0.0221 (45) | 0.131 / 0.0874 (45) | 0.648 / 0.26 (3) | — (0) | — (0) |
-| LogGRF | 0.0236 / 0.0241 (45) | 0.136 / 0.0917 (45) | 0.766 / 0.381 (3) | — (0) | — (0) |
-| LogitGRF | 0.0214 / 0.0221 (45) | 0.132 / 0.0894 (45) | 0.681 / 0.274 (3) | — (0) | — (0) |
-| MicroscopyImages | 0.0163 / 0.017 (45) | 0.048 / 0.0476 (45) | 0.343 / 0.179 (3) | — (0) | — (0) |
-| Shapes | 0.00988 / 0.0102 (45) | 0.0657 / 0.0561 (45) | 0.491 / 0.196 (3) | — (0) | — (0) |
-| WhiteNoise | 0.013 / 0.0133 (45) | 0.0802 / 0.0556 (45) | 0.374 / 0.204 (3) | 2.55 / 1.1 (1) | 22.3 / 14 (1) |
+| CauchyDensity | 0.0214 / 0.0222 (45) | 0.134 / 0.0946 (45) | 0.654 / 0.272 (45) | 6.46 / 2.96 (1) | — (0) |
+| ClassicImages | 0.0185 / 0.0186 (45) | 0.118 / 0.0809 (45) | 0.596 / 0.27 (45) | 3.99 / 1.55 (1) | — (0) |
+| GRFmoderate | 0.0194 / 0.0198 (45) | 0.122 / 0.0823 (45) | 0.631 / 0.276 (45) | 3.44 / 1.18 (1) | — (0) |
+| GRFrough | 0.0157 / 0.0163 (45) | 0.103 / 0.0728 (45) | 0.568 / 0.269 (45) | 3.12 / 1.13 (1) | — (0) |
+| GRFsmooth | 0.0214 / 0.0221 (45) | 0.131 / 0.0874 (45) | 0.664 / 0.287 (45) | 4.15 / 1.71 (1) | — (0) |
+| LogGRF | 0.0236 / 0.0241 (45) | 0.136 / 0.0917 (45) | 0.724 / 0.337 (45) | — (0) | — (0) |
+| LogitGRF | 0.0214 / 0.0221 (45) | 0.132 / 0.0894 (45) | 0.69 / 0.304 (45) | — (0) | — (0) |
+| MicroscopyImages | 0.0163 / 0.017 (45) | 0.048 / 0.0476 (45) | 0.355 / 0.201 (45) | — (0) | — (0) |
+| Shapes | 0.00988 / 0.0102 (45) | 0.0657 / 0.0561 (45) | 0.343 / 0.172 (45) | — (0) | — (0) |
+| WhiteNoise | 0.013 / 0.0133 (45) | 0.0802 / 0.0556 (45) | 0.42 / 0.221 (45) | 2.55 / 1.1 (1) | 22.3 / 14 (1) |
 
 ![Time distributions by image class and resolution](perf/dotmark-classes-light.png#only-light)
 ![Time distributions by image class and resolution](perf/dotmark-classes-dark.png#only-dark)
@@ -53,7 +53,7 @@ Each method has its own scheduled subset. The CPU comparison uses the image pair
 | GridOT | CPU | 422 | 1 | 421 | — | 32 |
 | MatryoshkaIIO | CPU | 422 | 0 | 422 | — | — |
 | R transport shielding | CPU | 422 | 0 | 422 | — | — |
-| deblais 1.2.1 | CPU | 4,500 | 1,872 | 2,628 | — | 512 |
+| deblais 1.2.1 | CPU | 4,500 | 2,714 | 1,786 | — | 512 |
 | network_simplex | CPU | 418 | 0 | 418 | — | — |
 | HALO | GPU | 98 | 8 | 90 | — | 512 |
 | HOT | GPU | 98 | 5 | 93 | — | 128 |
@@ -78,7 +78,7 @@ The following rows use images 1001 and 1002. Times are seconds. HOT’s two erro
 | WhiteNoise | 512 | 22.3 | 14 | pending / pending | 28 | pending | — |
 | Shapes | 256 | pending | pending | pending / pending | pending | pending | — |
 | Shapes | 512 | pending | pending | pending / pending | pending | pending | — |
-| ClassicImages | 256 | pending | pending | pending / pending | pending | pending | — |
+| ClassicImages | 256 | 3.99 | 1.55 | pending / pending | pending | pending | — |
 | ClassicImages | 512 | pending | pending | pending / pending | pending | pending | — |
 
 ## Data
