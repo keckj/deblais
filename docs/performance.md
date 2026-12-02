@@ -1,6 +1,6 @@
 # Performance
 
-The deblais 1.2.1 campaign on Kraken has returned 297 of 300 size-sweep timings and 31 of 32 deblais timings for the comparison with network_simplex. Every completed deblais run reported an optimal plan. The four remaining cases have 100 million points per cloud. The CSV includes all 14 reference runs and their solver statuses. [Per-run data](data/point-clouds-1.2.1.csv)
+The deblais 1.2.1 campaign on Kraken has returned 297 of 300 size-sweep timings and 31 of 32 deblais timings for the comparison with network_simplex. Every completed deblais run reported an optimal plan. The four remaining cases have 100 million points per cloud. The December CSV also records the solver statuses from a separate rerun of network_simplex. [Per-run data](data/point-clouds-1.2.1.csv)
 
 !!! warning "The geometry of the clouds matters as much as their size"
     Unless stated otherwise, the points are drawn uniformly in a cube: the
@@ -21,26 +21,26 @@ in \([0, 100]^2\) after `srand(0)`, the same points as sources and targets,
 random masses. network_simplex is timed on `run()` only, as in its
 `main.cpp`; deblais on the whole `solve()`. Two AMD EPYC 9655, GCC 14.
 
-| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | deblais, 1 thread | deblais, 16 threads |
+| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | deblais 1.2.1, 1 thread | deblais 1.2.1, 16 threads |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 000 | 0.039 s | 0.091 s | 0.016 s | 0.012 s |
-| 10 000 | 4.4 s | 3.4 s | 0.21 s | 0.092 s |
-| 100 000 | 1 385 s | 658 s | 3.1 s | 0.72 s |
-| 1 000 000 | | | 47 s | 8.4 s |
-| 10 000 000 | | | 683 s | 147 s |
+| 1,000 | 0.039 s | 0.091 s | 0.0389 s | 0.0128 s |
+| 2,000 | 0.166 s | 0.212 s | 0.0304 s | 0.0305 s |
+| 5,000 | 1.17 s | 1 s | 0.0963 s | 0.051 s |
+| 10,000 | 4.37 s | 3.37 s | 0.212 s | 0.0829 s |
+| 20,000 | 18.8 s | 14.3 s | 0.456 s | 0.169 s |
+| 50,000 | 154 s | 110 s | 1.39 s | 0.301 s |
+| 100,000 | 1,385.301 s | 658 s | 3.24 s | 0.635 s |
+| 1,000,000 | — | — | 89.7 s | 48.8 s |
+| 10,000,000 | — | — | 1,198.447 s | 631 s |
+| 50,000,000 | — | — | 2.71 h | 1.10 h |
+| 100,000,000 | — | — | Pending | 4.12 h |
 
-The figure and table reproduce the original Kraken benchmark on two AMD EPYC
-9655 processors. At 100,000 points, the one-thread timings are 1,385 s for
-network_simplex and 3.1 s for deblais. [Archived benchmark](https://github.com/keckj/deblais/blob/dfa0479/docs/performance.md#against-network_simplex)
+The reference series comes from the original Kraken runs of November 28 (jobs 1802196 and 1804926). The December campaign measured deblais 1.2.1 on the same inputs and node model. At 100,000 points, the one-thread wall times were 1,385 s and 3.24 s respectively. The historical reference logs contain timings and reported costs without an independent optimality check. The December rerun reported `INFEASIBLE` at 2,000, 10,000, 50,000 and 100,000 points on both thread counts. [Historical reference data](data/network-simplex-kraken-2026-11-28.csv) · [December timings and solver statuses](data/point-clouds-1.2.1.csv)
 
 <figure markdown>
 ![Time of network_simplex and deblais against the number of points](perf/comparison-light.png#only-light)
 ![Time of network_simplex and deblais against the number of points](perf/comparison-dark.png#only-dark)
-<figcaption>network_simplex against deblais on 1 and 16 threads, on the
-test case of network_simplex, log-log scale. The
-dashed lines are the slopes <em>n</em>, <em>n</em><sup>2</sup> and
-<em>n</em><sup>3</sup>; the exponent α of each curve is in the
-legend.</figcaption>
+<figcaption>Wall time on the same 2D instance at each size. Circles denote one thread and triangles denote 16. The gray curves show the historical network_simplex runs. Blue and orange show deblais 1.2.1. The guides show slopes <em>n</em>, <em>n</em>² and <em>n</em>³. Each fitted exponent uses sizes from 10,000 points for network_simplex and 100,000 for deblais.</figcaption>
 </figure>
 
 ## Nonuniform integer masses
@@ -112,7 +112,7 @@ Each exponent is the slope of log wall time against log point count for one fami
 
 The December 2026 run used the deblais 1.2.1 headers, GCC 14.2.0 and `-O3 -march=native -fopenmp` on four dual-socket AMD EPYC 9655 nodes (192 physical cores each). Jobs 1838619–1838622 ran the size sweep in automatic mode with `OMP_PLACES=cores` and `OMP_PROC_BIND=spread`. Each instance has equally many source and target points, drawn independently in the unit cube.
 
-For the size sweep, each marker uses all three seeds through 300,000 points, both seeds at one and three million, and one seed above three million. Times cover the entire solve, including preprocessing and the terminal optimality checks. The upstream comparison uses seed 0. To redraw the 1.2.1 size sweep and its separate versioned comparison from the CSV, run `python reports/benchmarks-1.2.1/figures.py --series clouds` at the repository root.
+For the size sweep, each marker uses all three seeds through 300,000 points, both seeds at one and three million, and one seed above three million. Times cover the entire solve, including preprocessing and the terminal optimality checks. The upstream comparison uses seed 0. To redraw the 1.2.1 size sweep and the comparison using both CSVs, run `python reports/benchmarks-1.2.1/figures.py --series clouds` at the repository root.
 
 To reproduce a size-sweep run:
 

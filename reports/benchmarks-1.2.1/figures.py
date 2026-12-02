@@ -118,7 +118,7 @@ def save(fig, out, name, mode, dpi=180):
     plt.close(fig)
 
 
-def render_clouds(raw, out):
+def render_clouds(raw, reference, out):
     finished = raw[(raw.kind == "cloud") & (raw.status == "ok")]
     medians = {}
     for (dim, mass, n), group in finished.groupby(["dimension", "masses", "n"]):
@@ -126,7 +126,7 @@ def render_clouds(raw, out):
         if sorted(group.seed) == list(range(1, expected + 1)):
             medians.setdefault((dim, mass), {})[n] = group.seconds.median()
 
-    compare = raw[(raw.kind != "cloud") & (raw.status == "ok")]
+    same = raw[(raw.kind == "same") & (raw.status == "ok")]
     for mode, theme in THEMES.items():
         fig, axs = plt.subplots(2, 2, figsize=(7.6, 6.2), sharey=True, layout="constrained")
         origins = []
@@ -181,16 +181,16 @@ def render_clouds(raw, out):
 
         fig, ax = plt.subplots(figsize=(7.2, 4.6), layout="constrained")
         log_axes(ax, theme)
-        for kind, threads, label, color, line, marker in [
-            ("reference", 1, "network_simplex, 1 thread", "axis", "", "o"),
-            ("reference", 16, "network_simplex, 16 threads", "axis", "", "^"),
-            ("same", 1, "deblais, 1 thread", "blue", "-", "o"),
-            ("same", 16, "deblais, 16 threads", "orange", "-", "^"),
+        for samples, threads, label, color, line, marker, fit_start in [
+            (reference, 1, "network_simplex, 1 thread", "axis", "-", "o", 10_000),
+            (reference, 16, "network_simplex, 16 threads", "axis", "--", "^", 10_000),
+            (same, 1, "deblais 1.2.1, 1 thread", "blue", "-", "o", 100_000),
+            (same, 16, "deblais 1.2.1, 16 threads", "orange", "-", "^", 100_000),
         ]:
-            d = compare[(compare.kind == kind) & (compare.threads == threads)].sort_values("n")
+            d = samples[samples.threads == threads].sort_values("n")
             if d.empty:
                 continue
-            alpha = exponent(d.n.to_numpy(), d.seconds.to_numpy(), 100_000)
+            alpha = exponent(d.n.to_numpy(), d.seconds.to_numpy(), fit_start)
             if alpha is not None:
                 label += rf"   $\alpha$ = {alpha:.2f}"
             ax.plot(
@@ -205,11 +205,10 @@ def render_clouds(raw, out):
             )
         ax.set(xlim=(650, 1.6e8), xlabel="points per cloud $n$", ylabel="time (s)")
         ax.set_title("random masses, dimension 2 (test case of network_simplex)", fontsize=10)
-        if not compare.empty:
+        if not (reference.empty and same.empty):
             slope_guides(ax, theme, 1000, 0.01, (1, 2, 3))
             ax.legend(loc="upper left", frameon=False, fontsize=8, labelcolor=theme["text"])
-        # comparison-{light,dark}.png are the archived original Kraken figure.
-        save(fig, out, "comparison-1.2.1", mode)
+        save(fig, out, "comparison", mode)
 
 
 def dotmark_times(ours, theme):
@@ -494,7 +493,8 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     if args.series in ("all", "clouds"):
         data = pd.read_csv(args.data / "point-clouds-1.2.1.csv", float_precision="round_trip")
-        render_clouds(data, args.output)
+        reference = pd.read_csv(args.data / "network-simplex-kraken-2026-11-28.csv")
+        render_clouds(data, reference, args.output)
     if args.series in ("all", "dotmark"):
         parts = [
             pd.read_csv(args.data / f"dotmark-{device}-1.2.1.csv", float_precision="round_trip")
