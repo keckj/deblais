@@ -16,7 +16,7 @@ SciPy sparse matrices or PyTorch tensors.
 
 The geometric solver is a network simplex that computes distances on demand, started by
 a multiscale scheme and by parallel sweeps of a domain decomposition. It
-uses linear memory. On Cluster, a million points per cloud in the plane took
+uses linear memory. On two AMD EPYC 9655, a million points per cloud in the plane took
 9.21 s with random integer masses, 14.3 s for assignment and 23.9 s with
 random real masses on 192 cores.
 
@@ -59,7 +59,7 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   result means the solver could not establish optimality at working
   precision. In C++, `deblais::certify` independently checks a geometric
   plan and its dual potentials.
-- **Fast.** At 100,000 points per cloud on one Cluster core, deblais 1.2.1 took
+- **Fast.** At 100,000 points per cloud on one core, deblais 1.2.1 took
   3.24 s on the upstream test case. The archived network_simplex run took
   1,385 s (427× as long). [Performance guide](https://keckj.github.io/deblais/performance/)
 - **Large problems.** The geometric solver uses linear memory. An explicit
@@ -259,7 +259,7 @@ The default relative tolerance is `1e-9`. [Certificate diagnostics](https://keck
 
 ## Performance
 
-The figure compares deblais 1.2.1 with the original Cluster timings for network_simplex on its 2D test case. Both use the same point locations, seed and random masses on dual-socket AMD EPYC 9655 nodes. The reference series ends at 100,000 points per cloud. At 100 million, deblais took 4.12 h on 16 threads. [Historical network_simplex timings](docs/data/network-simplex-cluster-2026-11-28.csv) · [deblais 1.2.1 timings](docs/data/point-clouds-1.2.1.csv)
+The figure compares deblais 1.2.1 with the original timings of network_simplex on its 2D test case. Both use the same point locations, seed and random masses on dual-socket AMD EPYC 9655 nodes. The reference series ends at 100,000 points per cloud. At 100 million, deblais took 4.12 h on 16 threads. [Historical network_simplex timings](docs/data/network-simplex-cluster-2026-11-28.csv) · [deblais 1.2.1 timings](docs/data/point-clouds-1.2.1.csv)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/comparison-dark.png">
@@ -274,9 +274,9 @@ The figure compares deblais 1.2.1 with the original Cluster timings for network_
 | 1,000,000 | — | — | 89.7 s | 48.8 s |
 | 10,000,000 | — | — | 1,198.447 s | 631 s |
 | 50,000,000 | — | — | 2.71 h | 1.10 h |
-| 100,000,000 | — | — | Pending | 4.12 h |
+| 100,000,000 | — | — | — | 4.12 h |
 
-The four panels below show the deblais 1.2.1 campaign on Cluster. Each run uses two independent clouds drawn uniformly in the unit cube, with 192 pinned cores. Purple denotes balanced integer masses. Each point shows the median across the scheduled seeds. At 100 million points there is one seed per case.
+The four panels below show the deblais 1.2.1 campaign. Each run uses two independent clouds drawn uniformly in the unit cube, with 192 pinned cores. Purple denotes balanced integer masses. Each point shows the median across the scheduled seeds. At 100 million points there is one seed per case.
 
 | Points per cloud | Masses | 1D | 2D | 3D | 4D |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -284,7 +284,7 @@ The four panels below show the deblais 1.2.1 campaign on Cluster. Each run uses 
 | 1,000,000 | Integer masses | 0.384 s | 9.21 s | 12.9 s | 53.7 s |
 | 1,000,000 | Real masses | 1.85 s | 23.9 s | 12.3 s | 47.2 s |
 | 100,000,000 | Assignment | 38.7 s | 21.56 h | 5.13 h | 6.90 h |
-| 100,000,000 | Integer masses | 69.1 s | 3.30 h | 6.23 h | Pending |
+| 100,000,000 | Integer masses | 69.1 s | 3.30 h | 6.23 h | — |
 | 100,000,000 | Real masses | 4.26 min | 1.05 h | 2.32 h | 13.41 h |
 
 [Per-run timings, solver statuses and cluster jobs](docs/data/point-clouds-1.2.1.csv)

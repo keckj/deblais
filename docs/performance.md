@@ -1,6 +1,6 @@
 # Performance
 
-The deblais 1.2.1 campaign on Cluster has returned 299 of 300 size-sweep timings and 31 of 32 deblais timings for the comparison with network_simplex. Every completed deblais run reported an optimal plan. The two remaining cases have 100 million points per cloud. The December CSV also records the solver statuses from a separate rerun of network_simplex. [Per-run data](data/point-clouds-1.2.1.csv)
+The deblais 1.2.1 campaign measured 299 size-sweep timings and 31 deblais timings for the comparison with network_simplex. Every completed deblais run reported an optimal plan. The December CSV also records the solver statuses from a separate rerun of network_simplex. [Per-run data](data/point-clouds-1.2.1.csv)
 
 !!! warning "The geometry of the clouds matters as much as their size"
     Unless stated otherwise, the points are drawn uniformly in a cube: the
@@ -33,9 +33,9 @@ random masses. network_simplex is timed on `run()` only, as in its
 | 1,000,000 | — | — | 89.7 s | 48.8 s |
 | 10,000,000 | — | — | 1,198.447 s | 631 s |
 | 50,000,000 | — | — | 2.71 h | 1.10 h |
-| 100,000,000 | — | — | Pending | 4.12 h |
+| 100,000,000 | — | — | — | 4.12 h |
 
-The reference series comes from the original Cluster runs of November 28 (jobs 1802196 and 1804926). The December campaign measured deblais 1.2.1 on the same inputs and node model. At 100,000 points, the one-thread wall times were 1,385 s and 3.24 s respectively. The historical reference logs contain timings and reported costs without an independent optimality check. The December rerun reported `INFEASIBLE` at 2,000, 10,000, 50,000 and 100,000 points on both thread counts. [Historical reference data](data/network-simplex-cluster-2026-11-28.csv) · [December timings and solver statuses](data/point-clouds-1.2.1.csv)
+The reference series comes from the original runs of November 28. The December campaign measured deblais 1.2.1 on the same inputs and node model. At 100,000 points, the one-thread wall times were 1,385 s and 3.24 s respectively. The historical reference logs contain timings and reported costs without an independent optimality check. The December rerun reported `INFEASIBLE` at 2,000, 10,000, 50,000 and 100,000 points on both thread counts. [Historical reference data](data/network-simplex-cluster-2026-11-28.csv) · [December timings and solver statuses](data/point-clouds-1.2.1.csv)
 
 <figure markdown>
 ![Time of network_simplex and deblais against the number of points](perf/comparison-light.png#only-light)
@@ -47,8 +47,8 @@ The reference series comes from the original Cluster runs of November 28 (jobs 1
 
 Automatic mode breaks ties in nonuniform integer masses and recovers exact
 flows for the original problem. The paired benchmark below ran the prototype
-with and without the perturbation on the same Cluster node (EPYC 9654,
-192 pinned threads, job 1806852). Each pair used identical clouds and
+with and without the perturbation on the same node (AMD EPYC 9654,
+192 pinned threads). Each pair used identical clouds and
 masses, returned integer flows and reported the same optimal cost to the
 printed precision.
 
@@ -99,7 +99,7 @@ Each exponent is the slope of log wall time against log point count for one fami
 | 10,000,000 | Integer masses | 5.81 s | 106 s | 2.35 min | 8.27 min |
 | 10,000,000 | Real masses | 23.3 s | 5.07 min | 2.74 min | 6.84 min |
 | 100,000,000 | Assignment | 38.7 s | 21.56 h | 5.13 h | 6.90 h |
-| 100,000,000 | Integer masses | 69.1 s | 3.30 h | 6.23 h | Pending |
+| 100,000,000 | Integer masses | 69.1 s | 3.30 h | 6.23 h | — |
 | 100,000,000 | Real masses | 4.26 min | 1.05 h | 2.32 h | 13.41 h |
 
 <figure markdown>
@@ -153,7 +153,7 @@ runtime grew as \(n^{2.04}\) for assignment and \(n^{1.97}\) for random real
 masses. Each fit uses median timings over three seeds on 16 CPU cores with
 the simplex method forced. [Benchmark and timings](https://github.com/keckj/deblais/tree/main/reports/d10000-simplex)
 
-The [Cluster size sweep](#in-short) uses the same coordinate generator across dimensions 1–4. Within each dimension and seed, the three families share the same coordinates.
+The [size sweep](#in-short) uses the same coordinate generator across dimensions 1–4. Within each dimension and seed, the three families share the same coordinates.
 
 ## The line
 

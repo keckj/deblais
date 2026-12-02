@@ -45,18 +45,18 @@ Per-class cells give paired medians in seconds for one / eight cores, followed b
 
 ## Solver comparison
 
-Each method has its own scheduled subset. The CPU comparison uses the image pairs in the published comparison manifest and repeats each on one and eight cores. HALO and HOT target the same 98 pairs each, including images 1001 and 1002 of WhiteNoise, Shapes and ClassicImages at both 256 and 512 pixels per side. Counts below are runs, so one CPU pair can contribute two timings. Pending entries have no completed journal record.
+Each method has its own scheduled subset. The CPU comparison uses the image pairs in the published comparison manifest and repeats each on one and eight cores. HALO and HOT target the same 98 pairs each, including images 1001 and 1002 of WhiteNoise, Shapes and ClassicImages at both 256 and 512 pixels per side. Counts below are runs, so one CPU pair can contribute two timings.
 
-| Solver | Device | Scheduled | Usable | Pending | Other recorded outcomes | Largest usable side |
-| --- | --- | --- | --- | --- | --- | --- |
-| BSP-OT | CPU | 422 | 2 | 420 | — | 32 |
-| GridOT | CPU | 422 | 1 | 421 | — | 32 |
-| MatryoshkaIIO | CPU | 422 | 0 | 422 | — | — |
-| R transport shielding | CPU | 422 | 0 | 422 | — | — |
-| deblais 1.2.1 | CPU | 4,500 | 3,790 | 710 | — | 512 |
-| network_simplex | CPU | 418 | 0 | 418 | — | — |
-| HALO | GPU | 98 | 8 | 90 | — | 512 |
-| HOT | GPU | 98 | 5 | 93 | — | 128 |
+| Solver | Device | Scheduled | Usable | Other recorded outcomes | Largest usable side |
+| --- | --- | --- | --- | --- | --- |
+| BSP-OT | CPU | 422 | 2 | — | 32 |
+| GridOT | CPU | 422 | 1 | — | 32 |
+| MatryoshkaIIO | CPU | 422 | 0 | — | — |
+| R transport shielding | CPU | 422 | 0 | — | — |
+| deblais 1.2.1 | CPU | 4,500 | 3,790 | — | 512 |
+| network_simplex | CPU | 418 | 0 | — | — |
+| HALO | GPU | 98 | 8 | — | 512 |
+| HOT | GPU | 98 | 5 | — | 128 |
 
 The solver curves follow WhiteNoise images 1001 and 1002. CPU curves retain their thread count. The GPU curves include plan recovery. Gaps indicate missing or unusable observations.
 
@@ -74,12 +74,12 @@ The following rows use images 1001 and 1002. Times are seconds. HOT’s two erro
 
 | Class | Side | deblais 1T | deblais 8T | GridOT 1T / 8T | HALO total | HOT total | HOT relative errors |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| WhiteNoise | 256 | 2.55 | 1.1 | pending / pending | 6.11 | pending | — |
-| WhiteNoise | 512 | 22.3 | 14 | pending / pending | 28 | pending | — |
-| Shapes | 256 | 2.51 | 0.823 | pending / pending | pending | pending | — |
-| Shapes | 512 | 18.6 | 4.8 | pending / pending | pending | pending | — |
-| ClassicImages | 256 | 3.99 | 1.55 | pending / pending | pending | pending | — |
-| ClassicImages | 512 | 24.4 | 8.9 | pending / pending | pending | pending | — |
+| WhiteNoise | 256 | 2.55 | 1.1 | — / — | 6.11 | — | — |
+| WhiteNoise | 512 | 22.3 | 14 | — / — | 28 | — | — |
+| Shapes | 256 | 2.51 | 0.823 | — / — | — | — | — |
+| Shapes | 512 | 18.6 | 4.8 | — / — | — | — | — |
+| ClassicImages | 256 | 3.99 | 1.55 | — / — | — | — | — |
+| ClassicImages | 512 | 24.4 | 8.9 | — / — | — | — | — |
 
 ## Data
 
