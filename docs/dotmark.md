@@ -2,7 +2,7 @@
 
 DOTmark contains ten classes of ten grayscale images. All 45 unordered pairs in each class are available at 32, 64, 128, 256 and 512 pixels per side, giving 450 problems per resolution and 2,250 overall. [Schrieber, Schuhmacher and Gottschlich](https://arxiv.org/abs/1610.03368)
 
-deblais 1.2.1 runs on one and eight physical cores of the Intel Core i7-9700K in Workstation. The December 2 Workstation run has recorded 3,620 of 4,500 runs. Both core counts returned validated optimal plans on 1,810 of 2,250 pairs. At 512 × 512 the median across 10 matched pairs is 23.4 s on one core and 8.16 s on eight.
+deblais 1.2.1 runs on one and eight physical cores of the Intel Core i7-9700K in Workstation. The December 2 Workstation run has recorded 3,790 of 4,500 runs. Both core counts returned validated optimal plans on 1,895 of 2,250 pairs. At 512 × 512 the median across 95 matched pairs is 23 s on one core and 8.48 s on eight.
 
 ## Protocol
 
@@ -20,7 +20,7 @@ The table uses pairs with validated plans on both core counts to calculate the t
 | 64 × 64 | 450 | 450 | 450 | 450 | 0.118 | 0.08 | 1.42 |
 | 128 × 128 | 450 | 450 | 450 | 450 | 0.613 | 0.269 | 2.18 |
 | 256 × 256 | 450 | 450 | 450 | 450 | 3.52 | 1.27 | 2.69 |
-| 512 × 512 | 450 | 10 | 10 | 10 | 23.4 | 8.16 | 3.1 |
+| 512 × 512 | 450 | 95 | 95 | 95 | 23 | 8.48 | 2.94 |
 
 ![Wall times of deblais on one and eight CPU cores](perf/dotmark-deblais-light.png#only-light)
 ![Wall times of deblais on one and eight CPU cores](perf/dotmark-deblais-dark.png#only-dark)
@@ -29,16 +29,16 @@ Per-class cells give paired medians in seconds for one / eight cores, followed b
 
 | Class | 32² | 64² | 128² | 256² | 512² |
 | --- | --- | --- | --- | --- | --- |
-| CauchyDensity | 0.0214 / 0.0222 (45) | 0.134 / 0.0946 (45) | 0.654 / 0.272 (45) | 3.99 / 1.48 (45) | 29.3 / 8.2 (1) |
-| ClassicImages | 0.0185 / 0.0186 (45) | 0.118 / 0.0809 (45) | 0.596 / 0.27 (45) | 3.47 / 1.22 (45) | 24.4 / 8.9 (1) |
-| GRFmoderate | 0.0194 / 0.0198 (45) | 0.122 / 0.0823 (45) | 0.631 / 0.276 (45) | 3.52 / 1.27 (45) | 21.8 / 6.28 (1) |
-| GRFrough | 0.0157 / 0.0163 (45) | 0.103 / 0.0728 (45) | 0.568 / 0.269 (45) | 3.14 / 1.17 (45) | 17.7 / 5.61 (1) |
-| GRFsmooth | 0.0214 / 0.0221 (45) | 0.131 / 0.0874 (45) | 0.664 / 0.287 (45) | 3.87 / 1.41 (45) | 24.7 / 8.13 (1) |
-| LogGRF | 0.0236 / 0.0241 (45) | 0.136 / 0.0917 (45) | 0.724 / 0.337 (45) | 4.11 / 1.49 (45) | 28.6 / 10.2 (1) |
-| LogitGRF | 0.0214 / 0.0221 (45) | 0.132 / 0.0894 (45) | 0.69 / 0.304 (45) | 4.33 / 1.63 (45) | 26 / 8.85 (1) |
-| MicroscopyImages | 0.0163 / 0.017 (45) | 0.048 / 0.0476 (45) | 0.355 / 0.201 (45) | 2.15 / 0.787 (45) | 12.8 / 3.88 (1) |
-| Shapes | 0.00988 / 0.0102 (45) | 0.0657 / 0.0561 (45) | 0.343 / 0.172 (45) | 2.14 / 0.831 (45) | 18.6 / 4.8 (1) |
-| WhiteNoise | 0.013 / 0.0133 (45) | 0.0802 / 0.0556 (45) | 0.42 / 0.221 (45) | 2.52 / 1.09 (45) | 22.3 / 14 (1) |
+| CauchyDensity | 0.0214 / 0.0222 (45) | 0.134 / 0.0946 (45) | 0.654 / 0.272 (45) | 3.99 / 1.48 (45) | 31.5 / 11.6 (10) |
+| ClassicImages | 0.0185 / 0.0186 (45) | 0.118 / 0.0809 (45) | 0.596 / 0.27 (45) | 3.47 / 1.22 (45) | 22.5 / 7.4 (10) |
+| GRFmoderate | 0.0194 / 0.0198 (45) | 0.122 / 0.0823 (45) | 0.631 / 0.276 (45) | 3.52 / 1.27 (45) | 21.8 / 7.61 (10) |
+| GRFrough | 0.0157 / 0.0163 (45) | 0.103 / 0.0728 (45) | 0.568 / 0.269 (45) | 3.14 / 1.17 (45) | 18.9 / 7.15 (10) |
+| GRFsmooth | 0.0214 / 0.0221 (45) | 0.131 / 0.0874 (45) | 0.664 / 0.287 (45) | 3.87 / 1.41 (45) | 24.4 / 8.32 (10) |
+| LogGRF | 0.0236 / 0.0241 (45) | 0.136 / 0.0917 (45) | 0.724 / 0.337 (45) | 4.11 / 1.49 (45) | 30.3 / 10.2 (9) |
+| LogitGRF | 0.0214 / 0.0221 (45) | 0.132 / 0.0894 (45) | 0.69 / 0.304 (45) | 4.33 / 1.63 (45) | 27.7 / 8.77 (9) |
+| MicroscopyImages | 0.0163 / 0.017 (45) | 0.048 / 0.0476 (45) | 0.355 / 0.201 (45) | 2.15 / 0.787 (45) | 13.5 / 4.56 (9) |
+| Shapes | 0.00988 / 0.0102 (45) | 0.0657 / 0.0561 (45) | 0.343 / 0.172 (45) | 2.14 / 0.831 (45) | 18.3 / 5.57 (9) |
+| WhiteNoise | 0.013 / 0.0133 (45) | 0.0802 / 0.0556 (45) | 0.42 / 0.221 (45) | 2.52 / 1.09 (45) | 22.3 / 13.2 (9) |
 
 ![Time distributions by image class and resolution](perf/dotmark-classes-light.png#only-light)
 ![Time distributions by image class and resolution](perf/dotmark-classes-dark.png#only-dark)
@@ -53,7 +53,7 @@ Each method has its own scheduled subset. The CPU comparison uses the image pair
 | GridOT | CPU | 422 | 1 | 421 | — | 32 |
 | MatryoshkaIIO | CPU | 422 | 0 | 422 | — | — |
 | R transport shielding | CPU | 422 | 0 | 422 | — | — |
-| deblais 1.2.1 | CPU | 4,500 | 3,620 | 880 | — | 512 |
+| deblais 1.2.1 | CPU | 4,500 | 3,790 | 710 | — | 512 |
 | network_simplex | CPU | 418 | 0 | 418 | — | — |
 | HALO | GPU | 98 | 8 | 90 | — | 512 |
 | HOT | GPU | 98 | 5 | 93 | — | 128 |

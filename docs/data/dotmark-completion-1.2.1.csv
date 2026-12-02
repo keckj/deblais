@@ -47,8 +47,8 @@ cpu,deblais 1.2.1,128,1,450,450,450
 cpu,deblais 1.2.1,128,8,450,450,450
 cpu,deblais 1.2.1,256,1,450,450,450
 cpu,deblais 1.2.1,256,8,450,450,450
-cpu,deblais 1.2.1,512,1,450,10,10
-cpu,deblais 1.2.1,512,8,450,10,10
+cpu,deblais 1.2.1,512,1,450,95,95
+cpu,deblais 1.2.1,512,8,450,95,95
 cpu,network_simplex,32,1,192,0,0
 cpu,network_simplex,32,8,192,0,0
 cpu,network_simplex,64,1,4,0,0
