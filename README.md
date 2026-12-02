@@ -59,9 +59,9 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   result means the solver could not establish optimality at working
   precision. In C++, `deblais::certify` independently checks a geometric
   plan and its dual potentials.
-- **Fast.** At 100,000 points per cloud in the original comparison, deblais took
-  3.1 s on one thread and network_simplex took 1,385 s (about 450×). The [performance guide](https://keckj.github.io/deblais/performance/)
-  shows how runtime changes with point count, mass type and geometry.
+- **Fast.** At 100,000 points per cloud on one Cluster core, deblais 1.2.1 took
+  3.24 s on the upstream test case. The archived network_simplex run took
+  1,385 s (427× as long). [Performance guide](https://keckj.github.io/deblais/performance/)
 - **Large problems.** The geometric solver uses linear memory. An explicit
   float64 cost matrix for a million points per side takes 8 TB.
 - **Automatic.** `method="auto"` picks the algorithm from the dimension, the
@@ -259,22 +259,22 @@ The default relative tolerance is `1e-9`. [Certificate diagnostics](https://keck
 
 ## Performance
 
-The original Cluster benchmark compares deblais with [network_simplex](https://github.com/nbonneel/network_simplex)
-on its 2D test case, with identical source and target locations and independent random masses.
-Both solvers ran on the same dual-socket AMD EPYC 9655 node.
+The figure compares deblais 1.2.1 with the original Cluster timings for network_simplex on its 2D test case. Both use the same point locations, seed and random masses on dual-socket AMD EPYC 9655 nodes. The reference series ends at 100,000 points per cloud. At 100 million, deblais took 4.12 h on 16 threads. [Historical network_simplex timings](docs/data/network-simplex-cluster-2026-11-28.csv) · [deblais 1.2.1 timings](docs/data/point-clouds-1.2.1.csv)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/comparison-dark.png">
   <img alt="Time of network_simplex and deblais against the number of points, log-log scale" src="docs/perf/comparison-light.png">
 </picture>
 
-| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | deblais, 1 thread | deblais, 16 threads |
+| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | deblais 1.2.1, 1 thread | deblais 1.2.1, 16 threads |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 000 | 0.039 s | 0.091 s | 0.016 s | 0.012 s |
-| 10 000 | 4.4 s | 3.4 s | 0.21 s | 0.092 s |
-| 100 000 | 1 385 s | 658 s | 3.1 s | 0.72 s |
-| 1 000 000 | | | 47 s | 8.4 s |
-| 10 000 000 | | | 683 s | 147 s |
+| 1,000 | 0.039 s | 0.091 s | 0.0389 s | 0.0128 s |
+| 10,000 | 4.37 s | 3.37 s | 0.212 s | 0.0829 s |
+| 100,000 | 1,385.301 s | 658 s | 3.24 s | 0.635 s |
+| 1,000,000 | — | — | 89.7 s | 48.8 s |
+| 10,000,000 | — | — | 1,198.447 s | 631 s |
+| 50,000,000 | — | — | 2.71 h | 1.10 h |
+| 100,000,000 | — | — | Pending | 4.12 h |
 
 The four panels below show the deblais 1.2.1 campaign on Cluster. Each run uses two independent clouds drawn uniformly in the unit cube, with 192 pinned cores. Purple denotes balanced integer masses. Each point shows the median across the scheduled seeds. At 100 million points there is one seed per case.
 
