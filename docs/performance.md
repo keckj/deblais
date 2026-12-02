@@ -1,6 +1,6 @@
 # Performance
 
-The deblais 1.2.1 campaign on Kraken has returned 298 of 300 size-sweep timings and 31 of 32 deblais timings for the comparison with network_simplex. Every completed deblais run reported an optimal plan. The three remaining cases have 100 million points per cloud. The December CSV also records the solver statuses from a separate rerun of network_simplex. [Per-run data](data/point-clouds-1.2.1.csv)
+The deblais 1.2.1 campaign on Kraken has returned 299 of 300 size-sweep timings and 31 of 32 deblais timings for the comparison with network_simplex. Every completed deblais run reported an optimal plan. The two remaining cases have 100 million points per cloud. The December CSV also records the solver statuses from a separate rerun of network_simplex. [Per-run data](data/point-clouds-1.2.1.csv)
 
 !!! warning "The geometry of the clouds matters as much as their size"
     Unless stated otherwise, the points are drawn uniformly in a cube: the
@@ -78,12 +78,12 @@ done
 
 ## In short
 
-Each exponent is the slope of log wall time against log point count for one family, using the median at each completed size from 100,000 through 100 million points. The 2D assignment and 4D integer masses series end at 30 million points.
+Each exponent is the slope of log wall time against log point count for one family, using the median at each completed size from 100,000 through 100 million points. The 4D integer masses series ends at 30 million points.
 
 | Dimension | Assignment exponent | Integer masses exponent | Real masses exponent |
 | --- | ---: | ---: | ---: |
 | 1 | 1.09 | 1.12 | 1.06 |
-| 2 | 1.41 | 1.30 | 1.26 |
+| 2 | 1.59 | 1.30 | 1.26 |
 | 3 | 1.40 | 1.25 | 1.21 |
 | 4 | 1.46 | 1.07 | 1.21 |
 
@@ -98,7 +98,7 @@ Each exponent is the slope of log wall time against log point count for one fami
 | 10,000,000 | Assignment | 3.18 s | 7.95 min | 117 s | 4.64 min |
 | 10,000,000 | Integer masses | 5.81 s | 106 s | 2.35 min | 8.27 min |
 | 10,000,000 | Real masses | 23.3 s | 5.07 min | 2.74 min | 6.84 min |
-| 100,000,000 | Assignment | 38.7 s | Pending | 5.13 h | 6.90 h |
+| 100,000,000 | Assignment | 38.7 s | 21.56 h | 5.13 h | 6.90 h |
 | 100,000,000 | Integer masses | 69.1 s | 3.30 h | 6.23 h | Pending |
 | 100,000,000 | Real masses | 4.26 min | 1.05 h | 2.32 h | 13.41 h |
 
