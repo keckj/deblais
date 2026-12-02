@@ -6,13 +6,13 @@ deblais 1.2.1 runs on one and eight physical cores of the Intel Core i7-9700K in
 
 ## Protocol
 
-The CPU and GPU workers take turns on Workstation. The CPU runs are pinned to one or eight distinct cores. HALO and HOT use the NVIDIA GeForce RTX 5090. The official integer counts are normalized to unit mass and the transport cost is squared Euclidean distance on a grid with spacing 1/n.
+The December 2 rerun measures deblais on Workstation, one solve at a time. The comparison timings come from the earlier Workstation campaign. The CPU runs are pinned to one or eight distinct cores. HALO and HOT use the NVIDIA GeForce RTX 5090. The official integer counts are normalized to unit mass and the transport cost is squared Euclidean distance on a grid with spacing 1/n.
 
-The 1.2.1 wheel runs `deblais.solve_grid(a, b, spacing=1/n, threads=t)` in automatic mode, including empty pixels. CPU wall times cover the solve call. For external CPU programs the measured interval includes process startup and writing the plan. Each result records its marginals and the cost reconstructed from its arcs. R transport can redistribute rounding residuals across pixels when converting the input to integer weights. Its shielding runs use R seed 1 at both thread counts. Marginal errors use the original images. deblais timings require optimal solver status, zero negative mass and maximum marginal error at most 5 × 10⁻¹⁴.
+The 1.2.1 wheel runs `deblais.solve_grid(a, b, spacing=1/n, threads=t)` in automatic mode, including empty pixels. CPU wall times cover the solve call. For external CPU programs the measured interval includes process startup and writing the plan. Each result records its marginal errors and the cost reconstructed from its arcs. For deblais, this cost must also agree with the reported cost to relative tolerance 10⁻¹⁰ or absolute tolerance 10⁻¹⁵. R transport can redistribute rounding residuals across pixels when converting the input to integer weights. Its shielding runs use R seed 1 at both thread counts. Marginal errors use the original images. deblais timings require optimal solver status, zero negative mass and maximum marginal error at most 5 × 10⁻¹⁴.
 
 ## Paired CPU timings
 
-Both medians and the median per-pair speedup use only the intersection of validated runs on one and eight cores. An em dash marks an empty comparison. The first figure shows ten measured timings for WhiteNoise images 1001 and 1002, one at each resolution and thread count. Each blue circle is a one-core run and each orange square an eight-core run.
+The table uses pairs with validated plans on both core counts to calculate the two medians and the median per-pair speedup. The plot shows each validated timing, including pairs with only one timing available. Blue circles mark one-core solves and orange squares mark eight-core solves. The lines connect the median at each resolution for each core count.
 
 | Resolution | Target pairs | Valid 1T | Valid 8T | Matched pairs | Median 1T (s) | Median 8T (s) | Median 1T/8T |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ Both medians and the median per-pair speedup use only the intersection of valida
 ![Wall times of deblais on one and eight CPU cores](perf/dotmark-deblais-light.png#only-light)
 ![Wall times of deblais on one and eight CPU cores](perf/dotmark-deblais-dark.png#only-dark)
 
-Per-class cells give paired medians in seconds for one / eight cores, followed by the number of matched pairs out of 45. Each class panel shows a box plot when several timings are available and a point for a single timing. Empty rows mark classes awaiting results.
+Per-class cells give paired medians in seconds for one / eight cores, followed by the number of matched pairs out of 45. Each class panel shows a box plot when several timings are available and a point for a single timing.
 
 | Class | 32² | 64² | 128² | 256² | 512² |
 | --- | --- | --- | --- | --- | --- |
@@ -90,4 +90,4 @@ The following rows use images 1001 and 1002. Times are seconds. HOT’s two erro
 - [WhiteNoise comparison rows, including missing results](data/dotmark-whitenoise-1.2.1.csv)
 - [Class medians over all available runs at each thread count](data/dotmark-class-medians-1.2.1.csv)
 
-Run `python reports/benchmarks-1.2.1/figures.py --series dotmark` from the repository root to redraw the figures from the CSVs with pandas and Matplotlib. The raw files identify the class, image numbers, grid size, hardware, thread count and outcome of each case. `cost` is the coupling cost. For HOT, `reported_pixel_cost` is the original optimizer output and `reported_cost` is its conversion to grid units. The reference source, marginal errors and failure detail remain attached to each row.
+Run `python reports/benchmarks-1.2.1/refresh_dotmark.py RESULTS` at the repository root to rebuild the tables, figures and coverage counts from the Workstation per-run JSON directory. Run `python reports/benchmarks-1.2.1/figures.py --series dotmark` from the repository root to redraw the figures from the CSVs with pandas and Matplotlib. The raw files identify the class, image numbers, grid size, hardware, thread count and outcome of each case. `cost` is the coupling cost. For HOT, `reported_pixel_cost` is the original optimizer output and `reported_cost` is its conversion to grid units. The reference source, marginal errors and failure detail remain attached to each row.

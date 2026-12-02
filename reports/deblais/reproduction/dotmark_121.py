@@ -1,6 +1,5 @@
 """Reproduce the dated Workstation comparison from the published CSVs and archived reference."""
 import csv
-import json
 from pathlib import Path
 
 import matplotlib
@@ -8,19 +7,14 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 paper = Path(__file__).resolve().parents[1]
-data = paper.parents[1] / "docs" / "data"
-with (data / "dotmark-cpu-1.2.1.csv").open() as f:
-    cpu = list(csv.DictReader(f))
-with (data / "dotmark-gpu-1.2.1.csv").open() as f:
-    gpu = list(csv.DictReader(f))
-references = {}
-for line in (paper.parent / "dotmark/gpu/measurements.jsonl").read_text().splitlines():
-    r = json.loads(line)
-    if r["method"] == "reference" and r["group"] == "WhiteNoise" and (r["first"], r["second"]) == (1001, 1002):
-        assert r["outcome"] == "returned" and r["status"] == "optimal"
-        references[r["n"]] = r
+data = Path(__file__).resolve().parent
+with (data / "dotmark_121_whitenoise.csv").open() as f:
+    measurements = list(csv.DictReader(f))
+with (data / "dotmark_121_reference.csv").open() as f:
+    references = {int(r["n"]): {k: float(r[k]) for k in ("cost", "lower")}
+                  for r in csv.DictReader(f)}
 
-ours = [r for r in cpu if r["method"] == "deblais" and r["usable"] == "True"]
+ours = [r for r in measurements if r["method"] == "deblais"]
 assert len(ours) == 10 and all((r["class"], r["first"], r["second"]) == ("WhiteNoise", "1001", "1002") for r in ours)
 widths = []
 for r in sorted(ours, key=lambda row: (int(row["n"]), int(row["threads"]))):
@@ -36,7 +30,7 @@ styles = [("deblais", "1", "deblais, 1 core", "#155d55", "o"),
           ("halo", "", "HALO", "#a22c36", "*"), ("hot", "", "HOT", "#63528c", "s")]
 for side, ax in zip((128, 512), panels):
     for method, threads, label, colour, marker in styles:
-        rows = [r for r in cpu + gpu if r["method"] == method and r["threads"] == threads
+        rows = [r for r in measurements if r["method"] == method and r["threads"] == threads
                 and r["class"] == "WhiteNoise" and (r["first"], r["second"]) == ("1001", "1002")
                 and int(r["n"]) == side and r["usable"] == "True"]
         if not rows:
