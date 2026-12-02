@@ -59,8 +59,8 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   result means the solver could not establish optimality at working
   precision. In C++, `deblais::certify` independently checks a geometric
   plan and its dual potentials.
-- **Fast.** On the original network simplex benchmark at 20,000 points per cloud,
-  deblais was 41× faster on one thread and 85× on 16. The [performance guide](https://keckj.github.io/deblais/performance/)
+- **Fast.** At 100,000 points per cloud in the original comparison, deblais took
+  3.1 s on one thread and network_simplex took 1,385 s (about 450×). The [performance guide](https://keckj.github.io/deblais/performance/)
   shows how runtime changes with point count, mass type and geometry.
 - **Large problems.** The geometric solver uses linear memory. An explicit
   float64 cost matrix for a million points per side takes 8 TB.
@@ -259,9 +259,9 @@ The default relative tolerance is `1e-9`. [Certificate diagnostics](https://keck
 
 ## Performance
 
-The following point-cloud timings use deblais 1.2.1 on Kraken nodes with two AMD EPYC 9655 processors each.
-
-The first figure compares deblais with [network_simplex](https://github.com/nbonneel/network_simplex) on its own 2D test case, with identical source and target locations and independent random masses. At 20,000 points per cloud, the largest size where both solvers reported an optimum, deblais was 41× faster on one thread and 85× on 16. At 100,000 points the reference solver returned `INFEASIBLE` on both thread counts.
+The original Kraken benchmark compares deblais with [network_simplex](https://github.com/nbonneel/network_simplex)
+on its 2D test case, with identical source and target locations and independent random masses.
+Both solvers ran on the same dual-socket AMD EPYC 9655 node.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/comparison-dark.png">
@@ -269,13 +269,14 @@ The first figure compares deblais with [network_simplex](https://github.com/nbon
 </picture>
 
 | Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | deblais, 1 thread | deblais, 16 threads |
-| --- | ---: | ---: | ---: | ---: |
-| 20,000 | 18.7 s | 14.3 s | 0.456 s | 0.169 s |
-| 100,000 | Infeasible | Infeasible | 3.24 s | 0.635 s |
-| 1,000,000 | — | — | 89.7 s | 48.8 s |
-| 100,000,000 | — | — | Pending | 4.12 h |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 000 | 0.039 s | 0.091 s | 0.016 s | 0.012 s |
+| 10 000 | 4.4 s | 3.4 s | 0.21 s | 0.092 s |
+| 100 000 | 1 385 s | 658 s | 3.1 s | 0.72 s |
+| 1 000 000 | | | 47 s | 8.4 s |
+| 10 000 000 | | | 683 s | 147 s |
 
-The four panels below use two independent clouds drawn uniformly in the unit cube, with 192 pinned cores. Purple denotes balanced integer masses. Each point shows the median across the scheduled seeds. At 100 million points there is one seed per case.
+The four panels below show the deblais 1.2.1 campaign on Kraken. Each run uses two independent clouds drawn uniformly in the unit cube, with 192 pinned cores. Purple denotes balanced integer masses. Each point shows the median across the scheduled seeds. At 100 million points there is one seed per case.
 
 | Points per cloud | Masses | 1D | 2D | 3D | 4D |
 | --- | ---: | ---: | ---: | ---: | ---: |

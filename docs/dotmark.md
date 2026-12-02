@@ -12,7 +12,7 @@ The 1.2.1 wheel runs `deblais.solve_grid(a, b, spacing=1/n, threads=t)` in autom
 
 ## Paired CPU timings
 
-Both medians and the median per-pair speedup use only the intersection of validated runs on one and eight cores. An em dash marks an empty comparison. The first figure shows every validated run, including pairs with only one thread count available.
+Both medians and the median per-pair speedup use only the intersection of validated runs on one and eight cores. An em dash marks an empty comparison. The first figure shows ten measured timings for WhiteNoise images 1001 and 1002, one at each resolution and thread count. Each blue circle is a one-core run and each orange square an eight-core run.
 
 | Resolution | Target pairs | Valid 1T | Valid 8T | Matched pairs | Median 1T (s) | Median 8T (s) | Median 1T/8T |
 | --- | --- | --- | --- | --- | --- | --- | --- |
