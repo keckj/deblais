@@ -130,7 +130,7 @@ def update_text(path, data):
             & (ends.threads == threads)
         ]
         if match.empty:
-            return "Pending"
+            return "—"
         row = match.iloc[0]
         if row.status != "ok":
             return row.solver_status.capitalize()
@@ -167,7 +167,7 @@ def update_text(path, data):
         timings = [
             f"{value} on {threads}"
             for value, threads in ((one, "one thread"), (sixteen, "16 threads"))
-            if value not in ("Pending", "Stalled", "Error")
+            if value not in ("—", "Stalled", "Error")
         ]
         substitute(
             r"At 100 million, deblais took [^\n]+?\.(?= \[Historical)",
@@ -185,16 +185,6 @@ def update_text(path, data):
             + extent,
         )
     else:
-        count = 332 - len(cloud) - len(same)
-        words = ["", "one", "two", "three", "four"]
-        pending = ""
-        if count:
-            pending = (
-                " The remaining case has"
-                if count == 1
-                else f" The {words[count]} remaining cases have"
-            )
-            pending += " 100 million points per cloud."
         failed = (cloud.status != "ok").sum() + (same.status != "ok").sum()
         status = "Every completed deblais run reported an optimal plan."
         noun = "timings"
@@ -203,9 +193,9 @@ def update_text(path, data):
             status = f"{failed} deblais {runs} did not return an optimal plan."
             noun = "outcomes"
         substitute(
-            r"^The deblais 1\.2\.1 campaign on Kraken .*?(?= The December CSV)",
-            f"The deblais 1.2.1 campaign on Kraken has returned {len(cloud)} of 300 size-sweep {noun} and "
-            f"{len(same)} of 32 deblais {noun} for the comparison with network_simplex. {status}{pending}",
+            r"^The deblais 1\.2\.1 campaign .*?(?= The December CSV)",
+            f"The deblais 1.2.1 campaign measured {len(cloud)} size-sweep {noun} and "
+            f"{len(same)} deblais {noun} for the comparison with network_simplex. {status}",
         )
         for dim in range(1, 5):
             prefix = f"| {dim} | "

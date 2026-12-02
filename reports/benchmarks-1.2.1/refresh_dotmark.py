@@ -197,6 +197,8 @@ def elapsed(case_data, method, t=None):
     if sel.empty:
         return "outside subset"
     record = sel.iloc[0]
+    if record.status == "pending":
+        return "—"
     return (
         number(record.wall_seconds)
         if record.usable
@@ -282,7 +284,6 @@ def documents(data):
                 device.upper(),
                 f"{group.scheduled.sum():,}",
                 f"{group.usable.sum():,}",
-                f"{group.status.eq('pending').sum():,}",
                 ", ".join(
                     f"{count:,} {status}" for status, count in sorted(skipped.items())
                 )
