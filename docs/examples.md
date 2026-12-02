@@ -134,3 +134,15 @@ python examples/generative.py --data word --word OT --batch 8192 --steps 5000
 The largest example has its own page: [ten million grains of sand moved from
 the streets of Paris to the streets of London](paris-london.md), with an
 interactive viewer.
+
+## From the Earth to a galaxy
+
+[One million night lights of the Earth flow, in 3D, into a spiral
+galaxy](earth-galaxy.md): an exact assignment of \(10^6\) points in three
+dimensions, with an interactive viewer.
+
+## Light show
+
+[Ten thousand drones draw seven figures over a lake](drone-show.md): each
+change of figure is an optimal assignment, and the optimality alone keeps any
+two drones at least half the spacing of a figure apart.
