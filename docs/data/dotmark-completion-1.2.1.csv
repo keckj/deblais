@@ -39,12 +39,12 @@ cpu,R transport shielding,256,1,5,0,0
 cpu,R transport shielding,256,8,5,0,0
 cpu,R transport shielding,512,1,5,0,0
 cpu,R transport shielding,512,8,5,0,0
-cpu,deblais 1.2.1,32,1,450,1,1
-cpu,deblais 1.2.1,32,8,450,1,1
-cpu,deblais 1.2.1,64,1,450,1,1
-cpu,deblais 1.2.1,64,8,450,1,1
-cpu,deblais 1.2.1,128,1,450,1,1
-cpu,deblais 1.2.1,128,8,450,1,1
+cpu,deblais 1.2.1,32,1,450,450,450
+cpu,deblais 1.2.1,32,8,450,450,450
+cpu,deblais 1.2.1,64,1,450,450,450
+cpu,deblais 1.2.1,64,8,450,450,450
+cpu,deblais 1.2.1,128,1,450,34,34
+cpu,deblais 1.2.1,128,8,450,34,34
 cpu,deblais 1.2.1,256,1,450,1,1
 cpu,deblais 1.2.1,256,8,450,1,1
 cpu,deblais 1.2.1,512,1,450,1,1

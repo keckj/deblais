@@ -68,7 +68,7 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   sizes and the masses. `deblais.tune` times a few solves of your clouds and
   returns the fastest options; run it once for an exponent other than 2
   ([Automatic mode](https://keckj.github.io/deblais/automatic-mode/)).
-- **Images and volumes.** `deblais.solve_grid` takes grids of masses, including empty cells. Both CPU runs returned validated optimal plans on 5 of 2,250 scheduled image pairs. At 512 × 512, the WhiteNoise pair 1001 and 1002 took 23.4 s on one core and 15.1 s on eight. [DOTmark timings](https://keckj.github.io/deblais/dotmark/)
+- **Images and volumes.** `deblais.solve_grid` takes grids of masses, including empty cells. The December 2 Ares run has recorded 1,872 of 4,500 runs. Both core counts returned validated optimal plans on 936 of 2,250 pairs. At 512 × 512 the median across 1 matched pair is 22.3 s on one core and 14 s on eight. [DOTmark timings](https://keckj.github.io/deblais/dotmark/)
 - **C++, NumPy and PyTorch.** Header-only C++17 with no dependency (CMake
   target `deblais::deblais`, or just `-I include`). Tensors go in on any
   device and come back on it. PyTorch can differentiate geometric costs
@@ -319,7 +319,7 @@ these numbers are on the [Performance](https://keckj.github.io/deblais/performan
 
 ### DOTmark
 
-deblais 1.2.1 targets the 2,250 DOTmark image pairs at five resolutions from 32 × 32 to 512 × 512 pixels, with one and eight physical cores of the Intel Core i7-9700K on Ares. Both CPU runs returned validated optimal plans on 5 of 2,250 scheduled image pairs. At 512 × 512, the WhiteNoise pair 1001 and 1002 took 23.4 s on one core and 15.1 s on eight. The comparison covers GridOT, MatryoshkaIIO, R shielding, network_simplex and BSP-OT on CPU, and HALO and HOT on the RTX 5090. [Measurements and coverage](https://keckj.github.io/deblais/dotmark/)
+deblais 1.2.1 targets the 2,250 DOTmark image pairs at five resolutions from 32 × 32 to 512 × 512 pixels, with one and eight physical cores of the Intel Core i7-9700K on Ares. The December 2 Ares run has recorded 1,872 of 4,500 runs. Both core counts returned validated optimal plans on 936 of 2,250 pairs. At 512 × 512 the median across 1 matched pair is 22.3 s on one core and 14 s on eight. The comparison covers GridOT, MatryoshkaIIO, R shielding, network_simplex and BSP-OT on CPU, and HALO and HOT on the RTX 5090. [Measurements and coverage](https://keckj.github.io/deblais/dotmark/)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/dotmark-deblais-dark.png">
