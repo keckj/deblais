@@ -1,0 +1,479 @@
+Referee rounds for the deblais methods manuscript
+
+Each round used two AI reviewers instructed to read as referees specializing
+in computational optimal transport. One was Codex GPT-6.2 Astra at high
+reasoning effort. A second agent invoked Claude Fable 5.2 through Claude
+Code (model ID claude-fable-5-2). Neither reviewer is a human referee.
+
+Round 1 — Methods, attribution and missing controls
+
+The reviewers questioned which ingredients had precedents, which paths
+were implemented, and what would justify a CPU/GPU comparison. Sections
+3 and 4 now identify hierarchical dual screening and coarse mass distribution
+in Gerber and Maggioni and explain the role of a forest in this lift.
+Section 5 separates the weighted reconciliation prototype from production
+solver paths. Section 6 describes opposite auction directions and the
+scope of the price update across stages. The timings cannot establish
+whether direction changes were present in the original measured binary.
+
+We compared the three public initialization paths on the same 4,096-point
+assignment, timed three more default HALO calls at both large sizes, and
+measured an independent exhaustive check of the largest CPU plan. The
+manuscript reports Sinkhorn scalar and dense coupling results separately.
+We checked a reviewer's question about the input identity against the
+asset names, loaders and hashes. The pair is chair_0001 and toilet_0001.
+
+Round 2 — Stopping rules, solver output and reproducibility
+
+The reviewers asked how the GPU settings affected the result, whether the
+auction work could explain final-simplex timings, and what accuracy the
+Sinkhorn number measured. Section 9 identifies the configured stopping rule,
+missing final stop metadata and residuals on return. Section 10 reports
+three calls per size with full GPU pricing and a second stopping criterion
+at 4,096 and 16,384 points. We archived the allocation failure at 65,536.
+We measured the complete initialization paths. The 24 ms after decomposition
+initialization include the four pricing passes, all pivots and output.
+Section 11 distinguishes the exact regularized divergence from the computed
+finite-schedule scalar. The implementation notes and reproduction directory
+identify the sources, timing records, available hashes and independent checks.
+
+Round 3 — Independent checks of the revised claims
+
+Astra judged the revised paper suitable as a methods and single-pair case
+study and asked us to report both types of HALO residual. At 16,384 points
+the full-pricing control reduced dual violation while increasing the largest
+relative marginal error. Fable judged the work suitable as a software methods
+note after minor revision. It asked for precise wording of the failed
+allocation and for clarity that time to a common accuracy remains unmeasured
+even on this pair. Sections 9 and 10 incorporate these changes.
+
+We ran a separate nine-call initialization audit with the same binary hash
+and saved per-call primal and dual objectives, absolute gap, relative marginal
+error and worst dual violation in modelnet_starts_audit.csv. All nine had
+zero marginal error and an absolute objective gap at most 2.78e-17.
+The historical timing table is unchanged. The hashed CPU repeat is reported
+separately so the two CPU sessions remain identifiable.
+
+The comparison covers one released chair-toilet pair. Extending it to the
+30 normalized ModelNet10 pairs in the HALO paper and measuring time to a
+shared accuracy target would require a separate study.
+
+DOTmark revision cycle (eight new rounds, November 2026)
+======================================================
+These are internal AI referee reports and author responses for the English
+methods paper. A Codex GPT-6.2 Astra high reviewer and a second Codex agent
+calling Claude Code (firstParty model ID claude-fable-5-2) reviewed each
+successive revision. The entries below summarize their actual feedback.
+The hexadecimal strings identify the SHA-256 prefixes of the reviewed
+article.tex snapshots. The three rounds above concerned the earlier version.
+
+1. Initial submission, c1b71fc477
+   Astra asked for the full CPU denominator and paired speedups, failure
+   accounting on the common comparator subset, and accuracy beside GPU times.
+   Fable requested narrower attribution of method and speed, per-instance
+   checks, and clear identification of what the solver's status establishes.
+   Response: added the full release campaign and a separate six-instance GPU
+   section. The abstract distinguishes the two studies. We retained the
+   historical ModelNet elapsed-time ratios with their output/residual context.
+
+2. Numerical scope, baa6fa170c
+   Astra identified reuse of three image pairs at two resolutions and requested
+   primal feasibility checks on the six CPU reference calls. Fable asked to
+   bring mixed GPU results into the discussion and distinguish host, version
+   and build. It requested a join between the six CPU timings and the suite.
+   Response: named the sampling unit, added the largest reference marginal
+   residual and negative-mass check, verified all six timing keys in the raw
+   journal and added the full-suite and class-level timing figure.
+
+3. Methods and claims, c4ce5efcc3
+   Astra checked the grid recurrence and requested the actual internal-price
+   dispatch, block fallback and complexity of the independent checker.
+   Fable asked for the hypotheses of the pivot rule and a precise statement
+   of which part of reconciliation is a design choice.
+   Response: specified the separate O(n^3) line scans and O(n^2) envelope
+   transform, restricted the anti-cycling statement, and explained the role
+   of a shared feasible input and the limitations of a restricted fixed point.
+
+4. GPU plan accuracy, 5d563be013
+   Both reviewers raised the single-call, cross-host nature of the grid
+   comparison and distinguished HOT's stopping test from reconstructed-plan
+   accuracy. Astra corrected the upper end of HOT's cost discrepancy range.
+   Fable requested separate HOT solve/recovery timing and a reconstruction
+   control. Response: the table now reports solve and total elapsed time.
+   We compared the actual upstream dense plan with our host reconstruction
+   on the same reduced solution at side 64 for all three pairs. The arrays
+   agreed entrywise. We kept raymapr as the sole DOTmark CPU timing host,
+   following the experimental scope, and explicitly limited the ranking.
+
+5. CPU comparators, f561c84e40
+   Astra asked for the R dense assignment allocation and the distinct timing
+   boundaries of in-memory and file-based solvers. Fable requested per-pair
+   elapsed times and class-specific cost comparisons for randomized BSP-OT.
+   Response: added matched one-thread rows with cost excess, the process
+   address-space limit, and the distinction between runtime failure and a
+   preflight exclusion. Thread allocations and randomized calls are identified.
+
+6. Release and reproduction, 28cdc06f7b
+   Astra regenerated the figure byte-for-byte and identified an auction
+   scanning cap described from a development tree but absent from v1.0.0.
+   Fable requested identification of CPU affinities and the ModelNet sessions.
+   Response: pinned the release source, corrected the auction defaults and
+   work limit, traced the separate timing series, and recorded the release
+   hashes. We added an exact-arithmetic marginal-repair allowance and sent
+   its derivation and numerical use for independent review in round seven.
+
+7. Numerical optimality checks, 1052a29329
+   Astra verified the repair argument on the complete grid graph, the corner
+   distance and all six widths, including the 1.389302e-15 maximum on
+   Shapes at side 512. It requested a label on the old timing revision.
+   Fable checked the trimming proof for arbitrary initial plan mass and
+   approved the distinction between exact-arithmetic bounds and FP64
+   estimates. Response: specified how to couple the deficits (including zero
+   deficit), clarified the lack of outward rounding and identified the
+   older timing files as ModelNet. The reproduction script prints the width.
+
+8. Final editorial read, dca19aaa62
+   Astra recommended acceptance as a methods/software paper and found no
+   further material correction. Fable recommended acceptance and requested
+   that the abstract identify the single observations on different hosts.
+   Response: added that qualification and clarified upper-rounded summaries.
+   Limitations retained: no matched-accuracy timing, six independently
+   dual-checked image instances, one 3D shape pair, incomplete provenance
+   of the original ModelNet binary, floating-point bounds, and no proof of
+   termination for the full numerical pooled implementation.
+
+These recommendations are from the two AI reviewers. No external journal
+submission or human editorial decision is represented by this record.
+
+Software-reference revision, November 2026
+=========================================
+
+Eight additional rounds on the revised English manuscript. Each paired a
+Codex GPT-6.2 Astra reviewer (high reasoning effort) with a separate agent
+invoking first-party Claude Fable 5.2. The identifiers below are SHA-256
+prefixes of the specific LaTeX manuscript submitted at each round.
+
+1. Scope of the software reference, 54c7e64972f7
+Both reviewers asked for a paper anchored in the released software, a clear
+output contract, and fair CPU and GPU comparisons. The title, abstract and
+attribution now identify the software. We retained the hardware question as
+a bounded experiment.
+
+2. Evidence for the GridOT crossover, aecb8e55bb61
+Astra requested the API next to the formulation. Fable could not reconstruct
+the five-class claim from the three-class large-grid table. We added a
+standalone section, a table for the five exact-LP solver families including
+deblais, an elapsed-time figure, and the paired GridOT ratios across the
+five common classes.
+
+3. Exact solvers, failures and representativeness, bcd1bb533a15
+The reviewers asked for the class-selection rule, the numerical meaning of
+exact, and the timing boundaries. The manuscript reports that WhiteNoise is
+the most favourable of the five paired ratios, provides their range at side
+512, identifies the R mass adjustment and labels allocation failures and
+memory-based exclusions. We corrected the rounding of the Bonneel
+measurement and added the first time-versus-accuracy plot.
+
+4. What accuracy on a returned plan means, 80382b70dc54
+Both reviewers queried the numerical reference or the one-dimensional error
+budgets. We changed each dashed step to require the other error to be at
+most 1e-6, identified the same-library reference, its numerical width and
+the agreement with independent GridOT. Captions and methods identify device,
+CPU allocation and the two HOT recovery paths.
+
+5. Current release evidence and package scope, 70bbb454260e
+Astra checked the dimension dispatch and recalculated both joint thresholds.
+Fable requested 1.0.0 measurements for the point-cloud results. We
+documented the Python build dimension, added the grid API example and ran
+the three initializations anew on one pinned raymapr core. The plot and
+table now use those records.
+
+6. Initialization ablation and provenance, a428c6bd96e0
+Both reviewers recalculated the release ablation and asked for tighter
+provenance. We linked the extension fingerprint to DOTmark, named the i7
+records explicitly, added the maximum dual violation, and completed fresh
+release timings and separate checks for all four point-cloud sizes. We added
+the numerical GridOT agreement and the version for the entropic comparison.
+
+7. Cross-check of the full release timing table, fdf99f969e7c
+Both reviewers checked the Core Ultra medians and the 10.63 s largest audit
+separately. Astra identified an imprecise statement about direct
+initialization. Fable asked for clearer version labels, hardware attribution
+for the checked grid references and timing boundaries in the abstract. The
+text now specifies geometric initialization, the dated i7 baseline and the
+GridOT executable boundary.
+
+8. Final scientific and visual proof, bb9cca825240
+Astra recommended acceptance. Fable recommended acceptance with minor
+corrections after examining the complete text, numerical records and
+rendered pages. We scoped the abstract ablation to the chair–toilet pair,
+labelled overlapping floor markers, and specified each HOT recovery and
+validation size. The legend uses thread allocations. The scalar example now
+identifies both hardware sessions and the citation includes the version. The
+complete platform-specific extension fingerprint is in the reproduction
+notes and release audit records. The software citation identifies the source
+by its full Git commit and tagged URL.
+
+The DOTmark competitor points have one observation per configuration.
+The full deblais suite has recorded residuals and solver statuses. The
+independent all-arc reference checks cover selected instances. The 3D
+comparison uses one shape pair. The manuscript citation describes an
+unpublished work and the software citation identifies release 1.0.0.
+
+Post-release revision on integer flows, 30 November 2026
+-------------------------------------------------------
+Astra reviewed the implementation in fd56118 and the 11 paired records,
+then checked the proof and the worked forest in the revised manuscript.
+We made the support argument explicit: each positive integer edge carries
+at least 0.6 units in the perturbed forest. A second agent independently
+checked the branches, numbers and diagram and requested that the automatic
+selection rule be qualified as applying on the simplex path. Its attempted
+first-party call to Claude Fable 5.2 returned HTTP 429 (weekly usage limit);
+this update has no new Fable opinion.
+
+Release 1.1.0 revision on parallel auctions, 30 November 2026
+------------------------------------------------------------
+Astra inspected the tagged auction and outer race, then checked the text
+and numerical table. It identified unsynchronized reads of target prices
+during concurrent bidding. The manuscript describes the per-target commit
+lock and the limit this puts on transferring fixed-price reasoning to the
+parallel implementation. The optional finest-level attempt runs a whole
+auction, which can include multiple epsilon phases.
+A second agent independently checked all nine geometries, the memory ratio,
+the million-point ablation and the diagram. Its attempt to obtain a new
+first-party Claude Fable 5.2 review of the revision returned HTTP 429
+(weekly quota); no Fable review is attributed to this update.
+
+Four rounds with two Astra reviewers, 30 November 2026
+=====================================================
+Both reviewers used Codex GPT-6.2 Astra at high reasoning effort. One
+reviewed optimal transport theory; the other reviewed applied mathematics,
+the tagged C++/Python implementation and measurement provenance. The four
+SHA-256 prefixes identify the LaTeX snapshot submitted at each round.
+
+1. Guarantees and implementation (ea7ccdce1617)
+   Theory: distinguish a physical pivot cycle from an augmented cycle through
+   the artificial root. State which residual is bounded and justify bidding
+   against a lower bound on the second cost. The C++ grid verifier shares an
+   envelope implementation with the pricer. Implementation: demonstrated a
+   false positive on a translated lattice and clarified Hilbert ordering
+   and PyTorch output/derivative semantics. We reproduced the false positive
+   on a 32 by 16 grid using the 1.1.0 headers, added the hand-supplied plan
+   and clarified the scope of each guarantee. The abstract identifies the
+   existing measurements and the pending common-protocol rerun.
+
+2. Forests, fixed points and measurement provenance (39dbcf067c65)
+   Theory: proved the fine support is acyclic for the greedy lift and gave a
+   singleton-cell example in which two-sided reconciliation stalls above the
+   optimum. Implementation: verified the translated-grid result independently
+   and identified the raw L1 journals required for the time-precision plot.
+   We packaged the companion data and scripts, described the measured HOT
+   and HALO paths, and distinguished precomputation of the entropic parameter
+   from the timed 100- and 400-step cooling schedules.
+
+3. Units, objective conventions and comparable configurations (ade47db50012)
+   Theory: specified the physical mass of a flow unit, the DOTmark spacing,
+   and the factor of two on the reported Sinkhorn scalar. At fixed blur,
+   changing the cooling schedule changes numerical error at fixed objective.
+   Implementation: automatic orientation reversed the clouds in 10 of the
+   27 auction-enabled solo observations, versus zero for simplex-only.
+   The table now compares complete policies. The diagram allows cancellation
+   of the losing branch during initialization. The worked dual specifies
+   its additive normalization. The two printed costs were reproduced on
+   release 1.1.0.
+
+4. Final proof and independent reproduction (a669dd5ba5a5)
+   Theory: favourable opinion for a methods manuscript. We changed the
+   entropic comparison caption to specify the explicitly selected one thread.
+   Implementation: recommended acceptance. Independently rebuilt all three
+   DOTmark figures byte-for-byte, checked the ModelNet figure against its
+   upstream assets and reproduced the certificate example with v1.1.0.
+   Both reviewers confirmed that a common-protocol benchmark on 1.1.0 remains
+   future work. These are internal model reviews, not journal decisions.
+
+Patch 1.1.1, four paired reviews on 30 November 2026
+==================================================
+The same two GPT-6.2 Astra reviewers (high reasoning effort) read four
+successive proofs. Their roles were theoretical optimal transport and
+applied mathematics/scientific software. The hashes identify the submitted
+LaTeX source. No common-protocol performance rerun was used in this review.
+
+1. Patch scope (9c8560a20658)
+   Theory reviewed the algebra of the two relative crossing offsets and
+   separated the verified control from general floating-point guarantees.
+   Implementation compiled the old control against both tags and found
+   that its exit status did not check the verifier decision. We updated the
+   software citation and paper, added the two-tag comparison and made the
+   reproducer check exhaustive violation, marginals, objectives and decision.
+
+2. Arithmetic and evidence (122b34498bfb)
+   Theory distinguished the lost unit in the rounded square at 2^40 from
+   an unrepresentable absolute crossing at 2^52. It requested explicit
+   identification of the infeasible dual objective. Implementation compared
+   the CSV in the supplement to the outputs of the two tagged executables;
+   all 16 observations and both exit codes agreed. We incorporated the two
+   numerical examples and added the diagram of equal-height parabolas.
+
+3. Whole-manuscript review (c66ca3fb2238)
+   Theory checked the parabola diagram and requested precise language for
+   the positive support of a basic plan and the conditional local auction
+   error bound. Implementation found a separate intermediate mass issue
+   in the weighted cell shortcut. We reproduced one internal auction
+   (mass 64 on input mass 96) and ran a separate public solve on the same
+   clouds (identity, original mass 96, cost zero). The roadmap and local
+   guarantee are qualified, and the supplement includes the C++ control.
+
+4. Final proof (7c4b46478e4e)
+   Implementation recommended acceptance. From the extracted supplement it
+   reproduced all 16 grid observations, both weighted-cell calls, the three
+   DOTmark figures and a 23-page PDF with the same extracted text.
+   Theory recommended acceptance and asked us to restrict the statement
+   about final simplex marginals to the tested real-flow configuration.
+   We named the flow mode, single thread and min_size=16. Neither reviewer
+   inferred an incorrect public result from the isolated sweep or a timing
+   change from the grid fix. These are internal AI referee opinions.
+
+Weighted-cell correction, 30 November 2026
+-------------------------------------------
+The two returning Codex GPT-6.2 Astra reviewers (high reasoning effort)
+reviewed four successive proofs. One read for optimal transport theory,
+the other for applied mathematics, implementation and reproducibility.
+The parent reproduced the tagged failure and the two post-tag successes
+before sending the first proof. Hashes below identify article.tex.
+
+1. Initial proof (5244f66653c5). Both reviewers distinguished a permutation
+   support from a cell with common atom mass. Section 5 now explains why
+   writing one mass on every output edge requires this extra condition.
+   Section 17 reports the alternating and uniform controls across v1.1.1,
+   the fix 84b1728 and the later 19d4db8. Each public solve starts afresh.
+
+2. Revised proof (20d5869cfed8). Theory requested the explicit incoming
+   feasibility hypothesis for stacking local plans and comparing costs.
+   Implementation reproduced all six records and flagged two page breaks
+   that separated a figure and the end of the control from their context.
+   We stated the hypothesis, condensed the two sections, and cited the CSV.
+
+3. Complete paper and supplement (dc4f987e9d6b). Theory confirmed the
+   conditional local error bound, restricted minimization, and counterexample.
+   Implementation rebuilt the six records from the archived C++ source,
+   the three DOTmark figures and a PDF with the same paginated text.
+   We added a direct link between the eligibility condition and its control.
+
+4. Final proof (be9fb072c07d). Theory recommended submission and found no
+   outstanding mathematical correction. Implementation verified the PDF
+   destination from page 5 to page 19 and checked the final archive against
+   the reproduced sources and records. Both reviews are internal AI opinions.
+   The performance figures retain their original software and hardware.
+
+Adversarial review of guarantees and numerical evidence, 30 November 2026
+------------------------------------------------------------------------
+Four internal Codex GPT-6.2 Astra reviewers at high reasoning effort read
+four proofs. The returning theory and implementation reviewers were joined
+by a mathematical counterexample referee and a numerical benchmark auditor.
+Hashes below identify article.tex at the start of each review round.
+
+1. Initial paper (be9fb072c07d). The counterexample reviewer supplied two
+   feasible suboptimal permutations accepted by the v1.1.1 verifier. We
+   reproduced both and added a tolerance bound and two identity controls.
+   Theory distinguished the bid count from the work spent refreshing lists.
+   The numerical reviewer traced HOT's logged objective and recovered plan
+   to different iterates and traced random marginal adjustment in R shielding.
+   The implementation reviewer found volatile ModelNet PDF metadata and
+   inaccurate instructions for reproducing the initialization CSV schema.
+
+2. Revised proof (292be88cff16). Theory and counterexample reviews verified
+   the weak-duality bound and both examples. The numerical reviewer checked
+   HOT's squared pixel-to-grid conversion against the pinned source and raw
+   JSONL and verified the R package revision. Implementation recompiled the
+   four C++ records and reproduced the ModelNet PDF byte for byte. It asked
+   for an exact reference derived from the arcs and flagged a two-line page.
+
+3. New diagram and pagination (ee748160254a). All four reviewers checked
+   the revised evidence in their areas. The 24-page proof keeps the auction
+   discussion on one page. Figure 14 shows the two numerical scales. Both
+   mathematical readers verified the +8 midpoint and the exact +1 crossed
+   cost. We restored the optional auction wording, defined the permutation
+   on first use and implemented the integer displacement sum in the control.
+
+4. Final proof (47dcae87d173). Each reviewer recommended acceptance within
+   their remit. The implementation and counterexample reviewers independently
+   regenerated the CSV. From the extracted final ZIP the editor reproduced
+   all four external figures byte for byte, all four new certificate records,
+   and the paginated text of the 24-page PDF. The reported historical timings
+   retain their original builds. No common-protocol performance rerun was made.
+
+Release 1.2.1, 1 December 2026
+------------------------------
+Four Codex GPT-6.2 Astra reviewers at high reasoning effort read each of
+four proofs: optimal transport theory, implementation and reproducibility,
+numerical benchmarking, and mathematical counterexamples. These are
+internal AI reviews. The software tag resolves to b0820fa84d9f7ad77c17b9ac593027879cb7520a.
+The benchmark snapshot is a separate commit, e503856704200a0ce1360804af6f16e33ac31858.
+
+1. Initial paper (47dcae87d173). Replayed both previously accepted swaps on
+   the tag. The new row correction rejects the three-site swap at default
+   tolerance. The accumulated gap detects the two-site swap at tolerance
+   zero. The counterexample reviewer supplied an independent two-site
+   transport problem isolating the marginal repair allowance. Theory
+   identified the independent grid checker, ordered grid passes, adaptive
+   final pricing and auction scale changes. Implementation verified the
+   matrix, CSR, callable, JIT and PyTorch distinctions. The numerical reviewer
+   separated the ten new matched observations from the historical campaign.
+
+2. Revised proof (ba34be69e805). Theory asked for equality of the two
+   feasible objectives on supplied routes and explicit axis numbering in
+   pass order. Implementation clarified JIT gradients and archive paths.
+   The numerical reviewer verified the reported-cost agreement criterion.
+   The counterexample reviewer checked all six objective and repair cases
+   and their interpretation. We added a flow diagram and corrected the
+   historical-control paths and PDF layout.
+
+3. New diagram and full manuscript (038f1e557f4e). The repaired coupling's
+   three shipments carry 1, e and 1-e, respectively, and its primal and
+   dual both equal 3. Two reviewers requested that the general trimming
+   argument explicitly assume a nonnegative input. The numerical reviewer
+   identified missing 1.2.1 companion filenames. All were incorporated.
+
+4. Final proof (def0cc203bf9). All four reviewers recommended acceptance
+   within their remit. The editor rebuilt all 16 release-control rows from
+   the extracted supplement with the tagged headers. All five external
+   figures regenerated byte for byte, and the 27-page rebuilt PDF had the
+   same paginated text as the proof. The two campaign CSVs matched e503856.
+   The released CPython wheel also ran the tagged CSR and symbolic examples
+   and the introductory grid example. The paper reports the dated snapshot;
+   no new CPU/GPU performance campaign was run for these reviews.
+
+Release 1.2.1, 2 December 2026 (Cluster snapshot)
+-------------------------------------------------
+Three internal Codex GPT-6.2 Astra reviewers at high reasoning effort
+reviewed four successive proofs. Their areas were optimal transport theory,
+computational OT and benchmark analysis, and independent reproduction.
+
+1. Input proof a54a3231b65d. The reviewers verified the 222 independent-cloud
+   records and six matched comparisons. They asked for all six completed
+   100-million-site results, the four sizes with reference status zero, and
+   the reason floating-point status alone cannot establish infeasibility
+   of the intended unit-mass problem. We added these and a local reproduction
+   recipe for the two shared-site implementations.
+
+2. Proof f47c064696dd. Reviewers checked the auction and dual-repair bounds,
+   matched the benchmark records to the published per-run CSV, and replayed
+   both shared-site calls at 1,000 sites. We stated the normalization condition
+   for the product coupling, distinguished allocated threads from utilization,
+   explained the real-flow dispatch for two integer-input solves, added seed
+   ranges to the timing plot, and bundled the comparison CSV.
+
+3. Proof 37e7e33068a2. The numerical reviewer reproduced both integer mass
+   totals and the historical time-versus-precision thresholds. The theory
+   reviewer corrected the scope of coarse lifting and a BSP-OT call-count
+   ambiguity. The reproducibility reviewer injected a false reference time
+   into a temporary JSON copy and exposed a missing agreement check between
+   the table fields and stdout. We added the check and tightened the plot axes.
+
+4. Final proof e1fbf42dd3f1. All three reviewers recommended acceptance
+   within their remits. The final extracted ZIP reproduced the Cluster PDF
+   byte-for-byte, all six table pairs and the full paginated manuscript text.
+   The altered timing now fails before table output. The editorial replay
+   also reproduced four historical DOTmark/solver figures byte-for-byte and
+   all 16 release-control rows. The large-cloud runs record solver status
+   and objectives; independent certificates for those plans remain open.
