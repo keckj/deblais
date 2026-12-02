@@ -10,10 +10,10 @@ cpu,MatryoshkaIIO,1,pending,211
 cpu,MatryoshkaIIO,8,pending,211
 cpu,R transport shielding,1,pending,211
 cpu,R transport shielding,8,pending,211
-cpu,deblais 1.2.1,1,optimal,1357
-cpu,deblais 1.2.1,1,pending,893
-cpu,deblais 1.2.1,8,optimal,1357
-cpu,deblais 1.2.1,8,pending,893
+cpu,deblais 1.2.1,1,optimal,1810
+cpu,deblais 1.2.1,1,pending,440
+cpu,deblais 1.2.1,8,optimal,1810
+cpu,deblais 1.2.1,8,pending,440
 cpu,network_simplex,1,pending,209
 cpu,network_simplex,8,pending,209
 gpu,HALO,,pending,90
