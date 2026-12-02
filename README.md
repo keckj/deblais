@@ -285,7 +285,7 @@ The four panels below show the deblais 1.2.1 campaign on Cluster. Each run uses 
 | 1,000,000 | Real masses | 1.85 s | 23.9 s | 12.3 s | 47.2 s |
 | 100,000,000 | Assignment | 38.7 s | Pending | 5.13 h | 6.90 h |
 | 100,000,000 | Integer masses | 69.1 s | 3.30 h | 6.23 h | Pending |
-| 100,000,000 | Real masses | 4.26 min | 1.05 h | 2.32 h | Pending |
+| 100,000,000 | Real masses | 4.26 min | 1.05 h | 2.32 h | 13.41 h |
 
 [Per-run timings, solver statuses and cluster jobs](docs/data/point-clouds-1.2.1.csv)
 
@@ -296,7 +296,7 @@ The four panels below show the deblais 1.2.1 campaign on Cluster. Each run uses 
 
 ### How does runtime scale in dimensions 1 to 4?
 
-Fitting wall time against point count from 100,000 points per cloud gives exponents from 1.01 to 1.46 across the 12 dimension and mass combinations. Each fit ends at its largest completed size, either 30 million or 100 million points.
+Fitting wall time against point count from 100,000 points per cloud gives exponents from 1.06 to 1.46 across the 12 dimension and mass combinations. Each fit ends at its largest completed size, either 30 million or 100 million points.
 
 On the line, deblais sorts both clouds and matches their masses in order.
 In higher dimensions, the simplex refines a plan from coarser scales, so
