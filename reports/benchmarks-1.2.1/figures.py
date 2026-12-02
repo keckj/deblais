@@ -208,14 +208,15 @@ def render_clouds(raw, out):
         if not compare.empty:
             slope_guides(ax, theme, 1000, 0.01, (1, 2, 3))
             ax.legend(loc="upper left", frameon=False, fontsize=8, labelcolor=theme["text"])
-        save(fig, out, "comparison", mode)
+        # comparison-{light,dark}.png are the archived original Cluster figure.
+        save(fig, out, "comparison-1.2.1", mode)
 
 
 def dotmark_times(ours, theme):
     fig, ax = plt.subplots(figsize=(7, 4.2), layout="constrained")
     pixel_axes(ax, theme)
     rng = np.random.default_rng(0)
-    for t, factor, color in [(1, 0.80, "blue"), (8, 1.25, "orange")]:
+    for t, factor, color, marker in [(1, 0.80, "blue", "o"), (8, 1.25, "orange", "s")]:
         medians = []
         centers = SIDES**2 * factor
         for n, x in zip(SIDES, centers):
@@ -223,23 +224,30 @@ def dotmark_times(ours, theme):
             medians.append(times.median())
             if times.empty:
                 continue
-            ax.scatter(
-                x * np.exp(rng.uniform(-0.11, 0.11, len(times))),
-                times,
-                s=5,
-                lw=0,
-                alpha=0.35,
-                color=theme[color],
-            )
-            ax.hlines(times.median(), x * 0.84, x * 1.19, color=theme["text"], lw=1.6, zorder=3)
-        ax.plot(centers, medians, color=theme[color], lw=1.2)
-        ax.scatter([], [], s=25, color=theme[color], label=f"{t} thread" + ("s" if t > 1 else ""))
-    counts = ours.groupby(["n", "threads"]).size()
-    median_label = "median of available pairs"
-    if len(counts) == 2 * len(SIDES) and counts.nunique() == 1:
-        count = counts.iloc[0]
-        median_label = f"median ({count} pair{'s' if count > 1 else ''} per resolution)"
-    ax.plot([], [], color=theme["text"], lw=1.6, label=median_label)
+            if len(times) > 1:
+                ax.scatter(
+                    x * np.exp(rng.uniform(-0.11, 0.11, len(times))),
+                    times,
+                    marker=marker,
+                    s=12,
+                    lw=0,
+                    alpha=0.55,
+                    color=theme[color],
+                    zorder=2,
+                )
+        # With one observation the marker is the measurement itself.
+        ax.plot(
+            centers,
+            medians,
+            marker=marker,
+            ms=6.5,
+            mec=theme["text"],
+            mew=0.6,
+            color=theme[color],
+            lw=1.2,
+            zorder=3,
+            label=f"{t} thread" + ("s" if t > 1 else ""),
+        )
     ax.set_xlim(32**2 * 0.55, 512**2 * 1.8)
     ax.set_ylim(min(0.004, ours.wall_seconds.min() * 0.8), max(100, ours.wall_seconds.max() * 1.25))
     x = np.array([128**2, 512**2 * 1.3])
