@@ -1,0 +1,46 @@
+{
+  "release": "1.2.1",
+  "revision": "b0820fa84d9f7ad77c17b9ac593027879cb7520a",
+  "wheel_sha256": "0ad8fd3be3c4d74f1fa8032b31e3841708301da7082b0ef58072c2d46b4f0dbe",
+  "snapshot_utc": "2026-12-03T07:33:00+00:00",
+  "source": "per-case result files of the DOTmark runs on Workstation and of the point-cloud runs on the EPYC cluster",
+  "cpu_rows": 3790,
+  "jobs": {
+    "1838619": {
+      "state": "Stopped by the user",
+      "case": "cloud-100000000-4-integer-1-192"
+    },
+    "1838620": {
+      "state": "Stopped by the user",
+      "case": "same-100000000-2-random-0-1"
+    },
+    "1838621": {
+      "state": "Terminated",
+      "exit_code": 0
+    },
+    "1838622": {
+      "state": "Terminated",
+      "exit_code": 0,
+      "case": "cloud-100000000-2-uniform-1-192"
+    }
+  },
+  "wheel_checksum_verified_on_workstation": true,
+  "cloud_rows": 344,
+  "dotmark_complete": false,
+  "stopped": {
+    "cloud-100000000-4-integer-1-192": {
+      "job": 1838619,
+      "previous_case_ended": 1796145972.3,
+      "job_stopped": 1796228326,
+      "elapsed_seconds": 82354
+    },
+    "same-100000000-2-random-0-1": {
+      "job": 1838620,
+      "previous_case_ended": 1796163927.4,
+      "job_stopped": 1796228326,
+      "elapsed_seconds": 64399
+    }
+  },
+  "stopped_note": "Each job runs its cases one after the other. A stopped case was launched when the previous case of its job ended (start + wall of that record) and ended when the job was stopped; the elapsed time includes input generation, a few seconds.",
+  "host_note": "Host names of the point-cloud nodes are replaced by node-cNN; one name per physical node is kept."
+}
