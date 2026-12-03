@@ -1,0 +1,164 @@
+\FloatBarrier
+\section{Weighted transport on DOTmark}\label{sec:dotmark}
+DOTmark~\cite{dotmark} supplies ten image classes with ten images each. The 45 unordered pairs in each class give 450 instances at each of five resolutions. We normalize both images to mass one and use squared Euclidean distances on the grid $(i/n,j/n)$, where $n$ is the image side. Zero pixels remain inactive sites.
+
+\textbf{Protocol and coverage.}
+The CPU measurements use the published \lib{} wheel on Ares, an Intel i7-9700K workstation, with one or eight pinned physical cores. Each measurement is the first call in a fresh process, so the eight-core times include the start of the thread pool. The timer surrounds \texttt{solve\_grid}, after imports and input conversion, and includes return of the sparse plan. Each instance is called once at each allocation; ratios compare the same image pair. The data set contains 3\,790 calls (Table~\ref{tab:dot-full}, Figure~\ref{fig:dotmark}). All 450 pairs are measured at both allocations through side 256.  At side 512 the measured subset has 95 pairs: the nine pairs that contain image 1001 in each of the 10 classes, and the pair 1002--1003 in 5 classes, in the order of the run. It is not a random sample. On the same 95 pairs at side 256, the median paired speedup is 2.71, against 2.69 on all 450. Pairs share images and are not independent replicates.
+
+All recorded calls reported \texttt{optimal}, had zero negative mass and passed reconstruction of the cost (relative tolerance $10^{-10}$, absolute tolerance $10^{-15}$) and maximum individual marginal error $5\times10^{-14}$. Define
+\[
+ e_1(P)=\max\{\|P\one-a\|_1,\|P^\mathsf{T}\one-b\|_1\}.
+\]
+The largest measured $e_1$ was $2.25\times10^{-15}$. These checks do not include an independent all-pairs dual audit of every returned plan.
+\begin{table}[tbp]\centering\small
+\begin{tabular}{rrrrr}\toprule
+ & & \multicolumn{2}{c}{Median time (s)} & \\\cmidrule(lr){3-4}
+Side & Pairs & 1 core & 8 cores & Speedup\\\midrule
+32 & 450 & 0.0191 & 0.0196 & 0.98\\
+64 & 450 & 0.118 & 0.0800 & 1.42\\
+128 & 450 & 0.613 & 0.269 & 2.18\\
+256 & 450 & 3.52 & 1.27 & 2.69\\
+\midrule
+512\rlap{$^\ast$} & 95 & 23.0 & 8.48 & 2.94\\
+\bottomrule\end{tabular}
+\caption{DOTmark on Ares. Times are medians over the listed pairs; speedup is the median of within-pair ratios $t_1/t_8$. $^\ast$Subset described in the text.}\label{tab:dot-full}
+\end{table}
+
+\fig{\includegraphics[width=\linewidth]{dotmark-121.pdf}}{DOTmark solve times on Ares. (a) Medians with 10th--90th percentile bands over all 450 pairs; open markers show the subset at side 512, joined by a dotted line to the median of the same pairs at side 256; the dashed line has slope one in the number of pixels. (b) Class medians at side 256 on one core (circles) and eight (squares), with the same percentile ranges over 45 pairs per class.}{fig:dotmark}
+The median paired speedup is 0.98 at side 32 and 2.69 at side 256. On the side-512 subset it is 2.94, with median times of 23.0\,s and 8.48\,s. Small instances do not amortize the parallel overhead; eight available cores do not imply an eightfold speedup. The complete solve includes initialization, sequential basis changes and output work as well as parallel searches. The journals do not separate those costs. A fixed side length also hides variation in active support and image structure, visible in the class distributions.
+
+\subsection{CPU and GPU returns on a common image pair}\label{sec:ares121}
+Images 1001 and 1002 of WhiteNoise are measured at all five sizes and both CPU allocations. The same Ares workstation supplies the RTX 5090 observations for HALO~\cite{halo,cupdlpx} and HOT~\cite{hot}. GPU elapsed times include return of the coupling. HALO runs with the default settings of its solver and HOT with tolerance $10^{-6}$. The calls run in separate sessions, and each entry below is one observation. The GPU processes had eight CPU threads available. HOT was not run at sides 256 and 512. Table~\ref{tab:ares121} gives the times and Table~\ref{tab:gpu-quality} the costs of the returned couplings.
+\begin{table}[tbp]\centering\small
+\begin{tabular}{rrrrr}\toprule
+ & \multicolumn{2}{c}{\lib{} (s)} & \multicolumn{2}{c}{GPU (s)}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Side & 1 core & 8 cores & HALO & HOT\\\midrule
+32 & 0.0112 & 0.0118 & 0.733 & 1.46\\
+64 & 0.0758 & 0.0544 & 1.17 & 1.60\\
+128 & 0.374 & 0.204 & 1.87 & 2.52\\
+256 & 2.55 & 1.10 & 6.11 & ---\\
+512 & 22.3 & 14.0 & 28.0 & ---\\
+\bottomrule\end{tabular}
+\caption{WhiteNoise 1001--1002 on Ares. A dash marks a case that was not run.}\label{tab:ares121}
+\end{table}
+\begin{table}[tbp]\centering\small
+\begin{tabular}{rlrrrr}\toprule
+Side & GPU solver & Reported objective & Coupling cost & $e_1(P)$ & $C_{\max}e_1/V$\\\midrule
+32 & HALO & --- & $+9.82\times10^{-6}$ & $1.22\times10^{-6}$ & 0.00330\\
+32 & HOT & $-2.62\times10^{-4}$ & $+4.90\times10^{-3}$ & $1.32\times10^{-5}$ & 0.0357\\
+64 & HALO & --- & $-4.17\times10^{-5}$ & $1.55\times10^{-6}$ & 0.0158\\
+64 & HOT & $-6.08\times10^{-4}$ & $+5.08\times10^{-1}$ & $4.16\times10^{-4}$ & 4.23\\
+128 & HALO & --- & $+2.04\times10^{-3}$ & $1.86\times10^{-6}$ & 0.0682\\
+128 & HOT & $-1.84\times10^{-1}$ & $+3.86\phantom{{}\times10^{-0}}$ & $9.91\times10^{-4}$ & 36.4\\
+256 & HALO & --- & $+1.84\times10^{-3}$ & $1.57\times10^{-6}$ & 0.191\\
+512 & HALO & --- & $+3.16\times10^{-3}$ & $4.83\times10^{-6}$ & 2.22\\
+\bottomrule\end{tabular}
+\caption{Signed cost differences relative to the matching one-core \lib{} cost $V$, on normalized masses: the objective reported by the solver, where the harness recorded one, and the cost of the returned coupling. The last column is the repair allowance defined below, relative to $V$.}\label{tab:gpu-quality}
+\end{table}
+
+At side 512 HALO returns in 28.0\,s, compared with 22.3\,s on one CPU core and 14.0\,s on eight. These are achieved operating points, not timings at equal accuracy. A returned coupling has marginal residuals, so its cost need not be an upper bound on $V$: for nonnegative costs, nonnegative plans and unit total mass, trimming excesses, which does not increase a nonnegative cost, and filling the remaining deficits as in~\cite{rounding} gives the allowance
+\[
+ V\le\cost(P)+C_{\max} e_1(P),\qquad C_{\max}=2(1-1/n)^2,
+\]
+with $n$ the image side: after trimming, the missing mass is at most $\tfrac12(\|P\one-a\|_1+\|P^\mathsf{T}\one-b\|_1)\le e_1(P)$, and each unit filled costs at most $C_{\max}$. For HALO at side 512 the relative cost difference is $+3.16\times10^{-3}$, but the allowance is 2.22 times $V$: the difference does not measure accuracy. At side 64 its coupling costs less than the \lib{} reference; if that reference is optimal, only an infeasible plan can do this. For HOT at side 128 the reported objective has relative difference $-1.84\times10^{-1}$ from $V$, while the coupling that the benchmark harness recovers from its output has relative difference $+3.86$; most of that discrepancy arises in the recovery, which takes 41\% of the 2.52\,s.
+
+A dual lower estimate is additionally needed to bound the suboptimality of the repaired plan. The recorded CPU costs supply a comparison value, not that independent lower estimate.
+
+\section{Point clouds: size, dimension and mass regime}\label{sec:clouds}
+Source and target sites are independently uniform in the unit cube. For each size, dimension and seed, the same coordinates are used for three regimes: uniform probabilities $1/n$, integer weights from 1 to 10 with target weights adjusted to balance supply, and independent weights $0.1+U(0,1)$ normalized on each side. All solves use squared distances on nodes with two AMD EPYC 9655 processors, GCC 14.2 and 192 OpenMP threads allocated. The timer covers the complete C++ solve and excludes input generation.
+
+Each size plotted in Figure~\ref{fig:clouds} includes its complete seed set: three seeds through 300\,000 sites, two at one and three million, and one thereafter. The measurements cover dimensions 1--4; here we analyze 2--4, which use the geometric simplex and decomposition. One-dimensional transport has a separate ordered solver and is not included in the dimensional ratios.
+
+\fig{\includegraphics[width=\linewidth]{clouds-121.pdf}}{Solve time divided by the number of sites per cloud, at 192 allocated threads. Markers are medians; bars, where visible, give the seed range. A flat curve is linear scaling. In 4D, the triangle with an upward arrow, labeled ``stopped'', is a lower bound for the integer-input solve at $10^8$ sites. A single seed at the largest sizes provides no estimate of timing variability.}{fig:clouds}
+\begin{table}[tbp]\centering\small
+\begin{tabular}{rlrrr}\toprule
+ & & \multicolumn{3}{c}{Median time (s)}\\\cmidrule(lr){3-5}
+Sites per cloud & Masses & 2D & 3D & 4D\\\midrule
+1\,000\,000 & Equal masses & 14.3 & 9.17 & 15.8\\
+ & Integer inputs & 9.21 & 12.9 & 53.7\\
+ & Real masses & 23.9 & 12.3 & 47.2\\
+\addlinespace
+10\,000\,000 & Equal masses & 477 & 117 & 278\\
+ & Integer inputs & 106 & 141 & 496\\
+ & Real masses & 304 & 165 & 410\\
+\addlinespace
+100\,000\,000 & Equal masses & 77\,614 & 18\,476 & 24\,852\\
+ & Integer inputs & 11\,885 & 22\,417 & $>$82\,300\\
+ & Real masses & 3\,791 & 8\,353 & 48\,265\\
+\bottomrule\end{tabular}
+\caption{Median solve times at selected sizes. Integer inputs use automatic flow selection, which can change arithmetic regime with total mass. The entry marked $>$ is a solve that was stopped after that time.}\label{tab:dimensions}
+\end{table}
+
+Table~\ref{tab:dimensions} lists medians at three sizes. The 224 independent-cloud solves in dimensions 2--4 reported \texttt{optimal}. At 100 million sites, real masses took 63.2 minutes in 2D, 139.2 minutes in 3D and 13.41 hours in 4D. The longest completed solve is the 2D equal-mass case, 21.56 hours. The 4D integer-input solve at 100 million sites was stopped after more than 22.8 hours without returning; at 30 million sites it took 4\,351\,s. Status \texttt{optimal} means that the final pricing pass found no arc below its threshold (Section~\ref{sec:simplex}); the plans of these large solves were not kept for an independent check.
+
+\subsection{What changes when the dimension rises}\label{sec:dimension}
+At one million sites, real-mass medians are 23.90, 12.33 and 47.23\,s in 2D, 3D and 4D. The 4D/3D ratio is 3.83, although each distance has only one additional coordinate. Integer inputs show a ratio of 4.17; equal masses show 1.73. Conversely, the 3D runs are faster than the 2D runs on the equal-mass and real-mass families at that size: on these instances elapsed time is not monotone in the dimension. These are medians of two seeds, and the instances differ between dimensions. The internal counters below separate initialization from subsequent work without isolating the cost of each geometric operation.
+
+Several mechanisms may contribute to the cost of additional coordinates beyond the extra arithmetic. Each evaluated squared distance and box bound uses $d$ coordinates. A bounding box can contain much empty space, so its distance lower bound may be weak even when all stored targets are far from the source. When more blocks survive screening, a pricing pass approaches an $O(dnm)$ full search. The hierarchy also depends on grouping sites that remain close in the full cost geometry, while its staggered cells use only the first $\min(d,3)$ coordinates. Coordinates beyond the third affect every transport cost but do not refine that cell partition. These are mechanisms visible in the implementation; the journal records pivots and initialization time, but no block-visit counts with which to measure pruning efficiency directly.
+
+\textbf{Initialization and final pivots.}
+For real masses at one million sites, the median initialization time increases from 8.49\,s in 3D to 31.81\,s in 4D, and final pivots increase from 129\,440 to 684\,852. In 4D the initialization accounts for about two thirds of the 47.23\,s total. At 100 million sites in 4D, initialization takes 10\,173\,s of the 48\,265\,s solve, while the final simplex makes 157.5 million pivots. Thus the growth is not confined to computing longer distances: both preparing the support and correcting it become substantial. The single largest run has no repeated timing. Fewer pivots also do not guarantee a shorter solve: the million-site 2D real-mass runs make fewer final pivots than 3D but take longer overall.
+
+\textbf{Beyond the measured dimensions.}
+The Hilbert key allocates $\min(21,\lfloor63/d\rfloor)$ bits per coordinate: 15 in 4D, 7 in 8D and only one in 32D. At $d\ge64$, all keys coincide and ties retain input-index order. This removes spatial ordering from the coarse groups and target blocks, although the final cost still uses every coordinate. A C++ instantiation can exceed the Python wheel's default limit of eight dimensions; compilation support is not evidence of efficient high-dimensional transport. The automatic policy selects decomposition from 2\,000 active sites on the larger side in dimensions at least three. Comparing it with a forced direct simplex on the same inputs is therefore a useful high-dimensional control. No timing above 4D is reported here.
+
+For Cartesian grids the separable pricing transform instead costs $O(dL)$ on equal shapes with $L$ cells. Holding $q$ sites per axis gives $L=q^d$: linear cost in the number of cells does not remove exponential growth with dimension. Similarly, storing the coordinates of two point clouds requires $O((n+m)d)$ values even when the returned support has only $O(n+m)$ arcs.
+
+\subsection{Empirical size exponents and changes of regime}
+A log--log slope describes this finite benchmark range, rather than a complexity guarantee. We fit $\log t=\alpha\log n+\beta$ to the median at each size, with equal weight per size. Table~\ref{tab:exponents} compares the common interval from $10^5$ through $10^7$ sites with the interval from $10^5$ through each series' largest measured size.
+\begin{table}[tbp]\centering\small
+\begin{tabular}{rlrr}\toprule
+ & & \multicolumn{2}{c}{Exponent $\alpha$}\\\cmidrule(lr){3-4}
+$d$ & Masses & to $10^7$ & full range\\\midrule
+2 & Equal masses & 1.36 & 1.59\\
+ & Integer inputs & 1.11 & 1.30\\
+ & Real masses & 1.38 & 1.26\\
+\addlinespace
+3 & Equal masses & 1.11 & 1.40\\
+ & Integer inputs & 0.92 & 1.25\\
+ & Real masses & 0.93 & 1.21\\
+\addlinespace
+4 & Equal masses & 1.22 & 1.46\\
+ & Integer inputs & 0.91 & 1.07\rlap{$^\dagger$}\\
+ & Real masses & 0.87 & 1.21\\
+\bottomrule\end{tabular}
+\caption{Least-squares slopes of log time against log size. Different end points, changing seeds and automatic policies limit comparisons between the full-range fits. The full range ends at $10^8$ sites. $^\dagger$This series ends at $3\times10^7$: its solve at $10^8$ was stopped after more than 22.8 hours, so its exponent is not comparable with the others.}\label{tab:exponents}
+\end{table}
+
+A single exponent hides irregular growth. Between consecutive sizes from $10^5$ sites, the local slopes of these nine series range from 0.38 to 3.01, and each fit mixes medians of three, two and one seeds.
+
+The integer-input curves have an explicit policy boundary. At 100 million sites the completed 2D and 3D integer totals are 549\,957\,899 and 550\,022\,583, above the 536\,870\,911-unit perturbation limit (Section~\ref{sec:integer}); automatic mode uses real flows. From 30 to 100 million sites, their times increase by factors 37.4 and 31.5 while size increases by 3.33. This is not a controlled ablation of perturbation, since both size and policy change. Of the 6 equal-mass and real-mass series, 4 are steeper on their last step, from 30 to 100 million sites, than on the step before; the local slopes of that last step range from 1.16 to 2.90. The perturbation threshold therefore cannot explain every change of slope. The counters establish growth in pivot counts, but do not separate the time per pivot, pricing work, memory traffic and other hardware effects.
+
+
+\subsection{Shared sites and thread scaling}\label{sec:exactcomparison}
+A separate series uses identical source and target sites in $[0,100]^2$, drawn with seed zero, and two separately normalized random mass vectors. Bonneel's network simplex~\cite{bonneel} and \lib{} receive the same generated arrays. Bonneel uses arc mixing with plan validation disabled and times \texttt{run()} after dense costs and graph setup. For \lib{} the timer covers the complete \texttt{solve()}. Each entry is one call on the same EPYC node model (Table~\ref{tab:shared}).
+\begin{table}[htbp]\centering\small
+\begin{tabular}{rrrrr}\toprule
+ & \multicolumn{2}{c}{1 thread (s)} & \multicolumn{2}{c}{16 threads (s)}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Sites & \lib{} & Bonneel & \lib{} & Bonneel\\\midrule
+1\,000 & 0.0389 & 0.0390 & 0.0128 & 0.0820\\
+5\,000 & 0.0963 & 1.17 & 0.0510 & 1.01\\
+20\,000 & 0.456 & 18.7 & 0.169 & 14.3\\
+\bottomrule\end{tabular}
+\caption{Shared sites: \lib{} and Bonneel\textquoteright s network simplex on the six instances where both returned an optimal plan.}\label{tab:shared}
+\bigskip
+\begin{tabular}{rrrr}\toprule
+ & \multicolumn{2}{c}{Time (s)} & \\\cmidrule(lr){2-3}
+Sites & 1 thread & 16 threads & Ratio\\\midrule
+100\,000 & 3.24 & 0.635 & 5.11\\
+200\,000 & 13.0 & 6.96 & 1.86\\
+500\,000 & 37.3 & 19.4 & 1.92\\
+1\,000\,000 & 89.7 & 48.8 & 1.84\\
+2\,000\,000 & 181 & 93.5 & 1.93\\
+5\,000\,000 & 454 & 212 & 2.14\\
+10\,000\,000 & 1\,198 & 631 & 1.90\\
+20\,000\,000 & 3\,061 & 1\,535 & 1.99\\
+50\,000\,000 & 9\,762 & 3\,971 & 2.46\\
+100\,000\,000 & $>$64\,300 & 14\,843 & $>$4.3\phantom{0}\\
+\bottomrule\end{tabular}
+\caption{Shared sites, one thread against 16, on the same instance at every measured size from 100\,000. The one-thread solve at 100 million sites was stopped after 17.8 hours.}\label{tab:threads}
+\end{table}
+
+The six matched reported costs agree within $1.18\times10^{-12}$ in absolute units. At 2\,000, 10\,000, 50\,000 and 100\,000 sites, the reference reported \texttt{INFEASIBLE} at both thread counts. Those attempts are excluded from the optimal-return comparison. Exact unit totals admit the feasible coupling $P_{ij}=a_ib_j$, but independent binary64 normalization can leave unequal totals. The reference tests residual artificial flow against zero, while \lib{} can rescale the target marginal. The logs do not establish the cause of the reference statuses.
+
+At 100\,000 sites the observed ratio is 5.11. At every larger size where both solves returned it lies between 1.84 and 2.46: the first value is isolated. At 100 million sites the one-thread solve was stopped after more than 17.8 hours, so the ratio there exceeds 4.3 (Table~\ref{tab:threads}). These single observations do not establish parallel efficiency across geometries. In particular, the 192-thread independent-cloud campaign cannot be divided by the shared-site times to infer a thread speedup: coordinates, geometry and mass realizations differ.

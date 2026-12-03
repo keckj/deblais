@@ -443,7 +443,7 @@ The benchmark snapshot is a separate commit, e503856704200a0ce1360804af6f16e33ac
    and the introductory grid example. The paper reports the dated snapshot;
    no new CPU/GPU performance campaign was run for these reviews.
 
-Release 1.2.1, 2 December 2026 (Kraken snapshot)
+Release 1.2.1, 2 December 2026 (point-cloud snapshot)
 -------------------------------------------------
 Three internal Codex GPT-6.2 Astra reviewers at high reasoning effort
 reviewed four successive proofs. Their areas were optimal transport theory,
@@ -471,7 +471,7 @@ computational OT and benchmark analysis, and independent reproduction.
    the table fields and stdout. We added the check and tightened the plot axes.
 
 4. Final proof e1fbf42dd3f1. All three reviewers recommended acceptance
-   within their remits. The final extracted ZIP reproduced the Kraken PDF
+   within their remits. The final extracted ZIP reproduced the point-cloud figure PDF
    byte-for-byte, all six table pairs and the full paginated manuscript text.
    The altered timing now fails before table output. The editorial replay
    also reproduced four historical DOTmark/solver figures byte-for-byte and

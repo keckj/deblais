@@ -10,56 +10,56 @@
  target/.style={rectangle,fill=rust,inner sep=2.4pt}}
 \newcommand{\roadmap}{\begin{tikzpicture}[x=1cm,y=1cm]
 \node[optional] (co) at (0,0) {Coarse solve\\and lift};
-\node[optional] (lo) at (3,0) {Cell solves\\and forest extraction};
-\node[process] (pr) at (7,0) {Global pricing\\(blocks or grid)};
-\node[process] (end) at (11.5,0) {Return sparse plan\\and potentials};
-\node[process] (pi) at (7,-2) {Pivot within the pool\\until exhausted};
-\node[optional,font=\scriptsize] (au) at (1.15,1.3) {Auction on eligible assignments};
-\draw[arr,dashed] (au.south west)--(co.north); \draw[arr,dashed] (au.south east)--(lo.north);
+\node[optional] (lo) at (3.75,0) {Cell solves\\and forest extraction};
+\node[process] (pr) at (7.75,0) {Global pricing\\(blocks or grid)};
+\node[process] (end) at (12.5,0) {Return sparse plan\\and potentials};
+\node[process] (pi) at (7.75,-2) {Pivot within the pool\\until exhausted};
+\node[optional,font=\footnotesize] (au) at (1.9,1.45) {Auction on eligible assignments};
+\draw[arr,dashed] (au.south-|co.north)--(co.north); \draw[arr,dashed] (au.south-|lo.north)--(lo.north);
 \draw[arr] (co)--(lo); \draw[arr] (lo)--(pr);
 \draw[arr] (pr)--node[above,align=center,font=\scriptsize]{global test\\passes} (end);
 \draw[arr] ([xshift=-6mm]pr.south)--node[left,font=\scriptsize]{candidates} ([xshift=-6mm]pi.north);
 \draw[arr] ([xshift=6mm]pi.north)--node[right,font=\scriptsize]{updated prices} ([xshift=6mm]pr.south);
-\node[optional,align=center] (st) at (11.5,-2) {Return \texttt{stalled}};
-\draw[arr] (pi)--node[below=1pt,font=\scriptsize]{no pivot} (st);
+\node[optional,align=center] (st) at (12.5,-2) {Return \texttt{stalled}};
+\draw[arr] (pi)--node[below=2pt,font=\scriptsize]{no pivot} (st);
 \end{tikzpicture}}
 \newcommand{\hilbertpic}{\begin{tikzpicture}[x=.64cm,y=.64cm]
-\foreach \x/\y/\col in {0/0/pine,0/2/rust,2/2/slate,2/0/gray}
+\foreach \x/\y/\col in {0/0/pine,0/2/rust,2/2/pine,2/0/rust}
  {\fill[\col!12] (\x-.48,\y-.48) rectangle (\x+1.48,\y+1.48);}
-\draw[pine,thick,->] (0,0)--(1,0)--(1,1)--(0,1)--(0,2)--(0,3)--(1,3)--(1,2)--(2,2)--(2,3)--(3,3)--(3,2)--(3,1)--(2,1)--(2,0)--(3,0);
+\draw[pine,thick] (0,0)--(1,0)--(1,1)--(0,1)--(0,2)--(0,3)--(1,3)--(1,2)--(2,2)--(2,3)--(3,3)--(3,2)--(3,1)--(2,1)--(2,0)--(3,0);
 \foreach \x/\y/\i in {0/0/1,1/0/2,1/1/3,0/1/4,0/2/5,0/3/6,1/3/7,1/2/8,2/2/9,2/3/10,3/3/11,3/2/12,3/1/13,2/1/14,2/0/15,3/0/16}
 {\node[circle,fill=white,inner sep=1pt,font=\scriptsize] at (\x,\y) {\i};}
 \node[process] (seg) at (8.5,1.5) {Consecutive ranks\\e.g., sites 5--8};
-\node[optional] (cent) at (15,2.7) {Weighted centre\\for a coarse site};
+\node[optional] (cent) at (15,2.7) {Weighted center\\for a coarse site};
 \node[optional] (box) at (15,.3) {Bounding box\\for pricing};
 \draw[arr] (3.7,1.5)--(seg); \draw[arr] (seg.east)--(cent.west); \draw[arr] (seg.east)--(box.west);
 \end{tikzpicture}}
 \newcommand{\pivotpic}{\begin{tikzpicture}[x=1cm,y=1cm]
 \foreach \x/\y/\id/\val/\sgn in {0/1/a/{0\to1}/+,2.7/1/b/{2\to1}/-,2.7/-.4/c/{0\to1}/+,0/-.4/d/{1\to0}/-}
- {\node[draw,rounded corners,minimum width=14mm,fill=white] (\id) at (\x,\y) {$\val$};}
+ {\node[draw,rounded corners,minimum width=14mm,fill=white,label={[font=\footnotesize,text=rust,inner sep=1pt]north east:$\sgn$}] (\id) at (\x,\y) {$\val$};}
 \draw[arr,pine] (a)--(b); \draw[arr,pine] (b)--(c); \draw[arr,pine] (c)--(d); \draw[arr,pine] (d)--(a);
 \node[above=1mm of a] {$y_1$};\node[above=1mm of b] {$y_2$};
 \node[left=2mm of a] {$x_1$};\node[left=2mm of d] {$x_2$};
-\node[anchor=west,align=left] at (4.3,.35) {Add one unit on the diagonal.\\Remove one unit on the other two arcs.\\[2pt]Cost: $8\longrightarrow4$.};
+\node[anchor=west,align=left] at (4.3,.35) {Add one unit on the diagonal.\\Remove one unit on the other two arcs.\\[2pt]Cost: $8\to4$.};
 \end{tikzpicture}}
 \newcommand{\prunepic}{\begin{tikzpicture}[x=1.8cm,y=.88cm]
-\draw[->,slate] (-.23,0)--(4.5,0);
+\draw[draw=rust,fill=rust!8] (.5,0) rectangle (1.5,1);
+\draw[draw=pine,fill=pine!8] (3,0) rectangle (4,1);
+\foreach \x/\y in {.6/.75,.9/.22,1.4/.6,3.1/.77,3.5/.27,3.9/.62}{\node[target] at (\x,\y) {};}
+\draw[->,slate] (-.23,0)--(4.5,0) node[right]{$z_1$};
 \foreach \x in {0,1,2,3,4}{\draw (\x,.07)--(\x,-.07) node[below=1pt,font=\scriptsize]{\x};}
-\draw[draw=rust,fill=rust!8,fill opacity=.65] (.5,-.5) rectangle (1.5,.5);
-\draw[draw=pine,fill=pine!8,fill opacity=.65] (3,-.5) rectangle (4,.5);
-\foreach \x/\y in {.6/.25,.9/-.28,1.4/.15,3.1/.27,3.5/-.23,3.9/.12}{\node[target] at (\x,\y) {};}
 \node[source,label=above:{$x_i$}] at (0,0) {};
-\node[above,font=\small] at (1,.62) {Inspect};
-\node[above,font=\small] at (3.5,.62) {Skip};
-\node[below] at (1,-.6) {$0.5^2-2=-1.75$};
-\node[below] at (3.5,-.6) {$3^2-2=7$};
+\node[above] at (1,1.02) {Inspect};
+\node[above] at (3.5,1.02) {Skip};
+\node[below] at (1,-.5) {$0.5^2-2=-1.75$};
+\node[below] at (3.5,-.5) {$3^2-2=7$};
 \end{tikzpicture}}
 \newcommand{\liftpic}{\begin{tikzpicture}[x=1cm,y=1cm]
 \node[source,label=left:{$A\ (3)$}] (a) at (0,1) {};
 \node[source,label=left:{$B\ (2)$}] (b) at (0,-.5) {};
 \node[target,label=right:{$C\ (2)$}] (c) at (2.1,1) {};
 \node[target,label=right:{$D\ (3)$}] (d) at (2.1,-.5) {};
-\draw[very thick,pine] (a)--node[above]{2} (c); \draw[pine] (a)--node[above]{1} (d);
+\draw[very thick,pine] (a)--node[above]{2} (c); \draw[pine] (a)--node[pos=.4,above right=-1pt]{1} (d);
 \draw[very thick,pine] (b)--node[below]{2} (d);
 \draw[arr] (3.5,.25)--node[above]{lift} (4.9,.25);
 \node at (7.3,.20) {$\begin{array}{c|cc|cc}
@@ -78,18 +78,9 @@
 \fi
 \node[source] at (1.68,1.52) {}; \node[source] at (2.32,1.52) {};
 \end{scope}}
-\draw[arr] (4.55,2)--node[above,align=center,font=\scriptsize]{shift by\\one cell} (7.45,2);
+\draw[arr] (4.55,2)--node[above,align=center,font=\scriptsize]{shift by\\one grid step} (7.45,2);
 \node[below] at (2,-.15) {Separate subproblems};
 \node[below] at (10,-.15) {Shared subproblem};
-\end{tikzpicture}}
-\newcommand{\mergepic}{\begin{tikzpicture}[x=1cm,y=1cm]
-\node[process] (p) at (0,0) {Current plan $P$\\cost 143};
-\node[optional] (s) at (4,1.1) {Source sweep $Q$\\cost 103};
-\node[optional] (t) at (4,-1.1) {Target sweep $R$\\cost 141};
-\node[process] (u) at (8.3,0) {Solve on the union\\cost 91};
-\draw[arr] (p)--(s); \draw[arr] (p)--(t); \draw[arr] (s)--(u); \draw[arr] (t)--(u);
-\draw[arr] (p.east)--node[above,font=\scriptsize]{retain $\operatorname{supp}P$} (u.west);
-\draw[arr] (u.east)--++(.42,0) |- ([yshift=-4mm]t.south) -| node[pos=.20,below,font=\scriptsize]{next round starts from $P^+$} (p.south);
 \end{tikzpicture}}
 \newcommand{\auctionpic}{\begin{tikzpicture}[x=.62cm,y=.47cm]
 \foreach \x/\title in {0/Before,9/After}{
@@ -135,16 +126,6 @@
 \node[align=left,anchor=west] at (3.25,.50) {One unit stays at the origin.\\Two units arrive at $y_2$.\\The dashed pair carries no flow.};
 \end{tikzpicture}}
 
-\newcommand{\startpic}{\begin{tikzpicture}[x=9cm,y=.78cm]
-\foreach \row/\lbl/\start/\total in {2/Direct simplex/.00144/.63737,1/Multiscale lift/.02976/.24679,0/Decomposition/.21189/.22823}{
-\node[anchor=east] at (-.02,\row) {\lbl};
-\fill[pine!30] (0,\row-.19) rectangle (\start,\row+.19);
-\fill[pine] (\start,\row-.19) rectangle (\total,\row+.19);}
-\draw[slate,->] (0,-.44)--(1.03,-.44);
-\foreach \t in {0,.25,.5,.75,1}{\draw[slate] (\t,-.44)--(\t,-.52) node[below,font=\scriptsize]{\pgfmathprintnumber{\t}};}
-\node[below,font=\small] at (.5,-.94) {Wall time (s)};
-\end{tikzpicture}}
-
 \newcommand{\auctionracepic}{\begin{tikzpicture}[x=1cm,y=1cm]
 \node[optional] (input) at (0,0) {Uniform\\assignment};
 \node[process] (auc) at (4,0.85) {Auction-enabled start\\$\lceil T/2\rceil$ threads};
@@ -162,8 +143,8 @@
 \draw[->,slate] (0,-.08)--(0,1.22) node[above] {cost};
 \draw[pine,very thick,domain=0:1,samples=35] plot (\x,{\x*\x});
 \draw[rust,thick,dashed,domain=0:1,samples=35] plot (\x,{(1-\x)*(1-\x)});
-\node[anchor=east,rust] at (.03,.83) {$(u-1)^2$};
-\node[anchor=west,pine] at (.96,.89) {$u^2$};
+\node[anchor=south west,rust] at (.12,.80) {$(u-1)^2$};
+\node[anchor=west,pine] at (1.01,1) {$u^2$};
 \draw[densely dotted] (.5,0)--(.5,.25);
 \fill (.5,.25) circle[radius=1.7pt];
 \foreach \pos/\tick in {0/0,.5/{1/2},1/1}
@@ -172,20 +153,20 @@
 
 \newcommand{\certscalepic}{\begin{tikzpicture}[x=1cm,y=1cm,font=\footnotesize]
 \begin{scope}
-\node at (2.1,1.3) {Normalized dual violation};
+\node at (2.1,1.55) {Normalized dual violation};
 \draw[->,slate] (-.15,0)--(4.65,0);
 \foreach \x/\lab in {0/0,4/{10^{-9}}}
   \draw (\x,.07)--(\x,-.08) node[below] {$\lab$};
 \fill[pine] (.931,0) circle (2pt);
 \node[above,pine] at (.931,.12) {$2.33\times10^{-10}$};
-\draw[rust,dashed] (4,.11)--(4,.73) node[above] {tolerance};
+\draw[rust,dashed] (4,.11)--(4,.68) node[above] {tolerance};
 \end{scope}
 \begin{scope}[xshift=6.9cm]
-\node at (2.0,1.3) {Arc cost minus $2^{56}$};
+\node at (2.0,1.55) {Arc cost minus $2^{56}$};
 \draw[->,slate] (-.15,0)--(4.55,0);
 \foreach \x/\lab in {0/0,2/8,4/16}
   \draw (\x,.07)--(\x,-.08) node[below] {$\lab$};
-\draw[rust,dashed] (2,.11)--(2,.73) node[above] {midpoint};
+\draw[rust,dashed] (2,.11)--(2,.68) node[above] {midpoint};
 \fill[pine] (.25,0) circle (2pt);
 \node[above,pine] at (.25,.16) {exact $+1$};
 \fill[slate] (0,0) rectangle ++(.045,.07);
@@ -197,16 +178,16 @@
 \begin{scope}[xshift=\offset cm]
 \node[source] (s0) at (0,0) {}; \node[source] (s1) at (3.4,0) {};
 \node[target] (t0) at (0,1.45) {}; \node[target] (t1) at (3.4,1.45) {};
-\draw[arr] (s0)--node[left] {$1$}(t0);
+\draw[arr,pine] (s0)--node[left] {$1$}(t0);
 \ifnum\repaired=0
-\draw[arr] (s1)--node[right] {$1$}(t1);
+\draw[arr,pine] (s1)--node[right] {$1$}(t1);
 \node[above] at (0,1.52) {short by $e$}; \node[above] at (3.4,1.52) {excess $e$};
-\node[below] at (1.7,-.12) {Trial diagonal, cost $2$};
+\node[below] at (1.7,-.25) {Trial diagonal, cost $2$};
 \else
-\draw[arr] (s1)--node[right] {$1-e$}(t1);
+\draw[arr,pine] (s1)--node[right] {$1-e$}(t1);
 \draw[arr,rust] (s1)--node[above right,inner sep=2pt] {$e$}(t0);
 \node[above] at (0,1.52) {receives $1+e$}; \node[above] at (3.4,1.52) {receives $1-e$};
-\node[below] at (1.7,-.12) {Feasible repair, cost $3$};
+\node[below] at (1.7,-.25) {Feasible repair, cost $3$};
 \fi
 \end{scope}}
 \end{tikzpicture}}
