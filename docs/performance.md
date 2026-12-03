@@ -35,7 +35,7 @@ random masses. network_simplex is timed on `run()` only, as in its
 | 50,000,000 | — | — | 2.71 h | 1.10 h |
 | 100,000,000 | — | — | — | 4.12 h |
 
-The reference series comes from the original runs of November 28. The December campaign measured deblais 1.2.1 on the same inputs and node model. At 100,000 points, the one-thread wall times were 1,385 s and 3.24 s respectively. The historical reference logs contain timings and reported costs without an independent optimality check. The December rerun reported `INFEASIBLE` at 2,000, 10,000, 50,000 and 100,000 points on both thread counts. [Historical reference data](data/network-simplex-kraken-2026-11-28.csv) · [December timings and solver statuses](data/point-clouds-1.2.1.csv)
+The reference series comes from the original runs of November 28. The December campaign measured deblais 1.2.1 on the same inputs and node model. At 100,000 points, the one-thread wall times were 1,385 s and 3.24 s respectively. The historical reference logs contain timings and reported costs without an independent optimality check. The December rerun reported `INFEASIBLE` at 2,000, 10,000, 50,000 and 100,000 points on both thread counts. [Historical reference data](data/network-simplex-reference-2026-11-28.csv) · [December timings and solver statuses](data/point-clouds-1.2.1.csv)
 
 <figure markdown>
 ![Time of network_simplex and deblais against the number of points](perf/comparison-light.png#only-light)
