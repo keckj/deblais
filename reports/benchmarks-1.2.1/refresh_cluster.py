@@ -52,6 +52,8 @@ def collect(raw_dir):
     binaries = {row["kind"]: row["benchmark_id"] for row in rows.values()}
     for path in sorted(raw_dir.glob(f"*-{N}-*.json")):
         row = json.loads(path.read_text())
+        # Published data name the nodes node-cNN.
+        row["host"] = re.sub(r"^[a-z]+-(c\d+)$", r"node-\1", row["host"])
         kind, size, dim, masses, threads, seed = entry = key(row)
         name = f"{kind}-{size}-{dim}-{masses}-{seed}-{threads}.json"
         valid = (
@@ -259,7 +261,7 @@ def main():
                 doc, data
             )  # Check the expected paragraphs before replacing files.
         if content != CSV.read_text():
-            historical = pd.read_csv(DATA / "network-simplex-cluster-2026-11-28.csv")
+            historical = pd.read_csv(DATA / "network-simplex-reference-2026-11-28.csv")
             render_clouds(data, historical, stage)
             (stage / CSV.name).write_text(content)
             for img in stage.glob("*.png"):

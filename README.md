@@ -259,7 +259,7 @@ The default relative tolerance is `1e-9`. [Certificate diagnostics](https://keck
 
 ## Performance
 
-The figure compares deblais 1.2.1 with the original timings of network_simplex on its 2D test case. Both use the same point locations, seed and random masses on dual-socket AMD EPYC 9655 nodes. The reference series ends at 100,000 points per cloud. At 100 million, deblais took 4.12 h on 16 threads. [Historical network_simplex timings](docs/data/network-simplex-cluster-2026-11-28.csv) · [deblais 1.2.1 timings](docs/data/point-clouds-1.2.1.csv)
+The figure compares deblais 1.2.1 with the original timings of network_simplex on its 2D test case. Both use the same point locations, seed and random masses on dual-socket AMD EPYC 9655 nodes. The reference series ends at 100,000 points per cloud. At 100 million, deblais took 4.12 h on 16 threads. [Historical network_simplex timings](docs/data/network-simplex-reference-2026-11-28.csv) · [deblais 1.2.1 timings](docs/data/point-clouds-1.2.1.csv)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/comparison-dark.png">

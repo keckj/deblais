@@ -493,7 +493,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     if args.series in ("all", "clouds"):
         data = pd.read_csv(args.data / "point-clouds-1.2.1.csv", float_precision="round_trip")
-        reference = pd.read_csv(args.data / "network-simplex-cluster-2026-11-28.csv")
+        reference = pd.read_csv(args.data / "network-simplex-reference-2026-11-28.csv")
         render_clouds(data, reference, args.output)
     if args.series in ("all", "dotmark"):
         parts = [
