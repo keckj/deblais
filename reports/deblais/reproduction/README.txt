@@ -1,8 +1,13 @@
 Reproducing the deblais paper
 =============================
 
-All deblais measurements cited by article.tex and performance-121.tex use
-release v1.2.1, commit b0820fa84d9f7ad77c17b9ac593027879cb7520a.
+The deblais measurements cited by article.tex and performance-121.tex use
+release v1.2.1, commit b0820fa84d9f7ad77c17b9ac593027879cb7520a, except the
+DOTmark CPU calls. Those use release v1.2.2, which is v1.2.1 plus
+release-122.patch: the per-site marginal check before output restoration
+accepts a rounding of up to 64 ulp of the total mass (capped at 1e-6 of the
+site's mass). The 1.2.1 check sent two MicroscopyImages pairs at side 512
+through a recovery of about an hour.
 The supplement contains only the data and drivers used by the paper.
 Other experiment files retained in the repository are not inputs to it.
 
@@ -12,10 +17,10 @@ snapshot-121.json records collection time, sources, revision, wheel
 checksum, row counts and the outcome of the largest cluster jobs.
 sha256-121.txt lists checksums of the journals and control results.
 
-- dotmark_121_cpu.jsonl: 3,790 fresh-process CPU calls on Ares, i7-9700K,
-  one or eight physical cores. All 450 pairs per resolution are present at
-  both allocations through side 256. Side 512 has 95 pairs at both
-  allocations; this subset is reported on its own table row.
+- dotmark_121_cpu.jsonl: 4,500 fresh-process CPU calls on nodes with two
+  AMD EPYC 9655 processors, one physical core or sixteen physical cores of
+  one NUMA domain. All 450 pairs per resolution are present at both
+  allocations. Host names are not recorded; each row gives the CPU model.
 - dotmark_121_gpu.csv: 13 completed GPU observations from the manifest
   at docs/data/dotmark-gpu-1.2.1.csv. The paper uses the
   WhiteNoise 1001--1002 subset. Cost discrepancies are recomputed against
@@ -51,17 +56,21 @@ pdflatex -interaction=nonstopmode -halt-on-error article.tex
 
 Rerun the CPU grid campaign
 --------------------------
-ares_dotmark.py verifies version 1.2.1, the DOTmark archive checksum,
-affinity, solver status, cost reconstruction and marginals. Install the
-published wheel, obtain DOTmark_1.0.zip, and run in a fresh directory with
-that archive, eight available physical cores, NumPy and deblais 1.2.1:
+The drivers are in reports/benchmarks-1.2.1/dotmark-cpu. job.sh holds one
+whole node under OAR, records its description in logs/machine-JOB.txt and
+starts campaign.py, which draws cases from a queue shared by all jobs and
+atomically writes one JSON file per case in results/. one.py times one
+solve in a fresh process and checks status, cost reconstruction and
+marginals; loading, imports and validation are outside the solve timer.
+Place DOTmark_1.0.zip (SHA-256
+11156bef4a1e1710f5f394271ea24d49e95a7b341d9ee0fa0feda50b43bc8201) in data/
+and install deblais 1.2.2 and NumPy in venv/. The same campaign also times
+the external grid solvers for the documentation; the paper uses only the
+deblais rows. To freeze them:
 
-python3 /path/to/ares_dotmark.py
+python3 reports/deblais/reproduction/snapshot_dotmark_121.py RESULTS LOGS
 
-It runs one and eight cores sequentially, atomically writes per-case JSON
-files in results/, and safely resumes completed cases. Loading, imports and
-validation are outside the solve timer. See the script for the exact
-thread affinity and tolerances. DOTmark source:
+DOTmark source:
 https://www.stochastik.math.uni-goettingen.de/DOTmark_1.0.zip
 
 GPU reproduction
@@ -75,8 +84,8 @@ not a claim of equal accuracy across solvers. Their raw costs and marginal
 residuals are recomputed by the harness after return.
 
 HALO source revision: 1671ae690597deea1f17e3928d5ac282f8760d23.
-The build integration patch is halo-build.patch. The original host used
-CUDA 12.9 with RTX 5090 support. The helpers document the imports and
+The build integration patch is halo-build.patch. The GPU host was a
+workstation with an RTX 5090, an eight-core Intel i7-9700K and CUDA 12.9. The helpers document the imports and
 arguments; exact reproduction also requires those external dependencies.
 
 Rerun a point-cloud case

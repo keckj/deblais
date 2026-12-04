@@ -3,43 +3,42 @@
 DOTmark~\cite{dotmark} supplies ten image classes with ten images each. The 45 unordered pairs in each class give 450 instances at each of five resolutions. We normalize both images to mass one and use squared Euclidean distances on the grid $(i/n,j/n)$, where $n$ is the image side. Zero pixels remain inactive sites.
 
 \textbf{Protocol and coverage.}
-The CPU measurements use the published \lib{} wheel on Ares, an Intel i7-9700K workstation, with one or eight pinned physical cores. Each measurement is the first call in a fresh process, so the eight-core times include the start of the thread pool. The timer surrounds \texttt{solve\_grid}, after imports and input conversion, and includes return of the sparse plan. Each instance is called once at each allocation; ratios compare the same image pair. The data set contains 3\,790 calls (Table~\ref{tab:dot-full}, Figure~\ref{fig:dotmark}). All 450 pairs are measured at both allocations through side 256.  At side 512 the measured subset has 95 pairs: the nine pairs that contain image 1001 in each of the 10 classes, and the pair 1002--1003 in 5 classes, in the order of the run. It is not a random sample. On the same 95 pairs at side 256, the median paired speedup is 2.71, against 2.69 on all 450. Pairs share images and are not independent replicates.
+The CPU measurements use a \lib{} 1.2.2 wheel, built like the published 1.2.1 wheels, on nodes with two AMD EPYC 9655 processors (96 cores each). Each job holds a whole node and runs one solve at a time, pinned to one physical core or to sixteen physical cores of one NUMA domain. Each measurement is the first call in a fresh process, so the sixteen-core times include the start of the thread pool. The timer surrounds \texttt{solve\_grid}, after imports and input conversion, and includes return of the sparse plan. Each instance is called once at each allocation; ratios compare the same image pair. The data set contains 4\,500 calls (Table~\ref{tab:dot-full}, Figure~\ref{fig:dotmark}). All 450 pairs are measured at both allocations at every resolution, including $512\times512$.
 
 All recorded calls reported \texttt{optimal}, had zero negative mass and passed reconstruction of the cost (relative tolerance $10^{-10}$, absolute tolerance $10^{-15}$) and maximum individual marginal error $5\times10^{-14}$. Define
 \[
  e_1(P)=\max\{\|P\one-a\|_1,\|P^\mathsf{T}\one-b\|_1\}.
 \]
-The largest measured $e_1$ was $2.25\times10^{-15}$. These checks do not include an independent all-pairs dual audit of every returned plan.
+The largest measured $e_1$ was $4.99\times10^{-15}$. These checks do not include an independent all-pairs dual audit of every returned plan.
 \begin{table}[tbp]\centering\small
 \begin{tabular}{rrrrr}\toprule
  & & \multicolumn{2}{c}{Median time (s)} & \\\cmidrule(lr){3-4}
-Side & Pairs & 1 core & 8 cores & Speedup\\\midrule
-32 & 450 & 0.0191 & 0.0196 & 0.98\\
-64 & 450 & 0.118 & 0.0800 & 1.42\\
-128 & 450 & 0.613 & 0.269 & 2.18\\
-256 & 450 & 3.52 & 1.27 & 2.69\\
-\midrule
-512\rlap{$^\ast$} & 95 & 23.0 & 8.48 & 2.94\\
+Side & Pairs & 1 core & 16 cores & Speedup\\\midrule
+32 & 450 & 0.0140 & 0.0140 & 1.00\\
+64 & 450 & 0.0867 & 0.0565 & 1.48\\
+128 & 450 & 0.443 & 0.168 & 2.50\\
+256 & 450 & 2.53 & 0.675 & 3.54\\
+512 & 450 & 15.6 & 3.31 & 4.53\\
 \bottomrule\end{tabular}
-\caption{DOTmark on Ares. Times are medians over the listed pairs; speedup is the median of within-pair ratios $t_1/t_8$. $^\ast$Subset described in the text.}\label{tab:dot-full}
+\caption{DOTmark on one dual-socket AMD EPYC 9655 node. Times are medians over the listed pairs; speedup is the median of within-pair ratios $t_1/t_{16}$.}\label{tab:dot-full}
 \end{table}
 
-\fig{\includegraphics[width=\linewidth]{dotmark-121.pdf}}{DOTmark solve times on Ares. (a) Medians with 10th--90th percentile bands over all 450 pairs; open markers show the subset at side 512, joined by a dotted line to the median of the same pairs at side 256; the dashed line has slope one in the number of pixels. (b) Class medians at side 256 on one core (circles) and eight (squares), with the same percentile ranges over 45 pairs per class.}{fig:dotmark}
-The median paired speedup is 0.98 at side 32 and 2.69 at side 256. On the side-512 subset it is 2.94, with median times of 23.0\,s and 8.48\,s. Small instances do not amortize the parallel overhead; eight available cores do not imply an eightfold speedup. The complete solve includes initialization, sequential basis changes and output work as well as parallel searches. The journals do not separate those costs. A fixed side length also hides variation in active support and image structure, visible in the class distributions.
+\fig{\includegraphics[width=\linewidth]{dotmark-121.pdf}}{DOTmark solve times on one dual-socket AMD EPYC 9655 node. (a) Medians with 10th--90th percentile bands over all 450 pairs; the dashed line has slope one in the number of pixels. (b) Class medians at side 512 on one core (circles) and sixteen (squares), with the same percentile ranges over 45 pairs per class.}{fig:dotmark}
+The median paired speedup is 1.00 at side 32 and 4.53 at side 512. Small instances do not amortize the parallel overhead; sixteen available cores do not imply a sixteenfold speedup. The complete solve includes initialization, sequential basis changes and output work as well as parallel searches. The journals do not separate those costs. A fixed side length also hides variation in active support and image structure, visible in the class distributions.
 
-\subsection{CPU and GPU returns on a common image pair}\label{sec:ares121}
-Images 1001 and 1002 of WhiteNoise are measured at all five sizes and both CPU allocations. The same Ares workstation supplies the RTX 5090 observations for HALO~\cite{halo,cupdlpx} and HOT~\cite{hot}. GPU elapsed times include return of the coupling. HALO runs with the default settings of its solver and HOT with tolerance $10^{-6}$. The calls run in separate sessions, and each entry below is one observation. The GPU processes had eight CPU threads available. HOT was not run at sides 256 and 512. Table~\ref{tab:ares121} gives the times and Table~\ref{tab:gpu-quality} the costs of the returned couplings.
+\subsection{CPU and GPU returns on a common image pair}\label{sec:pair121}
+Images 1001 and 1002 of WhiteNoise are measured at all five sizes and both CPU allocations. The HALO~\cite{halo,cupdlpx} and HOT~\cite{hot} observations come from an earlier campaign on a workstation with an NVIDIA GeForce RTX 5090 and an eight-core Intel i7-9700K, so CPU and GPU times are taken on different machines. GPU elapsed times include return of the coupling. HALO runs with the default settings of its solver and HOT with tolerance $10^{-6}$. The calls run in separate sessions, and each entry below is one observation. The GPU processes had eight CPU threads available. HOT was not run at sides 256 and 512. Table~\ref{tab:pair121} gives the times and Table~\ref{tab:gpu-quality} the costs of the returned couplings.
 \begin{table}[tbp]\centering\small
 \begin{tabular}{rrrrr}\toprule
  & \multicolumn{2}{c}{\lib{} (s)} & \multicolumn{2}{c}{GPU (s)}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}
-Side & 1 core & 8 cores & HALO & HOT\\\midrule
-32 & 0.0112 & 0.0118 & 0.733 & 1.46\\
-64 & 0.0758 & 0.0544 & 1.17 & 1.60\\
-128 & 0.374 & 0.204 & 1.87 & 2.52\\
-256 & 2.55 & 1.10 & 6.11 & ---\\
-512 & 22.3 & 14.0 & 28.0 & ---\\
+Side & 1 core & 16 cores & HALO & HOT\\\midrule
+32 & 0.00866 & 0.00869 & 0.733 & 1.46\\
+64 & 0.0551 & 0.0391 & 1.17 & 1.60\\
+128 & 0.269 & 0.120 & 1.87 & 2.52\\
+256 & 1.87 & 0.594 & 6.11 & ---\\
+512 & 17.8 & 9.47 & 28.0 & ---\\
 \bottomrule\end{tabular}
-\caption{WhiteNoise 1001--1002 on Ares. A dash marks a case that was not run.}\label{tab:ares121}
+\caption{WhiteNoise 1001--1002: \lib{} on the EPYC node, HALO and HOT on the RTX 5090. A dash marks a case that was not run.}\label{tab:pair121}
 \end{table}
 \begin{table}[tbp]\centering\small
 \begin{tabular}{rlrrrr}\toprule
@@ -56,7 +55,7 @@ Side & GPU solver & Reported objective & Coupling cost & $e_1(P)$ & $C_{\max}e_1
 \caption{Signed cost differences relative to the matching one-core \lib{} cost $V$, on normalized masses: the objective reported by the solver, where the harness recorded one, and the cost of the returned coupling. The last column is the repair allowance defined below, relative to $V$.}\label{tab:gpu-quality}
 \end{table}
 
-At side 512 HALO returns in 28.0\,s, compared with 22.3\,s on one CPU core and 14.0\,s on eight. These are achieved operating points, not timings at equal accuracy. A returned coupling has marginal residuals, so its cost need not be an upper bound on $V$: for nonnegative costs, nonnegative plans and unit total mass, trimming excesses, which does not increase a nonnegative cost, and filling the remaining deficits as in~\cite{rounding} gives the allowance
+At side 512 HALO returns in 28.0\,s, compared with 17.8\,s on one CPU core and 9.47\,s on sixteen, on different hardware. These are achieved operating points, not timings at equal accuracy. A returned coupling has marginal residuals, so its cost need not be an upper bound on $V$: for nonnegative costs, nonnegative plans and unit total mass, trimming excesses, which does not increase a nonnegative cost, and filling the remaining deficits as in~\cite{rounding} gives the allowance
 \[
  V\le\cost(P)+C_{\max} e_1(P),\qquad C_{\max}=2(1-1/n)^2,
 \]

@@ -5,6 +5,20 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## 1.2.2 (2026-12-04)
+
+- Fix solves of real masses that took about an hour instead of seconds.
+  After the simplex, each site's marginal was checked at a relative
+  tolerance of `1e-9`. The flows of the tree carry a few ulp of the total
+  mass, which exceeds that tolerance on a site below about `1e-6` of the
+  total. The solver then rebuilt the plan from a one-dimensional
+  projection and returned the same plan. The check now accepts a
+  difference of up to 64 ulp of the total mass when it stays below `1e-6`
+  of the site's mass. An atom smaller than that rounding is still
+  recovered. On the DOTmark MicroscopyImages pairs 1002-1008 and 1005-1006
+  at 512 × 512, a single-threaded solve takes 19 s and 13 s instead of
+  more than an hour.
+
 ## 1.2.1 (2026-12-01)
 
 Version 1.2.1 is the first public release of the 1.2 series. It includes
