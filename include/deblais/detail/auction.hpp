@@ -78,13 +78,25 @@ namespace deblais::detail {
     static int team_size() { return 1; }
 #endif
 
+    // Price of target j. During the parallel bidding a thread lowers v[j]
+    // while it holds win[j], and the other threads read it without the
+    // lock: these accesses are relaxed atomic ones (plain loads and stores
+    // on x86-64 and AArch64), and a bid computed on a stale price is checked
+    // under the lock.
+    inline double vload(int j) const {
+      double r;
+      __atomic_load(&v[j], &r, __ATOMIC_RELAXED);
+      return r;
+    }
+    inline void vstore(int j, double x) { __atomic_store(&v[j], &x, __ATOMIC_RELAXED); }
+
     // best and second best value of the pool of i; returns the slot of the best
     inline int best2(int i, double &w1, double &w2) const {
       const size_t base = (size_t)i * o.cap;
       int kb = -1;
       w1 = w2 = std::numeric_limits<double>::infinity();
       for (int k = 0; k < cnt[i]; ++k) {
-        const double w = pc[base + k] - v[pj[base + k]];
+        const double w = pc[base + k] - vload(pj[base + k]);
         if (w < w1) {
           w2 = w1;
           w1 = w;
@@ -242,7 +254,7 @@ namespace deblais::detail {
           if (boxBound(xi, x2, blo, bhi, bv, bg, bc, b) >= lim) continue;
           const int j1 = std::min(n, (b + 1) * FB);
           for (int j = b * FB; j < j1; ++j) {
-            const double w = radialValue<DIM>(cost.h, [&](int d) { return xi[d] - yp[d][j]; }) - v[j];
+            const double w = radialValue<DIM>(cost.h, [&](int d) { return xi[d] - yp[d][j]; }) - vload(j);
             if (w >= lim) continue;
             int k = c < K ? c++ : K - 1;
             for (; k > 0 && wk[k - 1] > w; --k) wk[k] = wk[k - 1], jk[k] = jk[k - 1];
@@ -293,7 +305,7 @@ namespace deblais::detail {
       if (kb < 0) return -1;
       w2 = std::min(w2, L[i]);
       const int j = pj[(size_t)i * o.cap + kb];
-      const double old_price = v[j];
+      const double old_price = vload(j);
       price = old_price - (w2 - w1) - eps;
       return std::isfinite(price) && price < old_price ? j : -1;
     }
@@ -380,8 +392,8 @@ namespace deblais::detail {
             ++nbid;
             int free = -1;
             while (!win[j].compare_exchange_weak(free, i)) free = -1;
-            if (price < v[j]) {
-              v[j] = price;
+            if (price < vload(j)) {
+              vstore(j, price);
               const int old = owner[j];
               owner[j] = i;
               asg[i] = j;
