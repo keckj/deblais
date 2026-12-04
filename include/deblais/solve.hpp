@@ -483,6 +483,48 @@ namespace deblais {
       return points;
     }
 
+    // Clouds centered separately (p = 2): on every plan with marginals a and
+    // b, |x - y + delta|^2 - |x - y|^2 sums to the same constant
+    // 2 delta.(sum a x - sum b y) + mass |delta|^2, where delta is the
+    // difference of the shifts in solver units. Returns a lower bound of this
+    // constant per unit mass, zero when the shifts coincide: the final
+    // pricing is then tightened relative to the cost of the caller's plan.
+    template <int D>
+    double centeringOffset(const std::vector<double>& x, const std::vector<double>& a, const std::vector<double>& y,
+                           const std::vector<double>& b, const double* shift_s, const double* shift_t,
+                           const SimplexScale<D>& scale) {
+      long double delta[D], norm2 = 0;
+      for (int d = 0; d < D; ++d) {
+        delta[d] = std::ldexp((long double)shift_s[d] - shift_t[d], -scale.exponent) / scale.divisor;
+        norm2 += delta[d] * delta[d];
+      }
+      if (!(norm2 > 0) || !std::isfinite(norm2)) return 0;
+      // |mean x - mean y|, and a bound of its rounding error
+      long double gap2 = 0, spread = 0, total[2] = {0, 0};
+      long double mean[2][D] = {}, size[2][D] = {};
+      for (int k = 0; k < 2; ++k) {
+        const auto& p = k ? y : x;
+        const auto& m = k ? b : a;
+        for (std::size_t i = 0; i < m.size(); ++i) {
+          total[k] += m[i];
+          for (int d = 0; d < D; ++d) {
+            mean[k][d] += (long double)m[i] * p[i * D + d];
+            size[k][d] += (long double)m[i] * std::abs(p[i * D + d]);
+          }
+        }
+      }
+      if (!(total[0] > 0) || !(total[1] > 0)) return 0;
+      for (int d = 0; d < D; ++d) {
+        const long double g = mean[0][d] / total[0] - mean[1][d] / total[1];
+        gap2 += g * g;
+        spread += size[0][d] / total[0] + size[1][d] / total[1];
+      }
+      const long double n = (long double)(x.size() + y.size()) / D;
+      const long double gap = std::sqrt(gap2) + 4 * (n + 2) * std::numeric_limits<long double>::epsilon() * spread;
+      const long double offset = (norm2 - 2 * std::sqrt(norm2) * gap) * (1 - 1e-9L);
+      return offset > 0 && std::isfinite(offset) ? (double)offset : 0.;
+    }
+
     /// Raw result of a solver, in solver order and flow units, with the
     /// conventions of PoolSimplex: reduced cost c + u - v >= 0.
     struct Raw {
@@ -516,7 +558,7 @@ namespace deblais {
     template <int D, typename Fl, typename H>
     bool runSimplex(const std::vector<double>& x, const std::vector<double>& supply, const std::vector<double>& y,
                     const std::vector<double>& target_mass, const Recipe& r, const Options& o, Raw& raw, Plan& plan,
-                    const std::atomic<bool>* stop = nullptr, const Raw* start = nullptr) {
+                    const std::atomic<bool>* stop = nullptr, const Raw* start = nullptr, double objective_offset = 0) {
       const int n1 = (int)supply.size(), n2 = (int)target_mass.size();
       std::vector<double> demand(target_mass.size());
       for (int j = 0; j < n2; ++j) demand[j] = -target_mass[j];
@@ -576,6 +618,7 @@ namespace deblais {
         if (DEBLAIS_GRID_PRICER) grid = makeGridPricer<D>(cost, pricer);
       if (grid) pricer = [grid](const PricingInput& in, std::vector<Candidate>& out) { (*grid)(in, out); };
       so.check_objective_scale = true;
+      so.objective_offset = objective_offset;
       const auto status = solver.run(pricer, so);
 #ifdef DEBLAIS_LEVEL_STATS
       std::fprintf(stderr, "  final %dx%d: %.3fs (pricing %.3f, potentials %.3f, insert %.3f, pool %.3f), %zu pivots, %zu passes, grid skipped %lld, rows scanned %.3gM skipped %.3gM\n", n1, n2, seconds(tf), solver.stats().t_full, solver.stats().t_potentials, solver.stats().t_insert, solver.stats().t_inner,
@@ -611,13 +654,13 @@ namespace deblais {
     template <int D, typename Fl>
     bool runSimplexFor(const std::vector<double>& x, const std::vector<double>& supply, const std::vector<double>& y,
                        const std::vector<double>& target_mass, const Recipe& r, const Options& o, Raw& raw, Plan& plan,
-                       const std::atomic<bool>* stop = nullptr, const Raw* start = nullptr) {
+                       const std::atomic<bool>* stop = nullptr, const Raw* start = nullptr, double objective_offset = 0) {
       if (o.p == 2)
-        return runSimplex<D, Fl, Squared>(x, supply, y, target_mass, r, o, raw, plan, stop, start);
+        return runSimplex<D, Fl, Squared>(x, supply, y, target_mass, r, o, raw, plan, stop, start, objective_offset);
       else if (o.p == 1)
-        return runSimplex<D, Fl, Distance>(x, supply, y, target_mass, r, o, raw, plan, stop, start);
+        return runSimplex<D, Fl, Distance>(x, supply, y, target_mass, r, o, raw, plan, stop, start, objective_offset);
       else
-        return runSimplex<D, Fl, Power>(x, supply, y, target_mass, r, o, raw, plan, stop, start);
+        return runSimplex<D, Fl, Power>(x, supply, y, target_mass, r, o, raw, plan, stop, start, objective_offset);
     }
 
     /// Recompute the flows on the simplex forest for the original integer masses.
@@ -673,7 +716,7 @@ namespace deblais {
     /// flows are feasible on tight arcs of the same dual solution.
     template <int D>
     bool runPerturbed(const std::vector<double>& x, const Side& s, const std::vector<double>& y, const Side& t,
-                      const Recipe& r, const Options& o, Raw& raw, Plan& plan) {
+                      const Recipe& r, const Options& o, Raw& raw, Plan& plan, double objective_offset = 0) {
       std::uint64_t state = 0x9e3779b97f4a7c15ULL;
       const auto perturb = [&state](const std::vector<double>& mass) {
         std::vector<double> perturbed(mass.size());
@@ -692,7 +735,7 @@ namespace deblais {
       };
       const auto supply = perturb(s.mass);
       const auto demand = perturb(t.mass);
-      return runSimplexFor<D, double>(x, supply, y, demand, r, o, raw, plan) &&
+      return runSimplexFor<D, double>(x, supply, y, demand, r, o, raw, plan, nullptr, nullptr, objective_offset) &&
              plan.status == Status::optimal && integerFlowsOnForest(s, t, raw);
     }
 
@@ -856,7 +899,8 @@ namespace deblais {
     template <int D>
     void recoverGeometricMasses(const std::vector<double>& x, const Side& s, const std::vector<double>& y,
                                 const Side& t, const Recipe& r, const Options& o, Raw& raw, Plan& plan,
-                                const std::atomic<bool>* stop, const Cloud& original_target, bool transposed) {
+                                const std::atomic<bool>* stop, const Cloud& original_target, bool transposed,
+                                double objective_offset = 0) {
       int axis = 0;
       if constexpr (D > 1) {
         long double largest = -1;
@@ -884,7 +928,7 @@ namespace deblais {
       // The retry consumes only the projected arc indices. Accept its
       // resulting forest only if it can carry the original marginals,
       // including a positive shipment rounded away during the pivot.
-      if (runSimplexFor<D, double>(x, s.mass, y, t.mass, r, o, retry, plan, stop, &seed) &&
+      if (runSimplexFor<D, double>(x, s.mass, y, t.mass, r, o, retry, plan, stop, &seed, objective_offset) &&
           restoreGeometricFlows(retry, s, t, original_target, transposed, true)) {
         raw = std::move(retry);
       } else {
@@ -1502,16 +1546,19 @@ namespace deblais {
       coordinate_exponent = scale.exponent;
       const auto x = detail::scaledCoordinates<D>(source, s, shift_s.data(), scale);
       const auto y = detail::scaledCoordinates<D>(target, t, shift_t.data(), scale);
+      const double offset =
+          options.p == 2 ? detail::centeringOffset<D>(x, s.mass, y, t.mass, shift_s.data(), shift_t.data(), scale) : 0.;
       plan.stats.seconds_start = detail::seconds(t1);
       bool feasible;
       if (!integer) {
-        feasible = detail::runSimplexFor<D, double>(x, s.mass, y, t.mass, r, options, raw, plan, stop);
+        feasible = detail::runSimplexFor<D, double>(x, s.mass, y, t.mass, r, options, raw, plan, stop, nullptr, offset);
       } else {
         const bool perturb = options.flows == Flows::automatic && !(s.uniform && t.uniform);
-        feasible = perturb && detail::runPerturbed<D>(x, s, y, t, r, options, raw, plan);
+        feasible = perturb && detail::runPerturbed<D>(x, s, y, t, r, options, raw, plan, offset);
         if (!feasible) {
           raw = detail::Raw();
-          feasible = detail::runSimplexFor<D, std::int32_t>(x, s.mass, y, t.mass, r, options, raw, plan, stop);
+          feasible =
+              detail::runSimplexFor<D, std::int32_t>(x, s.mass, y, t.mass, r, options, raw, plan, stop, nullptr, offset);
         }
       }
       if (!feasible && !recover_range())
@@ -1519,7 +1566,8 @@ namespace deblais {
       const Cloud& original_target = transposed ? source : target;
       if (!range_refined && !integer && !detail::restoreGeometricFlows(raw, s, t, original_target, transposed)) {
         try {
-          detail::recoverGeometricMasses<D>(x, s, y, t, r, options, raw, plan, stop, original_target, transposed);
+          detail::recoverGeometricMasses<D>(x, s, y, t, r, options, raw, plan, stop, original_target, transposed,
+                                            offset);
         } catch (const std::underflow_error&) {
           throw;  // preserve a diagnosed unrepresentable physical shipment
         } catch (const std::runtime_error&) {

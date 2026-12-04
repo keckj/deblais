@@ -407,6 +407,20 @@ namespace {
     CHECK_NEAR(plan.cost, 0.5 * 0.5 + 0.25 * 0.25, 1e-12);
     for (std::size_t k = 0; k < plan.size(); ++k) CHECK(plan.source[k] == plan.target[k]);
 
+    // a far translation: the centered problem only costs rounding errors,
+    // and the final pricing is judged against the cost of the caller's plan
+    for (int dim : {2, 3}) {
+      p = random(dim, 4000, 4000, uniform, 6 + dim);
+      const double far[3] = {1000, -123.456, 0.1};
+      for (std::size_t j = 0; j < p.y.size(); ++j) p.y[j] = p.x[j] + far[j % dim];
+      plan = solveChecked(p);
+      double expected = 0;
+      for (int d = 0; d < dim; ++d) expected += far[d] * far[d];
+      CHECK(plan.status == deblais::Status::optimal);
+      CHECK_NEAR(plan.cost, expected, 1e-9 * expected);
+      for (std::size_t k = 0; k < plan.size(); ++k) CHECK(plan.source[k] == plan.target[k]);
+    }
+
     // translating a cloud adds |delta|^2 + 2 <delta, mean x - mean y> to the
     // cost; far apart clouds, with every method that recenters them
     for (int dim : {2, 3})

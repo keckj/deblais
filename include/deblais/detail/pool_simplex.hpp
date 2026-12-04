@@ -42,6 +42,7 @@
 #include <memory>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <vector>
 #ifdef __linux__
 #include <pthread.h>
@@ -76,6 +77,10 @@ namespace deblais::detail {
     const std::atomic<bool>* stop = nullptr;
     bool keep_greedy_residuals = false;  ///< preserve small deficits for a restricted matrix support
     bool check_objective_scale = false;  ///< tighten final pricing for nonnegative geometric costs
+    /// With check_objective_scale: a lower bound, per unit of shipped mass, of
+    /// the cost that the caller's problem adds to the internal one on every
+    /// feasible plan (clouds centered separately, see centeringOffset()).
+    double objective_offset = 0;
     int per_row;     ///< arcs asked per row at each full pass (0: 32, or 8 from 20000 rows on, where the passes weigh more than the pivots they save)
     int pool_cap;    ///< maximal number of pool arcs per row
     int block_rows;  ///< rows priced per pivot, the best arc of the block enters (0: 4, or 8 from 1000000 rows on)
@@ -308,14 +313,48 @@ namespace deblais::detail {
     // skips the whole chunk.
     //
     // A key must bound the reduced costs of its row as the keys of the scan
-    // do, so a helper must not read the tree while a pivot changes it. The
-    // pivoting thread makes _hseq odd before it changes the tree (the link-cut
-    // part of the dynamic pivot only reads it) and even after; a helper drops
-    // what it priced if the sequence moved meanwhile. A pivot also resets the
-    // key of the row whose arc leaves the tree, and the minimum of its chunk:
-    // a helper that wrote one of them reads the sequence again after a full
-    // fence and resets it if a pivot started.
+    // do, so a helper must not use what it read of the tree while a pivot
+    // changed it. The pivoting thread makes _hseq odd before it changes the
+    // tree (the link-cut part of the dynamic pivot only reads it) and even
+    // after; a helper drops what it priced if the sequence moved meanwhile
+    // (a sequence lock). A pivot also resets the key of the row whose arc
+    // leaves the tree, and the minimum of its chunk: a helper that wrote one
+    // of them reads the sequence again after a full fence and resets it if a
+    // pivot started.
+    //
+    // The data that a helper and the pivoting thread can access at the same
+    // time (nodes, block offsets, row heads, pool, keys, chunk minima, sum of
+    // the shifts) are only accessed through relaxed atomic loads and stores
+    // while the helpers run, so that the reads of a helper that the sequence
+    // later rejects are not data races. The helpers go through aget() and
+    // aset(). The pivoting thread goes through sget<A>() and sset<A>(),
+    // atomic only in the pivots made while the helpers run (A): the atomic
+    // accesses restrain the compiler, and cost 5 % of a solve on one core
+    // when the pivots without helpers use them too.
     enum { HELP_CHUNK = 128, HELP_LEAD = 1, HELP_WINDOW = 32 };  // in chunks
+    template <typename T>
+    static inline T aget(const T &x) {
+      T r;
+      __atomic_load(&x, &r, __ATOMIC_RELAXED);
+      return r;
+    }
+    template <typename T, typename U>
+    static inline void aset(T &x, U v) {
+      T t = static_cast<T>(v);
+      __atomic_store(&x, &t, __ATOMIC_RELAXED);
+    }
+    template <bool A, typename T>
+    static inline T sget(const T &x) {
+      if (A) return aget(x);
+      return x;
+    }
+    template <bool A, typename T, typename U>
+    static inline void sset(T &x, U v) {
+      if (A)
+        aset(x, v);
+      else
+        x = static_cast<T>(v);
+    }
     // _hseq, written twice per pivot and read by the helpers at each row,
     // and _hmain, written at each block of the scan, on their own cache lines
     char _hpad0[64];
@@ -328,13 +367,20 @@ namespace deblais::detail {
     std::vector<double> _cmin;  // least key of each chunk
 
     void helpOdd() {
-      if (_hon) __atomic_store_n(&_hseq, _hseq + 1, __ATOMIC_SEQ_CST);
+      if (!_hon) return;
+      __atomic_store_n(&_hseq, _hseq + 1, __ATOMIC_RELAXED);
+      // The writes of the pivot come after this fence. A helper that reads
+      // one of them sees the odd sequence after its acquire fence, and a key
+      // that a helper wrote before its own full fence is either reset by
+      // the helper, which then sees the odd sequence, or overwritten by the
+      // reset of the pivot.
+      __atomic_thread_fence(__ATOMIC_SEQ_CST);
     }
     void helpEven() {
       if (_hseq & 1) __atomic_store_n(&_hseq, _hseq + 1, __ATOMIC_SEQ_CST);
     }
     void helpKill(int pos) {
-      if (_hon) _cmin[pos / HELP_CHUNK] = -MAX;
+      if (_hon) aset(_cmin[pos / HELP_CHUNK], -MAX);
     }
 
     void helpRun(int h, int H, bool dyn) {
@@ -374,7 +420,7 @@ namespace deblais::detail {
         double cm = MAX;
         bool moved = false;
         for (int p = p0; p < p1; ++p) {
-          const double kp = keyv[p];
+          const double kp = aget(keyv[p]);
           if (kp - st > 8 * eps * st) {
             cm = std::min(cm, kp);
             continue;
@@ -382,19 +428,25 @@ namespace deblais::detail {
           const int i = row_at[p];
           const RowHead &rh = _rh[i];
           const size_t base = (size_t)i * CAP;
-          const int cnt = rh.cnt;
+          // (a count or a target read during a pivot may be stale, but it is
+          // a count of at most CAP and a target of the pool: no read leaves
+          // the arrays, and the sequence drops the result)
+          const int cnt = std::min(aget(rh.cnt), (int)CAP);
           const TreeNode &ei = _nd[i];
-          const double lo_i = ei.val + _blazy[ei.blk[0]];
-          const int k_i = ei.k + _bklazy[ei.blk[0]];
-          const uint64_t tm = rh.tmask;
+          const int bi = aget(ei.blk[0]);
+          const double lo_i = aget(ei.val) + aget(_blazy[bi]);
+          const int k_i = aget(ei.k) + aget(_bklazy[bi]);
+          const int pi = dyn ? -1 : aget(ei.parent);
+          const uint64_t tm = aget(rh.tmask);
           double row_min = MAX;
           for (int k = 0; k < cnt; ++k) {
-            const int j = k < ROW_INLINE ? rh.j[k] : _pool_j[base + k];
-            const double cc = k < ROW_INLINE ? rh.c[k] : _pool_c[base + k];
+            const int j = k < ROW_INLINE ? aget(rh.j[k]) : aget(_pool_j[base + k]);
+            const double cc = k < ROW_INLINE ? aget(rh.c[k]) : aget(_pool_c[base + k]);
             const int t = n1 + j;
             const TreeNode &et = _nd[t];
-            const double rc = (cc + (lo_i - (et.val + _blazy[et.blk[0]]))) + (k_i - (et.k + _bklazy[et.blk[0]])) * _big;
-            if (rc < row_min && (dyn ? !((tm >> k) & 1) : (ei.parent != t && et.parent != i))) row_min = rc;
+            const int bt = aget(et.blk[0]);
+            const double rc = (cc + (lo_i - (aget(et.val) + aget(_blazy[bt])))) + (k_i - (aget(et.k) + aget(_bklazy[bt]))) * _big;
+            if (rc < row_min && (dyn ? !((tm >> k) & 1) : (pi != t && aget(et.parent) != i))) row_min = rc;
           }
           __atomic_thread_fence(__ATOMIC_ACQUIRE);
           if (__atomic_load_n(&_hseq, __ATOMIC_RELAXED) != sq) {
@@ -402,11 +454,11 @@ namespace deblais::detail {
             break;
           }
           const double key = row_min >= MAX ? MAX : st + row_min;
-          keyv[p] = key;
+          aset(keyv[p], key);
           cm = std::min(cm, key);
           __atomic_thread_fence(__ATOMIC_SEQ_CST);
           if (__atomic_load_n(&_hseq, __ATOMIC_RELAXED) != sq) {
-            keyv[p] = -MAX;
+            aset(keyv[p], -MAX);
             moved = true;
             break;
           }
@@ -414,10 +466,10 @@ namespace deblais::detail {
         if (moved) continue;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (__atomic_load_n(&_hseq, __ATOMIC_RELAXED) != sq) continue;
-        cmin[c] = cm;
+        aset(cmin[c], cm);
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         if (__atomic_load_n(&_hseq, __ATOMIC_RELAXED) != sq) {
-          cmin[c] = -MAX;
+          aset(cmin[c], -MAX);
           continue;
         }
         v += H;
@@ -431,10 +483,13 @@ namespace deblais::detail {
       bool on;
       HelpGuard(PoolSimplex &s_, int H, bool dyn, size_t seq) : s(s_), on(H > 0) {
         if (!on) return;
-        // the helpers read the block offsets: no reallocation while they run
-        // (newBlock() stops at 65535 blocks)
-        s._blazy.reserve(65536);
-        s._bklazy.reserve(65536);
+        // the helpers read the block offsets: all the entries exist before
+        // they start, and newBlock() neither moves nor constructs any while
+        // they run
+        if (s._blazy.size() < (size_t)MAX_BLOCKS) {
+          s._blazy.resize(MAX_BLOCKS);
+          s._bklazy.resize(MAX_BLOCKS);
+        }
         s._cmin.assign((s._n1 + HELP_CHUNK - 1) / HELP_CHUNK, -s.MAX);
         s._hstop = 0;
         s._hmain = seq;
@@ -463,13 +518,16 @@ namespace deblais::detail {
 #endif
         }
       }
-      ~HelpGuard() {
+      // joins the helpers (the tree may then change outside the pivots)
+      void stop() {
         if (!on) return;
+        on = false;
         __atomic_store_n(&s._hstop, 1, __ATOMIC_RELAXED);
         for (size_t q = 0; q < th.size(); ++q) th[q].join();
         s._hon = false;
         if (s._hseq & 1) ++s._hseq;
       }
+      ~HelpGuard() { stop(); }
     };
 
     Status solve(const Pricer &pricer, const Options &opt) {
@@ -571,7 +629,12 @@ namespace deblais::detail {
         if (violated == 0) {
           // A distant unused arc can make the absolute pricing tolerance
           // larger than the objective of the whole plan. With nonnegative
-          // costs, mass * tol bounds the objective error of a feasible basis.
+          // costs, the objective error of a feasible basis is at most
+          // mass * tol, and at most the objective itself (no plan costs less
+          // than zero): the threshold is tightened until mass * tol <= 1e-9
+          // times the objective of the caller (internal objective plus mass
+          // * objective_offset), and a zero internal objective needs none
+          // (the plan is optimal).
           if (opt.check_objective_scale) {
             if (_dyn) dynExit();
             long double objective = 0, shipped = 0;
@@ -581,9 +644,10 @@ namespace deblais::detail {
               objective += (long double)_nd[u].nflow * _nd[u].pcost;
             }
             if (shipped > 0) _stats.mean_transport_cost = (double)(objective / shipped);
-            if (objective > 0 && shipped * _tol > 1e-9L * objective) {
+            const long double caller = objective + shipped * (long double)opt.objective_offset;
+            if (objective > 0 && shipped * _tol > 1e-9L * caller) {
               _stats.tightened_pricing = true;
-              final_tolerance = (double)(1e-10L * objective / shipped);
+              final_tolerance = (double)(1e-10L * caller / shipped);
               // Discard cached row bounds from the pass at the looser threshold.
               std::fill(_keyv.begin(), _keyv.end(), -MAX);
               continue;
@@ -624,172 +688,191 @@ namespace deblais::detail {
 #endif
         }
         HelpGuard hg(*this, helpers, dyn, seq);
+        const bool hon = hg.on;
         // The splits fragment the Euler tour, which the next full pass lays
         // out again: the pass ends early before the tour runs out of block
         // ids (16 bits, newBlock()).
-        while (idle < _n1 && (pass_pivots == 0 || _bsize.size() - _bfree.size() + 1024 < (size_t)MAX_BLOCKS)) {
-          if (stopRequested(opt.stop)) return CANCELLED;
-          DEBLAIS_TICK(4)
-          if (hg.on) __atomic_store_n(&_hmain, seq, __ATOMIC_RELAXED);
-          double best = -_tol;
-          int bi = -1, bj = -1;
-          // Rows of the block (the rows that cannot have an eligible arc are
-          // skipped), then three stages so that the cache misses of the
-          // block overlap: nodes of the targets, their elements, reduced costs.
-          int rows[MAX_BLOCK_ROWS], rpos[MAX_BLOCK_ROWS], nr = 0;
-          while (nr < BR && idle < _n1) {
-            while (!hg.on && la_tail - la_head < LA_DEPTH && seq_la < seq + la_max) {
-              if (!(keyv[p_key] - _shift_total > 8 * eps * _shift_total)) __builtin_prefetch(&_rh[row_at[p_key]]);
-              p_key = DEBLAIS_NEXT_POS(p_key);
-              const int pl = p_la;
-              p_la = DEBLAIS_NEXT_POS(p_la);
-              ++seq_la;
-              if (keyv[pl] - _shift_total > 8 * eps * _shift_total) continue;
-              const int i = row_at[pl];
-              const RowHead &h = _rh[i];
-              la_seq[la_tail % LA_Q] = seq_la;
-              ++la_tail;
-              __builtin_prefetch(&_nd[i]);
-              const int cnt = h.cnt;
-              for (int k = 0; k < (cnt < ROW_INLINE ? cnt : ROW_INLINE); ++k) __builtin_prefetch(&_nd[_n1 + h.j[k]]);
-              if (cnt > ROW_INLINE) {
-                __builtin_prefetch(&_pool_j[(size_t)i * CAP + ROW_INLINE]);
-                __builtin_prefetch(&_pool_c[(size_t)i * CAP + ROW_INLINE]);
-              }
+        // The pivots made while the helpers run reach the data that they
+        // share with them through atomic accesses, the others through plain
+        // ones: the loop is compiled for both.
+        Status early = OPTIMAL;
+        const auto pivots = [&](auto shared) __attribute__((always_inline)) {
+          constexpr bool A = decltype(shared)::value;
+          while (idle < _n1 && (pass_pivots == 0 || _bsize.size() - _bfree.size() + 1024 < (size_t)MAX_BLOCKS)) {
+            if (stopRequested(opt.stop)) {
+              early = CANCELLED;
+              return false;
             }
-            if (hg.on && p_scan % HELP_CHUNK == 0) {
-              const double cm = _cmin[p_scan / HELP_CHUNK];
-              if (cm - _shift_total > 8 * eps * _shift_total) {  // the whole chunk of the helpers
-                const int len = std::min((int)HELP_CHUNK, _n1 - p_scan);
-                p_scan = p_scan + len == _n1 ? 0 : p_scan + len;
-                seq += len;
-                idle += len;
-                _stats.rows_scanned += len;
-                _stats.rows_skipped += len;
+            DEBLAIS_TICK(4)
+            if (A) __atomic_store_n(&_hmain, seq, __ATOMIC_RELAXED);
+            double best = -_tol;
+            int bi = -1, bj = -1;
+            // Rows of the block (the rows that cannot have an eligible arc are
+            // skipped), then three stages so that the cache misses of the
+            // block overlap: nodes of the targets, their elements, reduced costs.
+            int rows[MAX_BLOCK_ROWS], rpos[MAX_BLOCK_ROWS], nr = 0;
+            while (nr < BR && idle < _n1) {
+              while (!A && la_tail - la_head < LA_DEPTH && seq_la < seq + la_max) {
+                if (!(keyv[p_key] - _shift_total > 8 * eps * _shift_total)) __builtin_prefetch(&_rh[row_at[p_key]]);
+                p_key = DEBLAIS_NEXT_POS(p_key);
+                const int pl = p_la;
+                p_la = DEBLAIS_NEXT_POS(p_la);
+                ++seq_la;
+                if (keyv[pl] - _shift_total > 8 * eps * _shift_total) continue;
+                const int i = row_at[pl];
+                const RowHead &h = _rh[i];
+                la_seq[la_tail % LA_Q] = seq_la;
+                ++la_tail;
+                __builtin_prefetch(&_nd[i]);
+                const int cnt = h.cnt;
+                for (int k = 0; k < (cnt < ROW_INLINE ? cnt : ROW_INLINE); ++k) __builtin_prefetch(&_nd[_n1 + h.j[k]]);
+                if (cnt > ROW_INLINE) {
+                  __builtin_prefetch(&_pool_j[(size_t)i * CAP + ROW_INLINE]);
+                  __builtin_prefetch(&_pool_c[(size_t)i * CAP + ROW_INLINE]);
+                }
+              }
+              if (A && p_scan % HELP_CHUNK == 0) {
+                const double cm = aget(_cmin[p_scan / HELP_CHUNK]);
+                if (cm - _shift_total > 8 * eps * _shift_total) {  // the whole chunk of the helpers
+                  const int len = std::min((int)HELP_CHUNK, _n1 - p_scan);
+                  p_scan = p_scan + len == _n1 ? 0 : p_scan + len;
+                  seq += len;
+                  idle += len;
+                  _stats.rows_scanned += len;
+                  _stats.rows_skipped += len;
+                  continue;
+                }
+              }
+              const int ps = p_scan;
+              p_scan = DEBLAIS_NEXT_POS(p_scan);
+              ++seq;
+              while (la_head != la_tail && la_seq[la_head % LA_Q] <= seq) ++la_head;
+              ++idle;
+              ++_stats.rows_scanned;
+  #ifndef DEBLAIS_NO_ROW_SKIP
+              // A pivot changes a reduced cost by at most the shift of the
+              // potentials of its subtree: the row cannot have an eligible arc
+              // before the sum of the shifts exceeds the margin it had when it
+              // was last scanned.
+              if (sget<A>(keyv[ps]) - _shift_total > 8 * eps * _shift_total) {
+                ++_stats.rows_skipped;
                 continue;
               }
+  #endif
+              const int i = row_at[ps];
+              rpos[nr] = ps;
+              rows[nr++] = i;
+              __builtin_prefetch(&_nd[i]);
             }
-            const int ps = p_scan;
-            p_scan = DEBLAIS_NEXT_POS(p_scan);
-            ++seq;
-            while (la_head != la_tail && la_seq[la_head % LA_Q] <= seq) ++la_head;
-            ++idle;
-            ++_stats.rows_scanned;
-#ifndef DEBLAIS_NO_ROW_SKIP
-            // A pivot changes a reduced cost by at most the shift of the
-            // potentials of its subtree: the row cannot have an eligible arc
-            // before the sum of the shifts exceeds the margin it had when it
-            // was last scanned.
-            if (keyv[ps] - _shift_total > 8 * eps * _shift_total) {
-              ++_stats.rows_skipped;
-              continue;
+            for (int r = 0; r < nr; ++r) {
+              const RowHead &h = _rh[rows[r]];
+              const size_t base = (size_t)rows[r] * CAP;
+              const int cnt = h.cnt;
+              for (int k = 0; k < (cnt < ROW_INLINE ? cnt : ROW_INLINE); ++k) __builtin_prefetch(&_nd[_n1 + h.j[k]]);
+              for (int k = ROW_INLINE; k < cnt; ++k) __builtin_prefetch(&_nd[_n1 + _pool_j[base + k]]);
             }
-#endif
-            const int i = row_at[ps];
-            rpos[nr] = ps;
-            rows[nr++] = i;
-            __builtin_prefetch(&_nd[i]);
-          }
-          for (int r = 0; r < nr; ++r) {
-            const RowHead &h = _rh[rows[r]];
-            const size_t base = (size_t)rows[r] * CAP;
-            const int cnt = h.cnt;
-            for (int k = 0; k < (cnt < ROW_INLINE ? cnt : ROW_INLINE); ++k) __builtin_prefetch(&_nd[_n1 + h.j[k]]);
-            for (int k = ROW_INLINE; k < cnt; ++k) __builtin_prefetch(&_nd[_n1 + _pool_j[base + k]]);
-          }
-          for (int r = 0; r < nr; ++r) {
-            const int i = rows[r];
-            RowHead &h = _rh[i];
-            const size_t base = (size_t)i * CAP;
-            const int cnt = h.cnt;
-            const TreeNode &ei = _nd[i];
-            const double lo_i = ei.val + _blazy[ei.blk[0]];
-            const int k_i = ei.k + _bklazy[ei.blk[0]];
-            double row_min = MAX;
-            const uint64_t tm = h.tmask;
-            for (int k = 0; k < cnt; ++k) {
-              const int j = k < ROW_INLINE ? h.j[k] : _pool_j[base + k];
-              const double c = k < ROW_INLINE ? h.c[k] : _pool_c[base + k];
-              const int t = _n1 + j;
-              const TreeNode &et = _nd[t];
-              const double rc = (c + (lo_i - (et.val + _blazy[et.blk[0]]))) + (k_i - (et.k + _bklazy[et.blk[0]])) * _big;
-              if (rc < row_min && (dyn ? !((tm >> k) & 1) : (ei.parent != t && et.parent != i))) {
-                if (rc < best) {
-                  if (_stats.tightened_pricing && !improvingCycle(i, t, c)) {
-                    // Revisit this row after a basis change. A different
-                    // eligible arc in the same row can still enter now.
-                    row_min = std::min(row_min, 0.);
-                    continue;
+            for (int r = 0; r < nr; ++r) {
+              const int i = rows[r];
+              RowHead &h = _rh[i];
+              const size_t base = (size_t)i * CAP;
+              const int cnt = h.cnt;
+              const TreeNode &ei = _nd[i];
+              const double lo_i = ei.val + _blazy[ei.blk[0]];
+              const int k_i = ei.k + _bklazy[ei.blk[0]];
+              double row_min = MAX;
+              const uint64_t tm = h.tmask;
+              for (int k = 0; k < cnt; ++k) {
+                const int j = k < ROW_INLINE ? h.j[k] : _pool_j[base + k];
+                const double c = k < ROW_INLINE ? h.c[k] : _pool_c[base + k];
+                const int t = _n1 + j;
+                const TreeNode &et = _nd[t];
+                const double rc = (c + (lo_i - (et.val + _blazy[et.blk[0]]))) + (k_i - (et.k + _bklazy[et.blk[0]])) * _big;
+                if (rc < row_min && (dyn ? !((tm >> k) & 1) : (ei.parent != t && et.parent != i))) {
+                  if (rc < best) {
+                    if (_stats.tightened_pricing && !improvingCycle(i, t, c)) {
+                      // Revisit this row after a basis change. A different
+                      // eligible arc in the same row can still enter now.
+                      row_min = std::min(row_min, 0.);
+                      continue;
+                    }
+                    best = rc;
+                    _bk = k;
+                    bi = i;
+                    bj = j;
+                    in_c = c;
                   }
-                  best = rc;
-                  _bk = k;
-                  bi = i;
-                  bj = j;
-                  in_c = c;
+                  row_min = rc;
                 }
-                row_min = rc;
+              }
+              sset<A>(_keyv[rpos[r]], row_min >= MAX ? MAX : _shift_total + row_min);
+            }
+            if (bi < 0) continue;
+            in_s = bi;
+            in_t = _n1 + bj;
+            DEBLAIS_TICK(0)
+            if (dyn) {
+              if (!dynPivot<A>()) {
+                hg.stop();
+                dynExit();
+                early = UNBOUNDED;
+                return false;
+              }
+              DEBLAIS_TICK(1)
+  #ifdef DEBLAIS_CHECK
+              if (dyn_check > 0 && (pass_pivots + 1) % dyn_check == 0) {
+                dynExit();
+                checkTree();
+                checkFlows();
+                dynEnter();
+              }
+  #endif
+            } else {
+              ratioTest();
+              if (push >= FMAX) {
+                early = UNBOUNDED;
+                return false;
+              }
+              DEBLAIS_TICK(1)
+              helpOdd();
+              pushFlow();
+              DEBLAIS_TICK(2)
+              updateTree<A>();
+              DEBLAIS_TICK(3)
+            }
+            // a leaving arc of the old basis may become attractive again: it
+            // goes back to the pool of its row if there is room
+            if (reenter && dropped != _tree_root && dropped_parent != _tree_root) {
+              const int i = std::min(dropped, dropped_parent), j = std::max(dropped, dropped_parent) - _n1;
+              const size_t base = (size_t)i * CAP;
+              const int cnt = _pool_cnt[i];
+              bool has = false;
+              for (int k = 0; k < cnt; ++k)
+                if (_pool_j[base + k] == j) has = true;
+              if (!has && cnt < (int)CAP) {
+                const double c = _cost_fn.cost(i, j);
+                sset<A>(_pool_j[base + cnt], j);
+                sset<A>(_pool_c[base + cnt], c);
+                if (cnt < ROW_INLINE) {
+                  sset<A>(_rh[i].j[cnt], j);
+                  sset<A>(_rh[i].c[cnt], c);
+                }
+                _pool_cnt[i] = cnt + 1;
+                sset<A>(_rh[i].cnt, cnt + 1);
+                if (dyn) sset<A>(_rh[i].tmask, _rh[i].tmask & ~((uint64_t)1 << cnt));
+                sset<A>(_keyv[_row_pos[i]], -MAX);
+                helpKill(_row_pos[i]);
               }
             }
-            _keyv[rpos[r]] = row_min >= MAX ? MAX : _shift_total + row_min;
+            helpEven();
+            ++pass_pivots;
+            idle = 0;
+  #ifdef DEBLAIS_CHECK
+            if (!dyn) checkTree();
+  #endif
           }
-          if (bi < 0) continue;
-          in_s = bi;
-          in_t = _n1 + bj;
-          DEBLAIS_TICK(0)
-          if (dyn) {
-            if (!dynPivot()) {
-              dynExit();
-              return UNBOUNDED;
-            }
-            DEBLAIS_TICK(1)
-#ifdef DEBLAIS_CHECK
-            if (dyn_check > 0 && (pass_pivots + 1) % dyn_check == 0) {
-              dynExit();
-              checkTree();
-              checkFlows();
-              dynEnter();
-            }
-#endif
-          } else {
-            ratioTest();
-            if (push >= FMAX) return UNBOUNDED;
-            DEBLAIS_TICK(1)
-            helpOdd();
-            pushFlow();
-            DEBLAIS_TICK(2)
-            updateTree();
-            DEBLAIS_TICK(3)
-          }
-          // a leaving arc of the old basis may become attractive again: it
-          // goes back to the pool of its row if there is room
-          if (reenter && dropped != _tree_root && dropped_parent != _tree_root) {
-            const int i = std::min(dropped, dropped_parent), j = std::max(dropped, dropped_parent) - _n1;
-            const size_t base = (size_t)i * CAP;
-            const int cnt = _pool_cnt[i];
-            bool has = false;
-            for (int k = 0; k < cnt; ++k)
-              if (_pool_j[base + k] == j) has = true;
-            if (!has && cnt < (int)CAP) {
-              const double c = _cost_fn.cost(i, j);
-              _pool_j[base + cnt] = j;
-              _pool_c[base + cnt] = c;
-              if (cnt < ROW_INLINE) {
-                _rh[i].j[cnt] = j;
-                _rh[i].c[cnt] = c;
-              }
-              _rh[i].cnt = _pool_cnt[i] = cnt + 1;
-              if (dyn) _rh[i].tmask &= ~((uint64_t)1 << cnt);
-              _keyv[_row_pos[i]] = -MAX;
-              helpKill(_row_pos[i]);
-            }
-          }
-          helpEven();
-          ++pass_pivots;
-          idle = 0;
-#ifdef DEBLAIS_CHECK
-          if (!dyn) checkTree();
-#endif
-        }
+          return true;
+        };
+        if (!(hon ? pivots(std::true_type()) : pivots(std::false_type()))) return early;
         clk::time_point t4 = clk::now();
         _stats.t_inner += sec(t3, t4);
         _stats.pivots += pass_pivots;
@@ -1382,6 +1465,7 @@ namespace deblais::detail {
 #endif
     enum { MAX_BLOCKS = DEBLAIS_MAX_BLOCKS };
 
+    template <bool A>
     int newBlock() {
       if (_bfree.empty()) {
         const int nb = (int)_bsize.size(), add = std::min(nb / 2 + 16, MAX_BLOCKS - nb);
@@ -1393,8 +1477,10 @@ namespace deblais::detail {
         _bsize.resize(nb + add);
         _bnext.resize(nb + add);
         _bprev.resize(nb + add);
-        _bklazy.resize(nb + add);
-        _blazy.resize(nb + add);
+        if (_blazy.size() < (size_t)(nb + add)) {  // (see HelpGuard)
+          _bklazy.resize(nb + add);
+          _blazy.resize(nb + add);
+        }
         for (int b = nb + add - 1; b >= nb; --b) _bfree.push_back(b);
       }
       const int b = _bfree.back();
@@ -1402,8 +1488,8 @@ namespace deblais::detail {
       _bsize[b] = 0;
       _bstart[b] = 0;
       _bnext[b] = _bprev[b] = -1;
-      _blazy[b] = 0;
-      _bklazy[b] = 0;
+      sset<A>(_blazy[b], 0.0);
+      sset<A>(_bklazy[b], 0);
       return b;
     }
 
@@ -1417,7 +1503,7 @@ namespace deblais::detail {
       int prev = -1;
       for (size_t a = 0; a < _seq.size(); a += fill) {
         const int cnt = (int)std::min(fill, _seq.size() - a);
-        const int b = newBlock();
+        const int b = newBlock<false>();
         const int st = (_C - cnt) / 2;
         int *d = &_bel[(size_t)b * _C];
         for (int q = 0; q < cnt; ++q) {
@@ -1435,7 +1521,7 @@ namespace deblais::detail {
     }
 
     // Moves cnt elements of block src (from array index from) to block dst (at array index to)
-    template <bool DY = false>
+    template <bool DY, bool A>
     inline void moveElems(int src, int from, int dst, int to, int cnt) {
       // (the potential of a node follows its down element)
       const double dv[2] = {_blazy[src] - _blazy[dst], 0};
@@ -1451,9 +1537,9 @@ namespace deblais::detail {
           e.pos = (unsigned short)(to + q);
           if (e.own >= 0) {
             TreeNode &n = _nd[e.own];
-            n.blk[0] = (unsigned short)dst;
-            n.val += dv[0];
-            n.k += dk[0];
+            sset<A>(n.blk[0], dst);
+            sset<A>(n.val, n.val + dv[0]);
+            sset<A>(n.k, n.k + dk[0]);
           }
         }
         _stats.moved_elems += cnt;
@@ -1463,34 +1549,35 @@ namespace deblais::detail {
         const int h = s[q], up = h & 1;
         d[q] = h;
         TreeNode &e = _nd[h >> 1];
-        e.blk[up] = (unsigned short)dst;
+        sset<A>(e.blk[up], dst);
         e.pos[up] = (unsigned short)(to + q);
-        e.val += dv[up];
-        e.k += dk[up];
+        sset<A>(e.val, e.val + dv[up]);
+        sset<A>(e.k, e.k + dk[up]);
       }
       _stats.moved_elems += cnt;
     }
 
     // Puts element h at the place p (block << 16 | index) of the tour
+    template <bool A>
     inline void placeElem(int h, unsigned p) {
-      eblk(h) = (unsigned short)(p >> 16);
+      sset<A>(eblk(h), p >> 16);
       epos(h) = (unsigned short)(p & 0xffff);
       _bel[(size_t)(p >> 16) * _C + (p & 0xffff)] = h;
     }
 
     // Makes element h the first of its block (the smaller side moves to a new block)
-    template <bool DY = false>
+    template <bool DY, bool A>
     void splitBefore(int h) {
       const int b = gblk<DY>(h);
       const int p = gpos<DY>(h) - _bstart[b];
       if (p == 0) return;
       const int sz = _bsize[b];
-      const int nb = newBlock();
-      _blazy[nb] = _blazy[b];
-      _bklazy[nb] = _bklazy[b];
+      const int nb = newBlock<A>();
+      sset<A>(_blazy[nb], _blazy[b]);
+      sset<A>(_bklazy[nb], _bklazy[b]);
       if (p <= sz - p) {
         const int st = (_C - p) / 2;
-        moveElems<DY>(b, _bstart[b], nb, st, p);
+        moveElems<DY, A>(b, _bstart[b], nb, st, p);
         _bstart[nb] = st;
         _bsize[nb] = p;
         _bstart[b] += p;
@@ -1502,7 +1589,7 @@ namespace deblais::detail {
         if (pv >= 0) _bnext[pv] = nb;
       } else {
         const int cnt = sz - p, st = (_C - cnt) / 2;
-        moveElems<DY>(b, _bstart[b] + p, nb, st, cnt);
+        moveElems<DY, A>(b, _bstart[b] + p, nb, st, cnt);
         _bstart[nb] = st;
         _bsize[nb] = cnt;
         _bsize[b] = p;
@@ -1515,19 +1602,19 @@ namespace deblais::detail {
     }
 
     // Makes element h the last of its block
-    template <bool DY = false>
+    template <bool DY, bool A>
     void splitAfter(int h) {
       const int b = gblk<DY>(h);
       const int p = gpos<DY>(h) - _bstart[b];
       if (p == _bsize[b] - 1) return;
-      splitBefore<DY>(_bel[(size_t)b * _C + gpos<DY>(h) + 1]);
+      splitBefore<DY, A>(_bel[(size_t)b * _C + gpos<DY>(h) + 1]);
     }
 
     inline int firstOf(int b) const { return b < 0 ? -1 : _bel[(size_t)b * _C + _bstart[b]]; }
 
     // Merges the block that starts with element e with the previous one when
     // both are small
-    template <bool DY = false>
+    template <bool DY, bool A>
     void mergeBefore(int e) {
       if (e < 0) return;
       const int b = gblk<DY>(e);
@@ -1538,7 +1625,7 @@ namespace deblais::detail {
       if (sa + sb > _S) return;
       const bool can_append = _bstart[a] + sa + sb <= _C, can_prepend = _bstart[b] >= sa;
       if (can_prepend && (sa < sb || !can_append)) {
-        moveElems<DY>(a, _bstart[a], b, _bstart[b] - sa, sa);
+        moveElems<DY, A>(a, _bstart[a], b, _bstart[b] - sa, sa);
         _bstart[b] -= sa;
         _bsize[b] += sa;
         const int pv = _bprev[a];
@@ -1556,7 +1643,7 @@ namespace deblais::detail {
         _bstart[a] = st;
         _stats.moved_elems += sa;
       }
-      moveElems<DY>(b, _bstart[b], a, _bstart[a] + sa, sb);
+      moveElems<DY, A>(b, _bstart[b], a, _bstart[a] + sa, sb);
       _bsize[a] += sb;
       const int nx = _bnext[b];
       _bnext[a] = nx;
@@ -2163,18 +2250,20 @@ namespace deblais::detail {
       return p + 1 < _bstart[b] + _bsize[b] ? _bel[(size_t)b * _C + p + 1] : firstOf(_bnext[b]);
     }
     // the potential of node w now follows element e (an element arriving at w)
+    template <bool A>
     inline void dynAnchor(int w, int e) {
       TreeNode &n = _nd[w];
       const int nb = _de[e].blk;
-      n.val = (n.val + _blazy[n.blk[0]]) - _blazy[nb];
-      n.k = (n.k + _bklazy[n.blk[0]]) - _bklazy[nb];
-      n.blk[0] = (unsigned short)nb;
+      sset<A>(n.val, (n.val + _blazy[n.blk[0]]) - _blazy[nb]);
+      sset<A>(n.k, (n.k + _bklazy[n.blk[0]]) - _bklazy[nb]);
+      sset<A>(n.blk[0], nb);
       _de[e].own = w;
       _anc[w] = e;
     }
 
     // One pivot of the dynamic mode: same rules as ratioTest(), pushFlow()
     // and updateTree(). Returns false when no arc of the cycle blocks.
+    template <bool A>
     bool dynPivot() {
       const int ls = in_s + 1, lt = in_t + 1;
       lcAccess(ls);
@@ -2284,30 +2373,30 @@ namespace deblais::detail {
       const int D = 2 * so + (sl.a0 == dropped ? 0 : 1), U = D ^ 1;
       helpOdd();  // the tree changes from here on
       if (_de[D].own == dropped && graft != dropped) {
-        dynAnchor(dropped, dynNext(D) ^ 1);
+        dynAnchor<A>(dropped, dynNext(D) ^ 1);
         _de[D].own = -1;
       }
       if (_de[U].own == dropped_parent) {
-        dynAnchor(dropped_parent, dynNext(U) ^ 1);
+        dynAnchor<A>(dropped_parent, dynNext(U) ^ 1);
         _de[U].own = -1;
       }
       const double sigma = (lo(host) - lo(graft)) - (fwd ? in_c : -in_c);
       const int dk = kk(host) - kk(graft);
-      _shift_total += std::abs(sigma) + std::abs(dk) * _big;
+      sset<A>(_shift_total, _shift_total + (std::abs(sigma) + std::abs(dk) * _big));
       if (dk == 0) {
         _viol_sum += std::abs(sigma);
         ++_viol_cnt;
       }
-      _keyv[_row_pos[sl.tl < _n1 ? sl.tl : 0]] = -MAX;
+      sset<A>(_keyv[_row_pos[sl.tl < _n1 ? sl.tl : 0]], -MAX);
       helpKill(_row_pos[sl.tl < _n1 ? sl.tl : 0]);
       if (sl.tl < _n1 && hd_node != _tree_root) {
         thErase(sl.tl, hd_node);
         const size_t base = (size_t)sl.tl * _pool_cap;
         const int cnt = _pool_cnt[sl.tl], j = hd_node - _n1;
         for (int k = 0; k < cnt; ++k)
-          if (_pool_j[base + k] == j) _rh[sl.tl].tmask &= ~((uint64_t)1 << k);
+          if (_pool_j[base + k] == j) sset<A>(_rh[sl.tl].tmask, _rh[sl.tl].tmask & ~((uint64_t)1 << k));
       }
-      _rh[in_s].tmask |= (uint64_t)1 << _bk;
+      sset<A>(_rh[in_s].tmask, _rh[in_s].tmask | (uint64_t)1 << _bk);
       thInsert(in_s, in_t);
       sl.c = in_c;
       sl.tl = in_s;
@@ -2319,13 +2408,13 @@ namespace deblais::detail {
         sl.a1 = host;
       }
 
-      splitBefore<true>(D);
-      splitAfter<true>(U);
-      splitBefore<true>(U);
+      splitBefore<true, A>(D);
+      splitAfter<true, A>(U);
+      splitBefore<true, A>(U);
       int ex = -1, ey = -1;
       if (g >= 0) {
-        splitAfter<true>(D);
-        splitAfter<true>(g);
+        splitAfter<true, A>(D);
+        splitAfter<true, A>(g);
       }
       const int bf = _de[D].blk, bl = _de[U].blk;
 #ifdef DEBLAIS_CHECK
@@ -2356,7 +2445,7 @@ namespace deblais::detail {
         }
         const int e_old = firstOf(nx);
         const int ha = _anc[host];
-        splitAfter<true>(ha);
+        splitAfter<true, A>(ha);
         const int ab = _de[ha].blk, an = _bnext[ab];
         const int e_after = firstOf(an);
         _bnext[ab] = bf;
@@ -2368,28 +2457,28 @@ namespace deblais::detail {
         // moves the other way when it is the smaller side)
         if (2 * (long)sub_v <= (long)_n + 1) {
           for (int b = bf; b != bl; b = _bnext[b]) {
-            _blazy[b] += sigma;
-            _bklazy[b] += dk;
+            sset<A>(_blazy[b], _blazy[b] + sigma);
+            sset<A>(_bklazy[b], _bklazy[b] + dk);
             ++_stats.chain_blocks;
           }
         } else {
           for (int b = _de[_sent].blk; b != bf; b = _bnext[b]) {
-            _blazy[b] -= sigma;
-            _bklazy[b] -= dk;
+            sset<A>(_blazy[b], _blazy[b] - sigma);
+            sset<A>(_bklazy[b], _bklazy[b] - dk);
             ++_stats.chain_blocks;
           }
           for (int b = bl; b >= 0; b = _bnext[b]) {
-            _blazy[b] -= sigma;
-            _bklazy[b] -= dk;
+            sset<A>(_blazy[b], _blazy[b] - sigma);
+            sset<A>(_bklazy[b], _bklazy[b] - dk);
             ++_stats.chain_blocks;
           }
         }
-        mergeBefore<true>(e_old);
-        mergeBefore<true>(e_after);
-        mergeBefore<true>(U);
-        mergeBefore<true>(ex);
-        mergeBefore<true>(ey);
-        mergeBefore<true>(D);
+        mergeBefore<true, A>(e_old);
+        mergeBefore<true, A>(e_after);
+        mergeBefore<true, A>(U);
+        mergeBefore<true, A>(ex);
+        mergeBefore<true, A>(ey);
+        mergeBefore<true, A>(D);
       }
       return true;
     }
@@ -2498,6 +2587,7 @@ namespace deblais::detail {
     // The subtree of dropped leaves its parent, is rerooted at graft and hangs
     // under host by the entering arc. Its potentials are shifted so that the
     // reduced cost of the entering arc is zero.
+    template <bool A>
     void updateTree() {
       // stem: graft = s_0, s_1 = parent(s_0), ..., s_k = dropped
       // (a prefix of the nodes of the cycle on the side of graft)
@@ -2521,35 +2611,35 @@ namespace deblais::detail {
       const int moved_size = _nd[dropped].sub_size;
       const double sigma = (lo(host) - _stem_lo[0]) - (fwd ? in_c : -in_c);
       const int dk = kk(host) - _stem_k[0];
-      _shift_total += std::abs(sigma) + std::abs(dk) * _big;
+      sset<A>(_shift_total, _shift_total + (std::abs(sigma) + std::abs(dk) * _big));
       if (dk == 0) {  // violation of the entering arc (the pivots on artificial arcs are not counted)
         _viol_sum += std::abs(sigma);
         ++_viol_cnt;
       }
       // the arc of dropped leaves the tree: its row has to be scanned again
-      _keyv[_row_pos[dropped < _n1 ? dropped : _nd[dropped].parent < _n1 ? _nd[dropped].parent : 0]] = -MAX;
+      sset<A>(_keyv[_row_pos[dropped < _n1 ? dropped : _nd[dropped].parent < _n1 ? _nd[dropped].parent : 0]], -MAX);
       helpKill(_row_pos[dropped < _n1 ? dropped : _nd[dropped].parent < _n1 ? _nd[dropped].parent : 0]);
 
       // ---- Euler tour. The elements keep their place and the stem nodes
       // exchange them: the arc between s_i and s_(i+1) now enters s_(i+1),
       // and the elements of dropped become those of graft.
       for (int i = 0; i < k; ++i) {
-        placeElem(2 * stem[i + 1], _stem_pos[2 * i + 1]);
-        placeElem(2 * stem[i + 1] + 1, _stem_pos[2 * i]);
+        placeElem<A>(2 * stem[i + 1], _stem_pos[2 * i + 1]);
+        placeElem<A>(2 * stem[i + 1] + 1, _stem_pos[2 * i]);
       }
-      placeElem(2 * graft, _stem_pos[2 * k]);
-      placeElem(2 * graft + 1, _stem_pos[2 * k + 1]);
+      placeElem<A>(2 * graft, _stem_pos[2 * k]);
+      placeElem<A>(2 * graft + 1, _stem_pos[2 * k + 1]);
       // [hd X Y hu] (X ends with the former down element of graft) leaves its
       // place and becomes [hd Y X hu] right after the down element of host
       const int hd = 2 * graft, hu = 2 * graft + 1;
       const int g = k > 0 ? 2 * stem[1] + 1 : -1;
-      splitBefore(hd);
-      splitAfter(hu);
+      splitBefore<false, A>(hd);
+      splitAfter<false, A>(hu);
       int ex = -1, ey = -1;
       if (k > 0) {
-        splitAfter(hd);
-        splitAfter(g);
-        splitBefore(hu);
+        splitAfter<false, A>(hd);
+        splitAfter<false, A>(g);
+        splitBefore<false, A>(hu);
       }
       const int bf = eblk(hd), bl = eblk(hu);
       {
@@ -2570,7 +2660,7 @@ namespace deblais::detail {
         }
         const int e_old = firstOf(nx);
         const int ha = 2 * host;
-        splitAfter(ha);
+        splitAfter<false, A>(ha);
         const int ab = eblk(ha), an = _bnext[ab];
         const int e_after = firstOf(an);
         _bnext[ab] = bf;
@@ -2580,24 +2670,24 @@ namespace deblais::detail {
 
         // shift the potentials of the subtree
         for (int b = bf;; b = _bnext[b]) {
-          _blazy[b] += sigma;
-          _bklazy[b] += dk;
+          sset<A>(_blazy[b], _blazy[b] + sigma);
+          sset<A>(_bklazy[b], _bklazy[b] + dk);
           ++_stats.chain_blocks;
           if (b == bl) break;
         }
         for (int i = 0; i <= k; ++i) {
           TreeNode &e = _nd[stem[i]];
-          e.val = (_stem_lo[i] + sigma) - _blazy[e.blk[0]];
-          e.k = (_stem_k[i] + dk) - _bklazy[e.blk[0]];
+          sset<A>(e.val, (_stem_lo[i] + sigma) - _blazy[e.blk[0]]);
+          sset<A>(e.k, (_stem_k[i] + dk) - _bklazy[e.blk[0]]);
         }
 
         // keep the blocks from crumbling
-        mergeBefore(e_old);
-        mergeBefore(e_after);
-        mergeBefore(hu);
-        mergeBefore(ex);
-        mergeBefore(ey);
-        mergeBefore(hd);
+        mergeBefore<false, A>(e_old);
+        mergeBefore<false, A>(e_after);
+        mergeBefore<false, A>(hu);
+        mergeBefore<false, A>(ex);
+        mergeBefore<false, A>(ey);
+        mergeBefore<false, A>(hd);
       }
 
       DEBLAIS_TICK(5)
@@ -2610,11 +2700,11 @@ namespace deblais::detail {
         _nd[u].nflow = _nd[c].nflow;
         _nd[u].pcost = _nd[c].pcost;
         _nd[u].points_up = !_nd[c].points_up;
-        _nd[u].parent = c;
+        sset<A>(_nd[u].parent, c);
       }
       // prefetch hints of the stem, now walked the other way
       for (int i = 0; i <= k; ++i) _nd[stem[i]].hint = i >= HINT_DIST ? stem[i - HINT_DIST] : host;
-      _nd[graft].parent = host;
+      sset<A>(_nd[graft].parent, host);
       _nd[graft].nflow = in_flow;
       _nd[graft].pcost = in_c;
       _nd[graft].points_up = fwd;

@@ -5,6 +5,30 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## 1.2.3 (2026-12-04)
+
+- Fix two data races of the parallel code. During the parallel bidding of
+  an auction (from 4096 bidders on), threads read the price of a target
+  while another thread lowered it under its lock. During a pool simplex
+  with pricing helpers (at least two threads, and 100 000 sources, or
+  20 000 when neither cloud reaches 300 000 sites), the helper threads read
+  the spanning tree and the pools while the pivoting thread changed them.
+  The helpers discarded these results, but under the C++ memory model such
+  reads are undefined behaviour. These shared accesses are now relaxed
+  atomic loads and stores. The pivots made without helpers keep plain
+  accesses, compiled separately, and a solve on one thread runs as fast as
+  before.
+- Fix a `stalled` status, and a second complete solve, on clouds that are
+  translates of each other up to rounding, such as `y = x + 1000` with the
+  squared distance. Each cloud is centered on its own mean, so the internal
+  problem only costs rounding errors. The final pricing threshold was
+  tightened to `1e-10` times this internal cost, far below the rounding of
+  the reduced costs. The threshold is now relative to the cost of the
+  caller's plan, which adds the mass times the squared distance between
+  the two means. On 5000 points translated by `(1000, 1000)`, the solve
+  returns `optimal` after two passes instead of `stalled` after three, in
+  27 ms instead of 72 ms on one thread.
+
 ## 1.2.2 (2026-12-04)
 
 - Fix solves of real masses that took about an hour instead of seconds.
