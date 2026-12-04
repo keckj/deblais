@@ -35,7 +35,7 @@ def med(group, field):
 report = [
     "# Simplexe géométrique et matrice dense en dimension 10 000",
     "",
-    "Deux nuages indépendants tirés uniformément dans la boîte unité. Même générateur, mêmes masses et mêmes trois graines que la [référence géométrique](../d10000-simplex/README.md). Chaque résolution utilise 16 cœurs physiques AMD EPYC 9655 sur Cluster. Les trois graines occupent simultanément trois groupes distincts de 16 cœurs sur un socket. La référence provient de la campagne précédente.",
+    "Deux nuages indépendants tirés uniformément dans la boîte unité. Même générateur, mêmes masses et mêmes trois graines que la [référence géométrique](../d10000-simplex/README.md). Chaque résolution utilise 16 cœurs physiques d'un nœud bi-socket AMD EPYC 9655. Les trois graines occupent simultanément trois groupes distincts de 16 cœurs sur un socket. La référence provient de la campagne précédente.",
     "",
     "Temps muraux médians en secondes. Le gain divise la médiane géométrique par celle du total dense. La construction inclut l’allocation, les normes au carré, le produit matriciel OpenBLAS en float64 et l’addition des normes. Le temps du simplexe matriciel inclut la validation, les pivots, le plan et ses potentiels. La génération aléatoire et les contrôles indépendants sont hors chrono. Chaque colonne a sa propre médiane.",
     "",

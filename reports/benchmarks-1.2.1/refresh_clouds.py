@@ -1,11 +1,12 @@
-"""Refresh the 100M endpoints of the published 1.2.1 Cluster campaign.
+"""Refresh the 100M endpoints of the published 1.2.1 cluster campaign.
 
 Run from the repository root to fetch the finished jobs and update the CSV,
-README, guide and figures.
+README, guide and figures. DEBLAIS_BENCH_REMOTE names the rsync source
+(host:path) of the campaign directory.
 
-    python reports/benchmarks-1.2.1/refresh_cluster.py --sync
+    DEBLAIS_BENCH_REMOTE=host:path python reports/benchmarks-1.2.1/refresh_clouds.py --sync
 
-Pass a local directory of Cluster result JSONs to work offline.
+Pass a local directory of result JSONs to work offline.
 """
 
 import argparse
@@ -52,8 +53,6 @@ def collect(raw_dir):
     binaries = {row["kind"]: row["benchmark_id"] for row in rows.values()}
     for path in sorted(raw_dir.glob(f"*-{N}-*.json")):
         row = json.loads(path.read_text())
-        # Published data name the nodes node-cNN.
-        row["host"] = re.sub(r"^[a-z]+-(c\d+)$", r"node-\1", row["host"])
         kind, size, dim, masses, threads, seed = entry = key(row)
         name = f"{kind}-{size}-{dim}-{masses}-{seed}-{threads}.json"
         valid = (
@@ -227,17 +226,17 @@ def main():
         "raw_dir",
         type=Path,
         nargs="?",
-        default=Path.home() / ".local/state/deblais/cluster-1.2.1/raw",
+        default=Path.home() / ".local/state/deblais/clouds-1.2.1/raw",
     )
     parser.add_argument(
         "--sync",
         action="store_true",
-        help="retrieve the finished 100M result JSONs from Cluster",
+        help="retrieve the finished 100M result JSONs from DEBLAIS_BENCH_REMOTE",
     )
     args = parser.parse_args()
     if args.sync:
         args.raw_dir.mkdir(parents=True, exist_ok=True)
-        remote = f"cluster-cpu:ns_bench/readme-release-121/{REVISION}/results/"
+        remote = f"{os.environ['DEBLAIS_BENCH_REMOTE']}/{REVISION}/results/"
         subprocess.run(
             [
                 "rsync",
@@ -273,7 +272,7 @@ def main():
                 (stage / doc.name).write_text(text)
                 os.replace(stage / doc.name, doc)
     endpoints = data[(data.n == N) & data.kind.isin(["same", "cloud"])]
-    print(f"{len(data)} recorded Cluster runs, {len(endpoints)}/14 endpoints at 100M")
+    print(f"{len(data)} recorded cluster runs, {len(endpoints)}/14 endpoints at 100M")
 
 
 if __name__ == "__main__":

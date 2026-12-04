@@ -1,0 +1,63 @@
+--- a/include/deblais/solve.hpp
++++ b/include/deblais/solve.hpp
+@@ -756,7 +756,11 @@
+         long double error = 0, total = 0;
+         for (std::size_t i = 0; i < mass.size(); ++i) {
+           const long double diff = std::abs(sums[i] - mass[i]);
+-          if (diff > 1e-9L * mass[i]) return false;
++          if (diff > 1e-9L * mass[i]) {
++            std::fprintf(stderr, "  [agree] site %zu of %zu: sum %.17Lg mass %.17g diff %.6Lg flows %d\n", i, mass.size(), sums[i], mass[i], diff,
++                         (int)std::count(index.begin(), index.end(), (int)i));
++            return false;
++          }
+           error += diff;
+           total += mass[i];
+         }
+@@ -797,6 +801,9 @@
+       long double error = 0;
+       const bool local = rawMarginalsAgree(raw, s, t, &error);
+       const long double roundoff = 4 * std::numeric_limits<double>::epsilon();
++      std::fprintf(stderr, "  [restore] require_forest %d local %d error %.6Lg price_bound %.6Lg mean_cost %.6Lg lhs %.6Lg rhs %.6Lg arcs %zu n1 %zu n2 %zu\n",
++                   (int)require_forest, (int)local, error, (long double)raw.price_bound, (long double)raw.mean_transport_cost,
++                   (error + roundoff) * raw.price_bound, 1e-9L * raw.mean_transport_cost, raw.flow.size(), s.mass.size(), t.mass.size());
+       if (!require_forest && local && ((error + roundoff) * raw.price_bound <= 1e-9L * raw.mean_transport_cost)) return true;
+       const auto targetMass = [&](int index) {
+         return original_target.masses ? original_target.masses[index] : 1.0 / original_target.size;
+@@ -827,10 +834,12 @@
+                 representable = false;
+             }
+           });
++      std::fprintf(stderr, "  [restore] dyadic %d feasible %d representable %d\n", (int)dyadic, (int)feasible, (int)representable);
+       if (!feasible || !representable) {
+         if (require_forest || dyadic || !local) return false;
+         const long double missing = marginalRepairFraction(s.mass.size(), t.mass.size(), raw.i, raw.j,
+                                                             raw.flow, a, b, transposed);
++        std::fprintf(stderr, "  [restore] missing %.6Lg -> %d\n", missing, (int)(missing * raw.price_bound <= 1e-9L * raw.mean_transport_cost));
+         return missing * raw.price_bound <= 1e-9L * raw.mean_transport_cost;
+       }
+       std::size_t kept = 0;
+@@ -853,6 +862,7 @@
+     void recoverGeometricMasses(const std::vector<double>& x, const Side& s, const std::vector<double>& y,
+                                 const Side& t, const Recipe& r, const Options& o, Raw& raw, Plan& plan,
+                                 const std::atomic<bool>* stop, const Cloud& original_target, bool transposed) {
++      std::fprintf(stderr, "  [recoverGeometricMasses] enter\n");
+       int axis = 0;
+       if constexpr (D > 1) {
+         long double largest = -1;
+@@ -893,6 +903,7 @@
+         raw.v.assign(t.mass.size(), 0);
+       }
+       raw.recovered_marginals = true;
++      std::fprintf(stderr, "  [recoverGeometricMasses] leave\n");
+     }
+ 
+     inline Raw priceRelativeSupport(const RelativePowerCost& cost, const Side& s, const Side& t, const Raw& seed,
+@@ -1542,7 +1553,7 @@
+         // An error e in displacement changes a mean squared distance m by
+         // at most 2 e sqrt(m) + e^2. Retry once when it affects the solve.
+         if (displacement > 1e-10L * scale.divisor * std::ldexp((long double)std::sqrt(raw.mean_transport_cost), coordinate_exponent))
+-          return detail::solveAsGiven<D>(source, target, options, stop, true, transposed);
++          { std::fprintf(stderr, "  [shift retry]\n"); return detail::solveAsGiven<D>(source, target, options, stop, true, transposed); }
+       }
+       if (!range_refined && (coordinate_exponent || detail::sensitivePower(options.p) || raw.tightened_pricing || plan.status == Status::stalled) &&
+           detail::refineRangeSupport<D>(source, s, target, t, options.p, unit, integer, transposed, raw, plan, stop)) {

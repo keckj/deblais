@@ -754,11 +754,15 @@ namespace deblais {
         std::vector<long double> sums(mass.size());
         for (std::size_t k = 0; k < index.size(); ++k) sums[index[k]] += raw.flow[k];
         long double error = 0, total = 0;
+        for (double w : mass) total += w;
+        // Pivots leave a few ulp of the total mass on the flows of the tree.
+        // Accept that rounding on a site it cannot erase (below 1e-6 of its
+        // mass), never on an atom lost below the rounding of the total.
+        const long double rounding = 64 * std::numeric_limits<double>::epsilon() * total;
         for (std::size_t i = 0; i < mass.size(); ++i) {
           const long double diff = std::abs(sums[i] - mass[i]);
-          if (diff > 1e-9L * mass[i]) return false;
+          if (diff > std::max(1e-9L * mass[i], std::min(rounding, 1e-6L * mass[i]))) return false;
           error += diff;
-          total += mass[i];
         }
         if (relative_error) *relative_error += error / total;
         return true;

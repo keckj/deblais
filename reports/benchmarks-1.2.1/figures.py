@@ -1,4 +1,7 @@
-"""Redraw the deblais 1.2.1 benchmark figures from the published CSV files."""
+"""Redraw the deblais 1.2 benchmark figures from the published CSV files.
+
+The point-cloud series measured deblais 1.2.1, the DOTmark series deblais 1.2.2.
+"""
 
 import argparse
 from pathlib import Path
@@ -215,7 +218,7 @@ def dotmark_times(ours, theme):
     fig, ax = plt.subplots(figsize=(7, 4.2), layout="constrained")
     pixel_axes(ax, theme)
     rng = np.random.default_rng(0)
-    for t, factor, color, marker in [(1, 0.80, "blue", "o"), (8, 1.25, "orange", "s")]:
+    for t, factor, color, marker in [(1, 0.80, "blue", "o"), (16, 1.25, "orange", "s")]:
         medians = []
         centers = SIDES**2 * factor
         for n, x in zip(SIDES, centers):
@@ -311,7 +314,7 @@ def dotmark_classes(ours, classes, theme):
     axs[0].set(yticks=ys, yticklabels=classes, ylim=(-0.6, len(classes) - 0.4))
     handles = [
         Patch(facecolor=theme[c], alpha=0.6, label=lab)
-        for c, lab in [("blue", "1 thread"), ("orange", "8 threads")]
+        for c, lab in [("blue", "1 thread"), ("orange", "16 threads")]
     ]
     fig.legend(
         handles=handles,
@@ -324,53 +327,69 @@ def dotmark_classes(ours, classes, theme):
     return fig
 
 
-def solver_label(row):
-    if row.device == "gpu":
-        return f"{row.solver} (GPU)"
-    name = "deblais" if row.method == "deblais" else row.solver
-    return f"{name}, {int(row.threads)}T"
+def time_to_solution(times):
+    """Median wall time when the cases that did not return count as infinitely slow."""
+    values = np.where(pd.notna(times), times, np.inf)
+    if not len(values):
+        return np.nan
+    median = np.median(values)
+    return median if np.isfinite(median) else np.nan
 
 
-def dotmark_solvers(good, theme):
-    fig, axs = plt.subplots(1, 2, figsize=(9.6, 4.2), sharey=True, layout="constrained")
-    styles = {
-        "deblais": ("blue", "o"),
-        "gridot": ("orange", "s"),
-        "matryoshka": ("green", "^"),
-        "network_simplex": ("purple", "D"),
-        "shielding": ("orange", "s"),
-        "halo": ("green", "^"),
-        "hot": ("purple", "D"),
-        "bspot": ("pink", "v"),
-    }
-    panels = [
-        ("exact solvers", ["deblais", "gridot", "matryoshka", "network_simplex"]),
-        ("approximate solvers", ["deblais", "shielding", "halo", "hot", "bspot"]),
-    ]
-    for ax, (title, methods) in zip(axs, panels):
+SOLVER_NAMES = {
+    "deblais": "deblais",
+    "gridot": "GridOT",
+    "network_simplex": "network_simplex",
+    "matryoshka": "MatryoshkaIIO",
+    "bspot": "BSP-OT",
+    "shielding": "R shielding",
+}
+SOLVER_STYLES = {
+    "deblais": ("blue", "o"),
+    "gridot": ("orange", "s"),
+    "network_simplex": ("purple", "D"),
+    "matryoshka": ("green", "^"),
+    "bspot": ("pink", "v"),
+    "shielding": ("axis", "P"),
+}
+SOLVER_PANELS = [
+    ("exact solvers", ["deblais", "gridot", "network_simplex", "matryoshka"]),
+    ("approximate solvers (deblais shown for reference)", ["deblais", "bspot", "shielding"]),
+]
+
+
+def dotmark_solvers(chosen, theme):
+    """Median over the ten classes of images 1001-1002; a case without a result is slower than any."""
+    fig, axs = plt.subplots(1, 2, figsize=(9.6, 4.4), sharey=True, layout="constrained")
+    for ax, (title, methods) in zip(axs, SOLVER_PANELS):
         pixel_axes(ax, theme)
         ax.set_title(title, fontsize=10)
         endpoints = {}
-        for (method, _, _), series in good.groupby(["method", "device", "threads"], dropna=False):
-            row = series.iloc[0]
-            if method not in methods or (
-                title == "approximate solvers" and method == "deblais" and row.threads == 1
-            ):
-                continue
-            color, marker = styles[method]
-            times = series.set_index("n").wall_seconds.reindex(SIDES)
-            ax.plot(
-                SIDES**2,
-                times,
-                "--" if row.threads == 1 else "-",
-                color=theme[color],
-                lw=2,
-                marker=marker,
-                ms=4,
-                mec="none",
-            )
-            n = times.last_valid_index()
-            endpoints.setdefault(n, []).append((times[n], solver_label(row)))
+        for method in methods:
+            for t in (1, 16):
+                rows = chosen[chosen.method.eq(method) & chosen.threads.eq(t)]
+                times = pd.Series(
+                    [
+                        time_to_solution(g.wall_seconds.where(g.usable))
+                        for _, g in rows.groupby("n")
+                    ],
+                    index=sorted(rows.n.unique()),
+                ).reindex(SIDES)
+                if times.isna().all():
+                    continue
+                color, marker = SOLVER_STYLES[method]
+                ax.plot(
+                    SIDES**2,
+                    times,
+                    "--" if t == 1 else "-",
+                    color=theme[color],
+                    lw=2,
+                    marker=marker,
+                    ms=4,
+                    mec="none",
+                )
+                n = times.last_valid_index()
+                endpoints.setdefault(n, []).append((times[n], f"{SOLVER_NAMES[method]}, {t}T"))
         for n, items in endpoints.items():
             previous = -np.inf
             for seconds, label in sorted(items):
@@ -385,23 +404,27 @@ def dotmark_solvers(good, theme):
                     color=theme["text"],
                 )
                 previous = label_y
-        ax.set_xlim(32**2 * 0.7, 512**2 * 11)
-    axs[0].set_ylim(
-        min(0.001, good.wall_seconds.min() * 0.7), max(1000, good.wall_seconds.max() * 2)
-    )
-    axs[0].set_ylabel("wall time (s)")
+        ax.set_xlim(32**2 * 0.7, 512**2 * 14)
+    returned = chosen.wall_seconds.where(chosen.usable)
+    axs[0].set_ylim(min(0.001, returned.min() * 0.7), max(1000, returned.max() * 2))
+    axs[0].set_ylabel("median wall time over the 10 classes (s)")
     return fig
 
 
-def dotmark_tradeoff(good, theme):
+def dotmark_tradeoff(cpu, theme, sides=(32, 256)):
+    """Median wall time against median relative cost error, per solver and thread count."""
     fig, axs = plt.subplots(1, 2, figsize=(9.6, 4.2), sharey=True, layout="constrained")
     floor = 1e-15
-    for ax, n in zip(axs, [128, 512]):
+    for ax, n in zip(axs, sides):
+        subset = cpu[cpu.n.eq(n)]
+        if n > 32:
+            subset = subset[subset["first"].eq(1001) & subset.second.eq(1002)]
         ax.set(
             xscale="log",
             yscale="log",
-            title=f"{n} × {n} pixels, WhiteNoise 1001–1002",
-            xlabel="relative error on the cost",
+            title=f"{n} × {n} pixels, "
+            + ("all 450 pairs" if n == 32 else "images 1001-1002 of the 10 classes"),
+            xlabel="median relative error on the cost",
             xlim=(floor / 30, 30),
         )
         axes_style(ax, theme)
@@ -412,54 +435,30 @@ def dotmark_tradeoff(good, theme):
         )
         ax.xaxis.set_minor_locator(NullLocator())
         ax.axvspan(floor / 6, floor * 6, color=theme["grid"], alpha=0.5, lw=0, zorder=0)
-        for row in good[good.n == n].itertuples():
-            name = solver_label(row)
-            points = [
-                (
-                    row.relative_cost_error,
-                    row.wall_seconds,
-                    name + " plan" if row.method == "hot" else name,
-                    "o",
-                )
-            ]
-            if row.method == "hot":
-                points.append(
-                    (row.relative_reported_cost_error, row.solve_seconds, "HOT reported", "x")
-                )
-            for error, seconds, label, marker in points:
-                if pd.isna(error) or pd.isna(seconds):
-                    continue
-                x = max(error, floor)
-                ours = row.method == "deblais"
-                ax.scatter(
-                    x,
-                    seconds,
-                    marker=marker,
-                    s=48 if ours else 30,
-                    zorder=3,
-                    color=theme["blue" if ours else "axis"],
-                )
-                left = error >= 1e-3
-                dy = 0
-                if ours:
-                    dy = 4 if row.threads == 1 else -4
-                elif row.method == "hot":
-                    dy = -9 if marker == "x" else 10
-                ax.annotate(
-                    label,
-                    (x, seconds),
-                    xytext=(-6 if left else 6, dy),
-                    textcoords="offset points",
-                    va="center",
-                    ha="right" if left else "left",
-                    fontsize=7.5,
-                    color=theme["text"],
-                    weight="bold" if ours else "normal",
-                )
-    axs[0].set_ylim(
-        min(0.001, good.wall_seconds.min() * 0.7), max(1000, good.wall_seconds.max() * 2)
-    )
-    axs[0].set_ylabel("wall time (s)")
+        for (method, t), g in subset.groupby(["method", "threads"]):
+            seconds = time_to_solution(g.wall_seconds.where(g.usable))
+            error = g.loc[g.usable, "relative_cost_error"].median()
+            if pd.isna(seconds) or pd.isna(error):
+                continue
+            x = max(error, floor)
+            ours = method == "deblais"
+            color, marker = SOLVER_STYLES[method]
+            ax.scatter(x, seconds, marker=marker, s=48 if ours else 30, zorder=3, color=theme[color])
+            left = error >= 1e-3
+            ax.annotate(
+                f"{SOLVER_NAMES[method]}, {int(t)}T",
+                (x, seconds),
+                xytext=(-6 if left else 6, 4 if t == 1 else -4),
+                textcoords="offset points",
+                va="center",
+                ha="right" if left else "left",
+                fontsize=7.5,
+                color=theme["text"],
+                weight="bold" if ours else "normal",
+            )
+    returned = cpu.wall_seconds.where(cpu.usable)
+    axs[0].set_ylim(min(0.001, returned.min() * 0.7), max(1000, returned.max() * 2))
+    axs[0].set_ylabel("median wall time (s)")
     return fig
 
 
@@ -467,14 +466,13 @@ def render_dotmark(data, out):
     data = data.sort_values(["device", "solver", "class", "n", "first", "second", "threads"])
     classes = sorted(data.loc[data.method == "deblais", "class"].unique())
     ours = data[data.usable & data.method.eq("deblais")]
-    good = data[
-        data.usable & data["class"].eq("WhiteNoise") & data["first"].eq(1001) & data.second.eq(1002)
-    ]
+    cpu = data[data.device.eq("cpu")]
+    chosen = cpu[cpu["first"].eq(1001) & cpu.second.eq(1002)]
     for mode, theme in THEMES.items():
         save(dotmark_times(ours, theme), out, "dotmark-deblais", mode)
         save(dotmark_classes(ours, classes, theme), out, "dotmark-classes", mode)
-        save(dotmark_solvers(good, theme), out, "dotmark-solvers", mode)
-        save(dotmark_tradeoff(good, theme), out, "dotmark-tradeoff", mode)
+        save(dotmark_solvers(chosen, theme), out, "dotmark-solvers", mode)
+        save(dotmark_tradeoff(cpu, theme), out, "dotmark-tradeoff", mode)
 
 
 def main():
@@ -483,7 +481,7 @@ def main():
         "--data",
         type=Path,
         default=Path("docs/data"),
-        help="directory with the 1.2.1 CSVs",
+        help="directory with the published CSVs",
     )
     parser.add_argument(
         "--output", type=Path, default=Path("docs/perf"), help="destination for PNGs"
@@ -497,7 +495,7 @@ def main():
         render_clouds(data, reference, args.output)
     if args.series in ("all", "dotmark"):
         parts = [
-            pd.read_csv(args.data / f"dotmark-{device}-1.2.1.csv", float_precision="round_trip")
+            pd.read_csv(args.data / f"dotmark-{device}-1.2.2.csv", float_precision="round_trip")
             for device in ("cpu", "gpu")
         ]
         render_dotmark(pd.concat(parts, ignore_index=True), args.output)

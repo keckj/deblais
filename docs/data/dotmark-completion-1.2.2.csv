@@ -1,0 +1,71 @@
+device,solver,n,threads,expected,recorded,usable
+cpu,BSP-OT,32,1,450,450,450
+cpu,BSP-OT,32,16,450,450,450
+cpu,BSP-OT,64,1,10,10,10
+cpu,BSP-OT,64,16,10,10,10
+cpu,BSP-OT,128,1,10,10,10
+cpu,BSP-OT,128,16,10,10,10
+cpu,BSP-OT,256,1,10,10,10
+cpu,BSP-OT,256,16,10,10,10
+cpu,BSP-OT,512,1,10,10,10
+cpu,BSP-OT,512,16,10,10,10
+cpu,GridOT,32,1,450,450,450
+cpu,GridOT,32,16,450,450,450
+cpu,GridOT,64,1,10,10,10
+cpu,GridOT,64,16,10,10,10
+cpu,GridOT,128,1,10,10,10
+cpu,GridOT,128,16,10,10,10
+cpu,GridOT,256,1,10,10,10
+cpu,GridOT,256,16,10,10,10
+cpu,GridOT,512,1,10,10,9
+cpu,GridOT,512,16,10,10,9
+cpu,MatryoshkaIIO,32,1,450,450,450
+cpu,MatryoshkaIIO,32,16,450,450,450
+cpu,MatryoshkaIIO,64,1,10,10,10
+cpu,MatryoshkaIIO,64,16,10,10,10
+cpu,MatryoshkaIIO,128,1,10,10,10
+cpu,MatryoshkaIIO,128,16,10,10,10
+cpu,MatryoshkaIIO,256,1,10,10,10
+cpu,MatryoshkaIIO,256,16,10,10,10
+cpu,MatryoshkaIIO,512,1,10,10,0
+cpu,MatryoshkaIIO,512,16,10,10,0
+cpu,R transport shielding,32,1,450,450,450
+cpu,R transport shielding,32,16,450,450,450
+cpu,R transport shielding,64,1,10,10,10
+cpu,R transport shielding,64,16,10,10,10
+cpu,R transport shielding,128,1,10,10,10
+cpu,R transport shielding,128,16,10,10,10
+cpu,R transport shielding,256,1,10,10,0
+cpu,R transport shielding,256,16,10,10,0
+cpu,R transport shielding,512,1,10,10,0
+cpu,R transport shielding,512,16,10,10,0
+cpu,deblais 1.2.2,32,1,450,450,450
+cpu,deblais 1.2.2,32,16,450,450,450
+cpu,deblais 1.2.2,64,1,450,450,450
+cpu,deblais 1.2.2,64,16,450,450,450
+cpu,deblais 1.2.2,128,1,450,450,450
+cpu,deblais 1.2.2,128,16,450,450,450
+cpu,deblais 1.2.2,256,1,450,450,450
+cpu,deblais 1.2.2,256,16,450,450,450
+cpu,deblais 1.2.2,512,1,450,450,450
+cpu,deblais 1.2.2,512,16,450,450,450
+cpu,network_simplex,32,1,450,450,450
+cpu,network_simplex,32,16,450,450,450
+cpu,network_simplex,64,1,10,10,10
+cpu,network_simplex,64,16,10,10,10
+cpu,network_simplex,128,1,10,10,10
+cpu,network_simplex,128,16,10,10,10
+cpu,network_simplex,256,1,10,10,0
+cpu,network_simplex,256,16,10,10,0
+cpu,network_simplex,512,1,10,10,0
+cpu,network_simplex,512,16,10,10,0
+gpu,HALO,32,,90,4,4
+gpu,HALO,64,,1,1,1
+gpu,HALO,128,,1,1,1
+gpu,HALO,256,,3,1,1
+gpu,HALO,512,,3,1,1
+gpu,HOT,32,,90,3,3
+gpu,HOT,64,,1,1,1
+gpu,HOT,128,,1,1,1
+gpu,HOT,256,,3,0,0
+gpu,HOT,512,,3,0,0

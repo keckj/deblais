@@ -68,7 +68,7 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   sizes and the masses. `deblais.tune` times a few solves of your clouds and
   returns the fastest options; run it once for an exponent other than 2
   ([Automatic mode](https://keckj.github.io/deblais/automatic-mode/)).
-- **Images and volumes.** `deblais.solve_grid` takes grids of masses, including empty cells. The December 2 Workstation run completed all 4,500 solves. Both core counts returned validated optimal plans on 2,248 of 2,250 pairs. At 512 × 512 the median across 448 matched pairs is 22 s on one core and 7.44 s on eight. [DOTmark timings](https://keckj.github.io/deblais/dotmark/)
+- **Images and volumes.** `deblais.solve_grid` takes grids of masses, including empty cells. The campaign completed all 4,500 solves. Both core counts returned validated optimal plans on 2,250 of 2,250 pairs. At 512 × 512 the median across 450 matched pairs is 15.6 s on one core and 3.31 s on sixteen. [DOTmark timings](https://keckj.github.io/deblais/dotmark/)
 - **C++, NumPy and PyTorch.** Header-only C++17 with no dependency (CMake
   target `deblais::deblais`, or just `-I include`). Tensors go in on any
   device and come back on it. PyTorch can differentiate geometric costs
@@ -319,11 +319,11 @@ these numbers are on the [Performance](https://keckj.github.io/deblais/performan
 
 ### DOTmark
 
-deblais 1.2.1 targets the 2,250 DOTmark image pairs at five resolutions from 32 × 32 to 512 × 512 pixels, with one and eight physical cores of the Intel Core i7-9700K on Workstation. The December 2 Workstation run completed all 4,500 solves. Both core counts returned validated optimal plans on 2,248 of 2,250 pairs. At 512 × 512 the median across 448 matched pairs is 22 s on one core and 7.44 s on eight. The comparison covers GridOT, MatryoshkaIIO, R shielding, network_simplex and BSP-OT on CPU, and HALO and HOT on the RTX 5090. [Measurements and coverage](https://keckj.github.io/deblais/dotmark/)
+deblais 1.2.2 targets the 2,250 DOTmark image pairs at five resolutions from 32 × 32 to 512 × 512 pixels, with one and sixteen physical cores of a dual-socket AMD EPYC 9655 node. The campaign completed all 4,500 solves. Both core counts returned validated optimal plans on 2,250 of 2,250 pairs. At 512 × 512 the median across 450 matched pairs is 15.6 s on one core and 3.31 s on sixteen. The comparison covers the exact solvers GridOT, network_simplex and MatryoshkaIIO and the approximate solvers BSP-OT and R shielding on the same nodes, and HALO and HOT on an NVIDIA GeForce RTX 5090. [Measurements and coverage](https://keckj.github.io/deblais/dotmark/)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/dotmark-deblais-dark.png">
-  <img alt="DOTmark wall times on Workstation using one and eight cores" src="docs/perf/dotmark-deblais-light.png">
+  <img alt="DOTmark wall times of deblais on one and sixteen cores" src="docs/perf/dotmark-deblais-light.png">
 </picture>
 
 ## deblais and remblais

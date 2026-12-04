@@ -1,4 +1,6 @@
-"""Validate the frozen 1.2.1 measurements and regenerate the paper's tables/figures.
+"""Validate the frozen measurements and regenerate the paper's tables/figures.
+
+Point clouds and controls use release 1.2.1, the DOTmark CPU calls release 1.2.2.
 
 Run: python reports/deblais/reproduction/performance_121.py
 Requires numpy and matplotlib. Inputs are resolved relative to this script.
@@ -25,13 +27,14 @@ META = json.loads((ROOT / 'snapshot-121.json').read_text())
 CPU = [json.loads(s) for s in (ROOT / 'dotmark_121_cpu.jsonl').read_text().splitlines()]
 RAW = [json.loads(s) for s in (ROOT / 'clouds_121/measurements.jsonl').read_text().splitlines()]
 GPU = list(csv.DictReader((ROOT / 'dotmark_121_gpu.csv').open()))
-assert META['release'] == '1.2.1'
+assert META['release'] == '1.2.1' and META['dotmark_release'] == '1.2.2'
 assert len(CPU) == META['cpu_rows'] and len(RAW) == META['cloud_rows']
 STOPPED = {k: v['elapsed_seconds'] for k, v in META['stopped'].items()}
 for k, v in META['stopped'].items():
     assert abs(v['job_stopped'] - v['previous_case_ended'] - v['elapsed_seconds']) < 1
     assert any(abs(r['start'] + r['wall'] - v['previous_case_ended']) < 1 for r in RAW if str(r['job']) == str(v['job']))
 SIDES = (32, 64, 128, 256, 512)
+MANY = 16  # the multi-core allocation of the DOTmark campaign
 MASSES = ('uniform', 'integer', 'random')
 LABELS = ('Equal masses', 'Integer inputs', 'Real masses')
 COLORS = ('#155d55', '#9b421e', '#315a9e')
@@ -42,7 +45,8 @@ assert len(classes) == 10
 cpu = {}
 for r in CPU:
     key = r['class'], r['n'], r['first'], r['second'], r['threads']
-    assert key not in cpu and r['host'] == 'workstation'
+    assert key not in cpu and r['cpu'] == '2 x AMD EPYC 9655 96-Core Processor' and r['threads'] in (1, MANY)
+    assert len(r['cpus']) == r['threads']
     assert r['status'] == 'optimal' and r['usable'] is True
     assert r['negative_mass'] == 0 and 0 <= r['marginal_error_max'] <= 5e-14
     assert math.isclose(r['cost'], r['reported_cost'], rel_tol=1e-10, abs_tol=1e-15)
@@ -144,40 +148,40 @@ def style(ax):
 complete = []
 summary = []
 for n in SIDES:
-    expected = {(c, n, a, b, t) for c in classes for a, b in itertools.combinations(range(1001, 1011), 2) for t in (1, 8)}
+    expected = {(c, n, a, b, t) for c in classes for a, b in itertools.combinations(range(1001, 1011), 2) for t in (1, MANY)}
     if not expected.issubset(cpu):
         continue
     complete.append(n)
     one = [cpu[k]['wall_seconds'] for k in sorted(expected) if k[-1] == 1]
-    eight = [cpu[k]['wall_seconds'] for k in sorted(expected) if k[-1] == 8]
-    ratios = [a / b for a, b in zip(one, eight)]
-    summary.append([n, 450, fmt(st.median(one)), fmt(st.median(eight)), f'{st.median(ratios):.2f}'])
+    many = [cpu[k]['wall_seconds'] for k in sorted(expected) if k[-1] == MANY]
+    ratios = [a / b for a, b in zip(one, many)]
+    summary.append([n, 450, fmt(st.median(one)), fmt(st.median(many)), f'{st.median(ratios):.2f}'])
 assert complete and complete == list(SIDES[:len(complete)])
 last_side = complete[-1]
 finished_cpu = len(cpu) == 4500 and complete == list(SIDES)
 # A resolution measured on a subset of its pairs is reported on its own row.
-subset = sorted(k[:4] for k in cpu if k[1] not in complete and k[-1] == 1 and k[:4] + (8,) in cpu)
+subset = sorted(k[:4] for k in cpu if k[1] not in complete and k[-1] == 1 and k[:4] + (MANY,) in cpu)
 subset_note = ''
 if subset:
     assert {k[1] for k in subset} == {512} and not any(k[1] == 512 and k[:4] not in subset for k in cpu)
     one = [cpu[k + (1,)]['wall_seconds'] for k in subset]
-    eight = [cpu[k + (8,)]['wall_seconds'] for k in subset]
+    many = [cpu[k + (MANY,)]['wall_seconds'] for k in subset]
     summary.append(r'\midrule')
-    summary.append([r'512\rlap{$^\ast$}', len(subset), fmt(st.median(one)), fmt(st.median(eight)),
-                    f'{st.median([a / b for a, b in zip(one, eight)]):.2f}'])
+    summary.append([r'512\rlap{$^\ast$}', len(subset), fmt(st.median(one)), fmt(st.median(many)),
+                    f'{st.median([a / b for a, b in zip(one, many)]):.2f}'])
     per_class = {c: sum(k[0] == c for k in subset) for c in classes}
     with_first = sum(k[2] == 1001 for k in subset)
     assert with_first == 9 * len(classes)
     others = sorted(k for k in subset if k[2] != 1001)
     assert {k[2:] for k in others} == {(1002, 1003)}
-    same_at_last = [cpu[(k[0], last_side) + k[2:] + (1,)]['wall_seconds'] / cpu[(k[0], last_side) + k[2:] + (8,)]['wall_seconds'] for k in subset]
+    same_at_last = [cpu[(k[0], last_side) + k[2:] + (1,)]['wall_seconds'] / cpu[(k[0], last_side) + k[2:] + (MANY,)]['wall_seconds'] for k in subset]
     subset_note = (f' At side 512 the measured subset has {len(subset)} pairs: the nine pairs that contain '
                    f'image 1001 in each of the {len(classes)} classes, and the pair 1002--1003 in {len(others)} classes, in the order of the run. It is not '
                    f'a random sample. On the same {len(subset)} pairs at side {last_side}, the median paired speedup is '
                    f'{st.median(same_at_last):.2f}, against {summary[len(complete) - 1][-1]} on all 450.')
 fig, axes = plt.subplots(1, 2, figsize=(6.3, 2.55), gridspec_kw={'width_ratios': (1, 1.05)})
 ax = axes[0]
-for t, color, marker, label in [(1, COLORS[0], 'o', '1 core'), (8, COLORS[1], 's', '8 cores')]:
+for t, color, marker, label in [(1, COLORS[0], 'o', '1 core'), (MANY, COLORS[1], 's', f'{MANY} cores')]:
     times = [[cpu[k]['wall_seconds'] for k in cpu if k[1] == n and k[-1] == t] for n in complete]
     x = np.array(complete, float)**2
     ax.fill_between(x, [np.percentile(v, 10) for v in times], [np.percentile(v, 90) for v in times], color=color, alpha=.15, lw=0)
@@ -191,8 +195,10 @@ for t, color, marker, label in [(1, COLORS[0], 'o', '1 core'), (8, COLORS[1], 's
         ax.errorbar(512.**2, st.median(sub), yerr=[[st.median(sub) - np.percentile(sub, 10)], [np.percentile(sub, 90) - st.median(sub)]],
                     fmt=marker, mfc='white', mec=color, ecolor=color, ms=3.5, lw=.8, capsize=0)
 x0 = np.array([32., 512.])**2
-ax.plot(x0, .006 * (x0 / x0[0]), color='0.55', lw=.7, ls='--')
-ax.text(181.**2, .006 * (181 / 32)**2 * .72, r'slope 1', color='0.4', fontsize=7, rotation=27, ha='center', va='top')
+# The slope guide starts a third below the one-core median at side 32.
+base = st.median(cpu[k]['wall_seconds'] for k in cpu if k[1] == 32 and k[-1] == 1) / 3
+ax.plot(x0, base * (x0 / x0[0]), color='0.55', lw=.7, ls='--')
+ax.text(181.**2, base * (181 / 32)**2 * .72, r'slope 1', color='0.4', fontsize=7, rotation=27, ha='center', va='top')
 sides = complete + ([512] if subset else [])
 ax.set(xscale='log', yscale='log', ylabel='Solver time (s)', xlabel='Image side (pixels per image = side$^2$)')
 ax.set_xticks(np.array(sides, float)**2, [str(n) for n in sides]); ax.xaxis.set_minor_locator(NullLocator()); ax.set_xlim(26.**2, 640.**2)
@@ -202,7 +208,7 @@ if subset:
 ax.legend(frameon=False, loc='upper left')
 ax.set_title('(a) Median and 10th–90th percentiles', loc='left')
 ax = axes[1]
-for t, color, marker, dy in [(1, COLORS[0], 'o', .17), (8, COLORS[1], 's', -.17)]:
+for t, color, marker, dy in [(1, COLORS[0], 'o', .17), (MANY, COLORS[1], 's', -.17)]:
     for i, c in enumerate(classes):
         y = len(classes) - 1 - i + dy
         times = [r['wall_seconds'] for r in CPU if r['class'] == c and r['n'] == last_side and r['threads'] == t]
@@ -210,12 +216,14 @@ for t, color, marker, dy in [(1, COLORS[0], 'o', .17), (8, COLORS[1], 's', -.17)
         ax.plot(st.median(times), y, marker, color=color, ms=3.5)
 ax.set_yticks(range(len(classes))[::-1], classes)
 ax.set_xscale('log')
-ax.xaxis.set_major_locator(FixedLocator([.5, 1, 2, 5]))
+span = [r['wall_seconds'] for r in CPU if r['n'] == last_side]
+low, high = np.percentile(span, 1), np.percentile(span, 99)
+ax.xaxis.set_major_locator(FixedLocator([v for v in (.01, .02, .05, .1, .2, .5, 1, 2, 5, 10, 20, 50, 100, 200, 500) if low <= v <= high * 1.5]))
 ax.xaxis.set_major_formatter(lambda v, _: f'{v:g}'); ax.xaxis.set_minor_formatter(NullFormatter())
 ax.set_xlabel(f'Time at side {last_side} (s)')
 ax.set_title(f'(b) Per class, 45 pairs each', loc='left')
 for a in axes: style(a)
-axes[1].grid(axis='x', alpha=.2); axes[1].tick_params(axis='y', length=0); axes[1].set_xlim(left=.45)
+axes[1].grid(axis='x', alpha=.2); axes[1].tick_params(axis='y', length=0); axes[1].set_xlim(left=low * .9)
 fig.tight_layout(w_pad=1.2)
 fig.savefig(PAPER / 'dotmark-121.pdf', metadata={'CreationDate': None, 'ModDate': None})
 plt.close(fig)
@@ -225,7 +233,7 @@ text = r'''\FloatBarrier
 DOTmark~\cite{dotmark} supplies ten image classes with ten images each. The 45 unordered pairs in each class give 450 instances at each of five resolutions. We normalize both images to mass one and use squared Euclidean distances on the grid $(i/n,j/n)$, where $n$ is the image side. Zero pixels remain inactive sites.
 
 \textbf{Protocol and coverage.}
-The CPU measurements use the published \lib{} wheel on Workstation, an Intel i7-9700K workstation, with one or eight pinned physical cores. Each measurement is the first call in a fresh process, so the eight-core times include the start of the thread pool. The timer surrounds \texttt{solve\_grid}, after imports and input conversion, and includes return of the sparse plan. Each instance is called once at each allocation; ratios compare the same image pair. The data set contains @COUNT@ calls (Table~\ref{tab:dot-full}, Figure~\ref{fig:dotmark}). @COVERAGE@
+The CPU measurements use a \lib{} 1.2.2 wheel, built like the published 1.2.1 wheels, on nodes with two AMD EPYC 9655 processors (96 cores each). Each job holds a whole node and runs one solve at a time, pinned to one physical core or to @MANYWORD@ physical cores of one NUMA domain. Each measurement is the first call in a fresh process, so the @MANYWORD@-core times include the start of the thread pool. The timer surrounds \texttt{solve\_grid}, after imports and input conversion, and includes return of the sparse plan. Each instance is called once at each allocation; ratios compare the same image pair. The data set contains @COUNT@ calls (Table~\ref{tab:dot-full}, Figure~\ref{fig:dotmark}). @COVERAGE@
 
 All recorded calls reported \texttt{optimal}, had zero negative mass and passed reconstruction of the cost (relative tolerance $10^{-10}$, absolute tolerance $10^{-15}$) and maximum individual marginal error $5\times10^{-14}$. Define
 \[
@@ -237,24 +245,24 @@ coverage = (r'All 450 pairs are measured at both allocations at every resolution
             f'All 450 pairs are measured at both allocations through side {last_side}. '
             + subset_note + ' Pairs share images and are not independent replicates.')
 text = text.replace('@COVERAGE@', coverage)
-text = text.replace('@COUNT@', integer(len(CPU))).replace('@ONE@', str(sum(r['n']==512 and r['threads']==1 for r in CPU))).replace('@EIGHT@', str(sum(r['n']==512 and r['threads']==8 for r in CPU))).replace('@ERR@', scientific(max(r['marginal_l1'] for r in CPU)))
-text += table(r' & & \multicolumn{2}{c}{Median time (s)} & \\\cmidrule(lr){3-4}' + '\n' + r'Side & Pairs & 1 core & 8 cores & Speedup\\', summary,
-    r'DOTmark on Workstation. Times are medians over the listed pairs; speedup is the median of within-pair ratios $t_1/t_8$.' + (r' $^\ast$Subset described in the text.' if subset else ''), 'tab:dot-full', 'rrrrr')
+text = text.replace('@COUNT@', integer(len(CPU))).replace('@ONE@', str(sum(r['n']==512 and r['threads']==1 for r in CPU))).replace('@MANYWORD@', 'sixteen').replace('@ERR@', scientific(max(r['marginal_l1'] for r in CPU)))
+text += table(r' & & \multicolumn{2}{c}{Median time (s)} & \\\cmidrule(lr){3-4}' + '\n' + r'Side & Pairs & 1 core & ' + f'{MANY} cores' + r' & Speedup\\', summary,
+    r'DOTmark on one dual-socket AMD EPYC 9655 node. Times are medians over the listed pairs; speedup is the median of within-pair ratios $t_1/t_{' + str(MANY) + '}$.' + (r' $^\ast$Subset described in the text.' if subset else ''), 'tab:dot-full', 'rrrrr')
 text += r'''
-\fig{\includegraphics[width=\linewidth]{dotmark-121.pdf}}{DOTmark solve times on Workstation. (a) Medians with 10th--90th percentile bands over all 450 pairs; open markers show the subset at side 512, joined by a dotted line to the median of the same pairs at side @LASTSIDE@; the dashed line has slope one in the number of pixels. (b) Class medians at side @LASTSIDE@ on one core (circles) and eight (squares), with the same percentile ranges over 45 pairs per class.}{fig:dotmark}
-The median paired speedup is @SPEEDFIRST@ at side 32 and @SPEEDLAST@ at side @LASTSIDE@.@SUBSET@ Small instances do not amortize the parallel overhead; eight available cores do not imply an eightfold speedup. The complete solve includes initialization, sequential basis changes and output work as well as parallel searches. The journals do not separate those costs. A fixed side length also hides variation in active support and image structure, visible in the class distributions.
+\fig{\includegraphics[width=\linewidth]{dotmark-121.pdf}}{DOTmark solve times on one dual-socket AMD EPYC 9655 node. (a) Medians with 10th--90th percentile bands over all 450 pairs@SUBSETFIG@; the dashed line has slope one in the number of pixels. (b) Class medians at side @LASTSIDE@ on one core (circles) and @MANYWORD@ (squares), with the same percentile ranges over 45 pairs per class.}{fig:dotmark}
+The median paired speedup is @SPEEDFIRST@ at side 32 and @SPEEDLAST@ at side @LASTSIDE@.@SUBSET@ Small instances do not amortize the parallel overhead; @MANYWORD@ available cores do not imply a @MANYWORD@fold speedup. The complete solve includes initialization, sequential basis changes and output work as well as parallel searches. The journals do not separate those costs. A fixed side length also hides variation in active support and image structure, visible in the class distributions.
 
-\subsection{CPU and GPU returns on a common image pair}\label{sec:workstation121}
-Images 1001 and 1002 of WhiteNoise are measured at all five sizes and both CPU allocations. The same Workstation workstation supplies the RTX 5090 observations for HALO~\cite{halo,cupdlpx} and HOT~\cite{hot}. GPU elapsed times include return of the coupling. HALO runs with the default settings of its solver and HOT with tolerance $10^{-6}$. The calls run in separate sessions, and each entry below is one observation. The GPU processes had eight CPU threads available. HOT was not run at sides 256 and 512. Table~\ref{tab:workstation121} gives the times and Table~\ref{tab:gpu-quality} the costs of the returned couplings.
+\subsection{CPU and GPU returns on a common image pair}\label{sec:pair121}
+Images 1001 and 1002 of WhiteNoise are measured at all five sizes and both CPU allocations. The HALO~\cite{halo,cupdlpx} and HOT~\cite{hot} observations come from an earlier campaign on a workstation with an NVIDIA GeForce RTX 5090 and an eight-core Intel i7-9700K, so CPU and GPU times are taken on different machines. GPU elapsed times include return of the coupling. HALO runs with the default settings of its solver and HOT with tolerance $10^{-6}$. The calls run in separate sessions, and each entry below is one observation. The GPU processes had eight CPU threads available. HOT was not run at sides 256 and 512. Table~\ref{tab:pair121} gives the times and Table~\ref{tab:gpu-quality} the costs of the returned couplings.
 '''
-text = text.replace('@LASTSIDE@', str(last_side)).replace('@SUBSET@', f' On the side-512 subset it is {summary[-1][-1]}, with median times of {summary[-1][2]}\\,s and {summary[-1][3]}\\,s.' if subset else '').replace('@SPEEDFIRST@', summary[0][-1]).replace('@SPEEDLAST@', summary[len(complete) - 1][-1])
+text = text.replace('@MANYWORD@', 'sixteen').replace('@SUBSETFIG@', '; open markers show the subset at side 512, joined by a dotted line to the median of the same pairs at side @LASTSIDE@' if subset else '').replace('@LASTSIDE@', str(last_side)).replace('@SUBSET@', f' On the side-512 subset it is {summary[-1][-1]}, with median times of {summary[-1][2]}\\,s and {summary[-1][3]}\\,s.' if subset else '').replace('@SPEEDFIRST@', summary[0][-1]).replace('@SPEEDLAST@', summary[len(complete) - 1][-1])
 white = lambda n,t: cpu['WhiteNoise',n,1001,1002,t]
 gpu = {(r['method'],int(r['n'])):r for r in GPU if r['class']=='WhiteNoise' and (r['first'],r['second'])==('1001','1002')}
 rows=[]
 for n in SIDES:
-    rows.append([n,fmt(white(n,1)['wall_seconds']),fmt(white(n,8)['wall_seconds'])]+[fmt(float(gpu[m,n]['wall_seconds'])) if (m,n) in gpu else '---' for m in ['halo','hot']])
-text += table(r' & \multicolumn{2}{c}{\lib{} (s)} & \multicolumn{2}{c}{GPU (s)}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}' + '\n' + r'Side & 1 core & 8 cores & HALO & HOT\\',rows,
-    r'WhiteNoise 1001--1002 on Workstation. A dash marks a case that was not run.', 'tab:workstation121', 'rrrrr')
+    rows.append([n,fmt(white(n,1)['wall_seconds']),fmt(white(n,MANY)['wall_seconds'])]+[fmt(float(gpu[m,n]['wall_seconds'])) if (m,n) in gpu else '---' for m in ['halo','hot']])
+text += table(r' & \multicolumn{2}{c}{\lib{} (s)} & \multicolumn{2}{c}{GPU (s)}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}' + '\n' + r'Side & 1 core & ' + f'{MANY} cores' + r' & HALO & HOT\\',rows,
+    r'WhiteNoise 1001--1002: \lib{} on the EPYC node, HALO and HOT on the RTX 5090. A dash marks a case that was not run.', 'tab:pair121', 'rrrrr')
 rows=[]
 quality={}
 for (m,n),r in sorted(gpu.items(),key=lambda x:(x[0][1],x[0][0])):
@@ -270,7 +278,7 @@ halo, hot = quality['halo',512], quality['hot',128]
 below = [n for (m,n),q in sorted(quality.items()) if m=='halo' and q['returned']<0]
 below_text = ('At side ' + ' and '.join(map(str,below)) + r' its coupling costs less than the \lib{} reference; if that reference is optimal, only an infeasible plan can do this. ') if below else ''
 text += rf'''
-At side 512 HALO returns in {fmt(halo['seconds'])}\,s, compared with {fmt(white(512,1)['wall_seconds'])}\,s on one CPU core and {fmt(white(512,8)['wall_seconds'])}\,s on eight. These are achieved operating points, not timings at equal accuracy. A returned coupling has marginal residuals, so its cost need not be an upper bound on $V$: for nonnegative costs, nonnegative plans and unit total mass, trimming excesses, which does not increase a nonnegative cost, and filling the remaining deficits as in~\cite{{rounding}} gives the allowance
+At side 512 HALO returns in {fmt(halo['seconds'])}\,s, compared with {fmt(white(512,1)['wall_seconds'])}\,s on one CPU core and {fmt(white(512,MANY)['wall_seconds'])}\,s on sixteen, on different hardware. These are achieved operating points, not timings at equal accuracy. A returned coupling has marginal residuals, so its cost need not be an upper bound on $V$: for nonnegative costs, nonnegative plans and unit total mass, trimming excesses, which does not increase a nonnegative cost, and filling the remaining deficits as in~\cite{{rounding}} gives the allowance
 \[
  V\le\cost(P)+C_{{\max}} e_1(P),\qquad C_{{\max}}=2(1-1/n)^2,
 \]

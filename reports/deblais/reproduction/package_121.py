@@ -16,7 +16,7 @@ FILES = [
     'deblais.bib', 'dotmark-121.pdf', 'clouds-121.pdf',
     'reproduction/README.txt', 'reproduction/snapshot-121.json',
     'reproduction/sha256-121.txt', 'reproduction/performance_121.py',
-    'reproduction/package_121.py', 'reproduction/workstation_dotmark.py',
+    'reproduction/package_121.py', 'reproduction/snapshot_dotmark_121.py',
     'reproduction/dotmark_121.py', 'reproduction/dotmark_121_cpu.jsonl',
     'reproduction/dotmark_121_gpu.csv', 'reproduction/halo-build.patch',
 ]
@@ -28,14 +28,19 @@ FILES += [f'reproduction/clouds_121/{name}' for name in (
     'bench.cpp', 'same.cpp', 'run.py', 'figure.py', 'revision', 'reference.id',
     'submission.json', 'measurements.jsonl'
 )]
+# The DOTmark CPU campaign drivers live with the documentation benchmarks.
+CAMPAIGN = [f'reports/benchmarks-1.2.1/dotmark-cpu/{name}' for name in (
+    'job.sh', 'campaign.py', 'one.py', 'build.sh', 'wrapper.cpp', 'iio_export.py', 'shield.R'
+)]
 FILES += [str(p.relative_to(PAPER)) for p in sorted((PAPER / 'reproduction/clouds_121/reference').glob('*')) if p.is_file()]
 revision = (PAPER / 'reproduction/clouds_121/revision').read_text().strip()
 assert revision == 'b0820fa84d9f7ad77c17b9ac593027879cb7520a'
 headers = subprocess.check_output(['git', 'archive', revision, 'include'], cwd=ROOT)
+# Release 1.2.2, used for the DOTmark CPU calls, is 1.2.1 plus this patch of the headers.
+FILES.append('reproduction/release-122.patch')
 target = PAPER / 'supplement.zip'
 with zipfile.ZipFile(target.with_suffix('.tmp'), 'w', compression=zipfile.ZIP_DEFLATED) as out:
-    for name in FILES:
-        path = PAPER / name
+    for path in [PAPER / name for name in FILES] + [ROOT / name for name in CAMPAIGN]:
         out.write(path, str(path.relative_to(ROOT)))
     with tarfile.open(fileobj=io.BytesIO(headers)) as archive:
         for entry in archive:
