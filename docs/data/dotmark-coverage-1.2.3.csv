@@ -5,9 +5,9 @@ cpu,GridOT,1,error,1
 cpu,GridOT,1,returned,489
 cpu,GridOT,16,error,1
 cpu,GridOT,16,returned,489
-cpu,MatryoshkaIIO,1,error,10
+cpu,MatryoshkaIIO,1,memory_limit,10
 cpu,MatryoshkaIIO,1,returned,480
-cpu,MatryoshkaIIO,16,error,10
+cpu,MatryoshkaIIO,16,memory_limit,10
 cpu,MatryoshkaIIO,16,returned,480
 cpu,R transport shielding,1,error,10
 cpu,R transport shielding,1,returned,470
@@ -15,14 +15,15 @@ cpu,R transport shielding,1,skipped,10
 cpu,R transport shielding,16,error,10
 cpu,R transport shielding,16,returned,470
 cpu,R transport shielding,16,skipped,10
-cpu,deblais 1.2.2,1,optimal,2250
-cpu,deblais 1.2.2,16,optimal,2250
+cpu,deblais 1.2.3,1,optimal,2250
+cpu,deblais 1.2.3,16,optimal,2250
 cpu,network_simplex,1,returned,470
-cpu,network_simplex,1,skipped,18
-cpu,network_simplex,1,timeout,2
-cpu,network_simplex,16,returned,470
-cpu,network_simplex,16,skipped,18
-cpu,network_simplex,16,timeout,2
+cpu,network_simplex,1,skipped,17
+cpu,network_simplex,1,timeout,3
+cpu,network_simplex,16,memory_limit,1
+cpu,network_simplex,16,returned,471
+cpu,network_simplex,16,skipped,15
+cpu,network_simplex,16,timeout,3
 gpu,HALO,,pending,90
 gpu,HALO,,returned,8
 gpu,HOT,,pending,93

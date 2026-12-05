@@ -59,16 +59,17 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   result means the solver could not establish optimality at working
   precision. In C++, `deblais::certify` independently checks a geometric
   plan and its dual potentials.
-- **Fast.** At 100,000 points per cloud on one core, deblais 1.2.1 took
-  3.24 s on the upstream test case. The archived network_simplex run took
-  1,385 s (427× as long). [Performance guide](https://keckj.github.io/deblais/performance/)
+- **Fast.** At 100,000 points per cloud on one core, deblais 1.2.3 took
+  3.25 s. On the same clouds the simplex of network_simplex took 1,298 s
+  (399× as long) and the lazy exact solver of POT 2,500 s.
+  [Performance guide](https://keckj.github.io/deblais/performance/)
 - **Large problems.** The geometric solver uses linear memory. An explicit
   float64 cost matrix for a million points per side takes 8 TB.
 - **Automatic.** `method="auto"` picks the algorithm from the dimension, the
   sizes and the masses. `deblais.tune` times a few solves of your clouds and
   returns the fastest options; run it once for an exponent other than 2
   ([Automatic mode](https://keckj.github.io/deblais/automatic-mode/)).
-- **Images and volumes.** `deblais.solve_grid` takes grids of masses, including empty cells. The campaign completed all 4,500 solves. Both core counts returned validated optimal plans on 2,250 of 2,250 pairs. At 512 × 512 the median across 450 matched pairs is 15.6 s on one core and 3.31 s on sixteen. [DOTmark timings](https://keckj.github.io/deblais/dotmark/)
+- **Images and volumes.** `deblais.solve_grid` takes grids of masses, including empty cells. The campaign completed all 4,500 solves. Both core counts returned validated optimal plans on 2,250 of 2,250 pairs. At 512 × 512 the median across 450 matched pairs is 15.4 s on one core and 3.3 s on sixteen. [DOTmark timings](https://keckj.github.io/deblais/dotmark/)
 - **C++, NumPy and PyTorch.** Header-only C++17 with no dependency (CMake
   target `deblais::deblais`, or just `-I include`). Tensors go in on any
   device and come back on it. PyTorch can differentiate geometric costs
@@ -87,7 +88,7 @@ C++, with CMake:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v1.2.1)
+FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v1.2.3)
 FetchContent_MakeAvailable(deblais)
 target_link_libraries(my_program PRIVATE deblais::deblais)
 ```
@@ -259,22 +260,27 @@ The default relative tolerance is `1e-9`. [Certificate diagnostics](https://keck
 
 ## Performance
 
-The figure compares deblais 1.2.1 with the original timings of network_simplex on its 2D test case. Both use the same point locations, seed and random masses on dual-socket AMD EPYC 9655 nodes. The reference series ends at 100,000 points per cloud. At 100 million, deblais took 4.12 h on 16 threads. [Historical network_simplex timings](docs/data/network-simplex-reference-2026-11-28.csv) · [deblais 1.2.1 timings](docs/data/point-clouds-1.2.1.csv)
+The figure compares deblais 1.2.3 with [network_simplex](https://github.com/nbonneel/network_simplex) and with the lazy exact solver of [POT](https://pythonot.github.io) 0.9.7 on the same planar clouds with random masses, on dual-socket AMD EPYC 9655 nodes. The three solvers return the same optimal cost. The table gives the median time of three seeds on two independent clouds. network_simplex is timed on its simplex alone, without the set-up of its dense costs. At 100,000 points per cloud it peaked at 170 GB of memory, POT at 2.65 GB and deblais at 154 MB on one thread. [Per-call timings](docs/data/comparison-1.2.3.csv) · [Protocol](https://keckj.github.io/deblais/performance/#against-network_simplex-and-pot)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/comparison-dark.png">
-  <img alt="Time of network_simplex and deblais against the number of points, log-log scale" src="docs/perf/comparison-light.png">
+  <img alt="Time of network_simplex, POT and deblais against the number of points, log-log scale" src="docs/perf/comparison-light.png">
 </picture>
 
-| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | deblais 1.2.1, 1 thread | deblais 1.2.1, 16 threads |
-| ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 0.039 s | 0.091 s | 0.0389 s | 0.0128 s |
-| 10,000 | 4.37 s | 3.37 s | 0.212 s | 0.0829 s |
-| 100,000 | 1,385.301 s | 658 s | 3.24 s | 0.635 s |
-| 1,000,000 | — | — | 89.7 s | 48.8 s |
-| 10,000,000 | — | — | 1,198.447 s | 631 s |
-| 50,000,000 | — | — | 2.71 h | 1.10 h |
-| 100,000,000 | — | — | — | 4.12 h |
+| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | POT lazy, 1 thread | deblais 1.2.3, 1 thread | deblais 1.2.3, 16 threads |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.0441 s | 0.0983 s | 0.147 s | 0.0136 s | 0.0136 s |
+| 10,000 | 5.99 s | 4.64 s | 17.6 s | 0.227 s | 0.0885 s |
+| 100,000 | 1,298 s | 770 s | 2,500 s | 3.25 s | 0.662 s |
+
+At one million points per cloud network_simplex would need 17 TB of memory. deblais 1.2.1 ran its test case, with the same points on both sides, up to 100 million points per cloud. At 100 million, deblais took 4.12 h on 16 threads. [deblais 1.2.1 timings](docs/data/point-clouds-1.2.1.csv)
+
+| Points per cloud | deblais 1.2.1, 1 thread | deblais 1.2.1, 16 threads |
+| ---: | ---: | ---: |
+| 1,000,000 | 89.7 s | 48.8 s |
+| 10,000,000 | 1,198 s | 631 s |
+| 50,000,000 | 2.71 h | 1.10 h |
+| 100,000,000 | — | 4.12 h |
 
 The four panels below show the deblais 1.2.1 campaign. Each run uses two independent clouds drawn uniformly in the unit cube, with 192 pinned cores. Purple denotes balanced integer masses. Each point shows the median across the scheduled seeds. At 100 million points there is one seed per case.
 
@@ -319,7 +325,7 @@ these numbers are on the [Performance](https://keckj.github.io/deblais/performan
 
 ### DOTmark
 
-deblais 1.2.2 targets the 2,250 DOTmark image pairs at five resolutions from 32 × 32 to 512 × 512 pixels, with one and sixteen physical cores of a dual-socket AMD EPYC 9655 node. The campaign completed all 4,500 solves. Both core counts returned validated optimal plans on 2,250 of 2,250 pairs. At 512 × 512 the median across 450 matched pairs is 15.6 s on one core and 3.31 s on sixteen. The comparison covers the exact solvers GridOT, network_simplex and MatryoshkaIIO and the approximate solvers BSP-OT and R shielding on the same nodes, and HALO and HOT on an NVIDIA GeForce RTX 5090. [Measurements and coverage](https://keckj.github.io/deblais/dotmark/)
+deblais 1.2.3 targets the 2,250 DOTmark image pairs at five resolutions from 32 × 32 to 512 × 512 pixels, with one and sixteen physical cores of a dual-socket AMD EPYC 9655 node. The campaign completed all 4,500 solves. Both core counts returned validated optimal plans on 2,250 of 2,250 pairs. At 512 × 512 the median across 450 matched pairs is 15.4 s on one core and 3.3 s on sixteen. The comparison covers the exact solvers GridOT, network_simplex and MatryoshkaIIO and the approximate solvers BSP-OT and R shielding on the same nodes, and HALO and HOT on an NVIDIA GeForce RTX 5090. [Measurements and coverage](https://keckj.github.io/deblais/dotmark/)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/dotmark-deblais-dark.png">

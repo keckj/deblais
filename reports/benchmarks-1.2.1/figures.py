@@ -1,6 +1,7 @@
 """Redraw the deblais 1.2 benchmark figures from the published CSV files.
 
-The point-cloud series measured deblais 1.2.1, the DOTmark series deblais 1.2.2.
+The size sweep of the point clouds measured deblais 1.2.1. The comparison with
+network_simplex and POT and the DOTmark series measured deblais 1.2.3.
 """
 
 import argparse
@@ -121,7 +122,7 @@ def save(fig, out, name, mode, dpi=180):
     plt.close(fig)
 
 
-def render_clouds(raw, reference, out):
+def render_clouds(raw, out):
     finished = raw[(raw.kind == "cloud") & (raw.status == "ok")]
     medians = {}
     for (dim, mass, n), group in finished.groupby(["dimension", "masses", "n"]):
@@ -129,7 +130,6 @@ def render_clouds(raw, reference, out):
         if sorted(group.seed) == list(range(1, expected + 1)):
             medians.setdefault((dim, mass), {})[n] = group.seconds.median()
 
-    same = raw[(raw.kind == "same") & (raw.status == "ok")]
     for mode, theme in THEMES.items():
         fig, axs = plt.subplots(2, 2, figsize=(7.6, 6.2), sharey=True, layout="constrained")
         origins = []
@@ -182,35 +182,64 @@ def render_clouds(raw, reference, out):
         )
         save(fig, out, "size-grid", mode, dpi=160)
 
-        fig, ax = plt.subplots(figsize=(7.2, 4.6), layout="constrained")
-        log_axes(ax, theme)
-        for samples, threads, label, color, line, marker, fit_start in [
-            (reference, 1, "network_simplex, 1 thread", "axis", "-", "o", 10_000),
-            (reference, 16, "network_simplex, 16 threads", "axis", "--", "^", 10_000),
-            (same, 1, "deblais 1.2.1, 1 thread", "blue", "-", "o", 100_000),
-            (same, 16, "deblais 1.2.1, 16 threads", "orange", "-", "^", 100_000),
-        ]:
-            d = samples[samples.threads == threads].sort_values("n")
-            if d.empty:
-                continue
-            alpha = exponent(d.n.to_numpy(), d.seconds.to_numpy(), fit_start)
-            if alpha is not None:
-                label += rf"   $\alpha$ = {alpha:.2f}"
-            ax.plot(
-                d.n,
-                d.seconds,
-                linestyle=line,
-                marker=marker,
-                lw=2,
-                ms=4.5,
-                color=theme[color],
-                label=label,
-            )
-        ax.set(xlim=(650, 1.6e8), xlabel="points per cloud $n$", ylabel="time (s)")
-        ax.set_title("random masses, dimension 2 (test case of network_simplex)", fontsize=10)
-        if not (reference.empty and same.empty):
-            slope_guides(ax, theme, 1000, 0.01, (1, 2, 3))
-            ax.legend(loc="upper left", frameon=False, fontsize=8, labelcolor=theme["text"])
+
+# Solver, thread count, legend label, color, line and marker of the comparison figure.
+COMPARISON = [
+    ("network_simplex", 1, "network_simplex, 1 thread", "axis", "-", "o"),
+    ("network_simplex", 16, "network_simplex, 16 threads", "axis", "--", "^"),
+    ("pot_lazy", 1, "POT lazy, 1 thread", "purple", "-", "s"),
+    ("deblais", 1, "deblais 1.2.3, 1 thread", "blue", "-", "o"),
+    ("deblais", 16, "deblais 1.2.3, 16 threads", "orange", "--", "^"),
+]
+COMPARISON_FAMILIES = [("distinct", "two independent clouds"), ("shared", "the same points on both sides")]
+
+
+def comparison_rows(data):
+    """The calls behind the published tables and the figure.
+
+    Both campaigns timed deblais on the same instances; the tables keep its
+    calls of the campaign with network_simplex."""
+    return data[(data.method != "deblais") | (data.campaign == "network_simplex")]
+
+
+def comparison_medians(data):
+    """Median seconds by method, family, thread count and size."""
+    return comparison_rows(data).groupby(["method", "family", "threads", "n"]).seconds.median()
+
+
+def render_comparison(data, out):
+    medians = comparison_medians(data)
+    for mode, theme in THEMES.items():
+        fig, axs = plt.subplots(1, 2, figsize=(7.6, 4.3), sharey=True, layout="constrained")
+        for (family, title), ax in zip(COMPARISON_FAMILIES, axs):
+            log_axes(ax, theme)
+            ax.set_title(title, fontsize=10)
+            ax.set(xlim=(700, 1.45e5), ylim=(4e-3, 6e3))
+            ax.set_xlabel("points per cloud $n$", fontsize=9)
+            for method, threads, label, color, line, marker in COMPARISON:
+                d = medians[method, family, threads].sort_index()
+                ax.plot(
+                    d.index,
+                    d.to_numpy(),
+                    linestyle=line,
+                    marker=marker,
+                    lw=2,
+                    ms=4.5,
+                    color=theme[color],
+                    label=label,
+                )
+            slope_guides(ax, theme, 1000, 5e-3, (1, 2, 3))
+        axs[0].set_ylabel("median time (s)", fontsize=9)
+        handles, labels = axs[0].get_legend_handles_labels()
+        fig.legend(
+            handles,
+            labels,
+            loc="outside upper center",
+            ncols=3,
+            frameon=False,
+            fontsize=8.5,
+            labelcolor=theme["text"],
+        )
         save(fig, out, "comparison", mode)
 
 
@@ -361,10 +390,10 @@ SOLVER_PANELS = [
 def dotmark_solvers(chosen, theme):
     """Median over the ten classes of images 1001-1002; a case without a result is slower than any."""
     fig, axs = plt.subplots(1, 2, figsize=(9.6, 4.4), sharey=True, layout="constrained")
+    labels = []
     for ax, (title, methods) in zip(axs, SOLVER_PANELS):
         pixel_axes(ax, theme)
         ax.set_title(title, fontsize=10)
-        endpoints = {}
         for method in methods:
             for t in (1, 16):
                 rows = chosen[chosen.method.eq(method) & chosen.threads.eq(t)]
@@ -389,25 +418,32 @@ def dotmark_solvers(chosen, theme):
                     mec="none",
                 )
                 n = times.last_valid_index()
-                endpoints.setdefault(n, []).append((times[n], f"{SOLVER_NAMES[method]}, {t}T"))
-        for n, items in endpoints.items():
-            previous = -np.inf
-            for seconds, label in sorted(items):
-                label_y = max(seconds, previous * 1.65)
-                ax.annotate(
-                    label,
-                    (n**2, label_y),
-                    xytext=(4, 0),
-                    textcoords="offset points",
-                    va="center",
-                    fontsize=7.5,
-                    color=theme["text"],
-                )
-                previous = label_y
+                labels.append((times[n], f"{SOLVER_NAMES[method]}, {t}T", n, ax))
         ax.set_xlim(32**2 * 0.7, 512**2 * 14)
     returned = chosen.wall_seconds.where(chosen.usable)
     axs[0].set_ylim(min(0.001, returned.min() * 0.7), max(1000, returned.max() * 2))
     axs[0].set_ylabel("median wall time over the 10 classes (s)")
+    # A label starts at the last point of its curve and moves up until it covers no other
+    # label; the layout is computed first because the labels are measured in pixels.
+    fig.draw_without_rendering()
+    renderer = fig.canvas.get_renderer()
+    placed = []
+    for seconds, label, n, ax in sorted(labels, key=lambda item: item[:3]):
+        text = ax.annotate(
+            label,
+            (n**2, seconds),
+            xytext=(4, 0),
+            textcoords="offset points",
+            va="center",
+            fontsize=7.5,
+            color=theme["text"],
+        )
+        while True:
+            box = text.get_window_extent(renderer).expanded(1.0, 1.2)
+            if not any(box.overlaps(other) for other in placed):
+                break
+            text.xy = (n**2, text.xy[1] * 1.02)
+        placed.append(box)
     return fig
 
 
@@ -486,16 +522,20 @@ def main():
     parser.add_argument(
         "--output", type=Path, default=Path("docs/perf"), help="destination for PNGs"
     )
-    parser.add_argument("--series", choices=("all", "clouds", "dotmark"), default="all")
+    parser.add_argument(
+        "--series", choices=("all", "clouds", "comparison", "dotmark"), default="all"
+    )
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     if args.series in ("all", "clouds"):
         data = pd.read_csv(args.data / "point-clouds-1.2.1.csv", float_precision="round_trip")
-        reference = pd.read_csv(args.data / "network-simplex-reference-2026-11-28.csv")
-        render_clouds(data, reference, args.output)
+        render_clouds(data, args.output)
+    if args.series in ("all", "comparison"):
+        data = pd.read_csv(args.data / "comparison-1.2.3.csv", float_precision="round_trip")
+        render_comparison(data, args.output)
     if args.series in ("all", "dotmark"):
         parts = [
-            pd.read_csv(args.data / f"dotmark-{device}-1.2.2.csv", float_precision="round_trip")
+            pd.read_csv(args.data / f"dotmark-{device}-1.2.3.csv", float_precision="round_trip")
             for device in ("cpu", "gpu")
         ]
         render_dotmark(pd.concat(parts, ignore_index=True), args.output)

@@ -39,16 +39,16 @@ cpu,R transport shielding,256,1,10,10,0
 cpu,R transport shielding,256,16,10,10,0
 cpu,R transport shielding,512,1,10,10,0
 cpu,R transport shielding,512,16,10,10,0
-cpu,deblais 1.2.2,32,1,450,450,450
-cpu,deblais 1.2.2,32,16,450,450,450
-cpu,deblais 1.2.2,64,1,450,450,450
-cpu,deblais 1.2.2,64,16,450,450,450
-cpu,deblais 1.2.2,128,1,450,450,450
-cpu,deblais 1.2.2,128,16,450,450,450
-cpu,deblais 1.2.2,256,1,450,450,450
-cpu,deblais 1.2.2,256,16,450,450,450
-cpu,deblais 1.2.2,512,1,450,450,450
-cpu,deblais 1.2.2,512,16,450,450,450
+cpu,deblais 1.2.3,32,1,450,450,450
+cpu,deblais 1.2.3,32,16,450,450,450
+cpu,deblais 1.2.3,64,1,450,450,450
+cpu,deblais 1.2.3,64,16,450,450,450
+cpu,deblais 1.2.3,128,1,450,450,450
+cpu,deblais 1.2.3,128,16,450,450,450
+cpu,deblais 1.2.3,256,1,450,450,450
+cpu,deblais 1.2.3,256,16,450,450,450
+cpu,deblais 1.2.3,512,1,450,450,450
+cpu,deblais 1.2.3,512,16,450,450,450
 cpu,network_simplex,32,1,450,450,450
 cpu,network_simplex,32,16,450,450,450
 cpu,network_simplex,64,1,10,10,10
@@ -56,7 +56,7 @@ cpu,network_simplex,64,16,10,10,10
 cpu,network_simplex,128,1,10,10,10
 cpu,network_simplex,128,16,10,10,10
 cpu,network_simplex,256,1,10,10,0
-cpu,network_simplex,256,16,10,10,0
+cpu,network_simplex,256,16,10,10,1
 cpu,network_simplex,512,1,10,10,0
 cpu,network_simplex,512,16,10,10,0
 gpu,HALO,32,,90,4,4

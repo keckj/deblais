@@ -155,8 +155,8 @@ def update_text(path, data):
         )
     one, sixteen = (cell("same", 2, "random", t) for t in (1, 16))
     substitute(
-        r"^\| 100,000,000 \| — \| — \|.*$",
-        f"| 100,000,000 | — | — | {one} | {sixteen} |",
+        r"^\| 100,000,000 \| [^|\n]+ \| [^|\n]+ \|$",
+        f"| 100,000,000 | {one} | {sixteen} |",
     )
     short = [
         (d, m)
@@ -171,7 +171,7 @@ def update_text(path, data):
             if value not in ("—", "Stalled", "Error")
         ]
         substitute(
-            r"At 100 million, deblais took [^\n]+?\.(?= \[Historical)",
+            r"At 100 million, deblais took [^\n]+?\.(?= \[deblais 1\.2\.1 timings)",
             "At 100 million, deblais took " + phrase(timings) + ".",
         )
         extent = (
@@ -196,7 +196,8 @@ def update_text(path, data):
         substitute(
             r"^The deblais 1\.2\.1 campaign .*?(?= The December CSV)",
             f"The deblais 1.2.1 campaign measured {len(cloud)} size-sweep {noun} and "
-            f"{len(same)} deblais {noun} for the comparison with network_simplex. {status}",
+            f"{len(same)} deblais {noun} on the test case of network_simplex, "
+            f"up to 100 million points per cloud. {status}",
         )
         for dim in range(1, 5):
             prefix = f"| {dim} | "
@@ -260,8 +261,7 @@ def main():
                 doc, data
             )  # Check the expected paragraphs before replacing files.
         if content != CSV.read_text():
-            historical = pd.read_csv(DATA / "network-simplex-reference-2026-11-28.csv")
-            render_clouds(data, historical, stage)
+            render_clouds(data, stage)
             (stage / CSV.name).write_text(content)
             for img in stage.glob("*.png"):
                 os.replace(img, Path("docs/perf") / img.name)

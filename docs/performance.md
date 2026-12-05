@@ -1,6 +1,8 @@
 # Performance
 
-The deblais 1.2.1 campaign measured 299 size-sweep timings and 31 deblais timings for the comparison with network_simplex. Every completed deblais run reported an optimal plan. The December CSV also records the solver statuses from a separate rerun of network_simplex. [Per-run data](data/point-clouds-1.2.1.csv)
+The comparison with network_simplex and POT measured deblais 1.2.3 on 42 planar instances: 294 calls, each of which returned an optimal plan. [Per-call data](data/comparison-1.2.3.csv)
+
+The deblais 1.2.1 campaign measured 299 size-sweep timings and 31 deblais timings on the test case of network_simplex, up to 100 million points per cloud. Every completed deblais run reported an optimal plan. The December CSV also records the solver statuses from a separate rerun of network_simplex. [Per-run data](data/point-clouds-1.2.1.csv)
 
 !!! warning "The geometry of the clouds matters as much as their size"
     Unless stated otherwise, the points are drawn uniformly in a cube: the
@@ -10,38 +12,120 @@ The deblais 1.2.1 campaign measured 299 size-sweep timings and 31 deblais timing
     make the plan move mass far away, and can take 20 to 50 times longer at
     the same size (see [Clustered clouds](#clustered-clouds)).
 
-## Against network_simplex
+## Against network_simplex and POT
 
 deblais started from the network simplex of Nicolas Bonneel,
 [network_simplex](https://github.com/nbonneel/network_simplex), the solver
 behind `ot.emd` in [POT](https://pythonot.github.io). That solver stores the
-dense cost matrix, and its search for the entering arc is parallelized with
-OpenMP. Both were run on the test case of its `main.cpp`: \(n\) points drawn
-in \([0, 100]^2\) after `srand(0)`, the same points as sources and targets,
-random masses. network_simplex is timed on `run()` only, as in its
-`main.cpp`; deblais on the whole `solve()`. Two AMD EPYC 9655, GCC 14.
+cost of every pair of points, and its search for the entering arc is
+parallelized with OpenMP. POT also has a lazy variant of it,
+`ot.solve_sample(..., lazy=True)`, which computes the costs from the
+coordinates instead of storing them and runs on one thread.
 
-| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | deblais 1.2.1, 1 thread | deblais 1.2.1, 16 threads |
-| ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 0.039 s | 0.091 s | 0.0389 s | 0.0128 s |
-| 2,000 | 0.166 s | 0.212 s | 0.0304 s | 0.0305 s |
-| 5,000 | 1.17 s | 1 s | 0.0963 s | 0.051 s |
-| 10,000 | 4.37 s | 3.37 s | 0.212 s | 0.0829 s |
-| 20,000 | 18.8 s | 14.3 s | 0.456 s | 0.169 s |
-| 50,000 | 154 s | 110 s | 1.39 s | 0.301 s |
-| 100,000 | 1,385.301 s | 658 s | 3.24 s | 0.635 s |
-| 1,000,000 | — | — | 89.7 s | 48.8 s |
-| 10,000,000 | — | — | 1,198.447 s | 631 s |
-| 50,000,000 | — | — | 2.71 h | 1.10 h |
-| 100,000,000 | — | — | — | 4.12 h |
+The three solvers ran on the same 42 instances: \(n\) points per cloud drawn
+uniformly in \([0, 100)^2\), squared Euclidean costs, random nonuniform
+masses, seven sizes, three seeds and two families. In the first family the
+two clouds are independent. In the second both measures sit on the same
+\(n\) points, as in the `main.cpp` of network_simplex. The masses of a cloud
+are integers that sum to \(2^{40}\), scaled by \(2^{-40}\), so the two
+totals are equal exactly.
 
-The reference series comes from the original runs of November 28. The December campaign measured deblais 1.2.1 on the same inputs and node model. At 100,000 points, the one-thread wall times were 1,385 s and 3.24 s respectively. The historical reference logs contain timings and reported costs without an independent optimality check. The December rerun reported `INFEASIBLE` at 2,000, 10,000, 50,000 and 100,000 points on both thread counts. [Historical reference data](data/network-simplex-reference-2026-11-28.csv) · [December timings and solver statuses](data/point-clouds-1.2.1.csv)
+Each call ran alone on a node with two AMD EPYC 9655 and 810 GB of memory.
+network_simplex and deblais were compiled in the job by g++ 14.2 with
+`-O3 -march=native -fopenmp`. network_simplex is timed on `run()` only, as in
+its `main.cpp`: building its graph and its costs, a median of 92.4 s at
+100,000 points, is left out. deblais is timed on the whole `solve()`. POT
+0.9.7 is the PyPI wheel on CPython 3.13, called as
+`ot.solve_sample(x, y, a, b, metric='sqeuclidean', lazy=True, max_iter=10**15)`
+and timed on this call alone. Each time below is the median of the three
+seeds. On every instance the costs of the three solvers agree to within
+3e-14 relatively.
+
+### Two independent clouds
+
+| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | POT lazy, 1 thread | deblais 1.2.3, 1 thread | deblais 1.2.3, 16 threads |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.0441 s | 0.0983 s | 0.147 s | 0.0136 s | 0.0136 s |
+| 2,000 | 0.206 s | 0.299 s | 0.653 s | 0.0353 s | 0.0356 s |
+| 5,000 | 1.28 s | 1.19 s | 3.87 s | 0.101 s | 0.0558 s |
+| 10,000 | 5.99 s | 4.64 s | 17.6 s | 0.227 s | 0.0885 s |
+| 20,000 | 26.6 s | 21.1 s | 75 s | 0.493 s | 0.154 s |
+| 50,000 | 237 s | 187 s | 555 s | 1.5 s | 0.344 s |
+| 100,000 | 1,298 s | 770 s | 2,500 s | 3.25 s | 0.662 s |
+
+At 100,000 points per cloud on one thread, network_simplex took 399 times as
+long as deblais and the lazy solver of POT more than 750 times as long.
+Between 20,000 and 100,000 points the time of network_simplex grows as
+\(n^{2.42}\), that of POT as \(n^{2.18}\) and that of deblais as
+\(n^{1.17}\).
 
 <figure markdown>
-![Time of network_simplex and deblais against the number of points](perf/comparison-light.png#only-light)
-![Time of network_simplex and deblais against the number of points](perf/comparison-dark.png#only-dark)
-<figcaption>Wall time on the same 2D instance at each size. Circles denote one thread and triangles denote 16. The gray curves show the historical network_simplex runs. Blue and orange show deblais 1.2.1. The guides show slopes <em>n</em>, <em>n</em>² and <em>n</em>³. Each fitted exponent uses sizes from 10,000 points for network_simplex and 100,000 for deblais.</figcaption>
+![Time of network_simplex, POT and deblais against the number of points](perf/comparison-light.png#only-light)
+![Time of network_simplex, POT and deblais against the number of points](perf/comparison-dark.png#only-dark)
+<figcaption>Median time of three seeds at each size. Gray shows network_simplex, purple the lazy solver of POT, blue and orange deblais 1.2.3. Circles with solid lines denote one thread, triangles with dashed lines 16, squares POT. The guides show slopes <em>n</em>, <em>n</em>² and <em>n</em>³.</figcaption>
 </figure>
+
+### The same points on both sides
+
+| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | POT lazy, 1 thread | deblais 1.2.3, 1 thread | deblais 1.2.3, 16 threads |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.0395 s | 0.0839 s | 0.117 s | 0.0139 s | 0.0127 s |
+| 2,000 | 0.161 s | 0.226 s | 0.479 s | 0.0329 s | 0.0326 s |
+| 5,000 | 0.983 s | 0.918 s | 3.26 s | 0.0978 s | 0.0507 s |
+| 10,000 | 4.49 s | 3.46 s | 14.3 s | 0.213 s | 0.0799 s |
+| 20,000 | 21.8 s | 17.4 s | 65.9 s | 0.478 s | 0.155 s |
+| 50,000 | 158 s | 119 s | 405 s | 1.38 s | 0.313 s |
+| 100,000 | 1,009 s | 610 s | 1,954 s | 3.15 s | 0.683 s |
+
+The deblais columns of both tables come from the jobs that ran
+network_simplex. The jobs that ran POT measured deblais again: from 10,000
+points per cloud its medians differ by at most 4.5%.
+
+### Peak memory
+
+network_simplex keeps 17 bytes per pair of points. The lazy solver of POT
+stores no cost, but it keeps the state of every pair on two bits. deblais
+uses linear memory. The table gives the largest peak resident memory of the
+process over the calls at each size. The POT process includes the Python
+interpreter and NumPy.
+
+| Points per cloud | network_simplex | POT lazy | deblais 1.2.3, 1 thread | deblais 1.2.3, 16 threads |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 18.9 MB | 96.6 MB | 15.8 MB | 15.8 MB |
+| 2,000 | 70.1 MB | 98.2 MB | 15.8 MB | 15.8 MB |
+| 5,000 | 428 MB | 105 MB | 15.8 MB | 23.3 MB |
+| 10,000 | 1.7 GB | 127 MB | 23.3 MB | 41.3 MB |
+| 20,000 | 6.81 GB | 207 MB | 35.7 MB | 83.7 MB |
+| 50,000 | 42.5 GB | 748 MB | 81.8 MB | 210 MB |
+| 100,000 | 170 GB | 2.65 GB | 154 MB | 340 MB |
+
+By default POT stops after 100,000 pivots. With that limit, on the first
+instance of each family, it returned before optimality at every size from
+10,000 points per cloud, with a warning and a cost between 0.64 and 3.9 times
+the optimal one. The timed calls raise the limit with `max_iter`.
+
+### Larger sizes
+
+At one million points per cloud network_simplex would need 17 TB for its
+pairs and POT 250 GB for its states. deblais 1.2.1 ran the test case of the
+`main.cpp` of network_simplex up to 100 million points per cloud on the same
+node model: \(n\) points drawn in \([0, 100]^2\) after `srand(0)`, the same
+points as sources and targets, random masses.
+
+| Points per cloud | deblais 1.2.1, 1 thread | deblais 1.2.1, 16 threads |
+| ---: | ---: | ---: |
+| 1,000,000 | 89.7 s | 48.8 s |
+| 10,000,000 | 1,198 s | 631 s |
+| 50,000,000 | 2.71 h | 1.10 h |
+| 100,000,000 | — | 4.12 h |
+
+The CSV of that campaign also records a run of network_simplex on this test
+case up to 100,000 points. It reported `INFEASIBLE` at 2,000, 10,000, 50,000
+and 100,000 points on both thread counts. The test case normalizes the two
+mass vectors separately, which can leave unequal totals in binary64, and
+network_simplex tests the remaining artificial flow against zero. The
+instances of the comparison above have equal totals for that reason.
+[Per-run data](data/point-clouds-1.2.1.csv)
 
 ## Nonuniform integer masses
 
@@ -110,9 +194,11 @@ Each exponent is the slope of log wall time against log point count for one fami
 
 ## Protocol
 
-The December 2026 run used the deblais 1.2.1 headers, GCC 14.2.0 and `-O3 -march=native -fopenmp` on four dual-socket AMD EPYC 9655 nodes (192 physical cores each). Jobs 1838619–1838622 ran the size sweep in automatic mode with `OMP_PLACES=cores` and `OMP_PROC_BIND=spread`. Each instance has equally many source and target points, drawn independently in the unit cube.
+The size sweep of December 2026 used the deblais 1.2.1 headers, GCC 14.2.0 and `-O3 -march=native -fopenmp` on four dual-socket AMD EPYC 9655 nodes (192 physical cores each). Jobs 1838619 to 1838622 ran it in automatic mode with `OMP_PLACES=cores` and `OMP_PROC_BIND=spread`. Each instance has equally many source and target points, drawn independently in the unit cube.
 
-For the size sweep, each marker uses all three seeds through 300,000 points, both seeds at one and three million, and one seed above three million. Times cover the entire solve, including preprocessing and the terminal optimality checks. The upstream comparison uses seed 0. To redraw the 1.2.1 size sweep and the comparison using both CSVs, run `python reports/benchmarks-1.2.1/figures.py --series clouds` at the repository root.
+For the size sweep, each marker uses all three seeds through 300,000 points, both seeds at one and three million, and one seed above three million. Times cover the entire solve, including preprocessing and the terminal optimality checks. The runs on the test case of network_simplex use seed 0. To redraw the size sweep from its CSV, run `python reports/benchmarks-1.2.1/figures.py --series clouds` at the repository root.
+
+The comparison with network_simplex and POT used the deblais 1.2.3 headers with the same compiler and flags, in jobs 1949738 to 1949741 and 1950905 to 1950910 on the same node model. Sixteen-thread calls set `OMP_PLACES=cores` and `OMP_PROC_BIND=close`. Each call was made once. The programs, the job scripts and the raw records are in [`reports/deblais/reproduction/bonneel`](https://github.com/keckj/deblais/tree/main/reports/deblais/reproduction/bonneel) and [`reports/deblais/reproduction/pot`](https://github.com/keckj/deblais/tree/main/reports/deblais/reproduction/pot). `python reports/benchmarks-1.2.1/refresh_comparison.py` rebuilds the CSV, the tables and the figure from these records.
 
 To reproduce a size-sweep run:
 

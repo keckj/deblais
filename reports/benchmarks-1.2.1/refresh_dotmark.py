@@ -1,4 +1,4 @@
-"""Publish the DOTmark CPU campaign of deblais 1.2.2 and of the grid solvers it is compared with.
+"""Publish the DOTmark CPU campaign of deblais 1.2.3 and of the grid solvers it is compared with.
 
 Run at the repository root with the per-case result JSONs and the machine
 descriptions written by reports/benchmarks-1.2.1/dotmark-cpu/job.sh:
@@ -8,8 +8,8 @@ descriptions written by reports/benchmarks-1.2.1/dotmark-cpu/job.sh:
 Every result must come from a dual-socket AMD EPYC 9655 node. The published
 files name the hardware, never the hosts. The HALO and HOT rows of the GPU
 file come from the earlier RTX 5090 campaign; only their reference costs are
-recomputed here. The deblais cases ran first with 1.2.1 and were rerun with
-1.2.2 (see dotmark-cpu/diag/README.md); every deblais result must come from 1.2.2.
+recomputed here. The whole CPU campaign, deblais and the other solvers, was
+run again with 1.2.3; every deblais result must come from that release.
 """
 
 import argparse
@@ -28,8 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "dotmark-cpu"))
 import campaign  # noqa: E402
 
 DATA = Path("docs/data")
-VERSION = "1.2.2"
-PREVIOUS = "1.2.1"  # DOTmark files of the first run, replaced by this one
+VERSION = "1.2.3"
+PREVIOUS = "1.2.2"  # DOTmark files of the previous run, replaced by this one
 SIDES = campaign.SIDES
 THREADS = campaign.THREADS
 PAIR = ["class", "n", "first", "second"]
