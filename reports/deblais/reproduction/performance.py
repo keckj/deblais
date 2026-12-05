@@ -299,7 +299,7 @@ LEGEND = dict(NAMES, deblais='deblais', network_simplex='Bonneel network simplex
 PROSE = dict(NAMES, network_simplex="Bonneel's solver")
 say = lambda k: WORDS[k] if k <= 10 else str(k)
 STYLE = {'deblais': ('#008574', 'o'), 'gridot': ('#315a9e', 's'), 'matryoshka': ('#b5891b', 'D'),
-         'network_simplex': ('#9b421e', '^'), 'shielding': ('#d0608f', 'v'), 'bspot': ('#7b4f9e', 'P')}
+         'network_simplex': ('#9b421e', '^'), 'shielding': ('#d0608f', 'v'), 'bspot': ('#7b4f9e', 'P'), 'pot': ('#e08a00', 'X')}
 PAIRS = list(itertools.combinations(range(1001, 1011), 2))
 CPUNAME = '2 x AMD EPYC 9655 96-Core Processor'
 assert len(EXT) == DOT['external_rows'] == len(METHODS) * 2 * (450 + 4 * len(classes))
@@ -957,6 +957,80 @@ bn_bytes = bpeak('bonneel', BIG) / BIG**2
 bn_setups = sum(1 for (k, f, m, s, t) in bn if (k, m) == ('bonneel', BIG))
 bn_setups = WORDS[bn_setups] if bn_setups < len(WORDS) else {12: 'twelve'}[bn_setups]
 assert 17 <= bn_bytes < 17.05 and all(bpeak('bonneel', n) > 17 * n * n for n in BN_SIZES)
+# deblais 1.2.3 against the lazy exact solver of POT on the instances of the comparison above:
+# the schedule of pot/run.py, complete, on whole nodes of the same model.
+PT = [json.loads(s) for s in (ROOT / 'pot/measurements.jsonl').read_text().splitlines()]
+PT_CASES = (('deblais', 1), ('deblais', 16), ('pot', 1))
+assert (ROOT / 'pot/revision').read_text().strip() == bn_revision == META['pot']['revision'] and len(PT) == META['pot']['rows']
+# requirements.txt pins the three wheels of the campaign by hash.
+pins = dict(re.fullmatch(r'(\w+)==(\S+) --hash=sha256:[0-9a-f]{64}', line).groups()
+            for line in (ROOT / 'pot/requirements.txt').read_text().splitlines() if not line.startswith('#'))
+assert pins == META['pot']['packages'] and set(pins) == {'numpy', 'pot', 'scipy'}
+pt = {}
+for r in PT:
+    key = r['kind'], r['family'], r['n'], r['seed'], r['threads']
+    assert key not in pt and r['status'] == 'ok' and r['returncode'] == 0 and r['solver_status'] == 'optimal', key
+    assert r['revision'] == bn_revision and r['compiler'] == '14.2.0' and r['flags'] == '-std=c++17 -O3 -march=native -fopenmp'
+    assert r['cpu'] == 'AMD EPYC 9655 96-Core Processor' and r['cpus_allowed'] == 192 and r['reported_threads'] == r['threads']
+    assert re.fullmatch(r'node-c\d\d', r['host']) and math.isfinite(r['cost']) and math.isfinite(r['seconds']) and r['seconds'] > 0
+    if r['kind'] == 'pot':
+        # The plan that POT returns: both marginals reproduced, no negative entry, the support of a basic solution.
+        assert {k: r[k] for k in pins} == pins and r['python'] == META['pot']['python'] and r['pot_status'] == 'Converged'
+        assert r['marginal_error'] == 0 and r['negative_flows'] == 0 and r['support'] == 2 * r['n'] - 1 and len(r['cpus_bound']) == 1
+        assert 0 < r['baseline_maxrss_kb'] <= r['maxrss_kb']
+    else:
+        assert f" version={DOT['release']} " in r['output']
+    pt[key] = r
+assert set(pt) == {(k, f, n, s, t) for (k, t), f, n, s in itertools.product(PT_CASES, BN_FAMILIES, BN_SIZES, BN_SEEDS)}
+# The instances are those of the comparison above, by the hash of their arrays, and the costs agree across both campaigns.
+pt_spread = []
+for f, n, s in itertools.product(BN_FAMILIES, BN_SIZES, BN_SEEDS):
+    calls = [pt[k, f, n, s, t] for k, t in PT_CASES]
+    assert {r['instance'] for r in calls} == {bn['deblais', f, n, s, 1]['instance']}
+    costs = [r['cost'] for r in calls] + [pt['pot', f, n, s, 1]['plan_cost'], bn['deblais', f, n, s, 1]['cost']]
+    pt_spread.append((max(costs) - min(costs)) / min(costs))
+    assert all(pt['deblais', f, n, s, t]['seconds'] < pt['pot', f, n, s, 1]['seconds'] for t in (1, 16))
+pt_nodes = {r['host'] for r in PT}
+pt_memory = {r['node_memory_bytes'] for r in PT}
+assert round(min(pt_memory) / 1e9) == round(max(pt_memory) / 1e9) == round(min(bn_memory) / 1e9)
+
+
+def pmed(kind, family, n, t=1):
+    return st.median(pt[kind, family, n, s, t]['seconds'] for s in BN_SEEDS)
+
+
+def ppeak(kind, n, t=1, field='maxrss_kb', family=None):
+    # Largest peak resident set of the processes of one kind at one size, in bytes.
+    return 1024 * max(r[field] for (k, f, m, s, u), r in pt.items() if (k, m, u) == (kind, n, t) and family in (None, f))
+
+
+pt_ratios = {f: [pmed('pot', f, n) / pmed('deblais', f, n) for n in BN_SIZES] for f in BN_FAMILIES}
+assert all(a < b for v in pt_ratios.values() for a, b in zip(v, v[1:]))
+# The lazy solver against the simplex phase of the dense reference, one thread each, across the two campaigns.
+pt_dense = [pmed('pot', f, n) / bmed('bonneel', f, n, 1) for f in BN_FAMILIES for n in BN_SIZES]
+assert min(pt_dense) > 1
+# deblais was timed in both campaigns: the largest relative gap between the two medians of a family, size and thread count.
+pt_gap = {n: max(abs(pmed('deblais', f, n, t) / bmed('deblais', f, n, t) - 1) for f in BN_FAMILIES for t in (1, 16)) for n in BN_SIZES}
+pt_slope = {f: math.log(pmed('pot', f, BIG) / pmed('pot', f, 20000)) / math.log(BIG / 20000) for f in BN_FAMILIES}
+# Two bits of state for every pair of sites, in bytes; the call raises the peak of the process by that much and a term linear in n.
+states = lambda n: n * n / 4
+grown = lambda n: 1024 * max(r['maxrss_kb'] - r['baseline_maxrss_kb'] for (k, f, m, s, t), r in pt.items() if (k, m) == ('pot', n))
+assert all(states(n) < grown(n) < states(n) + 1000 * n for n in BN_SIZES[1:])
+# With the default limit of 100 000 pivots: the status and the cost that POT reports on the first instance of each family.
+LIMIT = [json.loads(s) for s in (ROOT / 'pot/default_limit.jsonl').read_text().splitlines()]
+assert [(r['n'], r['family']) for r in LIMIT] == list(itertools.product(BN_SIZES, BN_FAMILIES))
+stopped = {}
+for r in LIMIT:
+    optimum = pt['pot', r['family'], r['n'], 0, 1]
+    assert r['pot'] == pins['pot'] and r['seed'] == 0 and r['instance'] == optimum['instance']
+    if r['pot_status'] == 'Converged':
+        assert not r['warnings'] and abs(r['cost'] / optimum['cost'] - 1) < 1e-12
+    else:
+        assert r['pot_status'] == 'numItermax reached before optimality. Try to increase numItermax.' and r['warnings'] == [r['pot_status']]
+        stopped[r['family'], r['n']] = r['cost'] / optimum['cost']
+limit_from = min(n for f, n in stopped)
+assert set(stopped) == {(f, n) for f in BN_FAMILIES for n in BN_SIZES if n >= limit_from} and BN_SIZES[0] < limit_from
+assert all(abs(v - 1) > 0.05 for v in stopped.values())
 
 fig, axes = plt.subplots(1, 2, figsize=(6.3, 2.75), sharex=True, sharey=True)
 for f, title, ax in zip(BN_FAMILIES, ('(a) Shared sites', '(b) Distinct clouds'), axes):
@@ -969,14 +1043,21 @@ for f, title, ax in zip(BN_FAMILIES, ('(a) Shared sites', '(b) Distinct clouds')
             ax.vlines(x, lo, hi, color=color, linewidth=1.6, alpha=.5)
             ax.plot(x, [bmed(kind, f, n, t) for n in BN_SIZES], linestyle=dash, marker=marker, color=color, mfc=face, mec=color, ms=3.8,
                     mew=.9, lw=1.1, label=f"{name}, {t} thread{'s' if t > 1 else ''}", zorder=3)
+    # The lazy solver of POT, from the campaign of pot/run.py on the same instances.
+    color, marker = STYLE['pot']
+    x = np.array(BN_SIZES, float)
+    ax.vlines(x, [min(pt['pot', f, n, s, 1]['seconds'] for s in BN_SEEDS) for n in BN_SIZES],
+              [max(pt['pot', f, n, s, 1]['seconds'] for s in BN_SEEDS) for n in BN_SIZES], color=color, linewidth=1.6, alpha=.5)
+    ax.plot(x, [pmed('pot', f, n) for n in BN_SIZES], linestyle='-', marker=marker, color=color, mfc=color, mec=color, ms=4.2,
+            mew=.6, lw=1.1, label='POT lazy, 1 thread', zorder=3)
     ax.set(xscale='log', yscale='log', xlabel='Sites per cloud', xlim=(800, 1.25e5))
     ax.set_title(title, loc='left')
     ax.set_xticks([1e3, 1e4, 1e5]); ax.xaxis.set_minor_formatter(NullFormatter())
     style(ax)
 axes[0].set_ylabel('Median time (s)')
-axes[0].yaxis.set_major_locator(FixedLocator([1e-2, .1, 1, 10, 100, 1000])); axes[0].yaxis.set_major_formatter(lambda v, _: f'{v:g}')
+axes[0].yaxis.set_major_locator(FixedLocator([1e-2, .1, 1, 10, 100, 1000, 10000])); axes[0].yaxis.set_major_formatter(lambda v, _: f'{v:g}')
 axes[0].yaxis.set_minor_formatter(NullFormatter())
-fig.legend(*axes[0].get_legend_handles_labels(), loc='upper center', ncol=2, frameon=False, bbox_to_anchor=(.5, 1.0), columnspacing=1.6, handlelength=2.6)
+legend = fig.legend(*axes[0].get_legend_handles_labels(), loc='upper center', ncol=3, frameon=False, bbox_to_anchor=(.5, 1.0), columnspacing=1.0, handlelength=2.1, handletextpad=.5)
 fig.tight_layout(w_pad=1.4, rect=(0, 0, 1, .84))
 fig.savefig(PAPER / 'bonneel.pdf', metadata={'CreationDate': None, 'ModDate': None})
 plt.close(fig)
@@ -995,20 +1076,57 @@ Both programs are compiled in the job from source by g++ 14.2 with \texttt{{-O3 
 \textbf{{Times.}}
 All {len(BN)} calls reported optimal status, and the four costs reported on an instance agree within ${ceiling(max(bn_spread))}$, relatively. \lib{{}} was the faster solver on every instance at both thread counts (Table~\ref{{tab:bonneel}}, Figure~\ref{{fig:bonneel}}), and the ratio of the median times grows with the size. From {integer(BN_SIZES[0])} to {integer(BIG)} sites it goes from {bn_ends('shared', 1)} on shared sites and from {bn_ends('distinct', 1)} on distinct clouds on one thread, and from {bn_ends('shared', 16)} and from {bn_ends('distinct', 16)} on sixteen. At {integer(BIG)} sites per cloud on distinct clouds, the simplex phase of the reference took a median of {fmt(bmed('bonneel', 'distinct', BIG, 1))}\,s on one thread and {fmt(bmed('bonneel', 'distinct', BIG, 16))}\,s on sixteen, and the complete \lib{{}} solve {fmt(bmed('deblais', 'distinct', BIG, 1))}\,s and {fmt(bmed('deblais', 'distinct', BIG, 16))}\,s. On logarithmic axes, the slope between the one-thread medians at 20\,000 and at {integer(BIG)} sites is {bn_power('bonneel')} for the reference, and {bn_power('deblais')} for \lib{{}}. {bn_threads}
 ''' + bn_table + r'''
-\fig{\includegraphics[width=\linewidth]{bonneel.pdf}}{Median time over three instances against the number of sites per cloud, for the complete \lib{} solve and for the simplex phase of Bonneel's network simplex. The range over the three instances is smaller than the markers.}{fig:bonneel}
+\fig{\includegraphics[width=\linewidth]{bonneel.pdf}}{Median time over three instances against the number of sites per cloud, for the complete \lib{} solve, for the simplex phase of Bonneel's network simplex and, from the campaign of Section~\ref{sec:pot} on the same instances, for the lazy solver of POT. The range over the three instances is smaller than the markers.}{fig:bonneel}
 ''' + rf'''
 \textbf{{Set-up and memory.}}
 The reference keeps {bn_bytes:.0f} bytes for every pair: a binary64 cost, two 32-bit endpoints and one byte of state. Its process peaked at {giga(bpeak('bonneel', BIG))}\,GB at {integer(BIG)} sites. The set-up before \texttt{{run()}} builds the graph and the solver, stores the cost of every pair in a serial loop, as the example program does, and installs the supplies. It took a median of {fmt(bsetup(BIG))}\,s there over the {bn_setups} calls, which the times above exclude. The \lib{{}} process, which holds the coordinates, the masses and the returned plan, peaked at {mega(bpeak('deblais', BIG, 1))}\,MB on one thread and {mega(bpeak('deblais', BIG, 16))}\,MB on sixteen over both families (Table~\ref{{tab:bonneelmemory}}), and at {mega(bpeak('deblais', BIG, family='distinct'))}\,MB on the distinct clouds, where the reference also peaked at {giga(bpeak('bonneel', BIG, family='distinct'))}\,GB.
 ''' + bn_memory_table + rf'''
 \textbf{{Scope.}}
-This comparison covers one geometry and one mass regime: sites uniform in a square, squared distances, and random nonuniform masses that balance exactly. It says nothing of uniform masses, of other dimensions or exponents, or of clustered clouds, and the times of \lib{{}} change with the dimension and the mass regime (Section~\ref{{sec:clouds}}). The ratios set a complete solve against the simplex phase of the reference, each called once per instance and thread count on nodes of one model. The sixteen-thread figures should not be extrapolated beyond {integer(BIG)} sites: in the earlier series of Section~\ref{{sec:threads}}, the ratio of the one-thread to the sixteen-thread time of \lib{{}} fell from {ratios[100000]:.2f} at 100\,000 sites to {ratios[200000]:.2f} at 200\,000. The solvers of POT~\cite{{pot,potrelease}}, which adapt the reference and include a lazy variant that stores no cost table, were not measured.
+This comparison covers one geometry and one mass regime: sites uniform in a square, squared distances, and random nonuniform masses that balance exactly. It says nothing of uniform masses, of other dimensions or exponents, or of clustered clouds, and the times of \lib{{}} change with the dimension and the mass regime (Section~\ref{{sec:clouds}}). The ratios set a complete solve against the simplex phase of the reference, each called once per instance and thread count on nodes of one model. The sixteen-thread figures should not be extrapolated beyond {integer(BIG)} sites: in the earlier series of Section~\ref{{sec:threads}}, the ratio of the one-thread to the sixteen-thread time of \lib{{}} fell from {ratios[100000]:.2f} at 100\,000 sites to {ratios[200000]:.2f} at 200\,000. Section~\ref{{sec:pot}} measures the lazy solver of POT, which adapts the reference without its cost table.
+'''
+rows = []
+for f, title in zip(BN_FAMILIES, ('Shared sites', 'Distinct clouds')):
+    if rows:
+        rows.append(r'\addlinespace')
+    rows.append(rf'\multicolumn{{5}}{{@{{}}l}}{{\emph{{{title}}}}}\\')
+    for n, ratio in zip(BN_SIZES, pt_ratios[f]):
+        rows.append([integer(n), fmt(pmed('deblais', f, n)), fmt(pmed('deblais', f, n, 16)), fmt(pmed('pot', f, n)), fold(ratio)])
+pt_table = table(r' & \multicolumn{2}{c}{\lib{} (s)} & \multicolumn{2}{c}{POT lazy, 1 thread}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}' + '\n' +
+                 r'Sites & 1 thread & 16 threads & Time (s) & Ratio\\', rows,
+                 r"Complete \lib{} solve against the \texttt{solve\_sample} call of the lazy solver of POT, on the instances of Table~\ref{tab:bonneel}: medians over three instances, and the ratio of the two one-thread medians.",
+                 'tab:pot', 'rrrrr', 'htbp')
+rows = [[integer(n), mega(ppeak('pot', n, field='baseline_maxrss_kb')), mega(ppeak('pot', n)), mega(states(n)), mega(ppeak('deblais', n)), mega(ppeak('deblais', n, 16))]
+        for n in BN_SIZES]
+pt_memory_table = table(r' & \multicolumn{3}{c}{POT lazy (MB)} & \multicolumn{2}{c}{\lib{} peak (MB)}\\\cmidrule(lr){2-4}\cmidrule(lr){5-6}' + '\n' +
+                        r'Sites & Before the call & Peak & $n^2/4$ bytes & 1 thread & 16 threads\\', rows,
+                        r"Largest peak resident memory of each process over the calls at each size, in MB. For POT, the peak before the call covers the interpreter, the imported packages and the instance, and $n^2/4$ bytes hold two bits for every pair of sites.",
+                        'tab:potmemory', 'rrrrrr', 'htbp')
+pt_ends = lambda f: f'from {fold(pt_ratios[f][0])} to {fold(pt_ratios[f][-1])}'
+pt_per_pair = int(f'{bn_bytes:.0f}') * 4
+assert pt_per_pair == 68 and len(PT) == 3 * len(bn_prints)
+pt_text = rf'''
+\FloatBarrier
+\section{{Point clouds against the lazy solver of POT}}\label{{sec:pot}}
+The dense exact solver of POT adapts the reference of Section~\ref{{sec:bonneel}}. Since release {pins['pot']}, POT also has a lazy variant that stores no cost and computes the cost of an arc from the coordinates each time it prices it~\cite{{pot,potrelease}}. This section times that variant and \lib{{}} on the {len(bn_prints)} instances of Section~\ref{{sec:bonneel}}.
+
+\textbf{{Protocol.}}
+POT {pins['pot']} was installed from the wheel that PyPI distributes, in CPython {META['pot']['python']} with NumPy {pins['numpy']} and SciPy {pins['scipy']}; the supplement pins the three wheels by hash. A C++ program writes each instance with the generator of Section~\ref{{sec:bonneel}}, and the Python program that reads it recomputes the hash of the arrays, which is that of the earlier campaign on every instance. The solver is called as \texttt{{ot.solve\_sample(x, y, a, b, metric='sqeuclidean', lazy=True, max\_iter=10**15)}}, and the timer covers this call alone, without the start of the interpreter, the imports or the reading of the instance. The lazy solver has no thread parameter; it ran on one thread, in a process bound to one core. The limit on the number of pivots was raised because its default, 100\,000, does not suffice here: with the default, on the first instance of each family, the call ended with POT's warning that the limit was reached before optimality at every size from {integer(limit_from)} sites, and reported costs between {min(stopped.values()):.2f} and {max(stopped.values()):.1f} times the optimal ones. \lib{{}} was run again in the same jobs, on one thread and on sixteen, with the program, the compiler and the flags of Section~\ref{{sec:bonneel}}. Each call ran alone on a whole node with two EPYC 9655 processors and {min(pt_memory) / 1e9:.0f}\,GB of memory, and was made once; {WORDS[len(pt_nodes)]} such nodes shared the queue.
+
+\textbf{{Times.}}
+All {len(PT)} calls reported optimal status. On every instance, the three reported costs, the cost recomputed from the plan of POT and the cost of the earlier campaign agree within ${ceiling(max(pt_spread))}$, relatively; every plan of POT reproduces both marginals, has no negative entry and has $2n-1$ positive entries. \lib{{}} was the faster solver on every instance at both thread counts (Table~\ref{{tab:pot}}), and the ratio of the one-thread medians grows with the size: from {integer(BN_SIZES[0])} to {integer(BIG)} sites it goes {pt_ends('shared')} on shared sites and {pt_ends('distinct')} on distinct clouds. At {integer(BIG)} sites per cloud on distinct clouds, the lazy solver took a median of {fmt(pmed('pot', 'distinct', BIG))}\,s, and \lib{{}} {fmt(pmed('deblais', 'distinct', BIG))}\,s on one thread and {fmt(pmed('deblais', 'distinct', BIG, 16))}\,s on sixteen. On logarithmic axes, the slope between the medians of the lazy solver at 20\,000 and at {integer(BIG)} sites is {pt_slope['shared']:.2f} on shared sites and {pt_slope['distinct']:.2f} on distinct clouds. The lazy solver was also slower than the dense reference: its medians are {min(pt_dense):.1f} to {max(pt_dense):.1f} times those of the simplex phase on one thread in Table~\ref{{tab:bonneel}}, measured on the same instances in the earlier campaign (Figure~\ref{{fig:bonneel}}). The medians of \lib{{}} in the two campaigns differ by at most {100 * max(v for n, v in pt_gap.items() if n >= 10000):.0f}\% from 10\,000 sites.
+''' + pt_table + rf'''
+\textbf{{Memory.}}
+The lazy solver stores neither a cost nor endpoints for the pairs of sites, but it keeps the state of every pair on two bits: $nm/4$ bytes, {giga(states(BIG))}\,GB at {integer(BIG)} sites per cloud. Its release notes give its memory as $O(n+m)$~\cite{{potrelease}}; the measured peaks follow the count of states (Table~\ref{{tab:potmemory}}). At {integer(BIG)} sites the POT process peaked at {giga(ppeak('pot', BIG))}\,GB, {giga(grown(BIG))}\,GB above its peak before the call, and the \lib{{}} process at {mega(ppeak('deblais', BIG))}\,MB on one thread. Two bits per pair are {pt_per_pair} times less than the {bn_bytes:.0f} bytes of the dense reference, and still quadratic: $10^6$ sites per cloud would need {states(10**6) / 1e9:.0f}\,GB of states, and $10^8$ sites {states(10**8) / 1e15:.1f} petabytes.
+''' + pt_memory_table + rf'''
+\textbf{{Scope.}}
+This comparison shares the limits of the previous one: one geometry, one mass regime, and one call per instance on nodes of one model. POT is measured as its users install and call it, from its wheel and through its Python interface, whereas \lib{{}} is a C++ program compiled in the job for the processor of the node; the timer of POT covers all of \texttt{{solve\_sample}}. The lazy solver can start from given potentials, an option that was not used. The dense and sparse solvers of POT were not measured.
 '''
 assert BIG == 100000 and ratios[200000] < ratios[100000]
 shared123 = (f" (release {DOT['release']} took medians of {fmt(bmed('deblais', 'shared', BIG, 1))}\\,s and {fmt(bmed('deblais', 'shared', BIG, 16))}\\,s "
              f"at that size on the {WORDS[len(BN_SEEDS)]} shared-site instances of Section~\\ref{{sec:bonneel}}, "
              f"a ratio of {bmed('deblais', 'shared', BIG, 1) / bmed('deblais', 'shared', BIG, 16):.1f})")
 assert text.count('@SHARED123@') == 1
-text = bn_text + text.replace('@SHARED123@', shared123)
+text = bn_text + pt_text + text.replace('@SHARED123@', shared123)
 # The abstract of article.tex states numbers of these records; it must agree with them.
 article = ' '.join((PAPER / 'article.tex').read_text().split())
 abstract = article[article.index(r'\textbf{Abstract.}'):article.index(r'\par}', article.index(r'\textbf{Abstract.}'))]
@@ -1039,11 +1157,11 @@ assert min(plane8, key=plane8.get) == 'random' and max(plane8, key=plane8.get) =
 assert {m for m, _ in compared} == {'gridot', 'matryoshka', 'network_simplex'}
 expected = [
     f"On independent clouds of {integer(BIG)} sites each, uniform in a square, with exactly balanced masses, \\lib{{}} took a median of {far('deblais', 1)}\\,s on one thread of an AMD EPYC 9655 and {far('deblais', 16)}\\,s on sixteen over {WORDS[len(BN_SEEDS)]} instances; the simplex phase alone of Bonneel's solver took {far('bonneel', 1)}\\,s and {far('bonneel', 16)}\\,s, {fold(bratio('distinct', BIG, 1))} and {fold(bratio('distinct', BIG, 16))} times as long, and its process peaked at {giga(bpeak('bonneel', BIG, family='distinct'))}\\,GB against {mega(bpeak('deblais', BIG, family='distinct'))}\\,MB",
-    f"\\lib{{}} was faster on each of the {len(bn_prints)} instances, from {integer(BN_SIZES[0])} sites up, at both thread counts",
+    f"POT's lazy solver took {fmt(pmed('pot', 'distinct', BIG))}\\,s on one thread and peaked at {giga(ppeak('pot', BIG, family='distinct'))}\\,GB",
+    f"\\lib{{}} was the fastest on each of the {len(bn_prints)} instances, from {integer(BN_SIZES[0])} sites up, at both thread counts",
     f"With $10^8$ sites per cloud in the plane, where the cost table would fill {8 * (10 ** 8) ** 2 / 1e15:.0f} petabytes, solves on 192 threads at an earlier revision took {plane8['random'] / 60:.1f} minutes with random masses and {plane8['uniform'] / 3600:.1f} hours with equal masses",
     f"On DOTmark images of side {S}, where Bonneel's solver returned no plan, \\lib{{}} solved all {summary[-1][1]} pairs with medians of {summary[-1][2]}\\,s on one core and {summary[-1][3]}\\,s on sixteen",
     f"GridOT, an exact solver for grids, was often faster below side {SIDES[2]}; at side 256 its one-core median was {fmt(grid256)}\\,s against {fmt(mine256)}\\,s",
-    f"The exact solvers agree on the costs to within $10^{{{math.floor(math.log10(exact)) + 1}}}$, relatively" if exact else "at the recorded precision",
     f"The approximate BSP-OT had the lowest median times from side {SIDES[1]}, with single couplings costing {round(min(bsp_all) * 100)} to {round(max(bsp_all) * 100)}\\% more than the exact plans in the median",
 ]
 # The measurements contribution of the introduction repeats the comparisons with Bonneel's solver and with GridOT.
@@ -1057,6 +1175,9 @@ intro = [
     f"on independent clouds of {integer(BIG)} sites that phase took {fold(bratio('distinct', BIG, 1))} times as long on one thread, and the process of the reference peaked at {giga(bpeak('bonneel', BIG, family='distinct'))}\\,GB against {mega(bpeak('deblais', BIG, family='distinct'))}\\,MB",
     f"planar clouds of $10^8$ sites each took {plane8['random'] / 60:.1f} minutes to {plane8['uniform'] / 3600:.1f} hours on one node",
     f"was faster than the simplex phase of Bonneel's solver at every size from {integer(BN_SIZES[0])} sites",
+    f"The lazy solver of POT took {fmt(pmed('pot', 'distinct', BIG))}\\,s on one thread on the same clouds",
+    f"its implementation keeps two bits of state for every pair, $nm/4$ bytes",
+    f"on these clouds it took {fold(pt_ratios['distinct'][-1])} times as long as \\lib{{}} on one thread",
     f"GridOT was often faster on grids below side {SIDES[2]}, and the approximate BSP-OT had the lowest median times from side {SIDES[1]}",
 ]
 missing_intro = [e for e in intro if e not in article]
@@ -1066,4 +1187,4 @@ assert not missing_abstract, missing_abstract
 assert all(r['status'] == 'optimal' for r in CPU) and len(CPU) == 2 * len({k[:4] for k in cpu})
 assert all(med('bspot', n, t) < min(med(m, n, t) for m in ('deblais',) + METHODS[:-1] if wall(m, n, t)) for n in SIDES[1:] for t in (1, MANY))
 (PAPER/'performance.tex').write_text(text)
-print(f'Validated {len(CPU)} grid calls, {len(EXT)} other-solver cases, {len(RAW)} point-cloud records and {len(BN)} calls of the comparison with the Bonneel solver; regenerated performance.tex and four figures.')
+print(f'Validated {len(CPU)} grid calls, {len(EXT)} other-solver cases, {len(RAW)} point-cloud records, {len(BN)} calls of the comparison with the Bonneel solver and {len(PT)} of the comparison with POT; regenerated performance.tex and four figures.')

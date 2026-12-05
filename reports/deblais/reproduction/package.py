@@ -4,6 +4,7 @@ Run from a git checkout after regenerating the figures and compiling article.pdf
 The archive holds the headers and license files of release 1.2.3 at its root, the
 headers of revision ff85d7f (point-cloud campaign) in reproduction/clouds/include,
 the programs and records of the comparison with Bonneel's solver in reproduction/bonneel,
+those of the comparison with the lazy solver of POT in reproduction/pot,
 the paper sources, the data, and the drivers. No working-tree library headers or
 unrelated experiment results are included. The archive is written to a staging
 file and replaces supplement.zip only after its extracted copy is checked: every
@@ -37,6 +38,7 @@ assert release.startswith(RELEASE), release
 assert (PAPER / 'reproduction/clouds/revision').read_text().strip() == CLOUDS
 # The comparison with Bonneel's solver was compiled against the headers of the release.
 assert (PAPER / 'reproduction/bonneel/revision').read_text().strip() == release
+assert (PAPER / 'reproduction/pot/revision').read_text().strip() == release
 
 FILES = [
     'article.tex', 'article.pdf', 'figures.tex', 'performance.tex',
@@ -57,6 +59,10 @@ FILES += [f'reproduction/clouds/{name}' for name in (
 FILES += [str(p.relative_to(PAPER)) for p in sorted((PAPER / 'reproduction/clouds/reference').glob('*')) if p.is_file()]
 FILES += [f'reproduction/bonneel/{name}' for name in (
     'instance.h', 'deblais.cpp', 'bonneel.cpp', 'run.py', 'job.sh', 'revision', 'submission.json', 'measurements.jsonl'
+)]
+FILES += [f'reproduction/pot/{name}' for name in (
+    'instance.cpp', 'pot.py', 'run.py', 'job.sh', 'revision', 'requirements.txt', 'default_limit.py', 'default_limit.jsonl',
+    'submission.json', 'measurements.jsonl'
 )]
 # The authors and licenses of the adapted reference sources travel with them.
 assert {f'reproduction/clouds/reference/{name}' for name in ('NOTICE.txt', 'LICENSE-LEMON.txt')} <= set(FILES)

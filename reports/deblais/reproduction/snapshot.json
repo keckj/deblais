@@ -66,6 +66,39 @@
       }
     }
   },
+  "pot": {
+    "revision": "a7afa606a61caa0bba17c0b50a5d0f0111283b9f",
+    "source": "per-case records of pot/run.py on dual-socket AMD EPYC 9655 nodes",
+    "snapshot_utc": "2026-12-05T18:11:30+00:00",
+    "rows": 126,
+    "jobs": [
+      1950905,
+      1950906,
+      1950907,
+      1950908,
+      1950909,
+      1950910
+    ],
+    "nodes": [
+      "node-c46",
+      "node-c49",
+      "node-c51",
+      "node-c52",
+      "node-c53",
+      "node-c54"
+    ],
+    "compiler": "g++ 14.2.0",
+    "python": "3.13.5",
+    "packages": {
+      "numpy": "2.5.5",
+      "pot": "0.9.7",
+      "scipy": "1.18.1"
+    },
+    "default_limit": {
+      "source": "pot/default_limit.py on four cores of a node of the same model, untimed",
+      "rows": 14
+    }
+  },
   "dotmark": {
     "source": "per-case result files of the DOTmark CPU campaign on dual-socket AMD EPYC 9655 nodes",
     "release": "1.2.3",

@@ -1,0 +1,4 @@
+# The Python packages of the campaign (CPython 3.13, x86-64 Linux wheels from PyPI).
+numpy==2.5.5 --hash=sha256:824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4
+pot==0.9.7 --hash=sha256:2e89da8a666e66e9356b480ac2a1a777f5f07db58a90f30f06c4cfffc409e7c5
+scipy==1.18.1 --hash=sha256:fdaf5ea890a6183d0565f51a61799d67081bd5b1cf03c5f4b3fd3732108625c9

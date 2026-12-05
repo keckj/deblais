@@ -6,8 +6,9 @@ a7afa606a61caa0bba17c0b50a5d0f0111283b9f (tag v1.2.3). The supplement holds
 its headers in include/ and its license files at the root: deblais is
 distributed under the MIT or the Apache-2.0 license (LICENSE-MIT,
 LICENSE-APACHE, THIRD_PARTY.md). The DOTmark CPU calls use the 1.2.3 wheel
-published on PyPI; the comparison with Bonneel's network simplex
-(reproduction/bonneel) and the certificate controls use these headers.
+published on PyPI; the comparisons with Bonneel's network simplex
+(reproduction/bonneel) and with the lazy solver of POT (reproduction/pot)
+and the certificate controls use these headers.
 
 The history of the repository was rewritten on 5 December 2026 to rename
 machines in its documentation and report files. No library source file
@@ -54,7 +55,8 @@ lists checksums of the data files. Host names of cluster nodes are
 shortened to node-cNN or node-fNN: the cluster name is removed and the node
 index kept, one label per physical node; each row also gives the CPU model.
 The label is in the field node of the DOTmark journals and in the field host
-of clouds/measurements.jsonl and bonneel/measurements.jsonl.
+of clouds/measurements.jsonl, bonneel/measurements.jsonl and
+pot/measurements.jsonl.
 
 - bonneel/measurements.jsonl: the 168 calls of the comparison with
   Bonneel's network simplex: deblais 1.2.3 and the reference on 42 planar
@@ -70,6 +72,24 @@ of clouds/measurements.jsonl and bonneel/measurements.jsonl.
   the complete solve() call; for the reference, seconds is run() alone and
   setup_seconds the construction of the graph, costs and supplies before
   it. All 168 calls reported optimal status.
+- pot/measurements.jsonl: the 126 calls of the comparison with the lazy
+  exact solver of POT 0.9.7 on the same 42 instances: deblais 1.2.3 on one
+  thread and on sixteen, and ot.solve_sample(..., lazy=True) on one thread,
+  each call alone on a whole node with two AMD EPYC 9655 processors. The
+  rows of deblais have the fields of bonneel/measurements.jsonl. For POT,
+  seconds is the complete solve_sample call; cost is the value that POT
+  reports and plan_cost the cost recomputed from the plan it returns;
+  support, negative_flows and marginal_error describe that plan;
+  baseline_maxrss_kb is the peak resident memory of the process just
+  before the call and maxrss_kb just after it, in KiB; pot, numpy, scipy
+  and python are the versions that the process reports, and cpus_bound the
+  CPU it was bound to. All 126 calls reported optimal status.
+- pot/default_limit.jsonl: the status and the cost that the same solver
+  reports with its default limit of 100,000 pivots, on the first instance
+  of each family at each size: 14 untimed calls of pot/default_limit.py,
+  in a separate job on four cores of a node of the same model. From 10,000
+  sites the call ends with the warning that the limit was reached before
+  optimality, and the cost it reports is not the optimal one.
 - dotmark_cpu.jsonl: the 4,500 deblais 1.2.3 calls of the DOTmark grid
   campaign, each in a fresh process, on nodes with two AMD EPYC 9655
   processors, on one physical core or on sixteen physical cores of one NUMA
@@ -133,7 +153,8 @@ python3 reports/deblais/reproduction/performance.py
 
 This validates release provenance, unique cases, statuses, marginal and cost
 checks, complete seed sets, the point-cloud schedule of clouds/run.py and
-the complete schedule of bonneel/run.py with one instance hash per instance.
+the complete schedules of bonneel/run.py and pot/run.py with one instance
+hash per instance, the same in both.
 performance.py, snapshot_dotmark.py and package.py check with assert
 statements and refuse to run under python -O. performance.py writes
 performance.tex, bonneel.pdf, dotmark.pdf, cpusolvers.pdf and clouds.pdf
@@ -311,6 +332,47 @@ benchmark_id of the records. submission.json identifies the four OAR jobs.
 measurements.jsonl holds the files of results/, sorted by size, family,
 seed, thread count and program, with the host names shortened. That
 concatenation was done by hand; no script of the supplement performs it.
+
+Rerun the comparison with the lazy solver of POT
+------------------------------------------------
+reproduction/pot holds the program that writes an instance to a file
+(instance.cpp, on ../bonneel/instance.h), the Python program that reads it
+and times POT (pot.py), the campaign driver (run.py), its job script
+(job.sh) and requirements.txt, which pins by hash the three wheels of the
+campaign: numpy 2.5.5, POT 0.9.7 and scipy 1.18.1, for CPython 3.13 on
+x86-64 Linux. deblais is the program ../bonneel/deblais.cpp. From the root
+of the supplement:
+
+cd reports/deblais/reproduction/pot
+cp -r ../../../../include include
+mkdir -p logs
+python3.13 -m venv venv
+venv/bin/pip install --require-hashes --only-binary :all: -r requirements.txt
+
+One case by hand, with the arguments N SEED shared|distinct:
+
+g++ -std=c++17 -O3 -march=native -fopenmp -I. instance.cpp -o /tmp/case-instance
+venv/bin/python pot.py 5000 0 distinct /tmp/case-instance
+
+pot.py prints a JSON record: the hash of the instance (2ffb630a5498d7bd
+for this case), the time of the solve_sample call, the cost that POT
+reports, the cost recomputed from its plan, and the peak resident memory
+of the process before and after the call. It passes max_iter=10**15: with
+the default limit of 100,000 pivots the solver stops before optimality on
+these instances from 10,000 sites, which default_limit.py shows. The lazy
+solver keeps two bits of state per pair of sites: 2.5 GB at 100,000 sites
+per cloud. pot.py is the file that ran, byte for byte, because its hash
+enters the field benchmark_id of the records; the comment on its line 57
+is cut short and should end with "is too low for these instances".
+
+The campaign is python3 run.py in a job that holds a whole node with an AMD
+EPYC 9655 processor (job.sh is the OAR script), under the conditions of
+the previous section; run.py also checks that venv holds exactly the
+packages of requirements.txt. The published records come from six such
+jobs, which submission.json identifies. measurements.jsonl holds the
+files of results/, sorted by size, family, seed, program and thread
+count, with the host names shortened; that concatenation was done by
+hand.
 
 Rerun a point-cloud case
 ------------------------

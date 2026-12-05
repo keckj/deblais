@@ -35,7 +35,7 @@ Sites & \lib{} (s) & Bonneel (s) & Ratio & \lib{} (s) & Bonneel (s) & Ratio\\\mi
 \caption{Complete \lib{} solve against the simplex phase of Bonneel's network simplex on the same instances: medians over three instances, and the ratio of the two medians.}\label{tab:bonneel}
 \end{table}
 
-\fig{\includegraphics[width=\linewidth]{bonneel.pdf}}{Median time over three instances against the number of sites per cloud, for the complete \lib{} solve and for the simplex phase of Bonneel's network simplex. The range over the three instances is smaller than the markers.}{fig:bonneel}
+\fig{\includegraphics[width=\linewidth]{bonneel.pdf}}{Median time over three instances against the number of sites per cloud, for the complete \lib{} solve, for the simplex phase of Bonneel's network simplex and, from the campaign of Section~\ref{sec:pot} on the same instances, for the lazy solver of POT. The range over the three instances is smaller than the markers.}{fig:bonneel}
 
 \textbf{Set-up and memory.}
 The reference keeps 17 bytes for every pair: a binary64 cost, two 32-bit endpoints and one byte of state. Its process peaked at 170\,GB at 100\,000 sites. The set-up before \texttt{run()} builds the graph and the solver, stores the cost of every pair in a serial loop, as the example program does, and installs the supplies. It took a median of 92.4\,s there over the twelve calls, which the times above exclude. The \lib{} process, which holds the coordinates, the masses and the returned plan, peaked at 154\,MB on one thread and 340\,MB on sixteen over both families (Table~\ref{tab:bonneelmemory}), and at 329\,MB on the distinct clouds, where the reference also peaked at 170\,GB.
@@ -55,7 +55,61 @@ Sites & Set-up (s) & Peak (GB) & 1 thread & 16 threads\\\midrule
 \end{table}
 
 \textbf{Scope.}
-This comparison covers one geometry and one mass regime: sites uniform in a square, squared distances, and random nonuniform masses that balance exactly. It says nothing of uniform masses, of other dimensions or exponents, or of clustered clouds, and the times of \lib{} change with the dimension and the mass regime (Section~\ref{sec:clouds}). The ratios set a complete solve against the simplex phase of the reference, each called once per instance and thread count on nodes of one model. The sixteen-thread figures should not be extrapolated beyond 100\,000 sites: in the earlier series of Section~\ref{sec:threads}, the ratio of the one-thread to the sixteen-thread time of \lib{} fell from 5.11 at 100\,000 sites to 1.86 at 200\,000. The solvers of POT~\cite{pot,potrelease}, which adapt the reference and include a lazy variant that stores no cost table, were not measured.
+This comparison covers one geometry and one mass regime: sites uniform in a square, squared distances, and random nonuniform masses that balance exactly. It says nothing of uniform masses, of other dimensions or exponents, or of clustered clouds, and the times of \lib{} change with the dimension and the mass regime (Section~\ref{sec:clouds}). The ratios set a complete solve against the simplex phase of the reference, each called once per instance and thread count on nodes of one model. The sixteen-thread figures should not be extrapolated beyond 100\,000 sites: in the earlier series of Section~\ref{sec:threads}, the ratio of the one-thread to the sixteen-thread time of \lib{} fell from 5.11 at 100\,000 sites to 1.86 at 200\,000. Section~\ref{sec:pot} measures the lazy solver of POT, which adapts the reference without its cost table.
+
+\FloatBarrier
+\section{Point clouds against the lazy solver of POT}\label{sec:pot}
+The dense exact solver of POT adapts the reference of Section~\ref{sec:bonneel}. Since release 0.9.7, POT also has a lazy variant that stores no cost and computes the cost of an arc from the coordinates each time it prices it~\cite{pot,potrelease}. This section times that variant and \lib{} on the 42 instances of Section~\ref{sec:bonneel}.
+
+\textbf{Protocol.}
+POT 0.9.7 was installed from the wheel that PyPI distributes, in CPython 3.13.5 with NumPy 2.5.5 and SciPy 1.18.1; the supplement pins the three wheels by hash. A C++ program writes each instance with the generator of Section~\ref{sec:bonneel}, and the Python program that reads it recomputes the hash of the arrays, which is that of the earlier campaign on every instance. The solver is called as \texttt{ot.solve\_sample(x, y, a, b, metric='sqeuclidean', lazy=True, max\_iter=10**15)}, and the timer covers this call alone, without the start of the interpreter, the imports or the reading of the instance. The lazy solver has no thread parameter; it ran on one thread, in a process bound to one core. The limit on the number of pivots was raised because its default, 100\,000, does not suffice here: with the default, on the first instance of each family, the call ended with POT's warning that the limit was reached before optimality at every size from 10\,000 sites, and reported costs between 0.64 and 3.9 times the optimal ones. \lib{} was run again in the same jobs, on one thread and on sixteen, with the program, the compiler and the flags of Section~\ref{sec:bonneel}. Each call ran alone on a whole node with two EPYC 9655 processors and 810\,GB of memory, and was made once; six such nodes shared the queue.
+
+\textbf{Times.}
+All 126 calls reported optimal status. On every instance, the three reported costs, the cost recomputed from the plan of POT and the cost of the earlier campaign agree within $1.9\times10^{-14}$, relatively; every plan of POT reproduces both marginals, has no negative entry and has $2n-1$ positive entries. \lib{} was the faster solver on every instance at both thread counts (Table~\ref{tab:pot}), and the ratio of the one-thread medians grows with the size: from 1\,000 to 100\,000 sites it goes from 8.4 to 619 on shared sites and from 11 to 766 on distinct clouds. At 100\,000 sites per cloud on distinct clouds, the lazy solver took a median of 2\,500\,s, and \lib{} 3.26\,s on one thread and 0.663\,s on sixteen. On logarithmic axes, the slope between the medians of the lazy solver at 20\,000 and at 100\,000 sites is 2.11 on shared sites and 2.18 on distinct clouds. The lazy solver was also slower than the dense reference: its medians are 1.9 to 3.3 times those of the simplex phase on one thread in Table~\ref{tab:bonneel}, measured on the same instances in the earlier campaign (Figure~\ref{fig:bonneel}). The medians of \lib{} in the two campaigns differ by at most 4\% from 10\,000 sites.
+\begin{table}[htbp]\centering\small
+\begin{tabular}{rrrrr}\toprule
+ & \multicolumn{2}{c}{\lib{} (s)} & \multicolumn{2}{c}{POT lazy, 1 thread}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Sites & 1 thread & 16 threads & Time (s) & Ratio\\\midrule
+\multicolumn{5}{@{}l}{\emph{Shared sites}}\\
+1\,000 & 0.0140 & 0.0128 & 0.117 & 8.4\\
+2\,000 & 0.0325 & 0.0326 & 0.479 & 15\\
+5\,000 & 0.0974 & 0.0503 & 3.26 & 33\\
+10\,000 & 0.203 & 0.0803 & 14.3 & 70\\
+20\,000 & 0.479 & 0.157 & 65.9 & 137\\
+50\,000 & 1.37 & 0.310 & 405 & 294\\
+100\,000 & 3.16 & 0.677 & 1\,954 & 619\\
+\addlinespace
+\multicolumn{5}{@{}l}{\emph{Distinct clouds}}\\
+1\,000 & 0.0135 & 0.0136 & 0.147 & 11\\
+2\,000 & 0.0355 & 0.0352 & 0.653 & 18\\
+5\,000 & 0.105 & 0.0515 & 3.87 & 37\\
+10\,000 & 0.226 & 0.0905 & 17.6 & 78\\
+20\,000 & 0.493 & 0.153 & 75.0 & 152\\
+50\,000 & 1.50 & 0.340 & 555 & 370\\
+100\,000 & 3.26 & 0.663 & 2\,500 & 766\\
+\bottomrule\end{tabular}
+\caption{Complete \lib{} solve against the \texttt{solve\_sample} call of the lazy solver of POT, on the instances of Table~\ref{tab:bonneel}: medians over three instances, and the ratio of the two one-thread medians.}\label{tab:pot}
+\end{table}
+
+\textbf{Memory.}
+The lazy solver stores neither a cost nor endpoints for the pairs of sites, but it keeps the state of every pair on two bits: $nm/4$ bytes, 2.50\,GB at 100\,000 sites per cloud. Its release notes give its memory as $O(n+m)$~\cite{potrelease}; the measured peaks follow the count of states (Table~\ref{tab:potmemory}). At 100\,000 sites the POT process peaked at 2.65\,GB, 2.55\,GB above its peak before the call, and the \lib{} process at 154\,MB on one thread. Two bits per pair are 68 times less than the 17 bytes of the dense reference, and still quadratic: $10^6$ sites per cloud would need 250\,GB of states, and $10^8$ sites 2.5 petabytes.
+\begin{table}[htbp]\centering\small
+\begin{tabular}{rrrrrr}\toprule
+ & \multicolumn{3}{c}{POT lazy (MB)} & \multicolumn{2}{c}{\lib{} peak (MB)}\\\cmidrule(lr){2-4}\cmidrule(lr){5-6}
+Sites & Before the call & Peak & $n^2/4$ bytes & 1 thread & 16 threads\\\midrule
+1\,000 & 96.6 & 96.6 & 0.250 & 17.5 & 17.5\\
+2\,000 & 96.6 & 98.2 & 1.00 & 17.5 & 17.5\\
+5\,000 & 96.6 & 105 & 6.25 & 17.5 & 25.1\\
+10\,000 & 96.5 & 127 & 25.0 & 23.1 & 40.8\\
+20\,000 & 98.3 & 207 & 100 & 35.3 & 85.5\\
+50\,000 & 99.7 & 748 & 625 & 83.0 & 217\\
+100\,000 & 103 & 2\,648 & 2\,500 & 154 & 337\\
+\bottomrule\end{tabular}
+\caption{Largest peak resident memory of each process over the calls at each size, in MB. For POT, the peak before the call covers the interpreter, the imported packages and the instance, and $n^2/4$ bytes hold two bits for every pair of sites.}\label{tab:potmemory}
+\end{table}
+
+\textbf{Scope.}
+This comparison shares the limits of the previous one: one geometry, one mass regime, and one call per instance on nodes of one model. POT is measured as its users install and call it, from its wheel and through its Python interface, whereas \lib{} is a C++ program compiled in the job for the processor of the node; the timer of POT covers all of \texttt{solve\_sample}. The lazy solver can start from given potentials, an option that was not used. The dense and sparse solvers of POT were not measured.
 \FloatBarrier
 \section{Cartesian grids: the DOTmark images}\label{sec:dotmark}
 DOTmark~\cite{dotmark} supplies ten image classes with ten images each. The 45 unordered pairs in each class give 450 instances at each of five resolutions. We normalize both images to mass one and use squared Euclidean distances on the grid $(i/n,j/n)$, where $n$ is the image side. Zero pixels remain inactive sites.
