@@ -24,7 +24,7 @@ import pandas as pd
 from figures import exponent, render_clouds
 
 N = 100_000_000
-REVISION = "b0820fa84d9f7ad77c17b9ac593027879cb7520a"
+REVISION = "ff85d7f5bc79ca26c6b5eecb5dd20e3f87ca4ec8"
 MASS_LABELS = {
     "uniform": "Assignment",
     "integer": "Integer masses",

@@ -52,7 +52,7 @@ def measure(arcs, cols, mass):
 if method == "deblais":
     import deblais
 
-    assert deblais.__version__ == "1.2.2", deblais.__version__
+    assert deblais.__version__ == "1.2.3", deblais.__version__
     aa, bb = (a / total).reshape(n, n), (b / total).reshape(n, n)
     c = cpu_time()
     t = time.perf_counter()
@@ -76,7 +76,9 @@ else:
                 print(n * n, n * n, 2, file=h)
                 np.savetxt(h, a[None], fmt="%d")
                 np.savetxt(h, b[None], fmt="%d")
-            cmd = [ROOT / "src/MatryoshkaIIO/bin/iio", data,
+            # The README of MatryoshkaIIO prescribes a build with MYEPS = 1e-12 at side 512.
+            iio = ROOT / ("bin/iio512" if n == 512 else "src/MatryoshkaIIO/bin/iio")
+            cmd = [iio, data,
                    ROOT / "src/MatryoshkaIIO/cfgs/matryiio4dtmrk.cfg"]
         else:
             cmd = [ROOT / "bin" / method, str(n), *inputs, path]

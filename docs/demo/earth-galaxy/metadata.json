@@ -1,6 +1,6 @@
 {
   "version": "1.2.1",
-  "revision": "b0820fa84d9f7ad77c17b9ac593027879cb7520a",
+  "revision": "ff85d7f5bc79ca26c6b5eecb5dd20e3f87ca4ec8",
   "n": 1000000,
   "dimension": 3,
   "threads": 20,

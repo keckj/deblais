@@ -14,8 +14,15 @@ $CXX -std=c++20 -O3 -fopenmp -I$E -Isrc/BSP-OT cpu/wrapper.cpp -o bin/bspot
 # MatryoshkaIIO: upstream Makefile, plus the sparse plan export of iio_export.py.
 python3 cpu/iio_export.py src/MatryoshkaIIO
 make -s -C src/MatryoshkaIIO
+# Its README prescribes MYEPS = 1e-12 for the 512 x 512 instances: a second build for that side.
+rm -rf scratch/iio512 && mkdir -p scratch && cp -r src/MatryoshkaIIO scratch/iio512
+sed -i 's/^#define MYEPS .*/#define MYEPS           1.0e-12/' scratch/iio512/src/util.h
+grep -q '^#define MYEPS *1.0e-12$' scratch/iio512/src/util.h
+make -s -C scratch/iio512 clean && make -s -C scratch/iio512
+cp scratch/iio512/bin/iio bin/iio512
 for s in BSP-OT GridOT MatryoshkaIIO network_simplex; do
     echo "$s $(git -C src/$s rev-parse HEAD)"
 done > bin/revisions.txt
 echo "LEMON hg a278d16bd2d0 (GridOT dependency)" >> bin/revisions.txt
+echo "MatryoshkaIIO-512 build with MYEPS 1.0e-12 for side 512" >> bin/revisions.txt
 g++ --version | head -1 >> bin/revisions.txt

@@ -1,0 +1,17 @@
+Sources of the reference program of the point-cloud campaign
+==============================================================
+
+network_simplex_simple.h and full_bipartitegraph.h are by Nicolas Bonneel
+(https://github.com/nbonneel/network_simplex), adapted from network_simplex.h
+and full_graph.h of LEMON. transport_simplex.h and colgen_simplex.h are
+derived from network_simplex_simple.h. These four files are covered by the
+LEMON copyright and license reproduced in LICENSE-LEMON.txt (Boost Software
+License, Version 1.0). Their headers refer to "the accompanying LICENSE file":
+that file is LICENSE-LEMON.txt, the license text of a later LEMON release
+(copyright 2003-2012), under the same terms.
+
+bench.cpp, colgen_multiscale.h and gpu_pricer.h were written for this
+benchmark, copyright (c) 2026 Jean-Baptiste Keck, and are distributed like
+deblais under the MIT or Apache-2.0 license (LICENSE-MIT and LICENSE-APACHE
+at the root of the supplement). The paper uses only the reference variant of
+bench.cpp, the network simplex of network_simplex_simple.h.

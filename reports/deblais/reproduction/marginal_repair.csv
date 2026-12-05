@@ -1,3 +1,3 @@
 version,plan,primal,dual,gap,marginal_error,local_marginal_error,dual_violation,feasible_gap,marginal_cost_bound,accept_default,accept_zero
-1.2.1,diagonal,2,2,0,1.1641532182693481e-10,2.3283064370807974e-10,0,0,0.50000000011641532,0,0
-1.2.1,repaired,3,3,0,0,0,0,0,0,1,1
+1.2.3,diagonal,2,2,0,1.1641532182693481e-10,2.3283064370807974e-10,0,0,0.50000000011641532,0,0
+1.2.3,repaired,3,3,0,0,0,0,0,0,1,1

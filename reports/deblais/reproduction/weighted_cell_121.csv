@@ -1,3 +1,0 @@
-cell,auction_tries,aborts,input_mass,sweep_mass,max_row_error,max_col_error,public_mass,public_cost,public_identity,public_optimal
-alternating,0,0,96,96,0,0,96,0,1,1
-uniform,1,0,128,128,0,0,128,0,1,1

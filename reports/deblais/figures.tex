@@ -1,5 +1,5 @@
 % Original vector diagrams for the methods paper.
-\usetikzlibrary{arrows.meta,positioning,calc,matrix}
+\usetikzlibrary{arrows.meta,positioning,calc,matrix,patterns,decorations.pathreplacing}
 \definecolor{pine}{HTML}{155D55}
 \definecolor{rust}{HTML}{9B421E}
 \definecolor{slate}{HTML}{425664}
@@ -11,17 +11,18 @@
 \newcommand{\roadmap}{\begin{tikzpicture}[x=1cm,y=1cm]
 \node[optional] (co) at (0,0) {Coarse solve\\and lift};
 \node[optional] (lo) at (3.75,0) {Cell solves\\and forest extraction};
-\node[process] (pr) at (7.75,0) {Global pricing\\(blocks or grid)};
-\node[process] (end) at (12.5,0) {Return sparse plan\\and potentials};
-\node[process] (pi) at (7.75,-2) {Pivot within the pool\\until exhausted};
+\node[process] (pr) at (7.75,0) {Full pricing pass\\(blocks or grid)};
+\node[process] (end) at (12.9,0) {Check feasibility,\\restore output, return\\plan and potentials};
+\node[process] (pi) at (7.75,-2) {Pool phase:\\scan and pivot};
 \node[optional,font=\footnotesize] (au) at (1.9,1.45) {Auction on eligible assignments};
 \draw[arr,dashed] (au.south-|co.north)--(co.north); \draw[arr,dashed] (au.south-|lo.north)--(lo.north);
+\draw[arr,dashed] (au.east)-|node[pos=.3,above,font=\scriptsize]{or a starting basis} (pr.north);
 \draw[arr] (co)--(lo); \draw[arr] (lo)--(pr);
-\draw[arr] (pr)--node[above,align=center,font=\scriptsize]{global test\\passes} (end);
-\draw[arr] ([xshift=-6mm]pr.south)--node[left,font=\scriptsize]{candidates} ([xshift=-6mm]pi.north);
+\draw[arr] (pr)--node[above,align=center,font=\scriptsize]{no eligible arc\\at the final\\threshold} (end);
+\draw[arr] ([xshift=-6mm]pr.south)--node[left,font=\scriptsize]{eligible arcs} ([xshift=-6mm]pi.north);
 \draw[arr] ([xshift=6mm]pi.north)--node[right,font=\scriptsize]{updated prices} ([xshift=6mm]pr.south);
-\node[optional,align=center] (st) at (12.5,-2) {Return \texttt{stalled}};
-\draw[arr] (pi)--node[below=2pt,font=\scriptsize]{no pivot} (st);
+\node[optional,align=center] (st) at (12.9,-2) {Simplex stops,\\stall flag set};
+\draw[arr] (pi)--node[below=2pt,align=center,font=\scriptsize]{no pivot (except\\after a greedy or\\supplied start)} (st);
 \end{tikzpicture}}
 \newcommand{\hilbertpic}{\begin{tikzpicture}[x=.64cm,y=.64cm]
 \foreach \x/\y/\col in {0/0/pine,0/2/rust,2/2/pine,2/0/rust}
@@ -33,6 +34,82 @@
 \node[optional] (cent) at (15,2.7) {Weighted center\\for a coarse site};
 \node[optional] (box) at (15,.3) {Bounding box\\for pricing};
 \draw[arr] (3.7,1.5)--(seg); \draw[arr] (seg.east)--(cent.west); \draw[arr] (seg.east)--(box.west);
+\end{tikzpicture}}
+\newcommand{\implicitpic}{\begin{tikzpicture}[x=.4cm,y=.4cm]
+\fill[slate!9] (.5,-5.5) rectangle (16.5,-4.5);
+\foreach \c in {5,...,12}{\fill[rust!14] (\c-.5,-5.5) rectangle (\c+.5,-4.5);}
+\foreach \c in {1,...,4,13,14,15,16}{\fill[pattern=north east lines,pattern color=slate!70] (\c-.5,-5.5) rectangle (\c+.5,-4.5);}
+\draw[gray!40,very thin,step=1,shift={(.5,-.5)}] (0,0) grid (16,-8);
+\foreach \r/\a/\b in {1/1/2,2/2/4,3/4/6,4/6/8,5/8/10,6/10/12,7/12/14,8/14/16}
+ {\foreach \c in {\a,...,\b}{\fill[pine] (\c-.4,-\r-.4) rectangle (\c+.4,-\r+.4);}}
+\foreach \r/\c in {1/4,2/1,2/6,3/2,3/8,4/4,4/10,5/11,6/8,6/14,7/9,7/16,8/11}
+ {\draw[rust,thick] (\c,-\r) circle (.26);}
+\foreach \r/\c in {3/5,6/11}{\draw[white,line width=2.2pt] (\c,-\r) circle (.26); \draw[rust,thick] (\c,-\r) circle (.26);}
+\node[rust,inner sep=0pt,font=\small] at (6,-5) {$\bigstar$};
+\foreach \c in {.5,4.5,8.5,12.5,16.5}{\draw[slate,semithick] (\c,-8.5)--(\c,-.5);}
+\draw[slate,semithick] (.5,-8.5) rectangle (16.5,-.5);
+\foreach \k in {1,...,4}{\node[font=\scriptsize,above] at (4*\k-1.5,-.5) {block \k};}
+\foreach \r in {1,...,8}{\node[font=\scriptsize,left] at (.5,-\r) {$x_{\r}$};}
+\node[font=\scriptsize,below] at (8.5,-8.5) {targets $y_1,\dots,y_{16}$ in Hilbert order};
+\begin{scope}[shift={(18.2,-.6)},every node/.style={anchor=west,font=\footnotesize,inner sep=1pt}]
+\fill[pine] (0,-.4) rectangle (.8,.4); \node at (1.3,0) {basic arc of the spanning tree, with its flow};
+\draw[rust,thick] (.4,-1.6) circle (.26); \node at (1.3,-1.6) {pool arc (at most 48 per source by default)};
+\node[rust,font=\small] at (.02,-3.2) {$\bigstar$}; \node at (1.3,-3.2) {eligible arc found for $x_5$ by a full pass};
+\fill[rust!14] (0,-5.2) rectangle (.8,-4.4); \node at (1.3,-4.8) {block inspected for $x_5$};
+\fill[pattern=north east lines,pattern color=slate!70] (0,-6.8) rectangle (.8,-6); \node at (1.3,-6.4) {block skipped for $x_5$ by its box bound};
+\draw[gray!40] (0,-8.4) rectangle (.8,-7.6); \node at (1.3,-8) {implicit arc, its cost computed when priced};
+\end{scope}
+\end{tikzpicture}}
+\newcommand{\scanpic}{\begin{tikzpicture}[x=.56cm,y=.56cm]
+\fill[pattern=north east lines,pattern color=slate!35] (16,0) rectangle (24,1);
+\foreach \k/\key in {0/6,1/9,2/4,3/7,4/8,5/3,6/7,7/6,8/8,9/4,10/9,11/6,12/7,13/2,14/8,15/6,16/7,17/9,18/6,19/8,20/7,21/9,22/6,23/8}{
+ \def\col{gray}\ifnum\k>4 \ifnum\key<6 \def\col{black}\fill[pine!22] (\k,0) rectangle (\k+1,1);\fi\fi
+ \node[font=\scriptsize,text=\col] at (\k+.5,.5) {\key};}
+\draw[gray!50,very thin,step=1] (0,0) grid (24,1);
+\foreach \c in {0,8,16,24}{\draw[slate,semithick] (\c,-.15)--(\c,1.15);}
+\draw[slate,semithick] (0,0)--(24,0) (0,1)--(24,1);
+\foreach \c/\m in {0/3,8/2,16/6}{\node[font=\scriptsize,above] at (\c+4,1.1) {chunk, least key \m};}
+\draw[arr,pine,thick] (5.5,-1.3)--(5.5,-.1);
+\node[font=\scriptsize,below,align=center] at (5.5,-1.3) {scan};
+\draw[slate,decorate,decoration={brace,mirror,amplitude=4pt}] (8.1,-.25)--(23.9,-.25) node[midway,below=4pt,font=\scriptsize] {chunks whose keys the helpers refresh};
+\node[font=\scriptsize,anchor=west] at (24.3,.5) {$\Sigma=5$};
+\end{tikzpicture}}
+\newcommand{\pivotgraphpanel}[1]{%
+\coordinate (x1) at (0,0); \coordinate (x2) at (0,-1.8); \coordinate (x3) at (0,-3.6);
+\coordinate (y1) at (5,.5); \coordinate (y2) at (5,-1.1); \coordinate (y3) at (5,-2.6); \coordinate (y4) at (5,-4.1);
+\foreach \i in {1,2,3}{\foreach \j in {1,...,4}{\draw[gray!30,thin] (x\i)--(y\j);}}
+\ifnum#1=1 \fill[rust!8,rounded corners=4pt] (-1.45,-1.35) rectangle (6.55,-4.5);\fi
+\tikzset{fl/.style={fill=white,inner sep=.7pt,font=\scriptsize,text=pine},sg/.style={fill=white,inner sep=.4pt,font=\scriptsize,text=rust}}
+\ifnum#1=0
+ \draw[pine,very thick] (x1)--(y1) node[fl,pos=.3] {1.5} node[sg,pos=.62] {$-$};
+ \draw[pine,very thick] (x1)--(y2) node[fl,pos=.25] {0.5} node[sg,pos=.72] {$+$};
+ \draw[pine,very thick] (x2)--(y2) node[fl,pos=.25] {0.5} node[sg,pos=.86] {$-$};
+ \draw[pine,very thick] (x2)--(y3) node[fl,pos=.5] {0.5};
+ \draw[pine,very thick] (x3)--(y3) node[fl,pos=.5] {0.5};
+ \draw[pine,very thick] (x3)--(y4) node[fl,pos=.5] {0.5};
+ \draw[rust,very thick,dashed] (x2)--(y1) node[sg,pos=.62] {$+$};
+ \draw[rust,thick] ($(x2)!.66!(y2)+(-.14,-.14)$)--++(.28,.28) ($(x2)!.66!(y2)+(-.14,.14)$)--++(.28,-.28);
+\else
+ \draw[pine,very thick] (x1)--(y1) node[fl,pos=.3] {1};
+ \draw[pine,very thick] (x1)--(y2) node[fl,pos=.25] {1};
+ \draw[pine,very thick] (x2)--(y1) node[fl,pos=.42] {0.5};
+ \draw[pine,very thick] (x2)--(y3) node[fl,pos=.5] {0.5};
+ \draw[pine,very thick] (x3)--(y3) node[fl,pos=.5] {0.5};
+ \draw[pine,very thick] (x3)--(y4) node[fl,pos=.5] {0.5};
+\fi
+\foreach \i/\f/\g in {1/0/0,2/2/0,3/1/-1}{
+ \node[circle,draw=slate,fill=white,inner sep=1.2pt,font=\scriptsize] at (x\i) {$x_{\i}$};
+ \node[font=\scriptsize,anchor=east] at ($(x\i)+(-.3,0)$) {\ifnum#1=0 $f_{\i}=\f$\else\ifnum\i>1 \textcolor{rust}{$f_{\i}=\g$}\else$f_{\i}=\g$\fi\fi};}
+\foreach \j/\f/\g in {1/1/1,2/2/2,3/1/3,4/1/3}{
+ \node[rectangle,draw=slate,fill=white,inner sep=1.8pt,font=\scriptsize] at (y\j) {$y_{\j}$};
+ \node[font=\scriptsize,anchor=west] at ($(y\j)+(.3,0)$) {\ifnum#1=0 $g_{\j}=\f$\else\ifnum\j>2 \textcolor{rust}{$g_{\j}=\g$}\else$g_{\j}=\g$\fi\fi};}
+}
+\newcommand{\pivotgraphpic}{\begin{tikzpicture}[x=.8cm,y=.8cm]
+\begin{scope}\pivotgraphpanel{0}\node[font=\footnotesize] at (2.5,1.3) {before the pivot: cost 8};
+ \node[font=\scriptsize,text=rust,anchor=north] at (2.5,-4.45) {entering arc $(x_2,y_1)$: $c_{21}=1$, $r_{21}=1-2-1=-2$};\end{scope}
+\begin{scope}[xshift=8.9cm]\pivotgraphpanel{1}\node[font=\footnotesize] at (2.5,1.3) {after the pivot: cost $8-2\theta=7$};
+ \node[font=\scriptsize,text=rust,anchor=north] at (2.5,-4.45) {shaded subtree: $f$ lowered and $g$ raised by 2};\end{scope}
+\draw[arr,thick,slate] (6.85,-1.8)--(8.1,-1.8) node[midway,above,font=\scriptsize] {$\theta=0.5$};
 \end{tikzpicture}}
 \newcommand{\pivotpic}{\begin{tikzpicture}[x=1cm,y=1cm]
 \foreach \x/\y/\id/\val/\sgn in {0/1/a/{0\to1}/+,2.7/1/b/{2\to1}/-,2.7/-.4/c/{0\to1}/+,0/-.4/d/{1\to0}/-}
@@ -128,8 +205,8 @@
 
 \newcommand{\auctionracepic}{\begin{tikzpicture}[x=1cm,y=1cm]
 \node[optional] (input) at (0,0) {Uniform\\assignment};
-\node[process] (auc) at (4,0.85) {Auction-enabled start\\$\lceil T/2\rceil$ threads};
-\node[process] (sim) at (4,-0.85) {Simplex-only start\\$\lfloor T/2\rfloor$ threads};
+\node[process] (auc) at (4,0.85) {Start with auctions\\$\lceil T/2\rceil$ threads};
+\node[process] (sim) at (4,-0.85) {Start without auctions\\$\lfloor T/2\rfloor$ threads};
 \node[optional] (af) at (7.7,.85) {Final simplex};
 \node[optional] (sf) at (7.7,-.85) {Final simplex};
 \node[process] (out) at (11,0) {Stop and join\\return one plan};

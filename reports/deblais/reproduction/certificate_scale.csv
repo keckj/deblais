@@ -1,5 +1,5 @@
-version,geometry,plan,primal,dual,marginal_error,gap,dual_violation,accept_default,accept_zero,exact_excess
-1.1.1,scaled_violation,identity,2.86102294921875e-06,2.86102294921875e-06,0,0,0,1,1,0
-1.1.1,scaled_violation,swap,2.0000028610229492,2.0000028610229492,0,0,2.3283064365386958e-10,1,0,2
-1.1.1,rounded_cost,identity,1.4411518807585587e+17,1.4411518807585587e+17,0,0,0,1,1,0
-1.1.1,rounded_cost,swap,1.4411518807585587e+17,1.4411518807585587e+17,0,0,0,1,1,2
+version,geometry,plan,primal,dual,marginal_error,gap,dual_violation,accept_default,accept_zero,exact_excess,feasible_gap,marginal_cost_bound
+1.2.3,scaled_violation,identity,2.86102294921875e-06,2.86102294921875e-06,0,0,0,1,1,0,0,0
+1.2.3,scaled_violation,swap,2.0000028610229492,2.0000028610229492,0,0,2.3283064365386958e-10,0,0,2,0.99999856949057175,0
+1.2.3,rounded_cost,identity,1.4411518807585587e+17,1.4411518807585587e+17,0,0,0,1,1,0,0,0
+1.2.3,rounded_cost,swap,1.4411518807585587e+17,1.4411518807585587e+17,0,1.3877787807814457e-17,0,1,0,2,1.3877787807814457e-17,0

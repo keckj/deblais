@@ -62,6 +62,6 @@ report.extend([
     "",
     f"À 10 000 points, le rapport temps CPU / temps mural de construction est compris entre {min(large):.1f} et {max(large):.1f}. Les processus sont limités à leurs 16 cœurs avec taskset et OpenBLAS confirme 16 threads.",
     "",
-    "Noyau matriciel au commit `3c6caf5`, référence géométrique v1.1.1. OpenBLAS 0.3.29 pthread. [Mesures par graine](measurements.csv) · [Programme C++](bench.cpp) · [Lancement OAR](run.sh).",
+    "Noyau matriciel au commit `1ad32d1`, référence géométrique v1.1.1. OpenBLAS 0.3.29 pthread. [Mesures par graine](measurements.csv) · [Programme C++](bench.cpp) · [Lancement OAR](run.sh).",
 ])
 (here / "README.md").write_text("\n".join(report) + "\n")

@@ -5,12 +5,12 @@ A case is claimed by creating claims/KEY exclusively and is finished when
 results/KEY.json is published atomically, so any job can resume the campaign.
 
 Cases
-  deblais 1.2.2: the 2,250 DOTmark pairs (10 classes, 45 pairs, 5 sides).
-  The deblais cases first ran with 1.2.1 and were rerun with 1.2.2, which
-  fixes two MicroscopyImages solves of about an hour (see diag/README.md).
+  deblais 1.2.3: the 2,250 DOTmark pairs (10 classes, 45 pairs, 5 sides).
   gridot, network_simplex, bspot, matryoshka, shielding: the 450 pairs at
   side 32, and images 1001-1002 of the 10 classes at sides 64 to 512.
-  Every case runs on 1 and on 16 physical cores.
+  Every case runs on 1 and on 16 physical cores. With --groups a job takes
+  only the cases of the listed classes; one job per class runs every
+  program on a pair on the same node.
 
 Rules
   A solve is stopped after LIMIT seconds (status timeout).
@@ -18,7 +18,7 @@ Rules
   of the same pair and thread count, or after two timeouts at that side and
   thread count on other classes.
 
-Usage (from the working directory): python cpu/campaign.py --deadline EPOCH
+Usage (from the working directory): python cpu/campaign.py --deadline EPOCH [--groups G,...]
 """
 import argparse
 import fcntl
@@ -193,6 +193,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--deadline", type=float, required=True)
     parser.add_argument("--only", choices=("deblais", "external"))
+    parser.add_argument("--groups", type=lambda v: v.split(","))
     args = parser.parse_args()
     for path in (RESULTS, CLAIMS, ROOT / "scratch", ROOT / "logs"):
         path.mkdir(exist_ok=True)
@@ -209,6 +210,9 @@ def main():
         todo = [k for k in todo if k[0] == "deblais"]
     elif args.only == "external":
         todo = [k for k in todo if k[0] != "deblais"]
+    if args.groups:
+        assert set(args.groups) <= set(GROUPS), args.groups
+        todo = [k for k in todo if k[2] in args.groups]
     while True:
         refresh()
         timeouts = {}

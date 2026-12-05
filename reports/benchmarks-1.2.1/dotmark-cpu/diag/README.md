@@ -43,7 +43,7 @@ All run from the campaign directory on the cluster, with the inputs of the campa
 3. The exact reconstruction of the forest flows (`normalizedForestFlows`)
    then finds an arc with a negative shipment: the basis is infeasible by the
    same rounding. `restoreGeometricFlows` returns false.
-4. `recoverGeometricMasses` (commit b32436a, new in 1.2) then restarts the
+4. `recoverGeometricMasses` (commit cc40829, new in 1.2) then restarts the
    simplex on the full 215,530 x 167,866 problem, seeded only by a
    one-dimensional projection, without the multiscale start or the
    decomposition. This takes about an hour. The plan returned for 1005-1006

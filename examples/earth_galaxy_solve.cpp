@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
   write(out + ".potential_target.f64", plan.potential_target);
   std::ofstream f(out + ".json");
   f << std::setprecision(17)
-    << "{\n  \"version\": \"1.2.1\",\n  \"revision\": \"b0820fa84d9f7ad77c17b9ac593027879cb7520a\",\n"
+    << "{\n  \"version\": \"1.2.1\",\n  \"revision\": \"ff85d7f5bc79ca26c6b5eecb5dd20e3f87ca4ec8\",\n"
     << "  \"n\": " << n << ",\n  \"dimension\": 3,\n  \"threads\": " << plan.stats.threads
     << ",\n  \"seconds\": " << plan.stats.seconds << ",\n  \"status\": \"optimal\",\n  \"bijection_verified\": true,\n"
     << "  \"cost\": " << plan.cost << ",\n  \"primal_recomputed\": " << certificate.primal

@@ -25,4 +25,4 @@ La matrice dense seule occupe 8 octets par paire, soit 800 Mo pour 10 000 × 10 
 
 À 10 000 points, le rapport temps CPU / temps mural de construction est compris entre 15.9 et 16.0. Les processus sont limités à leurs 16 cœurs avec taskset et OpenBLAS confirme 16 threads.
 
-Noyau matriciel au commit `3c6caf5`, référence géométrique v1.1.1. OpenBLAS 0.3.29 pthread. [Mesures par graine](measurements.csv) · [Programme C++](bench.cpp) · [Lancement OAR](run.sh).
+Noyau matriciel au commit `1ad32d1`, référence géométrique v1.1.1. OpenBLAS 0.3.29 pthread. [Mesures par graine](measurements.csv) · [Programme C++](bench.cpp) · [Lancement OAR](run.sh).

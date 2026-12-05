@@ -1,0 +1,347 @@
+{
+  "clouds": {
+    "revision": "ff85d7f5bc79ca26c6b5eecb5dd20e3f87ca4ec8",
+    "source": "per-case journals of the point-cloud runs on dual-socket AMD EPYC 9655 nodes",
+    "snapshot_utc": "2026-12-03T07:33:00+00:00",
+    "rows": 344,
+    "jobs": {
+      "1838619": {
+        "state": "Stopped by the user",
+        "case": "cloud-100000000-4-integer-1-192"
+      },
+      "1838620": {
+        "state": "Stopped by the user",
+        "case": "same-100000000-2-random-0-1"
+      },
+      "1838621": {
+        "state": "Terminated",
+        "exit_code": 0
+      },
+      "1838622": {
+        "state": "Terminated",
+        "exit_code": 0,
+        "case": "cloud-100000000-2-uniform-1-192"
+      }
+    },
+    "stopped": {
+      "cloud-100000000-4-integer-1-192": {
+        "job": 1838619,
+        "previous_case_ended": 1796145972.3,
+        "job_stopped": 1796228326,
+        "elapsed_seconds": 82354
+      },
+      "same-100000000-2-random-0-1": {
+        "job": 1838620,
+        "previous_case_ended": 1796163927.4,
+        "job_stopped": 1796228326,
+        "elapsed_seconds": 64399
+      }
+    },
+    "stopped_note": "Each job runs its cases one after the other. A stopped case was launched after the previous case of its job ended (start + wall of that record) and ended when the job was stopped. The interval includes process start and input generation: it is an upper bound on the time the solve ran before the job was stopped and gives no time to completion."
+  },
+  "bonneel": {
+    "revision": "a7afa606a61caa0bba17c0b50a5d0f0111283b9f",
+    "source": "per-case records of bonneel/run.py on dual-socket AMD EPYC 9655 nodes",
+    "snapshot_utc": "2026-12-05T13:42:15+00:00",
+    "rows": 168,
+    "jobs": [
+      1949738,
+      1949739,
+      1949740,
+      1949741
+    ],
+    "nodes": [
+      "node-c49",
+      "node-c52",
+      "node-c53",
+      "node-c54"
+    ],
+    "compiler": "g++ 14.2.0",
+    "reference": {
+      "repository": "https://github.com/nbonneel/network_simplex",
+      "revision": "a570b4f44ba0af58783ab977ae9691489a382955",
+      "sha256": {
+        "network_simplex_simple.h": "b25155ed2334256897eb27450eff6221e6ccedd898cb101015c55d4de8cca42f",
+        "full_bipartitegraph.h": "544c408d9375dcebbf7b7f8a782972a8f0969ac1bdcb5db94f583f3438ca360c"
+      }
+    }
+  },
+  "dotmark": {
+    "source": "per-case result files of the DOTmark CPU campaign on dual-socket AMD EPYC 9655 nodes",
+    "release": "1.2.3",
+    "snapshot_utc": "2026-12-05T08:44:16+00:00",
+    "wheel": "deblais-1.2.3-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+    "wheel_sha256": "ac33b835288cbf96b710deadb588544699b116df651b71af49d2695065e02c5e",
+    "numpy": "2.5.5",
+    "jobs": 10,
+    "nodes": [
+      "node-c45",
+      "node-c46",
+      "node-c56",
+      "node-f09",
+      "node-f10"
+    ],
+    "cpu_rows": 4500,
+    "complete": true,
+    "not_returned": [],
+    "external_rows": 4900,
+    "external_revisions": {
+      "BSP-OT": "63a59f5396455534b66679eac300615f9815d43a",
+      "GridOT": "94979d4c431f956341fde90425608db9dd1584d5",
+      "MatryoshkaIIO": "74a025221f70e88fc312edf97ca35da5be09ffdb",
+      "network_simplex": "a570b4f44ba0af58783ab977ae9691489a382955",
+      "LEMON": "hg a278d16bd2d0 (GridOT dependency)"
+    },
+    "external_builds": {
+      "MatryoshkaIIO-512": "build with MYEPS 1.0e-12 for side 512"
+    },
+    "external_compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+    "r_transport": "R 4.4.3, transport 0.15-4"
+  },
+  "matryoshka_512_default_build": {
+    "note": "Side 512 with the upstream default MYEPS 1.0e-9, run in earlier jobs on nodes of the same model; dotmark_solvers.jsonl holds the build prescribed for that side (MYEPS 1.0e-12).",
+    "records": [
+      {
+        "class": "CauchyDensity",
+        "first": 1001,
+        "second": 1002,
+        "threads": 1,
+        "node": "node-c47",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 51.36161926999921,
+        "limit_bytes": 729424167321,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536871: set a smaller Eps. value"
+      },
+      {
+        "class": "CauchyDensity",
+        "first": 1001,
+        "second": 1002,
+        "threads": 16,
+        "node": "node-c51",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 51.08496263700363,
+        "limit_bytes": 729424182067,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536871: set a smaller Eps. value"
+      },
+      {
+        "class": "ClassicImages",
+        "first": 1001,
+        "second": 1002,
+        "threads": 1,
+        "node": "node-c50",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 54.272137068008306,
+        "limit_bytes": 729424145203,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536766: set a smaller Eps. value"
+      },
+      {
+        "class": "ClassicImages",
+        "first": 1001,
+        "second": 1002,
+        "threads": 16,
+        "node": "node-c46",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 54.2896441819903,
+        "limit_bytes": 729424189440,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536766: set a smaller Eps. value"
+      },
+      {
+        "class": "GRFmoderate",
+        "first": 1001,
+        "second": 1002,
+        "threads": 1,
+        "node": "node-c47",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 40.45355322500109,
+        "limit_bytes": 729424167321,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536871: set a smaller Eps. value"
+      },
+      {
+        "class": "GRFmoderate",
+        "first": 1001,
+        "second": 1002,
+        "threads": 16,
+        "node": "node-c51",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 40.98863231499854,
+        "limit_bytes": 729424182067,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536871: set a smaller Eps. value"
+      },
+      {
+        "class": "GRFrough",
+        "first": 1001,
+        "second": 1002,
+        "threads": 1,
+        "node": "node-c46",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 49.27266281199991,
+        "limit_bytes": 729424189440,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536871: set a smaller Eps. value"
+      },
+      {
+        "class": "GRFrough",
+        "first": 1001,
+        "second": 1002,
+        "threads": 16,
+        "node": "node-c50",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 49.76750460200128,
+        "limit_bytes": 729424145203,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536871: set a smaller Eps. value"
+      },
+      {
+        "class": "GRFsmooth",
+        "first": 1001,
+        "second": 1002,
+        "threads": 1,
+        "node": "node-c51",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 44.34462484899268,
+        "limit_bytes": 729424182067,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536871: set a smaller Eps. value"
+      },
+      {
+        "class": "GRFsmooth",
+        "first": 1001,
+        "second": 1002,
+        "threads": 16,
+        "node": "node-c47",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 43.65193350799382,
+        "limit_bytes": 729424167321,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536871: set a smaller Eps. value"
+      },
+      {
+        "class": "LogGRF",
+        "first": 1001,
+        "second": 1002,
+        "threads": 1,
+        "node": "node-c50",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 88.76499510700523,
+        "limit_bytes": 729424145203,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536871: set a smaller Eps. value"
+      },
+      {
+        "class": "LogGRF",
+        "first": 1001,
+        "second": 1002,
+        "threads": 16,
+        "node": "node-c46",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 88.50699650798924,
+        "limit_bytes": 729424189440,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536871: set a smaller Eps. value"
+      },
+      {
+        "class": "LogitGRF",
+        "first": 1001,
+        "second": 1002,
+        "threads": 1,
+        "node": "node-c47",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 55.568298300000606,
+        "limit_bytes": 729424167321,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536871: set a smaller Eps. value"
+      },
+      {
+        "class": "LogitGRF",
+        "first": 1001,
+        "second": 1002,
+        "threads": 16,
+        "node": "node-c51",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 55.4664461039938,
+        "limit_bytes": 729424182067,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536871: set a smaller Eps. value"
+      },
+      {
+        "class": "MicroscopyImages",
+        "first": 1001,
+        "second": 1002,
+        "threads": 1,
+        "node": "node-c51",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 106.06683728699863,
+        "limit_bytes": 729424182067,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.329569: set a smaller Eps. value"
+      },
+      {
+        "class": "MicroscopyImages",
+        "first": 1001,
+        "second": 1002,
+        "threads": 16,
+        "node": "node-c47",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 104.95737355900928,
+        "limit_bytes": 729424167321,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.329569: set a smaller Eps. value"
+      },
+      {
+        "class": "Shapes",
+        "first": 1001,
+        "second": 1002,
+        "threads": 1,
+        "node": "node-c50",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 31.311375634992146,
+        "limit_bytes": 729424145203,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.373293: set a smaller Eps. value"
+      },
+      {
+        "class": "Shapes",
+        "first": 1001,
+        "second": 1002,
+        "threads": 16,
+        "node": "node-c46",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 31.1158321039984,
+        "limit_bytes": 729424189440,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.373293: set a smaller Eps. value"
+      },
+      {
+        "class": "WhiteNoise",
+        "first": 1001,
+        "second": 1002,
+        "threads": 1,
+        "node": "node-c46",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 42.087062387989135,
+        "limit_bytes": 729424189440,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536870: set a smaller Eps. value"
+      },
+      {
+        "class": "WhiteNoise",
+        "first": 1001,
+        "second": 1002,
+        "threads": 16,
+        "node": "node-c50",
+        "status": "error",
+        "exit_code": 255,
+        "wall_seconds": 42.87482060100592,
+        "limit_bytes": 729424145203,
+        "message": "Program thrown an exception, msg: ERT value too large, 0.536870: set a smaller Eps. value"
+      }
+    ]
+  },
+  "host_note": "Host names of the cluster nodes are shortened to node-cNN or node-fNN: the cluster name is removed and the node index kept, one label per physical node."
+}

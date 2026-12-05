@@ -1,0 +1,280 @@
+\FloatBarrier
+\section{Point clouds against Bonneel's network simplex}\label{sec:bonneel}
+The network simplex of Bonneel et al.~\cite{bonneel}, called the reference below, solves the linear program that \lib{} solves, on a dense bipartite graph with a stored cost for every pair. This section times both solvers on the same planar clouds, with release 1.2.3 of \lib{}.
+
+\textbf{Instances.}
+Each cloud has $n$ sites, uniform in $[0,100)^2$, and the costs are squared Euclidean distances. In the \emph{shared} family both measures are supported on the same $n$ sites, as in the example program of Bonneel's repository; in the \emph{distinct} family the two clouds are independent. Each cloud draws independent integer weights between 1 and $2^{20}$ and rescales them to integers that sum to $2^{40}$; the masses are these integers times $2^{-40}$, random and nonuniform. Every partial sum of such masses is a binary64 number, so the two totals are equal exactly and a simplex method computes its flows without rounding. In an earlier series with separately normalized masses the reference reported \texttt{INFEASIBLE} at four of seven sizes; the logs do not establish the cause, and on the masses used here it reported optimal status on every call (Section~\ref{sec:threads}). There are three instances per family at each of seven sizes from 1\,000 to 100\,000 sites, and each is solved once on one thread and once on sixteen: 84 calls per solver.
+
+\textbf{Protocol.}
+Both programs are compiled in the job from source by g++ 14.2 with \texttt{-O3 -march=native -fopenmp}. They build their arrays from the same generator and print a hash of them, which agrees on every instance. The reference is compiled from the two headers of the cited revision of its repository~\cite{bonneel}, unmodified, and is used as in its example program: a full bipartite graph, binary64 supplies and costs, 64-bit arc identifiers, arc mixing, and the squared distance of every pair stored before the solve. The Makefile of that repository compiles the example with \texttt{-Ofast} and further optimization flags; here both programs share the flags above. The timer of the reference covers \texttt{run()} alone. The set-up before it, in which the example program builds the graph and fills the costs, is reported separately (Table~\ref{tab:bonneelmemory}) and enters no ratio; counting it would only raise the ratios. For \lib{} the timer covers the complete \texttt{solve()} call, from the coordinates and masses to the plan; the solver is called through its C++ interface with default options and receives these masses as binary64 values. Each call ran alone in a job that held a whole node with two EPYC 9655 processors and 810\,GB of memory, with \texttt{OMP\_PLACES=cores} and \texttt{OMP\_PROC\_BIND} set to \texttt{close} for sixteen threads. Four nodes of this model shared the queue, so the calls on one instance did not always run on the same node. Each call was made once.
+
+\textbf{Times.}
+All 168 calls reported optimal status, and the four costs reported on an instance agree within $2.1\times10^{-14}$, relatively. \lib{} was the faster solver on every instance at both thread counts (Table~\ref{tab:bonneel}, Figure~\ref{fig:bonneel}), and the ratio of the median times grows with the size. From 1\,000 to 100\,000 sites it goes from 2.8 to 320 on shared sites and from 3.3 to 399 on distinct clouds on one thread, and from 6.6 to 894 and from 7.2 to 1\,164 on sixteen. At 100\,000 sites per cloud on distinct clouds, the simplex phase of the reference took a median of 1\,298\,s on one thread and 770\,s on sixteen, and the complete \lib{} solve 3.25\,s and 0.662\,s. On logarithmic axes, the slope between the one-thread medians at 20\,000 and at 100\,000 sites is 2.38 on shared sites and 2.42 on distinct clouds for the reference, and 1.17 in both families for \lib{}. Sixteen threads shortened the median \lib{} solve at 100\,000 sites by a factor of 4.6 on shared sites and 4.9 on distinct clouds, and the simplex phase of the reference by 1.7 in both; at 1\,000 and 2\,000 sites the reference was slower on sixteen threads than on one in both families.
+\begin{table}[htbp]\centering\small
+\begin{tabular}{rrrrrrr}\toprule
+ & \multicolumn{3}{c}{1 thread} & \multicolumn{3}{c}{16 threads}\\\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Sites & \lib{} (s) & Bonneel (s) & Ratio & \lib{} (s) & Bonneel (s) & Ratio\\\midrule
+\multicolumn{7}{@{}l}{\emph{Shared sites}}\\
+1\,000 & 0.0139 & 0.0395 & 2.8 & 0.0127 & 0.0839 & 6.6\\
+2\,000 & 0.0329 & 0.161 & 4.9 & 0.0326 & 0.226 & 6.9\\
+5\,000 & 0.0978 & 0.983 & 10 & 0.0507 & 0.918 & 18\\
+10\,000 & 0.213 & 4.49 & 21 & 0.0799 & 3.46 & 43\\
+20\,000 & 0.478 & 21.8 & 46 & 0.155 & 17.4 & 113\\
+50\,000 & 1.38 & 158 & 115 & 0.313 & 119 & 380\\
+100\,000 & 3.15 & 1\,009 & 320 & 0.683 & 610 & 894\\
+\addlinespace
+\multicolumn{7}{@{}l}{\emph{Distinct clouds}}\\
+1\,000 & 0.0136 & 0.0441 & 3.3 & 0.0136 & 0.0983 & 7.2\\
+2\,000 & 0.0353 & 0.206 & 5.8 & 0.0356 & 0.299 & 8.4\\
+5\,000 & 0.101 & 1.28 & 13 & 0.0558 & 1.19 & 21\\
+10\,000 & 0.227 & 5.99 & 26 & 0.0885 & 4.64 & 52\\
+20\,000 & 0.493 & 26.6 & 54 & 0.154 & 21.1 & 137\\
+50\,000 & 1.50 & 237 & 158 & 0.344 & 187 & 542\\
+100\,000 & 3.25 & 1\,298 & 399 & 0.662 & 770 & 1\,164\\
+\bottomrule\end{tabular}
+\caption{Complete \lib{} solve against the simplex phase of Bonneel's network simplex on the same instances: medians over three instances, and the ratio of the two medians.}\label{tab:bonneel}
+\end{table}
+
+\fig{\includegraphics[width=\linewidth]{bonneel.pdf}}{Median time over three instances against the number of sites per cloud, for the complete \lib{} solve and for the simplex phase of Bonneel's network simplex. The range over the three instances is smaller than the markers.}{fig:bonneel}
+
+\textbf{Set-up and memory.}
+The reference keeps 17 bytes for every pair: a binary64 cost, two 32-bit endpoints and one byte of state. Its process peaked at 170\,GB at 100\,000 sites. The set-up before \texttt{run()} builds the graph and the solver, stores the cost of every pair in a serial loop, as the example program does, and installs the supplies. It took a median of 92.4\,s there over the twelve calls, which the times above exclude. The \lib{} process, which holds the coordinates, the masses and the returned plan, peaked at 154\,MB on one thread and 340\,MB on sixteen over both families (Table~\ref{tab:bonneelmemory}), and at 329\,MB on the distinct clouds, where the reference also peaked at 170\,GB.
+\begin{table}[htbp]\centering\small
+\begin{tabular}{rrrrr}\toprule
+ & \multicolumn{2}{c}{Bonneel} & \multicolumn{2}{c}{\lib{} peak (MB)}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Sites & Set-up (s) & Peak (GB) & 1 thread & 16 threads\\\midrule
+1\,000 & 0.00572 & 0.0189 & 15.8 & 15.8\\
+2\,000 & 0.0219 & 0.0701 & 15.8 & 15.8\\
+5\,000 & 0.134 & 0.428 & 15.8 & 23.3\\
+10\,000 & 0.536 & 1.70 & 23.3 & 41.3\\
+20\,000 & 2.34 & 6.81 & 35.7 & 83.7\\
+50\,000 & 15.9 & 42.5 & 81.8 & 210\\
+100\,000 & 92.4 & 170 & 154 & 340\\
+\bottomrule\end{tabular}
+\caption{Set-up time of the reference before its simplex phase (median of its twelve calls at each size) and largest peak resident memory of each process over the calls at each size. The peaks of the reference are in GB, those of \lib{} in MB.}\label{tab:bonneelmemory}
+\end{table}
+
+\textbf{Scope.}
+This comparison covers one geometry and one mass regime: sites uniform in a square, squared distances, and random nonuniform masses that balance exactly. It says nothing of uniform masses, of other dimensions or exponents, or of clustered clouds, and the times of \lib{} change with the dimension and the mass regime (Section~\ref{sec:clouds}). The ratios set a complete solve against the simplex phase of the reference, each called once per instance and thread count on nodes of one model. The sixteen-thread figures should not be extrapolated beyond 100\,000 sites: in the earlier series of Section~\ref{sec:threads}, the ratio of the one-thread to the sixteen-thread time of \lib{} fell from 5.11 at 100\,000 sites to 1.86 at 200\,000. The solvers of POT~\cite{pot,potrelease}, which adapt the reference and include a lazy variant that stores no cost table, were not measured.
+\FloatBarrier
+\section{Cartesian grids: the DOTmark images}\label{sec:dotmark}
+DOTmark~\cite{dotmark} supplies ten image classes with ten images each. The 45 unordered pairs in each class give 450 instances at each of five resolutions. We normalize both images to mass one and use squared Euclidean distances on the grid $(i/n,j/n)$, where $n$ is the image side. Zero pixels remain inactive sites.
+
+\textbf{Protocol and coverage.}
+The CPU measurements use the published \lib{} 1.2.3 wheel for CPython 3.13 on nodes with two AMD EPYC 9655 processors (96 cores each). Each class ran in one job that held a whole node, together with the other programs of Section~\ref{sec:cpusolvers}; the ten jobs ran on five nodes. A job runs one solve at a time, pinned to one physical core or to sixteen physical cores of one NUMA domain. Each measurement is the first call in a fresh process, so the sixteen-core times include the start of the thread pool. The timer surrounds \texttt{solve\_grid}, after imports and input conversion, and includes return of the sparse plan. Each instance is called once at each allocation; ratios compare the same image pair on the same node. The data set contains 4\,500 calls (Table~\ref{tab:dot-full}, Figure~\ref{fig:dotmark}). All 450 pairs are measured at both allocations at every resolution. Pairs share images and are not independent replicates.
+
+All recorded calls reported \texttt{optimal}, had zero negative mass and passed reconstruction of the cost (relative tolerance $10^{-10}$, absolute tolerance $10^{-15}$) and maximum individual marginal error $5\times10^{-14}$. Define
+\[
+ e_1(P)=\max\{\|P\one-a\|_1,\|P^\mathsf{T}\one-b\|_1\}.
+\]
+The largest measured $e_1$ was $4.99\times10^{-15}$. These checks do not include an independent all-pairs dual audit of every returned plan.
+\begin{table}[tbp]\centering\small
+\begin{tabular}{rrrrr}\toprule
+ & & \multicolumn{2}{c}{Median time (s)} & \\\cmidrule(lr){3-4}
+Side & Pairs & 1 core & 16 cores & Speedup\\\midrule
+32 & 450 & 0.0137 & 0.0138 & 0.99\\
+64 & 450 & 0.0854 & 0.0555 & 1.48\\
+128 & 450 & 0.437 & 0.166 & 2.51\\
+256 & 450 & 2.50 & 0.673 & 3.57\\
+512 & 450 & 15.4 & 3.30 & 4.55\\
+\bottomrule\end{tabular}
+\caption{DOTmark with \lib{} on dual-socket AMD EPYC 9655 nodes. Times are medians over the listed pairs; speedup is the median of within-pair ratios $t_1/t_{16}$.}\label{tab:dot-full}
+\end{table}
+
+\fig{\includegraphics[width=\linewidth]{dotmark.pdf}}{DOTmark solve times of \lib{} on dual-socket AMD EPYC 9655 nodes. (a) Medians with 10th to 90th percentile bands over all 450 pairs; the dashed line is proportional to the number of pixels $n^2$. (b) Class medians at side 512 on one core (circles) and sixteen (squares), with the same percentile ranges over 45 pairs per class.}{fig:dotmark}
+The median paired speedup is 0.99 at side 32 and 4.55 at side 512. Small instances do not amortize the parallel overhead; sixteen available cores do not imply a sixteenfold speedup. The complete solve includes initialization, sequential basis changes and output work as well as parallel searches. The journals do not separate those costs. A fixed side length also hides variation in active support and image structure, visible in the class distributions.
+
+\textbf{Memory.}
+The journals record the peak resident memory of the process of each call, which also holds the Python interpreter, its modules and the two images. Its median is 74, 142 and 477\,MB on one core at sides 128, 256 and 512, and 949\,MB on sixteen cores at side 512. A table of the binary64 costs of all pairs would take 550\,GB at side 512.
+
+\subsection{Other CPU solvers on the same instances}\label{sec:cpusolvers}
+Five other programs ran on these instances with the same pinning and allocations: Bonneel's network simplex~\cite{bonneel} on the complete bipartite graph between active pixels; GridOT~\cite{gridot}, which runs a network simplex on the shielding neighborhoods of the grid; MatryoshkaIIO~\cite{iio,matryoshkapaper,matryoshka}, the authors' Iterated Inside Out program for DOTmark; the shielding method of the R package \texttt{transport}~\cite{rtransport,schmitzer}; and BSP-OT~\cite{bspot}. We call the first three the exact solvers: they solve the unregularized problem on the given masses, Bonneel's solver and GridOT in 64-bit integer arithmetic and MatryoshkaIIO in floating point with a tolerance. Each program had 980 scheduled cases: the 450 pairs at side 32 and pair 1001--1002 of each class at sides 64 to 512, on one core and on sixteen. They ran in the job of their class, on the node of the \lib{} calls: for each pair and side scheduled for all six programs, the job took \lib{} and then each of the five programs in turn, on one core and then on sixteen. A case was skipped when the same pair and allocation returned no plan at a smaller side, or when the program had already timed out on two other classes at the same side and allocation; this second rule depends on the order in which the jobs reached a side: Bonneel's solver was skipped on GRFrough at side 256 on one core but ran on sixteen. Each call had a limit of 3\,600\,s, which covers the Python process that launches the program and checks its plan. Every returned plan was normalized and evaluated by the code that evaluates the plans of \lib{}. We write $C_1$ for the cost of the one-core \lib{} plan of the same pair, so evaluated; $V$ remains the optimal value of~\eqref{eq:lp}.
+
+\textbf{Problems solved.}
+Bonneel's solver and GridOT receive the integer DOTmark masses and integer squared distances in grid units. MatryoshkaIIO reads the same integer masses from a text file and writes the positive flows of its plan as text through a local patch. R shielding normalizes each image. When the smallest pixel of either image is below $10^{-9}$ of the total mass, as a zero pixel is, version 0.15-4 adds the shortfall to every pixel of both images. It then rounds the masses to integers of total $10^9$, adjusting the rounding by randomly placed units; the driver fixes the seed to 1. R shielding then applies an exact transport method to these perturbed integer marginals. BSP-OT is an approximate method. The driver calls its function \texttt{computeBSPOTCoupling} once, which builds one coupling by a sequential recursion with random pivots and no fixed seed; the merging of several couplings that lowers the cost in~\cite{bspot} is not used.
+
+\textbf{Builds and threads.}
+GridOT and MatryoshkaIIO are sequential programs, and R shielding ignores its thread argument, which applies only to another method of the package. For these three programs the two allocations differ only in the cores allowed. Bonneel's solver uses OpenMP. BSP-OT is compiled with OpenMP, and its coupling function recurses sequentially. With g++ 14.2 and \texttt{-DNDEBUG}, GridOT and BSP-OT are compiled at \texttt{-O3 -march=native}, GridOT against LEMON, and Bonneel's solver with the flags of its Makefile, \texttt{-Ofast} among them, and \texttt{-march=native}. MatryoshkaIIO is built by its own Makefile, at \texttt{-O3} without \texttt{-march}. Its instructions prescribe a tolerance \texttt{MYEPS} of $10^{-12}$ instead of the default $10^{-9}$ for the side-512 instances, and side 512 uses a second build with that value. The \lib{} wheel targets \texttt{x86-64-v3} rather than the native instruction set. The references give the revisions.
+
+\textbf{Timers.}
+For \lib{} the timer is that of Section~\ref{sec:dotmark}. For the other programs it surrounds the whole child process: its start, reading the images, the solve and writing the plan to a file. The work outside the solve depends on the interface. Bonneel's wrapper sets the cost of every arc of the complete bipartite graph and reads the flow of every arc to extract the plan. MatryoshkaIIO reads its text input, written before the timer starts, and writes its plan as text. R starts its interpreter and loads the package. The fastest complete call at side 32 on one core took 3.00\,ms for BSP-OT, 4.94\,ms for GridOT, 14.2\,ms for Bonneel's solver, 16.6\,ms for MatryoshkaIIO and 0.399\,s for R shielding. From side 128, on either allocation, this fastest call is below 1\% of each returned median of each program except BSP-OT, whose solves remain short. The measurements do not separate the solve from the input, set-up and output work, which grows with the size. A control job, run after the campaign on a whole node of the same model, timed each program on a $2\times2$ pair (\path{reproduction/process_start.csv}). On one core, the fastest of its 20 runs took 3.2 to 5.1\,ms for the compiled programs, and starting R and loading \texttt{transport} took at least 0.27\,s. Measured at another time, on another node, these costs give only an order of magnitude of the fixed part of a call. The same job timed 100 interleaved one-core calls each of BSP-OT and GridOT on CauchyDensity 1001--1002 at side 32, with the program, both images and the plan either on the network file system that held the campaign directory, as in the campaign, or copied to a file system in node memory. The median elapsed times were 4.8 and 9.0\,ms for BSP-OT and GridOT with the files on the network file system, against 1.1 and 5.4\,ms in memory, and the 90th percentiles 14.4 and 18.5\,ms against 1.1 and 5.4\,ms. The median CPU times of the calls differ by about 0.1\,ms between the two places, so on this pair the network file system increased the median elapsed time by about 3.7 and 3.6\,ms without a matching increase in CPU time. The campaign did not measure waiting directly. At side 32 on one core, the elapsed time of a call exceeded its CPU time by 12.0 and 7.0\,ms in the median for BSP-OT and GridOT, and by more than 5\,ms on 301 and 235 of their 450 calls. The latency added in the control is 31 and 52\% of these median excesses; the campaign ran on other nodes under other loads, and the measurements do not identify the rest. The CPU time of a campaign call also includes that of the launching process, which can only reduce this excess; in the control it is that of the child process alone.
+\begin{table}[tbp]\centering\small
+\begin{tabular}{lrrrrrr}\toprule
+ & \multicolumn{5}{c}{Median time (s) at side} & Ratio\\\cmidrule(lr){2-6}
+Solver & 32 & 64 & 128 & 256 & 512 & at 32\\\midrule
+\multicolumn{7}{@{}l}{\itshape One core}\\
+\lib{} & 0.0137 & 0.0868 & 0.456 & 2.59 & 16.7 & \\
+GridOT & 0.0154 & 0.0645 & 0.675 & 12.2 & 205\rlap{$^\dagger$} & 1.11\\
+MatryoshkaIIO & 0.0617 & 0.357 & 3.47 & 34.4 & --- & 4.56\\
+Bonneel & 0.101 & 3.10 & 126 & --- & --- & 7.59\\
+R shielding & 0.541 & 2.39 & 76.2 & --- & --- & 40.9\\
+BSP-OT & 0.0136 & 0.0109 & 0.0173 & 0.0401 & 0.148 & 0.946\\
+\addlinespace
+\multicolumn{7}{@{}l}{\itshape Sixteen cores}\\
+\lib{} & 0.0138 & 0.0590 & 0.176 & 0.696 & 3.67 & \\
+GridOT & 0.0167 & 0.0639 & 0.665 & 12.0 & 205\rlap{$^\dagger$} & 1.15\\
+MatryoshkaIIO & 0.0619 & 0.356 & 3.47 & 34.5 & --- & 4.52\\
+Bonneel & 0.171 & 2.63 & 63.1 & 2\,649\rlap{$^\ast$} & --- & 12.9\\
+R shielding & 0.524 & 2.36 & 76.3 & --- & --- & 38.8\\
+BSP-OT & 0.0139 & 0.00665 & 0.0122 & 0.0372 & 0.138 & 0.929\\
+\bottomrule\end{tabular}
+\caption{Median times over the 450 pairs at side 32 and over pair 1001--1002 of each class, ten pairs, at larger sides. The programs scheduled for a pair shared its job and node. The times of the other solvers include process start and input and output; the \lib{} times cover \texttt{solve\_grid} only. The last column is the median over the 450 pairs at side 32 of the time ratio to \lib{} on the same allocation. A dash marks a side where no pair returned. At side 32 the recorded times of BSP-OT and GridOT include time off the CPU; the text gives their CPU times. $^\ast$At side 256 Bonneel's solver returned no plan on one core and a plan only for GRFrough on sixteen cores. $^\dagger$At side 512 GridOT returned no plan for MicroscopyImages on either allocation.}\label{tab:cpusolvers}
+\end{table}
+
+\fig{\includegraphics[width=\linewidth]{cpusolvers.pdf}}{The six CPU solvers on the same instances. (a) Median times over pair 1001--1002 of each class, the cases scheduled at every side, on one core, and for \lib{} also on sixteen cores (dashed). A curve ends at the last side where a pair returned; on the solid curves, an open marker is a median over fewer than ten pairs. The times of the other solvers include process start and input and output. (b) Median time and median absolute relative cost difference from $C_1$, with 10th to 90th percentile bars in both directions, over the 450 pairs at side 32 on one core. Differences below $10^{-16}$, including zero, are drawn at $10^{-16}$. The vertical line and band are the median and 10th to 90th percentiles of the \lib{} times.}{fig:cpusolvers}
+
+\textbf{Times.}
+Table~\ref{tab:cpusolvers} and Figure~\ref{fig:cpusolvers}(a) give the medians. On one core at side 32, GridOT takes 0.0154\,s per pair against 0.0137\,s for \lib{}, and is faster on 199 of the 450 pairs. Its CPU time, which leaves out waiting but includes process start and file input and output, is below that of \lib{} on 425 of them; the median CPU times are 7.0\,ms for GridOT and 13.7\,ms for \lib{}. BSP-OT takes 0.0136\,s and is faster on 255; its CPU time is below that of \lib{} on all 450 pairs, with a median of 1.7\,ms. Its median CPU time grows with the side, 1.7, 3.1 and 8.6\,ms at sides 32, 64 and 128, whereas its median recorded time is longer at side 32 than at side 64: at side 32 on one core, the median share of CPU time in the recorded time of a call is 13\% for BSP-OT and 53\% for GridOT. The rest is time off the CPU, part of which the control described under Timers attributes to the network file system. None of the other three programs, MatryoshkaIIO, Bonneel's solver and R shielding, is faster on any pair. At side 64 \lib{} is faster than GridOT on two of the ten pairs. On sixteen cores at side 32, GridOT is faster than \lib{} on 194 pairs and MatryoshkaIIO on none; at side 64 \lib{} is faster than GridOT on five of the ten pairs.
+
+From side 128, across the 119 comparisons with a returned plan from an exact solver, the \lib{} call had the shorter recorded time in 118. The exception is Shapes 1001--1002 at side 128 on one core, 0.336\,s against 0.254\,s for GridOT. At side 256 the one-core medians are 2.59\,s for \lib{} and 12.2\,s for GridOT. On the nine pairs where GridOT returned at side 512 the one-core medians are 17.0\,s for \lib{} and 205\,s for GridOT, and \lib{} takes 3.70\,s on the same pairs on sixteen cores. MatryoshkaIIO takes 34.4\,s at side 256 and Bonneel's solver 126\,s at side 128. At side 32 Bonneel's solver takes 0.171\,s on sixteen cores against 0.101\,s on one; at side 128 it is 2.0 times faster on sixteen. The largest median BSP-OT time is 0.148\,s, and its slowest returned call took 0.192\,s.
+
+Each launched case was timed once, so an individual comparison has no repeated timing. The sequential programs give a measure of the noise: at side 32 the ratio of their sixteen-core to one-core times on the same pair has median 1.00 for GridOT (10th to 90th percentiles 0.49 to 2.05) and 1.01 for MatryoshkaIIO (10th to 90th percentiles 0.82 to 1.22).
+
+\textbf{Costs.}
+On every case where they returned, the costs of the three exact solvers agree with $C_1$ to within $8.1\times10^{-14}$, relatively (Table~\ref{tab:cpuquality}). At least one of them returned a plan, on one allocation or both, on 489 of the 490 instances on which they were scheduled, and all three returned on both allocations on 470. This is agreement of evaluated floating-point costs: the records keep no exact integer objective or independent dual bound. The sixteen-core \lib{} costs differ from the one-core costs by at most $1.9\times10^{-14}$ relatively. The R shielding costs differ from $C_1$ by at most $3.3\times10^{-5}$ relatively and lie below it on 266 of 470 instances, 532 of 940 calls, with $e_1$ up to $2.09\times10^{-5}$. Its plan has the marginals of the perturbed problem, so its cost need not be an upper bound on $V$. The single BSP-OT couplings have $e_1\le3.3\times10^{-11}$. Their median excess over $C_1$ at each side, over the 980 returned couplings, lies between 26.9 and 45.3\% on one core and between 29.4 and 55.1\% on sixteen. Each case is a single unseeded draw. The largest BSP-OT cost is 5.04 times $C_1$.
+
+\textbf{Failures.}
+Each call ran under an address-space limit of 90\% of the memory of its node, 679 or 1\,360\,GiB. GridOT stopped with a segmentation fault on MicroscopyImages at side 512 on both allocations after 114\,s. MatryoshkaIIO reported an allocation failure on every class at side 512 on both allocations after 40.6 to 204\,s. Bonneel's solver reached the time limit on CauchyDensity, ClassicImages and GRFmoderate at side 256 on both allocations, and reported an allocation failure on GRFrough at side 512 on sixteen cores after 84.8\,s. R shielding aborted with a glibc heap-consistency error on every class at side 256 on both allocations after 61.0 to 99.6\,s. At side 512 MatryoshkaIIO uses the build with the prescribed tolerance. Earlier jobs on four nodes of the same model ran the default build on the same twenty cases; it stopped after 31 to 106\,s with the message ``ERT value too large \dots\ set a smaller Eps.\ value''. In all, the 4\,900 scheduled cases gave 4\,799 returned plans, 43 errors, 21 of them allocation failures under that limit, six timeouts and 52 skipped cases.
+
+These measurements give the elapsed time of each program through the interface and output path described above, in one configuration. They do not compare the algorithms at equal implementation effort, and above side 32 they cover one pair per class.
+\begin{table}[tbp]\centering\small
+\begin{tabular}{@{}lrrrrrr@{}}\toprule
+ & \multicolumn{3}{c}{Cases} & \multicolumn{2}{c}{Relative cost difference} & Largest\\\cmidrule(lr){2-4}\cmidrule(lr){5-6}
+Solver & Returned & Failed & Skipped & Smallest & Largest & $e_1(P)$\\\midrule
+\lib{}, 16 cores & 2\,250 & 0 & 0 & $-7.57\times10^{-15}$ & $+1.83\times10^{-14}$ & $4.99\times10^{-15}$\\
+GridOT & 978 & 2 & 0 & $-1.50\times10^{-14}$ & $+1.60\times10^{-14}$ & $6.94\times10^{-17}$\\
+MatryoshkaIIO & 960 & 20 & 0 & $-6.77\times10^{-14}$ & $+8.08\times10^{-14}$ & $1.14\times10^{-13}$\\
+Bonneel & 941 & 7 & 32 & $-3.70\times10^{-15}$ & $+3.52\times10^{-15}$ & $1.31\times10^{-16}$\\
+R shielding & 940 & 20 & 20 & $-3.25\times10^{-5}$ & $+4.33\times10^{-7}$ & $2.09\times10^{-5}$\\
+BSP-OT & 980 & 0 & 0 & $+1.76\times10^{-4}$ & $+4.04$ & $3.20\times10^{-11}$\\
+\bottomrule\end{tabular}
+\caption{Outcomes and returned plans, evaluated by the same code. Each other solver had 980 scheduled cases: 450 pairs at side 32 and ten at each larger side, on both allocations. A failed case stopped with an error, an allocation failure under the memory limit or the time limit; a skipped case was not started. The relative cost difference is taken from the cost $C_1$ of the one-core \lib{} plan of the same pair. The first row compares the sixteen-core \lib{} plans with the one-core plans on all 2\,250 pairs.}\label{tab:cpuquality}
+\end{table}
+
+\subsection{CPU and GPU returns on a common image pair}\label{sec:pair}
+The reported GPU comparison selects one image pair, images 1001 and 1002 of WhiteNoise, measured at all five sizes and both CPU allocations. The HALO~\cite{halo,cupdlpx} and HOT~\cite{hot} observations come from an earlier campaign on a workstation with an NVIDIA GeForce RTX 5090 and an eight-core Intel i7-9700K, so CPU and GPU times are taken on different machines. GPU elapsed times include return of the coupling. HALO runs with its cuPDLPx backend and default settings, and HOT with tolerance $10^{-6}$. The HOT revision was not recorded with these observations. The calls run in separate sessions, and each entry below is one observation. The GPU processes had eight CPU threads available. The frozen comparison contains completed HOT observations at sides 32, 64 and 128 only, each coupling recovered with the authors' dense routine. Table~\ref{tab:pair} gives the times and Table~\ref{tab:gpu-quality} the costs of the returned couplings.
+\begin{table}[tbp]\centering\small
+\begin{tabular}{rrrrr}\toprule
+ & \multicolumn{2}{c}{\lib{} (s)} & \multicolumn{2}{c}{GPU (s)}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Side & 1 core & 16 cores & HALO & HOT\\\midrule
+32 & 0.00851 & 0.00857 & 0.733 & 1.46\\
+64 & 0.0541 & 0.0382 & 1.17 & 1.60\\
+128 & 0.265 & 0.119 & 1.87 & 2.52\\
+256 & 1.84 & 0.599 & 6.11 & ---\\
+512 & 17.6 & 9.51 & 28.0 & ---\\
+\bottomrule\end{tabular}
+\caption{WhiteNoise 1001--1002: \lib{} on the EPYC node, HALO and HOT on the RTX 5090. A dash indicates no completed observation in this snapshot.}\label{tab:pair}
+\end{table}
+\begin{table}[tbp]\centering\small
+\begin{tabular}{rlrrrr}\toprule
+Side & GPU solver & Reported objective & Coupling cost & $e_1(P)$ & $C_{\max}e_1/C_1$\\\midrule
+32 & HALO & --- & $+9.82\times10^{-6}$ & $1.22\times10^{-6}$ & 0.00330\\
+32 & HOT & $-2.62\times10^{-4}$ & $+4.90\times10^{-3}$ & $1.32\times10^{-5}$ & 0.0357\\
+64 & HALO & --- & $-4.17\times10^{-5}$ & $1.55\times10^{-6}$ & 0.0158\\
+64 & HOT & $-6.08\times10^{-4}$ & $+5.08\times10^{-1}$ & $4.16\times10^{-4}$ & 4.23\\
+128 & HALO & --- & $+2.04\times10^{-3}$ & $1.86\times10^{-6}$ & 0.0682\\
+128 & HOT & $-1.84\times10^{-1}$ & $+3.86\phantom{{}\times10^{-0}}$ & $9.91\times10^{-4}$ & 36.4\\
+256 & HALO & --- & $+1.84\times10^{-3}$ & $1.57\times10^{-6}$ & 0.191\\
+512 & HALO & --- & $+3.16\times10^{-3}$ & $4.83\times10^{-6}$ & 2.22\\
+\bottomrule\end{tabular}
+\caption{Signed cost differences relative to the matching one-core \lib{} cost $C_1$, on normalized masses: the objective reported by the solver, where the harness recorded one, and the cost of the returned coupling. The last column is the repair allowance defined below, relative to $C_1$.}\label{tab:gpu-quality}
+\end{table}
+
+At side 512 HALO returns in 28.0\,s, compared with 17.6\,s on one CPU core and 9.51\,s on sixteen, on different hardware. These are achieved operating points, not timings at equal accuracy. A returned coupling has marginal residuals, so its cost need not be an upper bound on the optimal value $V$: for nonnegative costs, nonnegative plans and unit total mass, trimming excesses, which does not increase a nonnegative cost, and filling the remaining deficits as in~\cite{rounding} gives the allowance
+\[
+ V\le\cost(P)+C_{\max} e_1(P),\qquad C_{\max}=2(1-1/n)^2,
+\]
+with $n$ the image side: after trimming, the missing mass is at most $\tfrac12(\|P\one-a\|_1+\|P^\mathsf{T}\one-b\|_1)\le e_1(P)$, and each unit filled costs at most $C_{\max}$. For HALO at side 512 the relative cost difference is $+3.16\times10^{-3}$, but the allowance is 2.22 times $C_1$: the difference does not measure accuracy. At side 64 its evaluated coupling cost is $4.17\times10^{-5}$ below $C_1$, relatively, and its measured marginal residual is $e_1=1.55\times10^{-6}$. GridOT, MatryoshkaIIO and Bonneel's solver, which target the unregularized optimum, return costs within $3\times10^{-14}$ of $C_1$, relatively, on the same case. If $V$ is within that distance of $C_1$, the HALO cost is below $V$, which no exactly feasible coupling can reach, and the deficit comes from the marginal residual; the records contain no lower bound on $V$ that would establish this. For HOT at side 128 the reported objective has relative difference $-1.84\times10^{-1}$ from $C_1$, and the coupling that the harness recovers from its output $+3.86$. Recovery and coupling extraction together occupied 41\% of the 2.52\,s; the records do not show how much of the cost difference arises in the recovery.
+
+An informative lower bound on $V$, for example from feasible dual prices, would bound the repaired plan's suboptimality. The recorded CPU costs supply a comparison value, not such a bound.
+
+\section{Large point clouds: size, dimension and mass regime}\label{sec:clouds}
+This section returns to point clouds and takes \lib{} alone to larger sizes, up to $10^8$ sites per cloud, in two to four dimensions and three mass regimes, at the earlier revision named below. Source and target sites are independently uniform in the unit cube. For each size, dimension and seed, the same coordinates are used for three regimes: uniform probabilities $1/n$, integer weights from 1 to 10 with target weights adjusted to balance supply, and independent weights $0.1+U(0,1)$ normalized on each side. All solves use squared distances on nodes with two AMD EPYC 9655 processors, g++ 14.2 and 192 OpenMP threads allocated, with the solver at revision \texttt{ff85d7f} (Section~\ref{sec:reproducibility}). The timer covers the complete C++ solve and excludes input generation.
+
+Each size plotted in Figure~\ref{fig:clouds} includes its complete seed set: three seeds through 300\,000 sites, two at one and three million, and one thereafter. The measurements cover dimensions 1--4; here we analyze 2--4, which use the geometric simplex and decomposition. One-dimensional transport has a separate ordered solver and is not included in the dimensional ratios.
+
+\fig{\includegraphics[width=\linewidth]{clouds.pdf}}{Solve time divided by the number of sites per cloud, at 192 allocated threads. Markers are medians; bars, where visible, give the seed range. A flat curve is linear scaling. In 4D the integer-input series ends at $3\times10^7$ sites: its solve at $10^8$ was stopped. A single seed at the largest sizes provides no estimate of timing variability.}{fig:clouds}
+\begin{table}[tbp]\centering\small
+\begin{tabular}{rlrrr}\toprule
+ & & \multicolumn{3}{c}{Median time (s)}\\\cmidrule(lr){3-5}
+Sites per cloud & Masses & 2D & 3D & 4D\\\midrule
+1\,000\,000 & Equal masses & 14.3 & 9.17 & 15.8\\
+ & Integer inputs & 9.21 & 12.9 & 53.7\\
+ & Real masses & 23.9 & 12.3 & 47.2\\
+\addlinespace
+10\,000\,000 & Equal masses & 477 & 117 & 278\\
+ & Integer inputs & 106 & 141 & 496\\
+ & Real masses & 304 & 165 & 410\\
+\addlinespace
+100\,000\,000 & Equal masses & 77\,614 & 18\,476 & 24\,852\\
+ & Integer inputs & 11\,885 & 22\,417 & stopped\\
+ & Real masses & 3\,791 & 8\,353 & 48\,265\\
+\bottomrule\end{tabular}
+\caption{Median solve times at selected sizes. Integer inputs use automatic flow selection, which can change arithmetic regime with total mass. The entry marked stopped did not return.}\label{tab:dimensions}
+\end{table}
+
+Table~\ref{tab:dimensions} lists medians at three sizes. The 224 independent-cloud solves in dimensions 2--4 reported \texttt{optimal}. At 100 million sites, real masses took 63.2 minutes in 2D, 139.2 minutes in 3D and 13.41 hours in 4D. The longest completed solve is the 2D equal-mass case at 100 million sites, 21.56 hours. The 4D integer-input job at 100 million sites ended 22.88\,h after its preceding case completed, without the solve returning; at 30 million sites that series took 4\,351\,s. The clocks record when each case ended, and the solve-entry time of a stopped case was not recorded: its interval also covers process start and input generation. Status \texttt{optimal} is the solver's own report. On the ordinary termination path its final pricing pass found no arc below its threshold (Section~\ref{sec:simplex}). Special recovery and price-range paths can add a dual repair or a check in the original coordinates. The journals record the reported status, not the acceptance path each run took, and the plans of these large solves were not kept for an independent check.
+
+\subsection{What changes when the dimension rises}\label{sec:dimension}
+At one million sites, real-mass medians are 23.90, 12.33 and 47.23\,s in 2D, 3D and 4D. The 4D/3D ratio is 3.83, although each distance has only one additional coordinate. Integer inputs show a ratio of 4.17; equal masses show 1.73. Conversely, the 3D runs are faster than the 2D runs on the equal-mass and real-mass families at that size: on these instances elapsed time is not monotone in the dimension. These are medians of two seeds, and the instances differ between dimensions. The internal counters below separate initialization from subsequent work without isolating the cost of each geometric operation.
+
+Several mechanisms may contribute to the cost of additional coordinates beyond the extra arithmetic. Each evaluated squared distance and box bound uses $d$ coordinates. A bounding box can contain much empty space, so its distance lower bound may be weak even when all stored targets are far from the source. When more blocks survive screening, a pricing pass approaches an $O(dnm)$ full search. The hierarchy also depends on grouping sites that remain close in the full cost geometry, while its staggered cells use only the first $\min(d,3)$ coordinates. Coordinates beyond the third affect every transport cost but do not refine that cell partition. These are mechanisms visible in the implementation; the journal records pivots and initialization time, but no block-visit counts with which to measure pruning efficiency directly.
+
+\textbf{Initialization and final pivots.}
+For real masses at one million sites, the median initialization time increases from 8.49\,s in 3D to 31.81\,s in 4D, and final pivots increase from 129\,440 to 684\,852. In 4D the initialization accounts for about two thirds of the 47.23\,s total. At 100 million sites in 4D, initialization takes 10\,173\,s of the 48\,265\,s solve, while the final simplex makes 157.5 million pivots. Thus the growth is not confined to computing longer distances: both preparing the support and correcting it become substantial. The single largest run has no repeated timing. Fewer pivots also do not guarantee a shorter solve: the million-site 2D real-mass runs make fewer final pivots than 3D but take longer overall.
+
+\textbf{Beyond the measured dimensions.}
+The Hilbert key allocates $\min(21,\lfloor63/d\rfloor)$ bits per coordinate: 15 in 4D, 7 in 8D and only one in 32D. For $32\le d\le63$ the key therefore orders binary orthants by their coordinate bits, without a Hilbert curve. At $d\ge64$, all keys coincide and ties retain input-index order. This removes spatial ordering from the coarse groups and target blocks, although the final cost still uses every coordinate. A C++ instantiation can exceed the Python wheel's default limit of eight dimensions; compilation support is not evidence of efficient high-dimensional transport. The automatic policy selects decomposition from 2\,000 active sites on the larger side in dimensions at least three. Comparing it with a forced direct simplex on the same inputs is therefore a useful high-dimensional control. No timing above 4D is reported here.
+
+For Cartesian grids the envelope computations of the separable pricing transform instead take $O(dL)$ on equal shapes with $L$ cells. Holding $q$ sites per axis gives $L=q^d$: linear cost in the number of cells does not remove exponential growth with dimension. Similarly, storing the coordinates of two point clouds requires $O((n+m)d)$ values even when the returned support has only $O(n+m)$ arcs.
+
+\subsection{Empirical size exponents and changes of regime}
+A log--log slope describes this finite benchmark range, rather than a complexity guarantee. We fit $\log t=\alpha\log n+\beta$ to the median at each size, with equal weight per size. Table~\ref{tab:exponents} compares the common interval from $10^5$ through $10^7$ sites with the interval from $10^5$ through each series' largest measured size.
+\begin{table}[tbp]\centering\small
+\begin{tabular}{rlrr}\toprule
+ & & \multicolumn{2}{c}{Exponent $\alpha$}\\\cmidrule(lr){3-4}
+$d$ & Masses & to $10^7$ & full range\\\midrule
+2 & Equal masses & 1.36 & 1.59\\
+ & Integer inputs & 1.11 & 1.30\\
+ & Real masses & 1.38 & 1.26\\
+\addlinespace
+3 & Equal masses & 1.11 & 1.40\\
+ & Integer inputs & 0.92 & 1.25\\
+ & Real masses & 0.93 & 1.21\\
+\addlinespace
+4 & Equal masses & 1.22 & 1.46\\
+ & Integer inputs & 0.91 & 1.07\rlap{$^\dagger$}\\
+ & Real masses & 0.87 & 1.21\\
+\bottomrule\end{tabular}
+\caption{Least-squares slopes of log time against log size. Different end points, changing seeds and automatic policies limit comparisons between the full-range fits. The full range ends at $10^8$ sites. $^\dagger$This series ends at $3\times10^7$: its solve at $10^8$ was stopped, so its exponent is not comparable with the others.}\label{tab:exponents}
+\end{table}
+
+A single exponent hides irregular growth. Between consecutive sizes from $10^5$ sites, the local slopes of these nine series range from 0.38 to 3.01, and each fit mixes medians of three, two and one seeds.
+
+The integer-input curves have an explicit policy boundary. At 100 million sites the completed 2D and 3D integer totals are 549\,957\,899 and 550\,022\,583, above the 536\,870\,911-unit perturbation limit (Section~\ref{sec:integer}); automatic mode uses real flows. From 30 to 100 million sites, their times increase by factors 37.4 and 31.5 while size increases by 3.33. This is not a controlled ablation of perturbation, since both size and policy change. Of the six equal-mass and real-mass series, four are steeper on their last step, from 30 to 100 million sites, than on the step before; the local slopes of that last step range from 1.16 to 2.90. The perturbation threshold therefore cannot explain every change of slope. The counters establish growth in pivot counts, but do not separate the time per pivot, pricing work, memory traffic and other hardware effects.
+
+
+\subsection{Thread scaling on shared sites}\label{sec:threads}
+A separate series at revision \texttt{ff85d7f} uses identical source and target sites in $[0,100]^2$, drawn with seed zero, and two separately normalized random mass vectors. Each entry is one \lib{} call in a job that held a whole node of the same EPYC model, with \texttt{OMP\_PLACES=cores} and \texttt{OMP\_PROC\_BIND} set to \texttt{close} for sixteen threads and \texttt{spread} otherwise (Table~\ref{tab:threads}).
+\begin{table}[htbp]\centering\small
+\begin{tabular}{rrrr}\toprule
+ & \multicolumn{2}{c}{Time (s)} & \\\cmidrule(lr){2-3}
+Sites & 1 thread & 16 threads & Ratio\\\midrule
+100\,000 & 3.24 & 0.635 & 5.11\\
+200\,000 & 13.0 & 6.96 & 1.86\\
+500\,000 & 37.3 & 19.4 & 1.92\\
+1\,000\,000 & 89.7 & 48.8 & 1.84\\
+2\,000\,000 & 181 & 93.5 & 1.93\\
+5\,000\,000 & 454 & 212 & 2.14\\
+10\,000\,000 & 1\,198 & 631 & 1.90\\
+20\,000\,000 & 3\,061 & 1\,535 & 1.99\\
+50\,000\,000 & 9\,762 & 3\,971 & 2.46\\
+100\,000\,000 & stopped & 14\,843 & ---\\
+\bottomrule\end{tabular}
+\caption{Shared sites, one thread against 16, on the same instance at every measured size from 100\,000. The one-thread solve at 100 million sites was stopped without returning. At 5\,000\,000, 10\,000\,000 and 50\,000\,000 sites the two thread counts ran on different nodes of this model.}\label{tab:threads}
+\end{table}
+
+At 100\,000 sites the observed ratio is 5.11 (release 1.2.3 took medians of 3.15\,s and 0.683\,s at that size on the three shared-site instances of Section~\ref{sec:bonneel}, a ratio of 4.6), and at 50\,000 sites, below the range of Table~\ref{tab:threads}, it is 4.64. At every larger size where both solves returned it lies between 1.84 and 2.46: from 100\,000 to 200\,000 sites the sixteen-thread time grows by a factor of 11 and the one-thread time by a factor of 4. The records do not identify the cause of this change. At 100 million sites the one-thread job ended 17.89\,h after its preceding case completed, without the solve returning; the sixteen-thread solve took 14\,843\,s (Table~\ref{tab:threads}). These single observations do not establish parallel efficiency across geometries. In particular, the 192-thread independent-cloud campaign cannot be divided by the shared-site times to infer a thread speedup: coordinates, geometry and mass realizations differ.
+
+\textbf{Bonneel's solver on these masses.}
+Bonneel's network simplex was also run on these instances up to 100\,000 sites, with arc mixing and its timer on \texttt{run()}. It reported optimal status at 1\,000, 5\,000 and 20\,000 sites, where the six matched costs agree within $1.18\times10^{-12}$ in absolute units, and \texttt{INFEASIBLE} at both thread counts at 2\,000, 10\,000, 50\,000 and 100\,000 sites. Exact unit totals admit the feasible coupling $P_{ij}=a_ib_j$, but independent binary64 normalization can leave unequal totals. The reference tests residual artificial flow against zero, while \lib{} can rescale the target marginal. The logs do not establish the cause of those statuses; with the exactly balanced masses of Section~\ref{sec:bonneel} the reference reported optimal status at every size.
