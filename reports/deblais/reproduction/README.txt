@@ -7,8 +7,9 @@ its headers in include/ and its license files at the root: deblais is
 distributed under the MIT or the Apache-2.0 license (LICENSE-MIT,
 LICENSE-APACHE, THIRD_PARTY.md). The DOTmark CPU calls use the 1.2.3 wheel
 published on PyPI; the comparisons with Bonneel's network simplex
-(reproduction/bonneel) and with the lazy solver of POT (reproduction/pot)
-and the certificate controls use these headers.
+(reproduction/bonneel) and with the lazy solver of POT (reproduction/pot),
+the memory pass (reproduction/memory), the large point clouds
+(reproduction/clouds) and the certificate controls use these headers.
 
 The history of the repository was rewritten on 5 December 2026 to rename
 machines in its documentation and report files. No library source file
@@ -22,41 +23,23 @@ the license of their authors, and two reference headers adapted from LEMON
 and their derivatives keep the LEMON license (clouds/reference/NOTICE.txt
 and LICENSE-LEMON.txt).
 
-The other point-cloud measurements (reproduction/clouds) were made at the
-earlier revision ff85d7f5bc79ca26c6b5eecb5dd20e3f87ca4ec8, whose headers are
-in reproduction/clouds/include. It differs from 1.2.3 in three ways that can
-affect returned solves: its per-site marginal check before output
-restoration used a relative tolerance of 1e-9 alone, without the allowance
-of 64 times binary64 machine epsilon times the total mass; its parallel
-bidding and its pricing helpers did not consistently access their shared
-state (prices, tree nodes, block offsets, row arc counts and tree masks,
-pool entries, row keys, chunk minima and the accumulated potential shift)
-through atomic operations on both sides, and the block-offset arrays could
-still grow while the helpers ran; and its final pricing threshold was
-tightened relative to the internal objective C' rather than to the working
-estimate Q, which adds the separate centering of squared costs (Section 4 of
-the paper defines both, and Section 3 gives the centering identity). To form
-Q, 1.2.3 computes the centering offset of squared costs, which scans both
-clouds when their applied shifts differ; this can change timings even when
-the threshold does not change. A fourth change orders the shutdown of the
-pricing helpers after a failed pivot; no point-cloud solve returned the
-error status of that path, but the journals do not record failed internal
-attempts. The headers of ff85d7f are shipped unmodified, with their own
-version string, which does not identify the code; the revision hash,
-recorded in every row, does.
-
 The supplement contains only the data and drivers used by the paper.
+
+The ancillary files of the arXiv preprint are this supplement without
+article.tex, figures.tex, performance.tex, article.pdf and the five figure
+files of reports/deblais, which are the source package and the PDF of the
+preprint itself. Copy the sources of the preprint into reports/deblais
+before building the paper from the ancillary files.
 
 Measurements
 ------------
 snapshot.json records collection times, sources, revisions, the wheel
-checksum, row counts and the outcome of the point-cloud jobs. sha256.txt
-lists checksums of the data files. Host names of cluster nodes are
-shortened to node-cNN or node-fNN: the cluster name is removed and the node
-index kept, one label per physical node; each row also gives the CPU model.
-The label is in the field node of the DOTmark journals and in the field host
-of clouds/measurements.jsonl, bonneel/measurements.jsonl and
-pot/measurements.jsonl.
+checksum, row counts, jobs and nodes. sha256.txt lists checksums of the data
+files. Host names of cluster nodes are shortened to node-cNN or node-fNN:
+the cluster name is removed and the node index kept, one label per physical
+node; each row also gives the CPU model. The label is in the field node of
+the DOTmark journals and in the field host of the four measurements.jsonl
+files (clouds, bonneel, pot and memory).
 
 - bonneel/measurements.jsonl: the 168 calls of the comparison with
   Bonneel's network simplex: deblais 1.2.3 and the reference on 42 planar
@@ -71,12 +54,19 @@ pot/measurements.jsonl.
   resident memory of the process in KiB (maxrss_kb). For deblais, seconds is
   the complete solve() call; for the reference, seconds is run() alone and
   setup_seconds the construction of the graph, costs and supplies before
-  it. All 168 calls reported optimal status.
+  it. All 168 calls reported optimal status. The Python driver starts each
+  program directly, and Linux carries the peak resident memory of a process
+  across exec: maxrss_kb is never below what the driver occupied,
+  15,464 KiB, which is the value of 30 deblais rows, at up to 5,000
+  sites. Every row of the reference is above it. The paper takes the peaks
+  of deblais from memory/measurements.jsonl.
 - pot/measurements.jsonl: the 126 calls of the comparison with the lazy
   exact solver of POT 0.9.7 on the same 42 instances: deblais 1.2.3 on one
   thread and on sixteen, and ot.solve_sample(..., lazy=True) on one thread,
   each call alone on a whole node with two AMD EPYC 9655 processors. The
-  rows of deblais have the fields of bonneel/measurements.jsonl. For POT,
+  rows of deblais have the fields of bonneel/measurements.jsonl, with the
+  same floor under maxrss_kb (17,036 KiB at least, in 30 rows); the rows of
+  POT are above it. For POT,
   seconds is the complete solve_sample call; cost is the value that POT
   reports and plan_cost the cost recomputed from the plan it returns;
   support, negative_flows and marginal_error describe that plan;
@@ -84,6 +74,31 @@ pot/measurements.jsonl.
   before the call and maxrss_kb just after it, in KiB; pot, numpy, scipy
   and python are the versions that the process reports, and cpus_bound the
   CPU it was bound to. All 126 calls reported optimal status.
+- memory/measurements.jsonl: the 84 calls of the memory pass: deblais 1.2.3
+  again on the 42 instances, on one thread and on sixteen, each started by
+  the launcher memory/peak.c, in one job on a whole node of the same model.
+  The rows have the fields of the deblais rows of
+  bonneel/measurements.jsonl. Here maxrss_kb is the peak resident memory
+  that the launcher read for the program alone, reported_maxrss_kb the peak
+  that the program printed before it ended, and floor_maxrss_kb the peak
+  that the launcher read for an empty program: 0 KiB. The kernel of the node
+  (field kernel, Linux 6.12) counts the resident pages of a process per
+  processor and folds these counts into a total by batches of twice as many
+  pages as there are online processors (online_cpus, page_bytes): 384 pages,
+  1,536 KiB. The peak is taken from that total: it is approximate, and a
+  program that stays below one batch reads as zero. The fields check_* come
+  from a second run of the same call with memory/resident.c preloaded:
+  check_maxrss_kb is the peak that the launcher read for that run;
+  check_mapped_rss_kb is the resident memory when the solve has returned, as
+  the page tables of the process hold it (Rss of /proc/self/smaps_rollup);
+  check_counted_rss_kb and check_counted_hwm_kb are VmRSS and VmHWM of
+  /proc/self/status at the same moment. For VmRSS this kernel sums the
+  counts of all processors, and check_counted_rss_kb equals
+  check_mapped_rss_kb in every record. In 25 records check_mapped_rss_kb
+  exceeds check_maxrss_kb, by up to 2,768 KiB: there the peak of the run is
+  too low by at least that much. The paper takes the peaks of deblais on
+  these instances from maxrss_kb of this file and states these differences;
+  it does not use the times of this pass.
 - pot/default_limit.jsonl: the status and the cost that the same solver
   reports with its default limit of 100,000 pivots, on the first instance
   of each family at each size: 14 untimed calls of pot/default_limit.py,
@@ -132,16 +147,26 @@ pot/measurements.jsonl.
   WhiteNoise 1001-1002 subset. Cost discrepancies are recomputed against the
   matching CPU result of dotmark_cpu.jsonl, with no inherited reference
   value.
-- clouds/measurements.jsonl: 344 records, comprising 299 independent cloud
-  solves in dimensions 1-4, 31 shared-site deblais solves, six optimal
-  returns and eight unsuccessful returns of the reference program. The
-  paper's dimensional study uses 224 independent solves in 2D-4D. Two solves
-  at 100 million sites have no record: they were stopped without returning.
-  snapshot.json records when each of these jobs stopped and when its
-  previous case ended. That interval also covers process start and input
-  generation: it is an upper bound on the time the solve ran before the job
-  was stopped and gives no time to completion. The 1D data are
-  preserved but not pooled with the geometric solver.
+- clouds/measurements.jsonl: the 346 calls of the point-cloud campaign of
+  release 1.2.3, each alone on a whole node with two AMD EPYC 9655
+  processors: 300 independent-cloud calls in dimensions 1-4 on 192 threads,
+  32 shared-site calls of deblais on one thread and on sixteen, and 14 calls
+  of the reference program on the shared-site instances up to 100,000 sites,
+  of which six reported optimal status and eight INFEASIBLE (status error).
+  The launcher clouds/peak.c starts every program, stops it after 30 hours
+  (limit_seconds) and reads its peak resident memory. A call stopped at the
+  limit has the status timeout, a null returncode, and neither seconds nor
+  cost. One call ended that way, at 100 million sites: the 4D integer-mass
+  independent clouds. seconds is the solver's own timer; wall is the elapsed
+  time of the whole process, which also generates its input. maxrss_kb is
+  the peak of the program alone in KiB, and floor_maxrss_kb the peak that
+  the launcher reads for an empty program: 0 KiB, because the kernel of
+  these nodes counts resident pages by batches (see
+  memory/measurements.jsonl). revision, library and headers_sha256 identify
+  the headers: package.py checks that digest against include/ at the root of
+  the supplement. The paper's dimensional study uses the 225 independent-
+  cloud calls in 2D-4D. The 1D data are preserved but not pooled with the
+  geometric solver.
 - grid_certificate.csv, certificate_scale.csv, marginal_repair.csv and
   weighted_cell.csv: the certificate and local-cell controls (see below).
 
@@ -153,16 +178,17 @@ python3 reports/deblais/reproduction/performance.py
 
 This validates release provenance, unique cases, statuses, marginal and cost
 checks, complete seed sets, the point-cloud schedule of clouds/run.py and
-the complete schedules of bonneel/run.py and pot/run.py with one instance
-hash per instance, the same in both.
+the complete schedules of bonneel/run.py, pot/run.py and memory/run.py with
+one instance hash per instance, the same in the three.
 performance.py, snapshot_dotmark.py and package.py check with assert
 statements and refuse to run under python -O. performance.py writes
-performance.tex, bonneel.pdf, dotmark.pdf, cpusolvers.pdf and clouds.pdf
-next to article.tex. Tables and the numbers of the generated text are
-calculated from the data or checked against it, except the two integer
-totals at 100 million sites, which totals.cpp reproduces; the script also
-checks the measured numbers that the abstract and the introduction of
-article.tex state. From reports/deblais, build the paper twice:
+performance.tex, bonneel.pdf, dotmark.pdf, cpusolvers.pdf, clouds.pdf and
+memory.pdf next to article.tex. Tables and the numbers of the generated
+text are calculated from the data or checked against it, except the two
+integer totals at 100 million sites, which totals.cpp reproduces; the
+script also checks the measured numbers that the abstract and the
+introduction of article.tex state. From reports/deblais, build the paper
+twice:
 
 pdflatex -interaction=nonstopmode -halt-on-error article.tex
 pdflatex -interaction=nonstopmode -halt-on-error article.tex
@@ -330,8 +356,10 @@ sources (the program, instance.h and every file of include/ or reference/).
 With g++ 14.2.0 and the files above, these names are those of the field
 benchmark_id of the records. submission.json identifies the four OAR jobs.
 measurements.jsonl holds the files of results/, sorted by size, family,
-seed, thread count and program, with the host names shortened. That
-concatenation was done by hand; no script of the supplement performs it.
+seed, thread count and program, with the host names shortened and with the
+release named by its published commit in the field revision and in the
+names of benchmark_id, which hash it. That concatenation was done by hand;
+no script of the supplement performs it.
 
 Rerun the comparison with the lazy solver of POT
 ------------------------------------------------
@@ -374,9 +402,54 @@ files of results/, sorted by size, family, seed, program and thread
 count, with the host names shortened; that concatenation was done by
 hand.
 
+Rerun the memory pass
+---------------------
+reproduction/memory holds the driver (run.py), its job script (job.sh), the
+launcher (peak.c) and the library of the second run (resident.c). The
+program is ../bonneel/deblais.cpp. From the root of the supplement:
+
+cd reports/deblais/reproduction/memory
+cp -r ../../../../include include
+cp ../bonneel/deblais.cpp ../bonneel/instance.h .
+mkdir -p logs
+
+One case by hand, with the program compiled in the section on Bonneel's
+network simplex; the arguments of the launcher are REPORT LIMIT_SECONDS
+PROGRAM and the arguments of the program:
+
+gcc -O2 peak.c -o /tmp/case-peak
+OMP_NUM_THREADS=1 /tmp/case-peak /tmp/case-report.json 3600 /tmp/case-deblais 20000 0 distinct
+cat /tmp/case-report.json
+
+The report gives maxrss_kb, the peak resident memory of the program in KiB
+as wait4 returns it to the launcher, and whether the program was stopped at
+the limit. Started from a shell or from a Python driver instead, the same
+program prints a peak that is never below what that parent occupied. The
+second run of a case preloads resident.c, which writes the resident memory
+of the process when the program asks for its own peak, after the solve:
+
+gcc -O2 -shared -fPIC resident.c -o /tmp/case-resident.so -ldl
+LD_PRELOAD=/tmp/case-resident.so RESIDENT_REPORT=/tmp/case-resident.json OMP_NUM_THREADS=1 /tmp/case-peak /tmp/case-report.json 3600 /tmp/case-deblais 20000 0 distinct
+cat /tmp/case-resident.json
+
+mapped_rss_kb is what the page tables of the process hold; counted_rss_kb
+and counted_hwm_kb are VmRSS and VmHWM of /proc/self/status. On Linux 6.2
+and later the kernel folds its count of resident pages by batches, and the
+peak of the report can be below mapped_rss_kb, by more on a machine with
+more processors.
+
+The pass is python3 run.py in one job on a whole node with an AMD EPYC 9655
+processor (job.sh), under the conditions of the comparison with Bonneel's
+network simplex: it compiles the program with the same flags, so that its
+records carry the benchmark_id of that campaign, and lasts a few minutes.
+submission.json identifies the job. measurements.jsonl holds the files of
+results/, sorted by family, size, thread count and seed, with the host
+names shortened; that concatenation was done by hand.
+
 Rerun a point-cloud case
 ------------------------
-From reproduction/clouds, with the headers of revision ff85d7f in include/:
+From reproduction/clouds, with the headers of the release in include/
+(cp -r ../../../../include include):
 
 g++ -std=c++17 -O3 -march=native -fopenmp -Iinclude bench.cpp -o /tmp/clouds-bench
 OMP_PLACES=cores OMP_PROC_BIND=spread OMP_NUM_THREADS=192 OMP_DYNAMIC=FALSE \
@@ -387,11 +460,14 @@ totals.cpp replays the integer-mass generator of bench.cpp without solving:
 with g++ 14.2, the compiler of the campaign, it prints the totals 549957899
 (2D) and 550022583 (3D) that the paper quotes at 100 million sites.
 run.py is the campaign driver and records the full job scheduling, generator
-options and compilation commands. Replaying it requires: an OAR job on a
-whole node with an AMD EPYC 9655 processor (it checks the CPU model and an
-affinity of at least 192 CPUs), a working directory named by the full
-revision that holds revision, include/, bench.cpp, same.cpp and run.py, and
-the reference executable. run.py runs the executable named
+options and compilation commands; job.sh is its OAR script. Replaying it
+requires: an OAR job on a whole node with an AMD EPYC 9655 processor (it
+checks the CPU model and an affinity of at least 192 CPUs), a working
+directory named by the full revision that holds revision, include/,
+bench.cpp, same.cpp, peak.c and run.py, and the reference executable. It
+starts every program through the launcher peak.c, which stops a program
+after 30 hours and reads its peak resident memory (see the memory pass
+above). run.py runs the executable named
 reference-DIGEST, where DIGEST is the content of reference.id, and stops if
 its SHA-256 differs. Only when reference.id is absent does it copy
 ~/ns_bench/c47/int/bench to reference-DIGEST and write its SHA-256 to
@@ -402,10 +478,15 @@ before the campaign; its build command was not recorded, so a rebuilt
 executable has another hash. To use one, delete reference.id from the
 working directory and place the executable at ~/ns_bench/c47/int/bench
 before the first start; its records then carry the new digest.
-submission.json identifies the OAR jobs.
-The bench and same identifiers hash the revision, compiler version and
-driver source. The solver timer excludes generation, and the logs do not
-retain large plans for an independent all-pairs certificate.
+submission.json identifies the OAR jobs; each ran its calls one after the
+other, the six longest first, each on a node of its own.
+measurements.jsonl holds the files of results/, sorted by kind, dimension,
+masses, size, thread count and seed, with the host names shortened; that
+concatenation was done by hand.
+The bench and same identifiers hash the revision, the digest of the
+headers, the compiler version and the driver source. The solver timer
+excludes generation, and the logs do not retain large plans for an
+independent all-pairs certificate.
 
 clouds/reference/NOTICE.txt gives the authors and licenses of the reference
 sources: network_simplex_simple.h and full_bipartitegraph.h are by Nicolas

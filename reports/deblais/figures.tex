@@ -31,7 +31,7 @@
 \foreach \x/\y/\i in {0/0/1,1/0/2,1/1/3,0/1/4,0/2/5,0/3/6,1/3/7,1/2/8,2/2/9,2/3/10,3/3/11,3/2/12,3/1/13,2/1/14,2/0/15,3/0/16}
 {\node[circle,fill=white,inner sep=1pt,font=\scriptsize] at (\x,\y) {\i};}
 \node[process] (seg) at (8.5,1.5) {Consecutive ranks\\e.g., sites 5--8};
-\node[optional] (cent) at (15,2.7) {Weighted center\\for a coarse site};
+\node[optional] (cent) at (15,2.7) {Centroid\\for a coarse site};
 \node[optional] (box) at (15,.3) {Bounding box\\for pricing};
 \draw[arr] (3.7,1.5)--(seg); \draw[arr] (seg.east)--(cent.west); \draw[arr] (seg.east)--(box.west);
 \end{tikzpicture}}
@@ -77,8 +77,8 @@
 \newcommand{\pivotgraphpanel}[1]{%
 \coordinate (x1) at (0,0); \coordinate (x2) at (0,-1.8); \coordinate (x3) at (0,-3.6);
 \coordinate (y1) at (5,.5); \coordinate (y2) at (5,-1.1); \coordinate (y3) at (5,-2.6); \coordinate (y4) at (5,-4.1);
+\ifnum#1=1 \fill[rust!8,rounded corners=4pt] (-1.95,-1.35) rectangle (6.55,-4.5);\fi
 \foreach \i in {1,2,3}{\foreach \j in {1,...,4}{\draw[gray!30,thin] (x\i)--(y\j);}}
-\ifnum#1=1 \fill[rust!8,rounded corners=4pt] (-1.45,-1.35) rectangle (6.55,-4.5);\fi
 \tikzset{fl/.style={fill=white,inner sep=.7pt,font=\scriptsize,text=pine},sg/.style={fill=white,inner sep=.4pt,font=\scriptsize,text=rust}}
 \ifnum#1=0
  \draw[pine,very thick] (x1)--(y1) node[fl,pos=.3] {1.5} node[sg,pos=.62] {$-$};
@@ -132,15 +132,15 @@
 \node[below] at (3.5,-.5) {$3^2-2=7$};
 \end{tikzpicture}}
 \newcommand{\liftpic}{\begin{tikzpicture}[x=1cm,y=1cm]
-\node[source,label=left:{$A\ (3)$}] (a) at (0,1) {};
-\node[source,label=left:{$B\ (2)$}] (b) at (0,-.5) {};
-\node[target,label=right:{$C\ (2)$}] (c) at (2.1,1) {};
-\node[target,label=right:{$D\ (3)$}] (d) at (2.1,-.5) {};
+\node[source,label=left:{$A_1\ (3)$}] (a) at (0,1) {};
+\node[source,label=left:{$A_2\ (2)$}] (b) at (0,-.5) {};
+\node[target,label=right:{$B_1\ (2)$}] (c) at (2.1,1) {};
+\node[target,label=right:{$B_2\ (3)$}] (d) at (2.1,-.5) {};
 \draw[very thick,pine] (a)--node[above]{2} (c); \draw[pine] (a)--node[pos=.4,above right=-1pt]{1} (d);
 \draw[very thick,pine] (b)--node[below]{2} (d);
 \draw[arr] (3.5,.25)--node[above]{lift} (4.9,.25);
 \node at (7.3,.20) {$\begin{array}{c|cc|cc}
- &c_1&c_2&d_1&d_2\\ \hline
+ &y_1&y_2&y_3&y_4\\ \hline
  x_1&1&0&0&0\\ x_2&0&1&1&0\\ \hline x_3&0&0&0&2
  \end{array}$};
 \end{tikzpicture}}
@@ -246,7 +246,6 @@
 \draw[rust,dashed] (2,.11)--(2,.68) node[above] {midpoint};
 \fill[pine] (.25,0) circle (2pt);
 \node[above,pine] at (.25,.16) {exact $+1$};
-\fill[slate] (0,0) rectangle ++(.045,.07);
 \end{scope}
 \end{tikzpicture}}
 

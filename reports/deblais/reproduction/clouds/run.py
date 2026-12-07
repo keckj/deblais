@@ -22,17 +22,31 @@ if '9655' not in cpu:
 version = (root/'revision').read_text().strip()
 if version != root.name or len(version) != 40:
     raise RuntimeError('Mismatch between release directory and tagged revision')
+# The headers are those of the tagged release: their version and one digest of the tree go into every record.
+header = (root/'include/deblais/version.hpp').read_text()
+library = '.'.join(re.search(rf'#define DEBLAIS_VERSION_{part} (\d+)', header)[1] for part in ('MAJOR', 'MINOR', 'PATCH'))
+if library != '1.2.3':
+    raise RuntimeError(f'unexpected library version {library}')
+tree = hashlib.sha256()
+for path in sorted((root/'include').rglob('*')):
+    if path.is_file():
+        tree.update(f'{path.relative_to(root)}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\n'.encode())
+headers = tree.hexdigest()
 compiler = subprocess.check_output(['g++','-dumpfullversion'],text=True).strip()
 binaries = {}
 with open(root/'build.lock','a') as build_lock:
     fcntl.flock(build_lock, fcntl.LOCK_EX)
     for name in ('bench', 'same'):
-        digest = hashlib.sha256((version + compiler).encode() + (root/f'{name}.cpp').read_bytes()).hexdigest()
+        digest = hashlib.sha256((version + headers + compiler).encode() + (root/f'{name}.cpp').read_bytes()).hexdigest()
         binary = root / f'{name}-{digest}'
         if not binary.exists():
             subprocess.run(['g++','-std=c++17','-O3','-march=native','-fopenmp','-Iinclude',f'{name}.cpp','-o',f'{name}.new'],check=True)
             os.replace(f'{name}.new',binary)
         binaries[name] = binary
+    launcher = root / ('peak-' + hashlib.sha256(compiler.encode() + (root/'peak.c').read_bytes()).hexdigest())
+    if not launcher.exists():
+        subprocess.run(['gcc','-O2','peak.c','-o','peak.new'],check=True)
+        os.replace('peak.new',launcher)
     metadata = root / 'reference.id'
     if not metadata.exists():
         payload = (Path.home()/'ns_bench/c47/int/bench').read_bytes()
@@ -51,63 +65,59 @@ with open(root/'build.lock','a') as build_lock:
 allowed=len(os.sched_getaffinity(0))
 if allowed<192: raise RuntimeError(f'whole node expected, affinity allows only {allowed} CPUs')
 memory_bytes = os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
-# Two float64 costs, two int32 endpoints and one byte of state per dense arc.
-# Only the 1.5 TiB EPYC nodes have enough space at n=200,000, including headroom.
-reference_limit = 200_000 if memory_bytes >= 1_200_000_000_000 else 100_000
+# Two float64 costs, two int32 endpoints and one byte of state per dense arc:
+# the reference is run up to 100,000 sites, which fits the 768 GB nodes.
+reference_limit = 100_000
+# A call that has not returned after this time is stopped and recorded as such.
+LIMIT = 30 * 3600
 
 small=(1_000,3_000,10_000,30_000,100_000,300_000,1_000_000,3_000_000,10_000_000,30_000_000,100_000_000)
 shared=[k*10**p for p in range(3,9) for k in (1,2,5) if k*10**p<=100_000_000]
-def entries():
-    # Give the longest dimension its own node immediately. On the other
-    # workers, establish the four curves through 10M before filling 30M.
-    early={('cloud',100_000_000,4,'uniform',1,192)}
-    yield from early
-    # Establish small anchors for each panel and a matched reference before
-    # a worker is occupied by a long 100M run. All timings keep the same seeds.
-    for n in (1_000, 10_000):
-        for t in (1, 16):
-            for kind in ('same', 'reference'):
-                item = (kind, n, 2, 'random', 0, t)
-                early.add(item)
-                yield item
-        for dim in range(1, 5):
-            for mode in ('uniform', 'integer', 'random'):
-                for seed in range(1, 4):
-                    item = ('cloud', n, dim, mode, seed, 192)
-                    early.add(item)
-                    yield item
+def schedule():
     for n in small:
-        if n>1_000_000:
-            for seed in range(1,3 if n<=3_000_000 else 2):
+        count = 3 if n<=300_000 else 2 if n<=3_000_000 else 1
+        for seed in range(1,count+1):
+            for dim in range(1,5):
                 for mode in ('uniform','integer','random'):
-                    yield ('cloud',n,1,mode,seed,192)
-    for n in sorted(set(small) | set(shared)):
-        # Start the 100M real-mass cases while other workers can still fill
-        # lower-dimensional curves. Historically 2D and 3D took ~20 and ~79 min.
-        for threshold, dimension in ((300_000, 2), (3_000_000, 3)):
-            if n == threshold:
-                item = ('cloud', 100_000_000, dimension, 'random', 1, 192)
-                early.add(item)
-                yield item
-        if n == 20_000_000:
-            item = ('same', 100_000_000, 2, 'random', 0, 16)
-            early.add(item)
-            yield item
-        if n in small:
-            count = 3 if n<=300_000 else 2 if n<=3_000_000 else 1
-            for seed in range(1,count+1):
-                for dim in range(1,5):
-                    if dim==1 and n>1_000_000: continue
-                    for mode in ('uniform','integer','random'):
-                        jobkey=('cloud',n,dim,mode,seed,192)
-                        if jobkey not in early: yield jobkey
-        if n in shared:
-            for t in (1,16):
-                jobkey=('same',n,2,'random',0,t)
-                if jobkey not in early: yield jobkey
-                reference_key=('reference',n,2,'random',0,t)
-                if n<=reference_limit and reference_key not in early:
-                    yield reference_key
+                    yield ('cloud',n,dim,mode,seed,192)
+    for n in shared:
+        for t in (1,16):
+            yield ('same',n,2,'random',0,t)
+            if n<=reference_limit:
+                yield ('reference',n,2,'random',0,t)
+def entries():
+    # The long calls first, so that each starts at once on a node of its own;
+    # then the rest from the largest size down. The order of the calls does not
+    # enter the measurements: every call holds a whole node.
+    first=[('cloud',100_000_000,2,'uniform',1,192),('cloud',100_000_000,4,'integer',1,192),
+           ('same',100_000_000,2,'random',0,1),('cloud',100_000_000,4,'random',1,192),
+           ('cloud',100_000_000,4,'uniform',1,192),('cloud',100_000_000,3,'integer',1,192)]
+    rest=sorted(set(schedule())-set(first),key=lambda e:(-e[1],e))
+    assert set(first)<=set(schedule()) and len(first)+len(rest)==len(set(schedule()))==len(list(schedule()))
+    yield from first
+    yield from rest
+def call(args, runenv, key, limit=LIMIT):
+    """Run one program through the launcher; return its output, exit code (None after the limit) and peak resident memory.
+
+    The peak that Linux reports for a process is never below that of the process that started it,
+    so the programs are not started from this interpreter: peak.c starts them, stops them after
+    the limit and writes the peak of the program alone."""
+    out, err, report = results/f'{key}.stdout', results/f'{key}.stderr', results/f'{key}.peak'
+    start = time.time()
+    with open(out,'w') as so, open(err,'w') as se:
+        run = subprocess.run([str(launcher), str(report), str(limit), *args], env=runenv, stdout=so, stderr=se)
+    wall = time.time() - start
+    if run.returncode != 0:
+        raise RuntimeError(f'the launcher failed on {key}')
+    usage = json.loads(report.read_text())
+    text, errors = out.read_text(), err.read_text()
+    out.unlink(); err.unlink(); report.unlink()
+    code = None if usage['expired'] else usage['code'] if usage['exited'] else -usage['code']
+    return text, errors, code, usage['maxrss_kb'], start, wall
+# What the launcher itself adds: the peak recorded for a program that does nothing.
+floor_kb = call(['/bin/true'], env, f'floor-{job}', 60)[3]
+if floor_kb > 4096:
+    raise RuntimeError(f'the launcher reports {floor_kb} kB for an empty program')
 for entry in entries():
     kind,n,dim,mode,seed,t=entry
     key='-'.join(map(str,entry))
@@ -127,10 +137,8 @@ for entry in entries():
             args=[str(binary),f'--dim={dim}',f'--n={n}',f'--masses={mode}',f'--threads={t}',f'--seed={seed}']
         elif kind=='same':args=[str(binary),str(n),'0','same','raw','random']
         else:args=[str(reference),str(n),'--seed=0','--variants=r','--no-validate']
-        start=time.time()
         print('START',key,host,flush=True)
-        run=subprocess.run(args,env=runenv,capture_output=True,text=True)
-        text=run.stdout
+        text,errors,code,maxrss_kb,start,wall=call(args,runenv,key)
         if kind=='reference':
             matches=re.findall(r'^  time=([0-9.eE+-]+)s.*?\(not validated\) status=1 cost=([0-9.eE+-]+)',text,re.M|re.S)
             good=bool(matches)
@@ -140,9 +148,11 @@ for entry in entries():
                 matches=re.findall(r' method \S+\s+([0-9.eE+-]+) s .*? cost ([0-9.eE+-]+)',text)
             else:
                 matches=re.findall(r' time=([0-9.eE+-]+)s .*?cost=([0-9.eE+-]+)',text)
+        status='timeout' if code is None else 'ok' if good and matches and code==0 else 'error'
         row=dict(kind=kind,n=n,dimension=dim,masses=mode,seed=seed,threads=t,job=job,host=host,cpu=cpu,
-                 compiler=compiler,cpus_allowed=allowed,node_memory_bytes=memory_bytes,benchmark_id=identity,reference_sha256=ref_hash if kind=="reference" else None,revision=version,start=start,wall=time.time()-start,status='ok' if good and matches and run.returncode==0 else 'error',
-                 output=text[-2400:],stderr=run.stderr[-1200:],returncode=run.returncode)
+                 compiler=compiler,cpus_allowed=allowed,node_memory_bytes=memory_bytes,benchmark_id=identity,reference_sha256=ref_hash if kind=="reference" else None,
+                 revision=version,library=library,headers_sha256=headers,start=start,wall=wall,limit_seconds=LIMIT,maxrss_kb=maxrss_kb,floor_maxrss_kb=floor_kb,status=status,
+                 output=text[-2400:],stderr=errors[-1200:],returncode=code)
         if matches:row.update(seconds=float(matches[-1][0]),cost=float(matches[-1][1]))
         temp=path.with_suffix('.tmp')
         temp.write_text(json.dumps(row)+'\n')
