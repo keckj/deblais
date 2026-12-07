@@ -9,7 +9,7 @@ The deblais 1.2.3 campaign measured 299 size-sweep timings and 32 deblais timing
     optimal plan moves every point a short distance, which is the best case
     of the multiscale start and of the domain decomposition. Clouds in
     clusters separated by empty regions, or two clouds of different shapes,
-    make the plan move mass far away, and can take 20 to 50 times longer at
+    make the plan move mass far away, and can take from 20 to more than 100 times longer at
     the same size (see [Clustered clouds](#clustered-clouds)).
 
 ## Against network_simplex and POT
@@ -206,7 +206,7 @@ At 100 million points per cloud, the peak resident memory of the size-sweep call
 
 ## Protocol
 
-The size sweep of December 2026 used the deblais 1.2.3 headers, GCC 14.2.0 and `-O3 -march=native -fopenmp` on six dual-socket AMD EPYC 9655 nodes (192 physical cores each). Jobs 1951283 to 1951288 ran it in automatic mode with `OMP_PLACES=cores` and `OMP_PROC_BIND=spread`, and stopped a call that had not returned after 30 hours. Each instance has equally many source and target points, drawn independently in the unit cube.
+The size sweep of December 2026 used the deblais 1.2.3 headers, GCC 14.2.0 and `-O3 -march=native -fopenmp` on five dual-socket AMD EPYC 9655 nodes (192 physical cores each). Jobs 1951283, 1951284 and 1951286 to 1951288 ran it in automatic mode with `OMP_PLACES=cores` and `OMP_PROC_BIND=spread`, and stopped a call that had not returned after 30 hours. Each instance has equally many source and target points, drawn independently in the unit cube.
 
 For the size sweep, each marker uses all three seeds through 300,000 points, both seeds at one and three million, and one seed above three million. Times cover the entire solve, including preprocessing and the terminal optimality checks. The runs on the test case of network_simplex use seed 0, with `OMP_PROC_BIND=close` on 16 threads. The programs, the job script and the raw records are in [`reports/deblais/reproduction/clouds`](https://github.com/keckj/deblais/tree/main/reports/deblais/reproduction/clouds). `python reports/benchmarks-1.2.1/refresh_clouds.py` rebuilds the CSV, the tables and the figure from these records, and `python reports/benchmarks-1.2.1/figures.py --series clouds` redraws the figure from the CSV.
 

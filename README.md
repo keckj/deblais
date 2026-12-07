@@ -260,7 +260,7 @@ The default relative tolerance is `1e-9`. [Certificate diagnostics](https://keck
 
 ## Performance
 
-The figure compares deblais 1.2.3 with [network_simplex](https://github.com/nbonneel/network_simplex) and with the lazy exact solver of [POT](https://pythonot.github.io) 0.9.7 on the same planar clouds with random masses, on dual-socket AMD EPYC 9655 nodes. The three solvers return the same optimal cost. The table gives the median time of three seeds on two independent clouds. network_simplex is timed on its simplex alone, without the set-up of its dense costs. At 100,000 points per cloud it peaked at 170 GB of memory, POT at 2.65 GB and deblais at 155 MB on one thread. [Per-call timings](docs/data/comparison-1.2.3.csv) · [Protocol](https://keckj.github.io/deblais/performance/#against-network_simplex-and-pot)
+The figure compares deblais 1.2.3 with [network_simplex](https://github.com/nbonneel/network_simplex) and with the lazy exact solver of [POT](https://pythonot.github.io) 0.9.7 on the same planar clouds with random masses, on dual-socket AMD EPYC 9655 nodes. The three solvers return the same optimal cost. The table gives the median time of three seeds on two independent clouds. network_simplex is timed on its simplex alone, without the set-up of its dense costs. At 100,000 points per cloud it peaked at 170 GB of memory, POT at 2.65 GB and deblais at 150 MB on one thread. [Per-call timings](docs/data/comparison-1.2.3.csv) · [Protocol](https://keckj.github.io/deblais/performance/#against-network_simplex-and-pot)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/comparison-dark.png">

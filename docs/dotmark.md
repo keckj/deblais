@@ -107,7 +107,7 @@ The tradeoff chart places each solver at its median relative error and median ti
 
 ## GPU solvers
 
-HALO and HOT were measured in an earlier campaign on an NVIDIA GeForce RTX 5090. They were scheduled on 98 pairs each, but returned only the cases below. Their wall times include plan recovery and are not comparable with the CPU nodes above. Errors use the same deblais references.
+HALO and HOT were measured in an earlier campaign on an NVIDIA GeForce RTX 5090. They were scheduled on 98 pairs each; only the cases below were run, and the data file lists the others as pending. Their wall times include plan recovery and are not comparable with the CPU nodes above. Errors use the same deblais references.
 
 | GPU solver | Class | Side | Wall time (s) | Relative error |
 | --- | --- | --- | --- | --- |
@@ -125,7 +125,7 @@ HALO and HOT were measured in an earlier campaign on an NVIDIA GeForce RTX 5090.
 | HOT | WhiteNoise | 64 | 1.6 | 5.1e-01 |
 | HOT | WhiteNoise | 128 | 2.52 | 3.9e+00 |
 
-HOT reports its internal objective in squared-pixel units. Dividing by n² converts it to the benchmark grid units. The relative error above uses the cost measured from the returned coupling. Up to side 128, HOT uses its dense recovery. At 256 and 512, sparse ordered gluing reconstructs the plan from its two reduced flow arrays.
+HOT reports its internal objective in squared-pixel units. Dividing by n² converts it to the benchmark grid units. The relative error above uses the cost measured from the returned coupling. All the HOT cases above, at sides 32 to 128, use its dense recovery.
 
 ## Data
 
