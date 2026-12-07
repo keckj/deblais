@@ -1,7 +1,7 @@
 """Redraw the deblais 1.2 benchmark figures from the published CSV files.
 
-The size sweep of the point clouds measured deblais 1.2.1. The comparison with
-network_simplex and POT and the DOTmark series measured deblais 1.2.3.
+The size sweep of the point clouds, the comparison with network_simplex and
+POT and the DOTmark series measured deblais 1.2.3.
 """
 
 import argparse
@@ -528,7 +528,7 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     if args.series in ("all", "clouds"):
-        data = pd.read_csv(args.data / "point-clouds-1.2.1.csv", float_precision="round_trip")
+        data = pd.read_csv(args.data / "point-clouds-1.2.3.csv", float_precision="round_trip")
         render_clouds(data, args.output)
     if args.series in ("all", "comparison"):
         data = pd.read_csv(args.data / "comparison-1.2.3.csv", float_precision="round_trip")

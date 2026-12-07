@@ -1,8 +1,8 @@
 # Performance
 
-The comparison with network_simplex and POT measured deblais 1.2.3 on 42 planar instances: 294 calls, each of which returned an optimal plan. [Per-call data](data/comparison-1.2.3.csv)
+The comparison with network_simplex and POT measured deblais 1.2.3 on 42 planar instances: 294 timed calls and 84 more deblais calls for its peak memory, each of which returned an optimal plan. [Per-call data](data/comparison-1.2.3.csv)
 
-The deblais 1.2.1 campaign measured 299 size-sweep timings and 31 deblais timings on the test case of network_simplex, up to 100 million points per cloud. Every completed deblais run reported an optimal plan. The December CSV also records the solver statuses from a separate rerun of network_simplex. [Per-run data](data/point-clouds-1.2.1.csv)
+The deblais 1.2.3 campaign measured 299 size-sweep timings and 32 deblais timings on the test case of network_simplex, up to 100 million points per cloud. Every completed deblais run reported an optimal plan. One call was stopped at 100 million points, after 30 hours: the 4D integer masses case of the size sweep. The CSV also records the 14 calls of network_simplex on this test case, each with the status that it reported, and the peak resident memory of every call. [Per-run data](data/point-clouds-1.2.3.csv)
 
 !!! warning "The geometry of the clouds matters as much as their size"
     Unless stated otherwise, the points are drawn uniformly in a cube: the
@@ -49,8 +49,8 @@ seeds. On every instance the costs of the three solvers agree to within
 | 2,000 | 0.206 s | 0.299 s | 0.653 s | 0.0353 s | 0.0356 s |
 | 5,000 | 1.28 s | 1.19 s | 3.87 s | 0.101 s | 0.0558 s |
 | 10,000 | 5.99 s | 4.64 s | 17.6 s | 0.227 s | 0.0885 s |
-| 20,000 | 26.6 s | 21.1 s | 75 s | 0.493 s | 0.154 s |
-| 50,000 | 237 s | 187 s | 555 s | 1.5 s | 0.344 s |
+| 20,000 | 26.6 s | 21.1 s | 75.0 s | 0.493 s | 0.154 s |
+| 50,000 | 237 s | 187 s | 555 s | 1.50 s | 0.344 s |
 | 100,000 | 1,298 s | 770 s | 2,500 s | 3.25 s | 0.662 s |
 
 At 100,000 points per cloud on one thread, network_simplex took 399 times as
@@ -79,7 +79,7 @@ Between 20,000 and 100,000 points the time of network_simplex grows as
 
 The deblais columns of both tables come from the jobs that ran
 network_simplex. The jobs that ran POT measured deblais again: from 10,000
-points per cloud its medians differ by at most 4.5%.
+points per cloud its medians differ by at most 5%.
 
 ### Peak memory
 
@@ -89,15 +89,25 @@ uses linear memory. The table gives the largest peak resident memory of the
 process over the calls at each size. The POT process includes the Python
 interpreter and NumPy.
 
+The deblais peaks come from a separate pass on the same instances, in which
+a small launcher starts the program. Linux carries the peak resident memory
+of a process across `exec`: started by the Python driver of a timed
+campaign, a program reports at least what that driver held, about 16 MB. In
+the data file the rows of the campaign `memory` hold these peaks, and the
+deblais rows of the two timed campaigns leave `peak_memory_mb` empty. The
+kernel of these nodes folds its count of resident pages by batches of
+1.6 MB on each processor, and the smallest deblais peaks are low by a few
+megabytes.
+
 | Points per cloud | network_simplex | POT lazy | deblais 1.2.3, 1 thread | deblais 1.2.3, 16 threads |
 | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 18.9 MB | 96.6 MB | 15.8 MB | 15.8 MB |
-| 2,000 | 70.1 MB | 98.2 MB | 15.8 MB | 15.8 MB |
-| 5,000 | 428 MB | 105 MB | 15.8 MB | 23.3 MB |
-| 10,000 | 1.7 GB | 127 MB | 23.3 MB | 41.3 MB |
-| 20,000 | 6.81 GB | 207 MB | 35.7 MB | 83.7 MB |
-| 50,000 | 42.5 GB | 748 MB | 81.8 MB | 210 MB |
-| 100,000 | 170 GB | 2.65 GB | 154 MB | 340 MB |
+| 1,000 | 18.9 MB | 96.6 MB | 4.80 MB | 6.38 MB |
+| 2,000 | 70.1 MB | 98.2 MB | 7.96 MB | 7.95 MB |
+| 5,000 | 428 MB | 105 MB | 13.6 MB | 25.0 MB |
+| 10,000 | 1.70 GB | 127 MB | 23.0 MB | 39.1 MB |
+| 20,000 | 6.81 GB | 207 MB | 33.9 MB | 85.1 MB |
+| 50,000 | 42.5 GB | 748 MB | 81.4 MB | 210 MB |
+| 100,000 | 170 GB | 2.65 GB | 155 MB | 335 MB |
 
 By default POT stops after 100,000 pivots. With that limit, on the first
 instance of each family, it returned before optimality at every size from
@@ -107,17 +117,17 @@ the optimal one. The timed calls raise the limit with `max_iter`.
 ### Larger sizes
 
 At one million points per cloud network_simplex would need 17 TB for its
-pairs and POT 250 GB for its states. deblais 1.2.1 ran the test case of the
+pairs and POT 250 GB for its states. deblais 1.2.3 ran the test case of the
 `main.cpp` of network_simplex up to 100 million points per cloud on the same
 node model: \(n\) points drawn in \([0, 100]^2\) after `srand(0)`, the same
 points as sources and targets, random masses.
 
-| Points per cloud | deblais 1.2.1, 1 thread | deblais 1.2.1, 16 threads |
+| Points per cloud | deblais 1.2.3, 1 thread | deblais 1.2.3, 16 threads |
 | ---: | ---: | ---: |
-| 1,000,000 | 89.7 s | 48.8 s |
-| 10,000,000 | 1,198 s | 631 s |
-| 50,000,000 | 2.71 h | 1.10 h |
-| 100,000,000 | — | 4.12 h |
+| 1,000,000 | 89.2 s | 49.2 s |
+| 10,000,000 | 1,192 s | 640 s |
+| 50,000,000 | 2.70 h | 1.15 h |
+| 100,000,000 | 27.62 h | 4.24 h |
 
 The CSV of that campaign also records a run of network_simplex on this test
 case up to 100,000 points. It reported `INFEASIBLE` at 2,000, 10,000, 50,000
@@ -125,7 +135,7 @@ and 100,000 points on both thread counts. The test case normalizes the two
 mass vectors separately, which can leave unequal totals in binary64, and
 network_simplex tests the remaining artificial flow against zero. The
 instances of the comparison above have equal totals for that reason.
-[Per-run data](data/point-clouds-1.2.1.csv)
+[Per-run data](data/point-clouds-1.2.3.csv)
 
 ## Nonuniform integer masses
 
@@ -167,24 +177,26 @@ Each exponent is the slope of log wall time against log point count for one fami
 | Dimension | Assignment exponent | Integer masses exponent | Real masses exponent |
 | --- | ---: | ---: | ---: |
 | 1 | 1.09 | 1.12 | 1.06 |
-| 2 | 1.59 | 1.30 | 1.26 |
-| 3 | 1.40 | 1.25 | 1.21 |
-| 4 | 1.46 | 1.07 | 1.21 |
+| 2 | 1.58 | 1.32 | 1.26 |
+| 3 | 1.38 | 1.26 | 1.19 |
+| 4 | 1.45 | 1.08 | 1.20 |
 
 | Points per cloud | Masses | 1D | 2D | 3D | 4D |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 100,000 | Assignment | 0.0241 s | 0.796 s | 0.679 s | 0.88 s |
-| 100,000 | Integer masses | 0.0353 s | 0.684 s | 1.59 s | 5.04 s |
-| 100,000 | Real masses | 0.176 s | 0.709 s | 1.62 s | 4.92 s |
-| 1,000,000 | Assignment | 0.214 s | 14.3 s | 9.17 s | 15.8 s |
-| 1,000,000 | Integer masses | 0.384 s | 9.21 s | 12.9 s | 53.7 s |
-| 1,000,000 | Real masses | 1.85 s | 23.9 s | 12.3 s | 47.2 s |
-| 10,000,000 | Assignment | 3.18 s | 7.95 min | 117 s | 4.64 min |
-| 10,000,000 | Integer masses | 5.81 s | 106 s | 2.35 min | 8.27 min |
-| 10,000,000 | Real masses | 23.3 s | 5.07 min | 2.74 min | 6.84 min |
-| 100,000,000 | Assignment | 38.7 s | 21.56 h | 5.13 h | 6.90 h |
-| 100,000,000 | Integer masses | 69.1 s | 3.30 h | 6.23 h | — |
-| 100,000,000 | Real masses | 4.26 min | 1.05 h | 2.32 h | 13.41 h |
+| 100,000 | Assignment | 0.0229 s | 0.815 s | 0.655 s | 0.923 s |
+| 100,000 | Integer masses | 0.0349 s | 0.681 s | 1.71 s | 5.27 s |
+| 100,000 | Real masses | 0.177 s | 0.735 s | 1.72 s | 5.61 s |
+| 1,000,000 | Assignment | 0.223 s | 14.2 s | 8.77 s | 14.6 s |
+| 1,000,000 | Integer masses | 0.372 s | 9.44 s | 13.6 s | 59.2 s |
+| 1,000,000 | Real masses | 1.83 s | 24.2 s | 13.2 s | 52.8 s |
+| 10,000,000 | Assignment | 3.16 s | 6.81 min | 114 s | 5.93 min |
+| 10,000,000 | Integer masses | 5.80 s | 110 s | 2.48 min | 9.39 min |
+| 10,000,000 | Real masses | 23.2 s | 5.13 min | 2.00 min | 7.64 min |
+| 100,000,000 | Assignment | 38.7 s | 17.43 h | 4.10 h | 7.20 h |
+| 100,000,000 | Integer masses | 68.9 s | 3.69 h | 7.13 h | > 30 h |
+| 100,000,000 | Real masses | 4.26 min | 1.08 h | 2.27 h | 14.74 h |
+
+At 100 million points per cloud, the peak resident memory of the size-sweep calls that returned in dimensions 2 to 4 ranged from 181 GB to 244 GB.
 
 <figure markdown>
 ![Time against the number of points, one panel per dimension](perf/size-grid-light.png#only-light)
@@ -194,9 +206,9 @@ Each exponent is the slope of log wall time against log point count for one fami
 
 ## Protocol
 
-The size sweep of December 2026 used the deblais 1.2.1 headers, GCC 14.2.0 and `-O3 -march=native -fopenmp` on four dual-socket AMD EPYC 9655 nodes (192 physical cores each). Jobs 1838619 to 1838622 ran it in automatic mode with `OMP_PLACES=cores` and `OMP_PROC_BIND=spread`. Each instance has equally many source and target points, drawn independently in the unit cube.
+The size sweep of December 2026 used the deblais 1.2.3 headers, GCC 14.2.0 and `-O3 -march=native -fopenmp` on six dual-socket AMD EPYC 9655 nodes (192 physical cores each). Jobs 1951283 to 1951288 ran it in automatic mode with `OMP_PLACES=cores` and `OMP_PROC_BIND=spread`, and stopped a call that had not returned after 30 hours. Each instance has equally many source and target points, drawn independently in the unit cube.
 
-For the size sweep, each marker uses all three seeds through 300,000 points, both seeds at one and three million, and one seed above three million. Times cover the entire solve, including preprocessing and the terminal optimality checks. The runs on the test case of network_simplex use seed 0. To redraw the size sweep from its CSV, run `python reports/benchmarks-1.2.1/figures.py --series clouds` at the repository root.
+For the size sweep, each marker uses all three seeds through 300,000 points, both seeds at one and three million, and one seed above three million. Times cover the entire solve, including preprocessing and the terminal optimality checks. The runs on the test case of network_simplex use seed 0, with `OMP_PROC_BIND=close` on 16 threads. The programs, the job script and the raw records are in [`reports/deblais/reproduction/clouds`](https://github.com/keckj/deblais/tree/main/reports/deblais/reproduction/clouds). `python reports/benchmarks-1.2.1/refresh_clouds.py` rebuilds the CSV, the tables and the figure from these records, and `python reports/benchmarks-1.2.1/figures.py --series clouds` redraws the figure from the CSV.
 
 The comparison with network_simplex and POT used the deblais 1.2.3 headers with the same compiler and flags, in jobs 1949738 to 1949741 and 1950905 to 1950910 on the same node model. Sixteen-thread calls set `OMP_PLACES=cores` and `OMP_PROC_BIND=close`. Each call was made once. The programs, the job scripts and the raw records are in [`reports/deblais/reproduction/bonneel`](https://github.com/keckj/deblais/tree/main/reports/deblais/reproduction/bonneel) and [`reports/deblais/reproduction/pot`](https://github.com/keckj/deblais/tree/main/reports/deblais/reproduction/pot). `python reports/benchmarks-1.2.1/refresh_comparison.py` rebuilds the CSV, the tables and the figure from these records.
 
@@ -223,7 +235,7 @@ Many integer partial sums tie, so the simplex can pivot without moving
 mass. The perturbed simplex reduces these degenerate pivots. Assignments
 use an auction on the multiscale levels. [Integer and real flows](concepts.md#integer-and-real-flows)
 
-The [cross-dimensional table](#in-short) gives median wall times for the three mass families. In 2D at one million points, the integer case took 9.21 s, assignment 14.3 s and the real-mass case 23.9 s.
+The [cross-dimensional table](#in-short) gives median wall times for the three mass families. In 2D at one million points, the integer case took 9.44 s, assignment 14.2 s and the real-mass case 24.2 s.
 
 ## Dimension
 
@@ -248,9 +260,9 @@ linear pass. There is no simplex, and the masses only change the linear pass.
 
 | Points per cloud | Assignment | Integer masses | Real masses |
 | --- | ---: | ---: | ---: |
-| 1,000,000 | 0.214 s | 0.384 s | 1.85 s |
-| 10,000,000 | 3.18 s | 5.81 s | 23.3 s |
-| 100,000,000 | 38.7 s | 69.1 s | 4.26 min |
+| 1,000,000 | 0.223 s | 0.372 s | 1.83 s |
+| 10,000,000 | 3.16 s | 5.80 s | 23.2 s |
+| 100,000,000 | 38.7 s | 68.9 s | 4.26 min |
 
 Wall times on 192 cores, using the same seeds as the other dimensions.
 

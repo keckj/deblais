@@ -6,7 +6,8 @@ Run at the repository root:
 
 The records are the two campaigns of reports/deblais/reproduction: bonneel
 (network_simplex and deblais, one and sixteen threads) and pot (the lazy
-exact solver of POT on one thread, and deblais again). Both ran on the same 42
+exact solver of POT on one thread, and deblais again), and its memory pass
+(deblais once more, for its peak resident memory). All ran on the same 42
 instances, each call alone on a dual-socket AMD EPYC 9655 node. The published
 file names the hardware, never the hosts.
 """
@@ -32,6 +33,7 @@ SEEDS = [0, 1, 2]
 CAMPAIGNS = {
     "bonneel": ("network_simplex", [("bonneel", "network_simplex", (1, 16)), ("deblais", "deblais", (1, 16))]),
     "pot": ("pot", [("pot", "pot_lazy", (1,)), ("deblais", "deblais", (1, 16))]),
+    "memory": ("memory", [("deblais", "deblais", (1, 16))]),
 }
 FIELDS = [
     "campaign", "solver", "method", "hardware", "family", "n", "seed", "instance",
@@ -82,6 +84,13 @@ def rows():
                 raise ValueError(f"{directory}: unexpected record for {kind} {family} {n} {seed} {threads}")
             if kind == "deblais" and f"deblais version={VERSION} " not in r["output"]:
                 raise ValueError(f"{directory}: a deblais call did not run {VERSION}")
+            if campaign == "memory" and r["floor_maxrss_kb"] != 0:
+                raise ValueError(f"{directory}: the launcher adds {r['floor_maxrss_kb']} KiB to a peak")
+            # Linux carries the peak resident memory of a process across exec. The
+            # drivers of the two timing campaigns started deblais themselves, so its
+            # calls there never report less than the driver held: the pass whose
+            # launcher starts the program gives its peaks.
+            own_peak = kind != "deblais" or campaign == "memory"
             if kind == "pot":
                 solver = f"POT {r['pot']} lazy"
                 software = f"POT {r['pot']}, CPython {r['python']}, NumPy {r['numpy']}, SciPy {r['scipy']}"
@@ -104,7 +113,7 @@ def rows():
                     "seconds": r["seconds"],
                     "setup_seconds": r.get("setup_seconds", ""),
                     # Peak resident memory of the process, in units of 10^6 bytes.
-                    "peak_memory_mb": r["maxrss_kb"] * 1024 / 1e6,
+                    "peak_memory_mb": r["maxrss_kb"] * 1024 / 1e6 if own_peak else "",
                     "cost": r["cost"],
                     "job": r["job"],
                     "software": software,
@@ -126,12 +135,17 @@ def check(data):
     return worst
 
 
+def three(value):
+    """Three significant digits, with their zeros."""
+    return f"{value:,.0f}" if value >= 999.5 else format(value, "#.3g").rstrip(".")
+
+
 def seconds(value):
-    return f"{value:,.0f} s" if value >= 1000 else f"{value:.3g} s"
+    return f"{three(value)} s"
 
 
 def memory(megabytes):
-    return f"{megabytes / 1000:.3g} GB" if megabytes >= 1000 else f"{megabytes:.3g} MB"
+    return f"{three(megabytes / 1000)} GB" if megabytes >= 999.5 else f"{three(megabytes)} MB"
 
 
 def edit(text, pattern, repl):
@@ -151,7 +165,9 @@ def update_table(text, header, rows, heading=None):
 
 def peak(data, method, threads, n):
     """Largest peak resident memory over the calls of a method at one size, in MB."""
-    kept = comparison_rows(data)
+    kept = data[data.peak_memory_mb.notna()]
+    if set(kept[kept.method.eq("deblais")].campaign) != {"memory"}:
+        raise ValueError("The peaks of deblais are those of the memory pass")
     return kept[kept.method.eq(method) & kept.threads.isin(threads) & kept.n.eq(n)].peak_memory_mb.max()
 
 

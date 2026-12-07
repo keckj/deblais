@@ -17,7 +17,7 @@ SciPy sparse matrices or PyTorch tensors.
 The geometric solver is a network simplex that computes distances on demand, started by
 a multiscale scheme and by parallel sweeps of a domain decomposition. It
 uses linear memory. On two AMD EPYC 9655, a million points per cloud in the plane took
-9.21 s with random integer masses, 14.3 s for assignment and 23.9 s with
+9.44 s with random integer masses, 14.2 s for assignment and 24.2 s with
 random real masses on 192 cores.
 
 deblais is the twin of [remblais](https://github.com/keckj/remblais), which
@@ -260,7 +260,7 @@ The default relative tolerance is `1e-9`. [Certificate diagnostics](https://keck
 
 ## Performance
 
-The figure compares deblais 1.2.3 with [network_simplex](https://github.com/nbonneel/network_simplex) and with the lazy exact solver of [POT](https://pythonot.github.io) 0.9.7 on the same planar clouds with random masses, on dual-socket AMD EPYC 9655 nodes. The three solvers return the same optimal cost. The table gives the median time of three seeds on two independent clouds. network_simplex is timed on its simplex alone, without the set-up of its dense costs. At 100,000 points per cloud it peaked at 170 GB of memory, POT at 2.65 GB and deblais at 154 MB on one thread. [Per-call timings](docs/data/comparison-1.2.3.csv) · [Protocol](https://keckj.github.io/deblais/performance/#against-network_simplex-and-pot)
+The figure compares deblais 1.2.3 with [network_simplex](https://github.com/nbonneel/network_simplex) and with the lazy exact solver of [POT](https://pythonot.github.io) 0.9.7 on the same planar clouds with random masses, on dual-socket AMD EPYC 9655 nodes. The three solvers return the same optimal cost. The table gives the median time of three seeds on two independent clouds. network_simplex is timed on its simplex alone, without the set-up of its dense costs. At 100,000 points per cloud it peaked at 170 GB of memory, POT at 2.65 GB and deblais at 155 MB on one thread. [Per-call timings](docs/data/comparison-1.2.3.csv) · [Protocol](https://keckj.github.io/deblais/performance/#against-network_simplex-and-pot)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/comparison-dark.png">
@@ -273,27 +273,27 @@ The figure compares deblais 1.2.3 with [network_simplex](https://github.com/nbon
 | 10,000 | 5.99 s | 4.64 s | 17.6 s | 0.227 s | 0.0885 s |
 | 100,000 | 1,298 s | 770 s | 2,500 s | 3.25 s | 0.662 s |
 
-At one million points per cloud network_simplex would need 17 TB of memory. deblais 1.2.1 ran its test case, with the same points on both sides, up to 100 million points per cloud. At 100 million, deblais took 4.12 h on 16 threads. [deblais 1.2.1 timings](docs/data/point-clouds-1.2.1.csv)
+At one million points per cloud network_simplex would need 17 TB of memory. deblais 1.2.3 ran its test case, with the same points on both sides, up to 100 million points per cloud. At 100 million, deblais took 27.62 h on one thread and 4.24 h on 16 threads. [deblais 1.2.3 timings](docs/data/point-clouds-1.2.3.csv)
 
-| Points per cloud | deblais 1.2.1, 1 thread | deblais 1.2.1, 16 threads |
+| Points per cloud | deblais 1.2.3, 1 thread | deblais 1.2.3, 16 threads |
 | ---: | ---: | ---: |
-| 1,000,000 | 89.7 s | 48.8 s |
-| 10,000,000 | 1,198 s | 631 s |
-| 50,000,000 | 2.71 h | 1.10 h |
-| 100,000,000 | — | 4.12 h |
+| 1,000,000 | 89.2 s | 49.2 s |
+| 10,000,000 | 1,192 s | 640 s |
+| 50,000,000 | 2.70 h | 1.15 h |
+| 100,000,000 | 27.62 h | 4.24 h |
 
-The four panels below show the deblais 1.2.1 campaign. Each run uses two independent clouds drawn uniformly in the unit cube, with 192 pinned cores. Purple denotes balanced integer masses. Each point shows the median across the scheduled seeds. At 100 million points there is one seed per case.
+The four panels below show the deblais 1.2.3 campaign. Each run uses two independent clouds drawn uniformly in the unit cube, with 192 pinned cores. Purple denotes balanced integer masses. Each point shows the median across the scheduled seeds. At 100 million points there is one seed per case. A call that had not returned after 30 hours was stopped.
 
 | Points per cloud | Masses | 1D | 2D | 3D | 4D |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 1,000,000 | Assignment | 0.214 s | 14.3 s | 9.17 s | 15.8 s |
-| 1,000,000 | Integer masses | 0.384 s | 9.21 s | 12.9 s | 53.7 s |
-| 1,000,000 | Real masses | 1.85 s | 23.9 s | 12.3 s | 47.2 s |
-| 100,000,000 | Assignment | 38.7 s | 21.56 h | 5.13 h | 6.90 h |
-| 100,000,000 | Integer masses | 69.1 s | 3.30 h | 6.23 h | — |
-| 100,000,000 | Real masses | 4.26 min | 1.05 h | 2.32 h | 13.41 h |
+| 1,000,000 | Assignment | 0.223 s | 14.2 s | 8.77 s | 14.6 s |
+| 1,000,000 | Integer masses | 0.372 s | 9.44 s | 13.6 s | 59.2 s |
+| 1,000,000 | Real masses | 1.83 s | 24.2 s | 13.2 s | 52.8 s |
+| 100,000,000 | Assignment | 38.7 s | 17.43 h | 4.10 h | 7.20 h |
+| 100,000,000 | Integer masses | 68.9 s | 3.69 h | 7.13 h | > 30 h |
+| 100,000,000 | Real masses | 4.26 min | 1.08 h | 2.27 h | 14.74 h |
 
-[Per-run timings, solver statuses and cluster jobs](docs/data/point-clouds-1.2.1.csv)
+[Per-run timings, solver statuses, peak memory and cluster jobs](docs/data/point-clouds-1.2.3.csv)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/size-grid-dark.png">
@@ -302,7 +302,7 @@ The four panels below show the deblais 1.2.1 campaign. Each run uses two indepen
 
 ### How does runtime scale in dimensions 1 to 4?
 
-Fitting wall time against point count from 100,000 points per cloud gives exponents from 1.06 to 1.59 across the 12 dimension and mass combinations. Each fit ends at its largest completed size, either 30 million or 100 million points.
+Fitting wall time against point count from 100,000 points per cloud gives exponents from 1.06 to 1.58 across the 12 dimension and mass combinations. Each fit ends at its largest completed size, either 30 million or 100 million points.
 
 On the line, deblais sorts both clouds and matches their masses in order.
 In higher dimensions, the simplex refines a plan from coarser scales, so
