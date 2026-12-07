@@ -129,7 +129,7 @@
     "r_transport": "R 4.4.3, transport 0.15-4"
   },
   "matryoshka_512_default_build": {
-    "note": "Side 512 with the upstream default MYEPS 1.0e-9, run in earlier jobs on nodes of the same model; dotmark_solvers.jsonl holds the build prescribed for that side (MYEPS 1.0e-12).",
+    "note": "Side 512 with the upstream default MYEPS 1.0e-9, run in separate jobs on nodes of the same model; dotmark_solvers.jsonl holds the build prescribed for that side (MYEPS 1.0e-12).",
     "records": [
       {
         "class": "CauchyDensity",

@@ -66,7 +66,7 @@ allowed=len(os.sched_getaffinity(0))
 if allowed<192: raise RuntimeError(f'whole node expected, affinity allows only {allowed} CPUs')
 memory_bytes = os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
 # Two float64 costs, two int32 endpoints and one byte of state per dense arc:
-# the reference is run up to 100,000 sites, which fits the 768 GB nodes.
+# the reference is run up to 100,000 sites, which fits the 810 GB nodes.
 reference_limit = 100_000
 # A call that has not returned after this time is stopped and recorded as such.
 LIMIT = 30 * 3600

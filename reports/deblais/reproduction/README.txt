@@ -66,14 +66,13 @@ files (clouds, bonneel, pot and memory).
   each call alone on a whole node with two AMD EPYC 9655 processors. The
   rows of deblais have the fields of bonneel/measurements.jsonl, with the
   same floor under maxrss_kb (17,036 KiB at least, in 30 rows); the rows of
-  POT are above it. For POT,
-  seconds is the complete solve_sample call; cost is the value that POT
-  reports and plan_cost the cost recomputed from the plan it returns;
-  support, negative_flows and marginal_error describe that plan;
-  baseline_maxrss_kb is the peak resident memory of the process just
-  before the call and maxrss_kb just after it, in KiB; pot, numpy, scipy
-  and python are the versions that the process reports, and cpus_bound the
-  CPU it was bound to. All 126 calls reported optimal status.
+  POT are above it. For POT, seconds is the complete solve_sample call; cost
+  is the value that POT reports and plan_cost the cost recomputed from the
+  plan it returns; support, negative_flows and marginal_error describe that
+  plan; baseline_maxrss_kb is the peak resident memory of the process just
+  before the call and maxrss_kb just after it, in KiB; pot, numpy, scipy and
+  python are the versions that the process reports, and cpus_bound the CPU
+  it was bound to. All 126 calls reported optimal status.
 - memory/measurements.jsonl: the 84 calls of the memory pass: deblais 1.2.3
   again on the 42 instances, on one thread and on sixteen, each started by
   the launcher memory/peak.c, in one job on a whole node of the same model.
@@ -117,12 +116,11 @@ files (clouds, bonneel, pot and memory).
   (GridOT, MatryoshkaIIO, Bonneel's network simplex, R shielding, BSP-OT):
   450 pairs at side 32 and pair 1001-1002 of each class at sides 64 to 512,
   at both allocations. They ran in the same jobs as the deblais calls, one
-  job per DOTmark class: for each pair and side, each program was
-  scheduled on one core and then on sixteen, beginning with deblais, on the
-  same node.
+  job per DOTmark class: for each pair and side, each program was scheduled
+  on one core and then on sixteen, beginning with deblais, on the same node.
   MatryoshkaIIO uses its default build (MYEPS 1e-9) up to side 256 and a
   second build with MYEPS 1e-12 at side 512, as its instructions prescribe;
-  failures of the default build at side 512, from earlier jobs on nodes of
+  failures of the default build at side 512, from separate jobs on nodes of
   the same model, are kept in snapshot.json. Each call ran under an
   address-space limit of 90% of the node memory and a 3,600 s limit on the
   Python process that launches the program and checks its plan. Every
@@ -139,14 +137,16 @@ files (clouds, bonneel, pot and memory).
   campaign directory, on the network file system (*_side32_home), or in
   /tmp, in node memory (*_side32_tmp). A control job ran it on 5 December
   2026, after the campaign, on node-c52, a whole node of the same model that
-  ran no job of the DOTmark campaign (dotmark-cpu/overhead.py). overhead.py reported the
-  campaign directory on an nfs4 file system and /tmp on a tmpfs file system;
-  its log is not part of the supplement.
+  ran no job of the DOTmark campaign (dotmark-cpu/overhead.py). overhead.py
+  reported the campaign directory on an nfs4 file system and /tmp on a tmpfs
+  file system; its log is not part of the supplement.
 - dotmark_gpu.csv: 13 completed GPU observations of HALO and HOT, from the
   GPU manifest of the repository documentation. The paper uses the
   WhiteNoise 1001-1002 subset. Cost discrepancies are recomputed against the
   matching CPU result of dotmark_cpu.jsonl, with no inherited reference
-  value.
+  value. The campaign_id column is the identifier of that manifest, a
+  repository revision followed by a digest; HALO and HOT do not call the
+  library, so these observations do not depend on its release.
 - clouds/measurements.jsonl: the 346 calls of the point-cloud campaign of
   release 1.2.3, each alone on a whole node with two AMD EPYC 9655
   processors: 300 independent-cloud calls in dimensions 1-4 on 192 threads,
@@ -157,16 +157,18 @@ files (clouds, bonneel, pot and memory).
   (limit_seconds) and reads its peak resident memory. A call stopped at the
   limit has the status timeout, a null returncode, and neither seconds nor
   cost. One call ended that way, at 100 million sites: the 4D integer-mass
-  independent clouds. seconds is the solver's own timer; wall is the elapsed
-  time of the whole process, which also generates its input. maxrss_kb is
-  the peak of the program alone in KiB, and floor_maxrss_kb the peak that
-  the launcher reads for an empty program: 0 KiB, because the kernel of
-  these nodes counts resident pages by batches (see
-  memory/measurements.jsonl). revision, library and headers_sha256 identify
-  the headers: package.py checks that digest against include/ at the root of
-  the supplement. The paper's dimensional study uses the 225 independent-
-  cloud calls in 2D-4D. The 1D data are preserved but not pooled with the
-  geometric solver.
+  independent clouds. seconds is the solver's own timer in the
+  independent-cloud calls, the clock of the program around the solve in the
+  shared-site calls of deblais, and the reference's own timer in its calls;
+  wall is the elapsed time of the whole process, which also generates its
+  input. maxrss_kb is the peak of the program alone in KiB, and
+  floor_maxrss_kb the peak that the launcher reads for an empty program:
+  0 KiB, because the kernel of these nodes counts resident pages by batches
+  (see memory/measurements.jsonl). revision, library and headers_sha256
+  identify the headers: package.py checks that digest against include/ at
+  the root of the supplement. The paper's dimensional study uses the 225
+  independent-cloud calls in 2D-4D. The 1D data are preserved but not pooled
+  with the geometric solver.
 - grid_certificate.csv, certificate_scale.csv, marginal_repair.csv and
   weighted_cell.csv: the certificate and local-cell controls (see below).
 
@@ -179,16 +181,15 @@ python3 reports/deblais/reproduction/performance.py
 This validates release provenance, unique cases, statuses, marginal and cost
 checks, complete seed sets, the point-cloud schedule of clouds/run.py and
 the complete schedules of bonneel/run.py, pot/run.py and memory/run.py with
-one instance hash per instance, the same in the three.
-performance.py, snapshot_dotmark.py and package.py check with assert
-statements and refuse to run under python -O. performance.py writes
-performance.tex, bonneel.pdf, dotmark.pdf, cpusolvers.pdf, clouds.pdf and
-memory.pdf next to article.tex. Tables and the numbers of the generated
-text are calculated from the data or checked against it, except the two
-integer totals at 100 million sites, which totals.cpp reproduces; the
-script also checks the measured numbers that the abstract and the
-introduction of article.tex state. From reports/deblais, build the paper
-twice:
+one instance hash per instance, the same in the three. performance.py,
+snapshot_dotmark.py and package.py check with assert statements and refuse
+to run under python -O. performance.py writes performance.tex, bonneel.pdf,
+dotmark.pdf, cpusolvers.pdf, clouds.pdf and memory.pdf next to article.tex.
+Tables and the numbers of the generated text are calculated from the data or
+checked against it, except the two integer totals at 100 million sites,
+which totals.cpp reproduces; the script also checks the measured numbers
+that the abstract and the introduction of article.tex state. From
+reports/deblais, build the paper twice:
 
 pdflatex -interaction=nonstopmode -halt-on-error article.tex
 pdflatex -interaction=nonstopmode -halt-on-error article.tex
@@ -278,7 +279,9 @@ gpu_campaign.py with the paths JSON and no --method: it schedules the
 missing cases, restricted to the pairs, groups, sizes and gpu_methods of the
 JSON file named by DOTMARK_SUBSET. Without that variable it schedules every
 class, pair and size for four methods, two of which need further checkouts.
-To repeat the eight observations that the paper uses, run it once with
+The paper uses neither of these two, and the reference method of
+grid_bench.py expects another release of the library. To repeat the eight
+observations that the paper uses, run it once with
 
   {"groups": ["WhiteNoise"], "pairs": [[1001, 1002]],
    "sizes": [32, 64, 128, 256, 512], "gpu_methods": ["halo"]}
@@ -467,11 +470,10 @@ directory named by the full revision that holds revision, include/,
 bench.cpp, same.cpp, peak.c and run.py, and the reference executable. It
 starts every program through the launcher peak.c, which stops a program
 after 30 hours and reads its peak resident memory (see the memory pass
-above). run.py runs the executable named
-reference-DIGEST, where DIGEST is the content of reference.id, and stops if
-its SHA-256 differs. Only when reference.id is absent does it copy
-~/ns_bench/c47/int/bench to reference-DIGEST and write its SHA-256 to
-reference.id. The supplement keeps
+above). run.py runs the executable named reference-DIGEST, where DIGEST is
+the content of reference.id, and stops if its SHA-256 differs. Only when
+reference.id is absent does it copy ~/ns_bench/c47/int/bench to
+reference-DIGEST and write its SHA-256 to reference.id. The supplement keeps
 reference.id, the SHA-256 of the executable used in the campaign. That
 executable was built from clouds/reference (bench.cpp and its headers)
 before the campaign; its build command was not recorded, so a rebuilt
@@ -479,14 +481,13 @@ executable has another hash. To use one, delete reference.id from the
 working directory and place the executable at ~/ns_bench/c47/int/bench
 before the first start; its records then carry the new digest.
 submission.json identifies the OAR jobs; each ran its calls one after the
-other, the six longest first, each on a node of its own.
-measurements.jsonl holds the files of results/, sorted by kind, dimension,
-masses, size, thread count and seed, with the host names shortened; that
-concatenation was done by hand.
-The bench and same identifiers hash the revision, the digest of the
-headers, the compiler version and the driver source. The solver timer
-excludes generation, and the logs do not retain large plans for an
-independent all-pairs certificate.
+other, the six longest first, each on a node of its own. measurements.jsonl
+holds the files of results/, sorted by kind, dimension, masses, size, thread
+count and seed, with the host names shortened; that concatenation was done
+by hand. The bench and same identifiers hash the revision, the digest of the
+headers, the compiler version and the source of the program (bench.cpp or
+same.cpp). The solver timer excludes generation, and the logs do not retain
+large plans for an independent all-pairs certificate.
 
 clouds/reference/NOTICE.txt gives the authors and licenses of the reference
 sources: network_simplex_simple.h and full_bipartitegraph.h are by Nicolas
