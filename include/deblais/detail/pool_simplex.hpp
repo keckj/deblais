@@ -792,6 +792,9 @@ namespace deblais::detail {
               const int cnt = h.cnt;
               const TreeNode &ei = _nd[i];
               const double lo_i = ei.val + _blazy[ei.blk[0]];
+              // The rounding of a potential comes from its two parts, which
+              // can be much larger than their sum after many shifts.
+              const double round_i = std::abs(ei.val) + std::abs(_blazy[ei.blk[0]]);
               const int k_i = ei.k + _bklazy[ei.blk[0]];
               double row_min = MAX;
               const uint64_t tm = h.tmask;
@@ -804,7 +807,8 @@ namespace deblais::detail {
                 const double rc = (c + (lo_i - lo_t)) + (k_i - (et.k + _bklazy[et.blk[0]])) * _big;
                 if (rc < row_min && (dyn ? !((tm >> k) & 1) : (ei.parent != t && et.parent != i))) {
                   if (rc < best) {
-                    if (own_rounding && rc >= -8 * eps * (std::abs(c) + std::abs(lo_i) + std::abs(lo_t))) {
+                    if (own_rounding &&
+                        rc >= -8 * eps * (std::abs(c) + round_i + std::abs(et.val) + std::abs(_blazy[et.blk[0]]))) {
                       // The next full pass prices this arc again, from rebuilt potentials.
                       row_min = std::min(row_min, 0.);
                       continue;
