@@ -30,6 +30,16 @@ and 75 %. Their shape follows the other shape: in the ellipse they bend into a
 chevron that points at the hollow of the crescent. The cells in grey move
 for none of the amounts, the far side of each shape.
 
+The film grows the amount by steps of 1 %, one solve each, until the
+crescent is full, and draws the plan of each step: a segment joins the
+centre of what a block of 10 × 10 cells of the ellipse ships to the centre
+of where it goes. The front of the ellipse feeds the tips of the crescent,
+and the cells that join later go further, to its far side.
+
+<video controls loop muted playsinline style="width: 100%; border-radius: 4px; background: white">
+  <source src="../examples/free-boundaries.mp4" type="video/mp4">
+</video>
+
 The multiplier `plan.potential_mass` is the squared distance of the last
 unit moved: one more unit costs that much. Its square root grows from 0.19
 at 5 % to 0.63 at 95 %, and stays above the root mean squared distance of
@@ -40,6 +50,7 @@ the whole plan, since the last units are the farthest. On a grid of
 ```bash
 python examples/free_boundaries.py
 python examples/free_boundaries.py --size 160 --steps 10
+python examples/free_boundaries.py --video free-boundaries.mp4
 ```
 
 ## Reference
