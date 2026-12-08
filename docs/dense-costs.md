@@ -40,6 +40,8 @@ optimum is unique.
 Pass `m` to choose how much mass to transport. The supplied masses become
 capacities: row sums must not exceed `a`, column sums must not exceed `b`,
 and the total shipped mass is `m`. The capacities are not normalized.
+The page [Partial transport](partial-transport.md) describes the problem,
+its potentials and its gradients for every kind of cost.
 
 ```python
 C = np.array([[0., 5.], [2., 1.]])
@@ -77,7 +79,7 @@ gradients requires `potentials=True`.
 
 Geometric partial solves share the same capacity and certificate handling.
 They also support the 1D Monge path, multiscale starts and domain decomposition.
-See the [Python API](python.md).
+See [Partial transport](partial-transport.md).
 
 ## Numeric range of unit costs
 

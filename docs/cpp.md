@@ -50,7 +50,7 @@ it; the compile time grows with it. `solve<D>` has no such limit.
 The calls are reentrant, and a solve uses its own threads: do not call
 `solve` from inside an OpenMP parallel region expecting nested speed-ups.
 
-For partial geometric transport, set `Options::transported_mass`:
+For [partial transport](partial-transport.md) between point clouds, set `Options::transported_mass`:
 
 ```cpp
 deblais::Options options;
@@ -69,7 +69,9 @@ fit the matrix solver's numeric range. All methods support partial transport.
 `Method::multiscale` keeps reservoirs separate while clustering and refining
 real points; `Method::decomposition` also solves local partial problems that
 can replace used atoms with unused ones. A partial plan chooses its atoms, so
-`auction` and `race_auction` have no effect on it.
+`auction` and `race_auction` have no effect on it. Atoms without capacity are
+left out of the solve; their potentials are completed afterwards with the
+largest feasible values.
 `flows`, `threads`, `pool`, `helpers`, `orientation` and `potentials` apply.
 `recipe` and `tune` respect the partial option. The independent `certify()`
 interface currently accepts balanced plans only; partial solves verify

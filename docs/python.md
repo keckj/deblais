@@ -18,21 +18,24 @@ such as the cost exponent, mass tolerance and thread count also take real scalar
 
 ::: deblais.solve
 
-For fixed-mass partial transport, use `solve(x, y, a, b, m=amount)`.
-The marginals are capacities, without normalization. For example,
-`m=b.sum()` fills every target when `b.sum() <= a.sum()`, leaving surplus
-source mass unused. The same option works with `solve_grid`, `wasserstein2`
-and `tune`; `recipe(..., partial=True)` predicts the partial method.
+For fixed-mass [partial transport](partial-transport.md), use
+`solve(x, y, a, b, m=amount)`. The marginals are capacities, without
+normalization. For example, `m=b.sum()` fills every target when
+`b.sum() <= a.sum()`, leaving surplus source mass unused. The same option
+works with `solve_grid`, `wasserstein2` and `tune`;
+`recipe(..., partial=True)` predicts the partial method.
 
 All methods support partial transport without a dense cost matrix or a JIT
 compiler. Automatic selection keeps the usual dimension and size thresholds:
 the 1D path uses sorted Monge pricing for convex costs; multiscale solves
 cluster the real points while keeping reservoirs separate; decomposition
 optimizes source capacities and target shares in spatial cells, including
-unused capacity. Equal-mass matchings inside a partial plan can be improved
-by auctions, also in an auction race. Global feasibility and dual checks
-still certify the resulting plan. Physical distances use the original
-coordinates throughout: the clouds are not independently centered.
+unused capacity. A partial plan chooses its atoms, so the auctions do not
+apply to it: `auction`, `reverse_bids` and `race_auction` have no effect.
+Global feasibility and dual checks certify the resulting plan. Physical
+distances use the original coordinates throughout: the clouds are not
+independently centered. Atoms without capacity are left out of the solve,
+and their potentials completed afterwards.
 Unit prices follow the [matrix solver's numeric range](dense-costs.md#numeric-range-of-unit-costs).
 PyTorch supports position, capacity and transported-mass gradients; higher
 position derivatives hold the shipments fixed.

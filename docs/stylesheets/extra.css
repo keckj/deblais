@@ -62,3 +62,18 @@
 [data-md-color-scheme="slate"] .md-typeset .grid.cards .big {
   color: var(--md-accent-fg-color);
 }
+
+/* Example cards: a thumbnail of the same shape per figure, three cards per row for a family of three */
+.md-typeset .grid.cards img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+@media screen and (min-width: 60em) {
+  .md-typeset .grid.cards.three {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}

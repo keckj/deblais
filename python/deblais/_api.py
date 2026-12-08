@@ -527,8 +527,9 @@ def solve(x, y, a=None, b=None, *, m=None, p: float = 2, method: str = "auto", t
         Zero returns an empty plan, including for all-zero capacities.
         All methods support partial transport. The line path uses ordered
         Monge pricing; multiscale and decomposition retain unused capacities
-        in reservoirs through their coarse and local problems. Auctions may
-        improve equal-mass matchings inside the partial plan.
+        in reservoirs through their coarse and local problems. The auctions
+        do not apply to a partial plan. Atoms without capacity are left out of
+        the solve and receive the largest feasible potentials afterwards.
         Unit costs must fit the matrix solver's floating-point range.
         ``flows="integer"`` requires integer capacities and integer ``m``.
         A PyTorch scalar supports a first derivative when potentials are enabled.
@@ -714,7 +715,9 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
     :param a: masses of the source cells, a NumPy array or a PyTorch tensor
         of shape ``(n_0, ..., n_{d-1})``, non negative.
     :param b: masses of the target cells, ``d`` dimensions as well. The
-        totals must agree up to ``mass_tolerance``, as in `solve`.
+        totals must agree up to ``mass_tolerance``, as in `solve`, unless
+        ``m`` prescribes the transported mass: the masses of the cells are
+        then capacities, and the empty cells are left out in the same way.
     :param spacing: distance between two cells of ``a``, a number or one per axis.
     :param origin: position of the cell of index zero of ``a``, a number or one per axis.
     :param target_spacing: spacing of ``b``, by default that of ``a``.

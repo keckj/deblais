@@ -15,7 +15,13 @@ of the corresponding [GitHub release](https://github.com/keckj/deblais/releases)
   reservoir-aware multiscale refinement and local partial decomposition.
   Auctions and auction races do not apply to partial plans.
   Recognize floating summation roundoff in requests such as `m=b.sum()`
-  without increasing any capacity.
+  without increasing any capacity. Atoms without capacity are left out of
+  the solve, and their potentials are completed afterwards.
+- Document partial transport on its own page, with three examples: cut and
+  fill with a spoil heap and a borrow pit, rigid registration with a hidden
+  part and clutter, and the tracking of particles that appear and vanish.
+  The tests compare small partial and balanced problems with POT, which
+  joins the `test` extra.
 - Add PyTorch position gradients for symbolic SymPy/Symox JIT costs and a
   `cost_grad` callback for C++ costs. Derivatives are evaluated only on the
   sparse plan's occupied arcs, support higher coordinate derivatives, and

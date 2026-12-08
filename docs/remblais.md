@@ -13,7 +13,7 @@ name the two ends of the same transport, and two twin libraries:
 | Cost functions | powers of the distance \(\lvert x - y \rvert^p\), squared Euclidean by default, symbolic or callable costs, dense or sparse prices | any cost or kernel formula |
 | Data | point clouds (geometric wheel up to 8D, JIT in higher dimensions), grids, cost matrices | point clouds in any dimension, images and volumes |
 | Interface | C++17 headers; Python for NumPy and PyTorch | Python for PyTorch, drop-in replacement of GeomLoss |
-| Unbalanced transport | no | yes |
+| Unequal masses | [partial transport](partial-transport.md): a prescribed amount moves, exactly | unbalanced transport: a penalty on the marginals |
 
 ## Which one?
 

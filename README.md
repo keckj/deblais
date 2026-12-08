@@ -33,7 +33,9 @@ divergences):
   against GridOT, MatryoshkaIIO, HALO, HOT and BSP-OT:
   <https://keckj.github.io/deblais/dotmark/>
 - More examples (morphing, color transfer, stippling, a generative network
-  trained with the exact distance): <https://keckj.github.io/deblais/examples/>
+  trained with the exact distance, and three uses of partial transport: cut
+  and fill, registration with clutter, particle tracking):
+  <https://keckj.github.io/deblais/examples/>
 
 ```python
 import deblais
@@ -65,6 +67,11 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   [Performance guide](https://keckj.github.io/deblais/performance/)
 - **Large problems.** The geometric solver uses linear memory. An explicit
   float64 cost matrix for a million points per side takes 8 TB.
+- **Partial transport.** `m=...` moves a prescribed amount of mass and
+  leaves the rest in place: unequal totals, outliers, a cut larger than the
+  fill. The plan is exact as well, and its dual gives the price of the last
+  unit of mass
+  ([Partial transport](https://keckj.github.io/deblais/partial-transport/)).
 - **Automatic.** `method="auto"` picks the algorithm from the dimension, the
   sizes and the masses. `deblais.tune` times a few solves of your clouds and
   returns the fastest options; run it once for an exponent other than 2
@@ -370,5 +377,9 @@ contains no third-party code; the algorithms it implements are credited in
 - network_simplex by Nicolas Bonneel, the implementation deblais started
   from as a baseline: <https://github.com/nbonneel/network_simplex>
 - LEMON, the graph library behind it: <https://lemon.cs.elte.hu>
+- POT, Python Optimal Transport: the reference Python library of the field,
+  with exact, entropic, partial and unbalanced solvers. deblais is measured
+  against its exact solver and tested against its exact and partial plans:
+  <https://pythonot.github.io>
 - kernox, fused GPU and CPU reductions, the engine of remblais:
   <https://github.com/keckj/kernox>
