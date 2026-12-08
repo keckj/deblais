@@ -5,7 +5,11 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
-## Unreleased
+## 1.4.0 (2026-12-08)
+
+Version 1.4.0 adds unbalanced transport with total variation penalties: each
+side may keep mass at a price, and the solver chooses the amount that moves.
+The plans are exact, as for balanced and partial transport.
 
 ### Added
 
@@ -23,13 +27,23 @@ of the corresponding [GitHub release](https://github.com/keckj/deblais/releases)
   coarse levels and the cells solve problems with the same penalty, so a
   large geometric problem is solved as fast as a partial one. See the
   page [Unbalanced transport](https://keckj.github.io/deblais/unbalanced-transport/).
-- **Examples.** The cut and fill and particle tracking examples now use
-  unbalanced transport, one solve instead of a bisection. A third one
-  dispatches drivers to ride requests, and earns 10 % more than the nearest
-  driver first. Two new examples use partial transport: rebalancing bike
-  stations overnight, with the number of bikes a crew can move, and the
-  free boundaries of Caffarelli and McCann, which part of two shapes moves
-  as the amount grows.
+
+### Examples and documentation
+
+- The cut and fill and particle tracking examples now use unbalanced
+  transport, one solve instead of a bisection. A third one dispatches
+  drivers to ride requests, and earns 10 % more than the nearest driver
+  first.
+- Two new examples use partial transport: rebalancing bike stations
+  overnight, with the number of bikes a crew can move, and the free
+  boundaries of Caffarelli and McCann, which part of two shapes moves as
+  the amount grows. A film grows the amount by steps of 1 % until the
+  second shape is full.
+- A fourth interactive demo,
+  [particles in two vortices](https://keckj.github.io/deblais/two-vortices/):
+  48 frames of 2 000 particles, linked by unbalanced transport and by the
+  closest pairs first for 33 largest displacements, with the wrong and the
+  missed links against the truth of the simulation.
 
 ### Fixed
 
