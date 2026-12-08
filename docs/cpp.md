@@ -246,7 +246,7 @@ target masses are rescaled to the total of the source masses.
 | `Orientation orientation` | `automatic` | which cloud the solver treats as the sources: `automatic` (swapped on assignment problems whose sources are concentrated, see [Automatic mode](automatic-mode.md)), `as_given`, `swapped`. The plan is always returned from `source` to `target` |
 | `int pool` | 0 | arcs kept per source by the simplex, 0: automatic |
 | `int helpers` | -1 | pricing helper threads of the simplex, < 0: automatic |
-| `int min_size` | 0 | size of the coarsest level of the multiscale start, 0: automatic (100 to 3000, a sixth of the points at most) |
+| `int min_size` | 0 | size of the coarsest level of the multiscale start, 0: automatic (100 to 3000, a sixth of the points at most, 100 for a partial or unbalanced plan) |
 
 The decomposition and simplex options are tuning knobs. The defaults are the measured best on the
 problems of the [Performance](performance.md) page; none of them changes the

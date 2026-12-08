@@ -209,3 +209,30 @@ def test_partial_grid_leaves_empty_cells_out(method):
     assert np.all((plan.f[a == 0] == 0) | (slack[a == 0].min(1) < 1e-9))
     assert np.all((plan.g[b == 0] == 0) | (slack[:, b == 0].min(0) < 1e-9))
     assert a @ plan.f + b @ plan.g + amount * plan.potential_mass == pytest.approx(plan.cost, rel=1e-10)
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+@pytest.mark.parametrize("p", [1., 2.])
+@pytest.mark.parametrize("uniform", [True, False])
+@pytest.mark.parametrize("shift", [.3, 6.])
+@pytest.mark.parametrize("mode", ["partial", "unbalanced"])
+def test_partial_geometry_potentials_between_clouds_apart(dim, p, uniform, shift, mode):
+    # Between clouds apart the potentials of the targets have a slope: the
+    # bounds of the scans that certify the plan follow it for p = 2, and the
+    # certified potentials must hold for every pair.
+    rng = np.random.default_rng(7)
+    n, m = 900, 1100
+    x, y = rng.random((n, dim)), 1.5 * rng.random((m, dim)) + np.r_[shift, [.2] * (dim - 1)]
+    a, b = (np.ones(n), np.ones(m)) if uniform else (rng.random(n) + .1, rng.random(m) + .1)
+    C = np.linalg.norm(x[:, None] - y, axis=-1)**p
+    if mode == "partial":
+        options = dict(m=.6 * min(a.sum(), b.sum()))
+    else:
+        options = dict(unbalanced=float(np.quantile(C.min(1), .7)) / 2)
+    plan = deblais.solve(x, y, a, b, p=p, method="decomposition", cell=128, min_size=100, threads=2, **options)
+    ref = deblais.solve_matrix(C, a, b, **options)
+    assert plan.status == "optimal" and ref.status == "optimal"
+    assert plan.cost == pytest.approx(ref.cost, rel=1e-11)
+    offset = plan.potential_mass if mode == "partial" else 0.
+    slack = C - plan.f[:, None] - plan.g - offset
+    assert slack.min() > -1e-9 * C.max()

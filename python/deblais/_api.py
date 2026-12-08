@@ -590,7 +590,7 @@ def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str
         default, tried by `tune`.
     :param pool: arcs kept per source by the simplex, 0: automatic (48).
     :param helpers: pricing helper threads of the simplex, < 0: automatic.
-    :param min_size: size of the coarsest level of the multiscale start, 0: automatic (100 to 3000, a sixth of the points at most).
+    :param min_size: size of the coarsest level of the multiscale start, 0: automatic (100 to 3000, a sixth of the points at most, 100 for a partial or unbalanced plan).
     :param orientation: which cloud the solver treats as the sources: ``"auto"``
         swaps the clouds of large assignment problems (same size, uniform
         masses, dimension 2 and above) when the sources are the more

@@ -39,6 +39,17 @@ of the corresponding [GitHub release](https://github.com/keckj/deblais/releases)
   each potential. This happened with aligned points at `p = 1` and a large
   unbalanced penalty.
 
+### Performance
+
+- **Partial and unbalanced plans between clouds apart.** The potentials of
+  the targets then follow the displacement, and the box bounds of the scans
+  that certify a plan said little: for `p = 2` they now follow the slope of
+  the potentials, as the centring of the clouds does for a balanced plan.
+  The coarsest level of the multiscale start has 100 points for these
+  plans, since it starts without a plan and takes many pivots across a gap.
+  Two clouds of 100 000 points, apart by more than their width, take 8 to
+  13 seconds with 8 threads instead of 15 to 30.
+
 ## 1.3.0 (2026-12-08)
 
 Version 1.3.0 adds partial transport: a prescribed amount of mass moves, and

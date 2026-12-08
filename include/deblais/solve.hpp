@@ -143,6 +143,15 @@ namespace deblais {
      * faster at 500 points, the decomposition 1.2 to 2 times at 16 000.
      */
     static constexpr std::size_t partial = 4000;
+    /**
+     * @brief The automatic Options::min_size of a partial or unbalanced plan.
+     *
+     * The coarsest level starts without a plan. Between clouds apart the
+     * simplex then takes many more pivots, 10 times at 2000 points for a
+     * gap of 16 widths: a small level keeps this cold solve short, and
+     * each finer level starts from the coarser one.
+     */
+    static constexpr int partial_min_size = 100;
 
     /**
      * @brief Threshold of Method::decomposition in a given dimension.
@@ -173,7 +182,9 @@ namespace deblais {
    *   partial plan): plain simplex;
    * - otherwise: multiscale start and domain decomposition, 2 sweeps per
    *   level, with a coarsest level of AutoThresholds::minSize() points
-   *   (from 100 to 3000, a sixth of the points at most).
+   *   (from 100 to 3000, a sixth of the points at most), or of
+   *   AutoThresholds::partial_min_size points for a partial or unbalanced
+   *   plan.
    *
    * The rule was measured for the squared Euclidean cost (Options::p = 2).
    * For other exponents tune() is the better guide. Explicit choices made in
@@ -204,7 +215,9 @@ namespace deblais {
     if (r.method == Method::decomposition) r.sweeps = options.sweeps >= 0 ? options.sweeps : 2;
     if (r.method == Method::decomposition && r.sweeps == 0) r.method = Method::multiscale;
     r.cell = options.cell > 0 ? options.cell : std::max(n1, n2) < AutoThresholds::medium ? 384 : 512;
-    r.min_size = options.min_size > 0 ? options.min_size : AutoThresholds::minSize(std::max(n1, n2));
+    r.min_size = options.min_size > 0 ? options.min_size :
+                 options.transported_mass || options.unbalanced ? AutoThresholds::partial_min_size :
+                 AutoThresholds::minSize(std::max(n1, n2));
     return r;
   }
 

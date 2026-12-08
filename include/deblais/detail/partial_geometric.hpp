@@ -106,12 +106,31 @@ namespace deblais::detail {
     }
   };
 
+  // The pairs (i, j) with c_ij - g_j <= limit, by blocks of targets. A block
+  // is skipped when a lower bound of c - g over its box exceeds the limit.
+  //
+  // Between two clouds apart, g follows the displacement: over a box its
+  // largest value says little, and neither does the smallest cost. With
+  // p = 2 the slope w of g moves to the source,
+  //
+  //   |x - y|^2 - g(y) = |x + w/2 - y|^2 - <w, x> - |w|^2/4 - (g(y) - <w, y>),
+  //
+  // for any w: the balanced solver moves each cloud to its centre of mass
+  // for this, which a partial transport cannot do, since the translation
+  // would price every atom that takes part. Here only the bounds move,
+  // and the costs that are compared stay the ones of the given points.
+  // The targets at the largest g take no part and keep the plain bound: a
+  // box is skipped by the larger of the two.
   template <int D>
   struct MatrixScan<PartialCloudCost<D>> {
     static constexpr bool pruning = true;
     using Cost = PartialCloudCost<D>;
     const Cost& cost;
     std::vector<double> leaf_g, group_g, super_g;  // largest g of each box
+    // Largest g - <w, y> of each box, and the scale of its rounding.
+    std::vector<double> leaf_t, group_t, super_t, leaf_e, group_e, super_e;
+    double w[D] = {}, quarter = 0;
+    bool tilted = false;
 
     MatrixScan(const Cost& c, int, const double* g)
         : cost(c), leaf_g(c.leaves(), 0.), group_g(c.groups(), 0.), super_g(c.supers(), 0.) {
@@ -128,15 +147,120 @@ namespace deblais::detail {
         group_g[group] = std::max(group_g[group], v);
         super_g[group / Cost::SUPER] = std::max(super_g[group / Cost::SUPER], v);
       }
+      if (c.p != 2 || !slope(g)) return;
+      tilted = true;
+      leaf_t.assign(c.leaves(), -inf);
+      group_t.assign(c.groups(), -inf);
+      super_t.assign(c.supers(), -inf);
+      leaf_e.assign(c.leaves(), 0.);
+      group_e.assign(c.groups(), 0.);
+      super_e.assign(c.supers(), 0.);
+      for (int j = 0; j < c.n2; ++j) {
+        const double v = g[j] == g[j] ? g[j] : inf;
+        double moved = v, size = std::abs(v);
+        for (int d = 0; d < D; ++d) {
+          const double term = w[d] * c.y[(std::size_t)j * D + d];
+          moved -= term;
+          size += std::abs(term);
+        }
+        if (!(size < inf)) moved = size = inf;
+        const int leaf = j / Cost::LEAF, group = leaf / Cost::GROUP, super = group / Cost::SUPER;
+        leaf_t[leaf] = std::max(leaf_t[leaf], moved);
+        group_t[group] = std::max(group_t[group], moved);
+        super_t[super] = std::max(super_t[super], moved);
+        leaf_e[leaf] = std::max(leaf_e[leaf], size);
+        group_e[group] = std::max(group_e[group], size);
+        super_e[super] = std::max(super_e[super], size);
+      }
+    }
+
+    // The least squares slope of g over the targets below its largest
+    // value. False when it explains too little of g to pay for a second
+    // bound per box.
+    bool slope(const double* g) {
+      const int m = cost.n2;
+      double top = -std::numeric_limits<double>::infinity();
+      for (int j = 0; j < m; ++j)
+        if (std::isfinite(g[j])) top = std::max(top, g[j]);
+      long double count = 0, mean_g = 0, mean_y[D] = {};
+      for (int j = 0; j < m; ++j) {
+        if (!(g[j] < top)) continue;
+        ++count;
+        mean_g += g[j];
+        for (int d = 0; d < D; ++d) mean_y[d] += cost.y[(std::size_t)j * D + d];
+      }
+      if (count < 4 * (D + 1)) return false;
+      mean_g /= count;
+      for (int d = 0; d < D; ++d) mean_y[d] /= count;
+      long double a[D][D + 1] = {}, total = 0;
+      for (int j = 0; j < m; ++j) {
+        if (!(g[j] < top)) continue;
+        long double dy[D];
+        const long double dg = g[j] - mean_g;
+        for (int d = 0; d < D; ++d) dy[d] = cost.y[(std::size_t)j * D + d] - mean_y[d];
+        for (int d = 0; d < D; ++d) {
+          for (int e = 0; e < D; ++e) a[d][e] += dy[d] * dy[e];
+          a[d][D] += dy[d] * dg;
+        }
+        total += dg * dg;
+      }
+      long double moment[D], solution[D];
+      for (int d = 0; d < D; ++d) moment[d] = a[d][D];
+      for (int d = 0; d < D; ++d) {
+        int pivot = d;
+        for (int e = d + 1; e < D; ++e)
+          if (std::abs(a[e][d]) > std::abs(a[pivot][d])) pivot = e;
+        if (!(std::abs(a[pivot][d]) > 0)) return false;
+        std::swap(a[d], a[pivot]);
+        for (int e = d + 1; e < D; ++e) {
+          const long double factor = a[e][d] / a[d][d];
+          for (int k = d; k <= D; ++k) a[e][k] -= factor * a[d][k];
+        }
+      }
+      for (int d = D - 1; d >= 0; --d) {
+        long double value = a[d][D];
+        for (int e = d + 1; e < D; ++e) value -= a[d][e] * solution[e];
+        solution[d] = value / a[d][d];
+      }
+      long double explained = 0;
+      quarter = 0;
+      for (int d = 0; d < D; ++d) {
+        w[d] = (double)solution[d];
+        if (!std::isfinite(w[d])) return false;
+        explained += solution[d] * moment[d];
+        quarter += w[d] * w[d] / 4;
+      }
+      return std::isfinite(quarter) && explained > total / 2;
     }
 
     template <class Limit, class Visit>
     void row(int i, const Limit& limit, const Visit& visit) const {
       const double inf = std::numeric_limits<double>::infinity();
+      const double eps = std::numeric_limits<double>::epsilon();
       const double* xi = cost.x + (std::size_t)i * D;
-      // lb - g rounded down: a skipped block has c - g > limit exactly.
-      const auto skip = [&](double lb, double g) {
-        return (lb - g) - 4 * std::numeric_limits<double>::epsilon() * (lb + std::abs(g)) > limit();
+      // The source moved by half the slope, and -<w, x> - |w|^2/4.
+      double moved[D] = {}, constant = -quarter, size = quarter;
+      if (tilted)
+        for (int d = 0; d < D; ++d) {
+          moved[d] = xi[d] + w[d] / 2;
+          constant -= w[d] * xi[d];
+          size += std::abs(w[d] * xi[d]);
+        }
+      // A lower bound of c - g over a box, rounded down: a skipped block
+      // has c - g > limit exactly.
+      const auto bound = [&](const double* lo, const double* hi, double g, double t, double e) {
+        const double lb = cost.lower(xi, lo, hi);
+        double value = (lb - g) - 4 * eps * (lb + std::abs(g));
+        if (!tilted || !(e < inf)) return value;
+        // The rounding of the moved source counts with the gap it enters.
+        double square = 0, slip = 0;
+        for (int d = 0; d < D; ++d) {
+          const double gap = std::max(0., std::max(lo[d] - moved[d], moved[d] - hi[d]));
+          square += gap * gap;
+          slip += gap * std::abs(moved[d]);
+        }
+        const double other = ((square + constant) - t) - 8 * (D + 4) * eps * (square + slip + size + e);
+        return other > value ? other : value;
       };
       const int S = cost.supers(), G = cost.groups(), L = cost.leaves();
       static thread_local std::vector<double> super_lb;
@@ -145,35 +269,34 @@ namespace deblais::detail {
       int first_super = 0;
       double least = inf;
       for (int s = 0; s < S; ++s) {
-        super_lb[s] = cost.lower(xi, cost.super_lo.data() + (std::size_t)s * D, cost.super_hi.data() + (std::size_t)s * D);
-        const double key = super_lb[s] - super_g[s];
-        if (key < least) { least = key; first_super = s; }
+        super_lb[s] = bound(cost.super_lo.data() + (std::size_t)s * D, cost.super_hi.data() + (std::size_t)s * D,
+                            super_g[s], tilted ? super_t[s] : 0, tilted ? super_e[s] : 0);
+        if (super_lb[s] < least) { least = super_lb[s]; first_super = s; }
       }
       const auto visitSuper = [&](int s) {
-        if (skip(super_lb[s], super_g[s])) return;
+        if (super_lb[s] > limit()) return;
         const int g0 = s * Cost::SUPER, g1 = std::min(G, g0 + Cost::SUPER);
         double group_lb[Cost::SUPER];
         int first_group = g0;
         double closest = inf;
         for (int g = g0; g < g1; ++g) {
-          group_lb[g - g0] =
-              cost.lower(xi, cost.group_lo.data() + (std::size_t)g * D, cost.group_hi.data() + (std::size_t)g * D);
-          const double key = group_lb[g - g0] - group_g[g];
-          if (key < closest) { closest = key; first_group = g; }
+          group_lb[g - g0] = bound(cost.group_lo.data() + (std::size_t)g * D, cost.group_hi.data() + (std::size_t)g * D,
+                                   group_g[g], tilted ? group_t[g] : 0, tilted ? group_e[g] : 0);
+          if (group_lb[g - g0] < closest) { closest = group_lb[g - g0]; first_group = g; }
         }
         const auto visitGroup = [&](int g) {
-          if (skip(group_lb[g - g0], group_g[g])) return;
+          if (group_lb[g - g0] > limit()) return;
           const int l0 = g * Cost::GROUP, l1 = std::min(L, l0 + Cost::GROUP);
           double lb[Cost::GROUP];
           int first_leaf = l0;
           double nearest = inf;
           for (int l = l0; l < l1; ++l) {
-            lb[l - l0] = cost.lower(xi, cost.leaf_lo.data() + (std::size_t)l * D, cost.leaf_hi.data() + (std::size_t)l * D);
-            const double key = lb[l - l0] - leaf_g[l];
-            if (key < nearest) { nearest = key; first_leaf = l; }
+            lb[l - l0] = bound(cost.leaf_lo.data() + (std::size_t)l * D, cost.leaf_hi.data() + (std::size_t)l * D,
+                               leaf_g[l], tilted ? leaf_t[l] : 0, tilted ? leaf_e[l] : 0);
+            if (lb[l - l0] < nearest) { nearest = lb[l - l0]; first_leaf = l; }
           }
           const auto visitLeaf = [&](int l) {
-            if (skip(lb[l - l0], leaf_g[l])) return;
+            if (lb[l - l0] > limit()) return;
             double block[Cost::LEAF];
             const int j0 = l * Cost::LEAF, count = std::min<int>(Cost::LEAF, cost.n2 - j0);
             cost.fill(i, j0, count, block);
