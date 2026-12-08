@@ -18,12 +18,19 @@ first, to compare both with the truth of the simulation.
 
     python examples/particle_tracking.py
     python examples/particle_tracking.py --n 5000 --frames 20
+    python examples/particle_tracking.py --frames 48 --demo docs/demo/particle-tracking
+
+The last one also writes the data of the interactive demo of the
+documentation: the links of both rules for a range of largest displacements.
 
 Needs NumPy, SciPy and Matplotlib.
 """
 
 import argparse
+import gzip
+import json
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -85,6 +92,50 @@ def score(source, target, ids, next_ids):
     return right, len(np.intersect1d(ids, next_ids))
 
 
+def write_demo(folder: Path, frames, reach: float, threads: int) -> None:
+    """The detections and the links of both rules for 33 largest displacements."""
+    reaches = reach * np.geomspace(0.25, 4, 33)
+    reaches[16] = reach
+    # Detections sorted by particle: a link then joins close indices, and compresses.
+    order = [np.argsort(ids, kind="stable") for _, ids in frames]
+    rank = [np.argsort(o) for o in order]
+    low, high = -0.01, 1.01
+    parts = [np.round((x[o] - low) / (high - low) * 65535).astype("<u2") for (x, _), o in zip(frames, order)]
+    parts += [ids[o].astype("<u4") for (_, ids), o in zip(frames, order)]
+    errors = np.zeros((2, len(reaches), 3), int)  # made, wrong, missed: transport, then greedy
+    possible, fastest, seconds = 0, 0.0, 0.0
+    for k, ((x, ids), (y, next_ids)) in enumerate(zip(frames, frames[1:])):
+        _, here, there = np.intersect1d(ids, next_ids, return_indices=True)
+        possible += len(here)
+        fastest = max(fastest, float(np.linalg.norm(y[there] - x[here], axis=1).max()))
+        for row in range(2):
+            for r, value in enumerate(reaches):
+                start = time.perf_counter()
+                source, target = link(x, y, value, threads) if row == 0 else greedy(x, y, value)
+                if row == 0 and r == 16:
+                    seconds += time.perf_counter() - start
+                right, _ = score(source, target, ids, next_ids)
+                errors[row, r] += len(source), len(source) - right, len(here) - right
+                step = np.full(len(x), -32768, "<i2")  # alone
+                step[rank[k][source]] = rank[k + 1][target] - rank[k][source]
+                parts.append(step)
+    raw = b"".join(part.tobytes() for part in parts)
+    meta = {
+        "counts": [len(x) for x, _ in frames],
+        "span": [low, high],
+        "reaches": [round(float(value), 6) for value in reaches],
+        "reach": 16,
+        "possible": possible,
+        "fastest": round(fastest, 5),
+        "seconds": round(seconds, 2),
+        "errors": errors.tolist(),
+    }
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "tracks.bin.gz").write_bytes(gzip.compress(raw, 9, mtime=0))
+    (folder / "tracks.json").write_text(json.dumps(meta) + "\n")
+    print(f"demo: {folder / 'tracks.bin.gz'} ({len(raw) / 1e6:.1f} MB raw), {folder / 'tracks.json'}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--n", type=int, default=2000, help="particles in the field of view")
@@ -94,6 +145,7 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=0)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", default="particle-tracking.png")
+    parser.add_argument("--demo", type=Path, help="also write the data of the interactive demo in this folder")
     args = parser.parse_args()
 
     rng = np.random.default_rng(args.seed)
@@ -154,6 +206,8 @@ def main() -> None:
     fig.tight_layout()
     fig.savefig(args.out, dpi=200, facecolor="white")
     print(f"figure: {args.out}")
+    if args.demo:
+        write_demo(args.demo, frames, args.reach, args.threads)
 
 
 if __name__ == "__main__":

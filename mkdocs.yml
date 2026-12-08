@@ -105,6 +105,7 @@ nav:
       - Paris to London: paris-london.md
       - From the Earth to a galaxy: earth-galaxy.md
       - A light show: drone-show.md
+      - Particles in two vortices: two-vortices.md
   - Performance:
       - Point clouds: performance.md
       - DOTmark images: dotmark.md

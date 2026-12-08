@@ -32,7 +32,11 @@ value used for the tracks, and the greedy rule never comes close.
 The eleven pairs of frames take 0.4 second with 4 threads, both methods
 included.
 
+The [interactive demo](two-vortices.md) plays 48 frames of this flow, with
+the links of both rules for 33 largest displacements.
+
 ```bash
 python examples/particle_tracking.py
 python examples/particle_tracking.py --n 5000 --frames 20
+python examples/particle_tracking.py --frames 48 --demo docs/demo/particle-tracking  # the data of the demo
 ```

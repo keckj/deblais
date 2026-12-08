@@ -5,10 +5,11 @@ the sources goes to the targets. In partial optimal transport a prescribed
 amount moves, and the solver chooses which. In unbalanced optimal transport
 the mass that stays pays a price, and the solver chooses how much moves.
 
-Three larger problems run in the browser, as interactive demos:
+Four problems run in the browser, as interactive demos:
 [Paris to London](paris-london.md),
-[from the Earth to a galaxy](earth-galaxy.md) and
-[a light show](drone-show.md).
+[from the Earth to a galaxy](earth-galaxy.md),
+[a light show](drone-show.md) and
+[particles in two vortices](two-vortices.md).
 
 ## Optimal transport
 
