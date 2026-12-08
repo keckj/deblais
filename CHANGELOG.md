@@ -5,37 +5,79 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
-## Unreleased
+## 1.3.0 (2026-12-08)
 
-- Add `solve(..., m=amount)` and `Options::transported_mass` for geometric
-  partial transport, also through grid solves and `wasserstein2`. The native
-  simplex streams distances in the original coordinates and shares the
-  matrix solver's capacity and mass-dual handling. Automatic selection and
-  tuning use the partial versions of every method: Monge pricing on the line,
-  reservoir-aware multiscale refinement and local partial decomposition.
-  Auctions and auction races do not apply to partial plans.
-  Recognize floating summation roundoff in requests such as `m=b.sum()`
-  without increasing any capacity. Atoms without capacity are left out of
+Version 1.3.0 adds partial transport: a prescribed amount of mass moves, and
+the solver chooses which. The masses of the two sides become capacities,
+whose totals need not agree. The plans are exact, as for balanced transport.
+
+### Added
+
+- **Partial transport between point clouds and grids.** Pass the amount to
+  `deblais.solve(x, y, a, b, m=amount)`, `solve_grid`, `wasserstein2` and
+  `tune` in Python, or set `Options::transported_mass` in C++. A source
+  ships at most its mass, a target receives at most its mass, and the plan
+  carries the amount at the least cost. Every method has a partial version,
+  and automatic selection covers them: Monge pricing on the line, the
+  network simplex, a multiscale start that knows the mass left in place, and
+  a decomposition whose local problems are partial too.
+  `recipe(dim, n, m, partial=True)` reports the choice. Auctions and auction
+  races do not apply to partial plans. The cost matrix is never stored.
+- **Partial transport with matrix and custom costs.** `solve_matrix` and
+  `solve_jit` take the same `m=amount`, and the C++ matrix and callable
+  solves take `MatrixOptions::transported_mass`. With sparse costs, the
+  solve raises an error when the stored routes cannot carry the amount.
+- **The price of mass.** A partial plan returns `transported_mass`, the
+  amount that was used, and `potential_mass`, the multiplier of the amount:
+  the cost of the last unit of mass, and the derivative of the optimal cost
+  with respect to the amount. No shipment of the plan costs more per unit.
+  The potentials of the two sides are the derivatives with respect to the
+  capacities. A bisection on the multiplier solves the problem where a
+  price per unit is known instead of an amount.
+- **Certificates.** A partial plan is returned as `optimal` after its
+  capacities, its shipped amount and the dual inequalities of every pair
+  were checked with exact sums, and as `stalled` otherwise.
+- **Amounts and capacities.** An amount within the rounding of a
+  floating-point sum of the smaller total, such as `m=b.sum()`, uses that
+  exact total, and no capacity is changed. `flows="integer"` needs integer
+  capacities and an integer amount. Atoms without capacity are left out of
   the solve, and their potentials are completed afterwards.
-- Document partial transport on its own page, with three examples: cut and
-  fill with a spoil heap and a borrow pit, rigid registration with a hidden
-  part and clutter, and the tracking of particles that appear and vanish.
-  The tests compare small partial and balanced problems with POT, which
-  joins the `test` extra.
-- Add PyTorch position gradients for symbolic SymPy/Symox JIT costs and a
-  `cost_grad` callback for C++ costs. Derivatives are evaluated only on the
-  sparse plan's occupied arcs, support higher coordinate derivatives, and
-  preserve the native forward cost. Partial transport is supported too.
-- Add fixed-mass partial transport to `solve_matrix` and `solve_jit` with
-  `m=amount`, and to C++ matrix/callable solves with
-  `MatrixOptions::transported_mass`. Marginals become capacity bounds and
-  the sparse plan transports the chosen amount, recognizing rounded capacity totals.
-  The plan exposes the mass dual multiplier; PyTorch supports capacity,
-  transported-mass and cost gradients.
-- Add a third level of bounds to the pruned pricing on the CPU: a row first
+- **Gradients with PyTorch.** The cost of a partial plan is differentiable
+  with respect to the positions, the capacities, the amount and a dense
+  cost matrix.
+- **Position gradients for custom costs.** Symbolic SymPy and Symox JIT
+  costs are differentiable with respect to the positions in PyTorch, and
+  C++ costs take a `cost_grad` callback. The derivatives are evaluated on
+  the occupied arcs of the plan only, support higher derivatives with
+  respect to the coordinates, and keep the native forward cost. Balanced
+  and partial solves both support them.
+
+### Examples and documentation
+
+- A page presents [partial transport](https://keckj.github.io/deblais/partial-transport/):
+  the problem, the amount, the potentials and the price of mass, the
+  methods and the limits.
+- Three examples use it: [cut and fill](https://keckj.github.io/deblais/cut-and-fill/)
+  on a building site with a spoil heap and a borrow pit,
+  [rigid registration](https://keckj.github.io/deblais/registration/) of a
+  shape with a scan that holds a part of it among clutter, and the
+  [tracking of particles](https://keckj.github.io/deblais/particle-tracking/)
+  that appear and vanish.
+- Every example has its own page, and the
+  [overview](https://keckj.github.io/deblais/examples/) sorts them into
+  optimal transport and partial optimal transport. The menu of the site is
+  grouped into a user guide, custom costs, examples, interactive demos,
+  performance, the API reference and the literature.
+- The tests compare small partial and balanced problems with
+  [POT](https://pythonot.github.io), which joins the `test` extra.
+
+### Performance
+
+- The pruned pricing on the CPU has a third level of bounds: a row first
   rules out sets of 32 groups of targets, then the groups, then the blocks.
-  Large point clouds solve faster and return the same plans.
-- Speed up the exact sums of the certificates where `long double` is the
+  Large point clouds solve faster and return the same plans, in balanced
+  and in partial transport.
+- The exact sums of the certificates are faster where `long double` is the
   80-bit x87 format: the rounding tail of a product comes from a Dekker
   split instead of the software `fma` of the C library. The sums are
   identical bit for bit.
