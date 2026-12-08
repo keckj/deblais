@@ -196,7 +196,7 @@ namespace deblais {
       if (dim == 1 && options.p >= 1)
         r.method = Method::line;
       else if (std::max(n1, n2) < std::max(AutoThresholds::decompositionFrom(dim == 1 ? 2 : dim),
-                                           options.transported_mass ? AutoThresholds::partial : 0))
+                                           options.transported_mass || options.unbalanced ? AutoThresholds::partial : 0))
         r.method = Method::simplex;
       else
         r.method = Method::decomposition;
@@ -1233,7 +1233,7 @@ namespace deblais {
     template <int D>
     bool auctionRaceApplies(const Cloud& s, const Cloud& t, const Options& o) {
       // A partial plan chooses its atoms: it has no assignment to auction.
-      if (o.transported_mass) return false;
+      if (o.transported_mass || o.unbalanced) return false;
       const auto n = uniformSupport(s);
       const MultiscaleOptions mo;
       if (n < static_cast<std::size_t>(mo.auc_local) || n != uniformSupport(t)) return false;
@@ -1289,7 +1289,9 @@ namespace deblais {
    * Options::mass_tolerance. With it, masses are nonnegative capacities and
    * the prescribed amount is transported without normalizing either side.
    * Partial mode uses the matrix-free simplex and requires finite unit costs
-   * within the matrix solver's range. A cloud without masses carries the uniform
+   * within the matrix solver's range. With Options::unbalanced, the masses are
+   * not normalized either, and the plan pays a total variation penalty for
+   * the mass it leaves. A cloud without masses carries the uniform
    * probability measure. Points of zero mass are accepted: they take no part
    * in the plan and still receive a potential.
    *
@@ -1339,7 +1341,7 @@ namespace deblais {
     if (!(options.p > 0) || !std::isfinite(options.p))
       throw std::invalid_argument("deblais: the exponent p of the cost must be positive and finite");
 
-    if (options.transported_mass) {
+    if (options.transported_mass || options.unbalanced) {
       // The sizes of the problem that is solved: atoms without capacity leave it.
       const std::size_t atoms = detail::partialAtoms(source), others = detail::partialAtoms(target);
       const bool kept = atoms && others;

@@ -93,11 +93,15 @@ namespace deblais {
     /** @brief Kantorovich potential @f$g@f$ of every target point. Empty when Options::potentials is false. */
     std::vector<double> potential_target;
 
-    /** @brief Transported mass for a partial problem; unset for balanced transport.
-     * Requests at a capacity total are snapped within summation roundoff. */
+    /** @brief Transported mass for a partial or unbalanced problem; unset for balanced transport.
+     * Partial requests at a capacity total are snapped within summation roundoff.
+     * An unbalanced plan chooses this amount, and its cost includes the penalties:
+     * cost = <C,P> + unbalanced * (sum(a) + sum(b) - 2 * transported_mass). Its
+     * potentials satisfy f_i + g_j <= C_ij, |f_i| <= unbalanced, |g_j| <= unbalanced. */
     std::optional<double> transported_mass;
     /** @brief Partial dual multiplier h: f <= 0, g <= 0, f_i + g_j + h <= C_ij.
-     * The dual objective is a.f + b.g + transported_mass * h. Unset without potentials. */
+     * The dual objective is a.f + b.g + transported_mass * h. Unset without potentials,
+     * and for an unbalanced plan. */
     std::optional<double> potential_mass;
 
     /** @brief Counters and timings of the solve. */

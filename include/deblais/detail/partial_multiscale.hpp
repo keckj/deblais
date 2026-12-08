@@ -26,22 +26,30 @@ namespace deblais::detail {
   // a,b include one reservoir each, always last. They are never clustered
   // with physical points. Coordinates and capacities of real atoms stay in
   // common physical units throughout the hierarchy.
+  // With priced, the level has a price instead of an amount: the reservoir
+  // row holds the capacity of all the targets, the reservoir column the one
+  // of all the sources, and the reservoir row ships to the reservoir column
+  // at the cost mutual, minus the price. Its flow is the transported mass.
   struct PartialLevel {
     int dim;
     double p, bound;
     PartialDistance distance;
     std::vector<double> x, y, a, b;
+    bool priced = false;
+    double mutual = 0;
     int rows() const { return (int)a.size() - 1; }
     int cols() const { return (int)b.size() - 1; }
     double maxCost() const { return bound; }
     double cost(int i, int j) const {
+      if (i == rows() && j == cols()) return priced ? mutual : 0;
       return i == rows() || j == cols() ? 0 :
           distance(x.data() + (std::size_t)i * dim, y.data() + (std::size_t)j * dim, p);
     }
     Pricer pricer() const {
       return makeMatrixPricer(rows() + 1, [this](int i, const auto& visit) {
         for (int j = 0; j < cols(); ++j) visit(j, cost(i, j));
-        if (i != rows()) visit(cols(), 0.);  // no reservoir-to-reservoir route
+        // No reservoir-to-reservoir route without a price.
+        if (i != rows() || priced) visit(cols(), cost(i, cols()));
       });
     }
   };
@@ -69,7 +77,7 @@ namespace deblais::detail {
   }
 
   inline PartialLevel coarsenPartial(const PartialLevel& fine, int group) {
-    PartialLevel coarse{fine.dim, fine.p, fine.bound, fine.distance, {}, {}, {}, {}};
+    PartialLevel coarse{fine.dim, fine.p, fine.bound, fine.distance, {}, {}, {}, {}, fine.priced, fine.mutual};
     for (int side = 0; side != 2; ++side) {
       const auto& points = side ? fine.y : fine.x;
       const auto& masses = side ? fine.b : fine.a;
@@ -97,28 +105,36 @@ namespace deblais::detail {
   }
 
   // Rebuild the reservoir shipments from the current real plan. Every sweep
-  // preserves its total real flow, while leaving unused capacity free to move.
+  // without a price preserves its total real flow, while leaving unused
+  // capacity free to move. With a price the reservoir row also ships the
+  // transported mass to the reservoir column.
   inline void completePartialReservoirs(const PartialLevel& level, std::vector<PlanArc>& arcs) {
     std::vector<long double> a(level.a.begin(), level.a.end() - 1), b(level.cols());
     for (int j = 0; j < level.cols(); ++j) b[j] = -level.b[j];
     std::size_t kept = 0;
+    long double transported = 0;
     for (auto arc : arcs) {
       if (arc.i == level.rows() || arc.j == level.cols()) continue;
       arcs[kept++] = arc;
       a[arc.i] -= arc.f;
       b[arc.j] -= arc.f;
+      transported += arc.f;
     }
     arcs.resize(kept);
     for (int i = 0; i < level.rows(); ++i)
       if (a[i] > 0) arcs.push_back({i, level.cols(), (double)a[i]});
     for (int j = 0; j < level.cols(); ++j)
       if (b[j] > 0) arcs.push_back({level.rows(), j, (double)b[j]});
+    if (level.priced && transported > 0) arcs.push_back({level.rows(), level.cols(), (double)transported});
   }
 
   // Each cell owns all its source capacities and its current target shares.
   // Unused target capacities are assigned once, spatially, to an occupied
   // cell. Local partial solves can therefore replace used atoms with unused
   // ones, without consuming another cell's target capacity or changing m.
+  // With a price, the penalties of the atoms add up over the cells: each
+  // cell solves its own problem with this price, and changes its amount.
+  // A cell without shipments then counts too, when it has target shares.
   // duals: the potentials of the level as in MatrixStart::offsets, or empty.
   // Each cell starts from them and returns its own. Every cell counts from
   // the reservoir of the sources, so the potentials of the sources are
@@ -187,7 +203,7 @@ namespace deblais::detail {
     DEBLAIS_OMP(parallel for schedule(dynamic, 1) num_threads(std::max(1, std::min(maxThreads(), count))) reduction(+ : problems))
     for (int c = 0; c < count; ++c) {
       after[c] = before[c];
-      if (before[c].empty() || stopRequested(stop)) continue;
+      if ((level.priced ? quotas[c].empty() : before[c].empty()) || stopRequested(stop)) continue;
       std::vector<int> targets;
       std::vector<double> x, y, a, b;
       for (int i : sources[c]) {
@@ -206,7 +222,8 @@ namespace deblais::detail {
       MatrixOptions local;
       local.threads = 1;
       local.potentials = false;
-      local.transported_mass = (double)amount;
+      if (level.priced) local.unbalanced = -level.mutual / 2;
+      else local.transported_mass = (double)amount;
       local.pool = options.pool;
       local.helpers = 0;
       const std::function<void(int, int, int, double*)> fill = [&](int i, int j, int length, double* out) {
@@ -222,11 +239,12 @@ namespace deblais::detail {
         for (double v : a) all_a += v;
         for (double v : b) all_b += v;
         for (auto& v : b) v = -v;
-        a.push_back((double)(all_b - amount));
-        b.push_back(-(double)(all_a - amount));
+        const long double kept = level.priced ? 0 : amount;
+        a.push_back((double)(all_b - kept));
+        b.push_back(-(double)(all_a - kept));
         if (!(a.back() >= 0) || !(b.back() <= 0)) continue;
         PartialLevel cell{level.dim, level.p, level.bound, level.distance, std::move(x), std::move(y),
-                          std::move(a), std::move(b)};
+                          std::move(a), std::move(b), level.priced, level.mutual};
         std::vector<PlanArc> current, improved;
         for (const auto& arc : before[c]) {
           const int i = (int)(std::lower_bound(sources[c].begin(), sources[c].end(), arc.i) - sources[c].begin());
@@ -355,6 +373,12 @@ namespace deblais::detail {
           start.source.push_back(candidate.second.first);
           start.target.push_back(candidate.second.second);
         }
+      }
+      // With a price, what the reservoir row keeps after the coarse
+      // shipments goes to the reservoir column.
+      if (fine.priced) {
+        start.source.push_back(n);
+        start.target.push_back(m);
       }
       greedyShip(fine.a.data(), n + 1, fine.b.data(), m + 1, start.source, start.target, current);
     }

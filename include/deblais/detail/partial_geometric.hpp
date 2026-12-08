@@ -327,7 +327,7 @@ namespace deblais::detail {
     const double ordering_seconds = seconds(t0);
     const MatrixOptions common{options.flows, options.threads, options.potentials,
                                options.mass_tolerance, options.transported_mass, options.pool, options.helpers,
-                               options.mass_sum_epsilon};
+                               options.mass_sum_epsilon, options.unbalanced};
     const std::function<void(int, int, int, double*)> fill = [&](int i, int j, int count, double* out) {
       for (int k = 0; k < count; ++k)
         out[k] = partialDistance<D>(x.data() + (std::size_t)i * D, y.data() + (std::size_t)(j + k) * D, options.p);
@@ -351,11 +351,13 @@ namespace deblais::detail {
           const PartialCloudCost<D> cost(level.x.data(), rows, level.y.data(), cols, level.p, level.bound);
           const Pricer real = partialCloudPricer<D>(level.x.data(), rows, level.y.data(), cols, level.p);
           return partialSplitFlows(cost, rows, cols, level.bound, real, level.a.data(), level.b.data(), seed, so,
-                                   [&](int i, int j, double mass) { arcs.push_back({i, j, mass}); }, duals);
+                                   [&](int i, int j, double mass) { arcs.push_back({i, j, mass}); }, duals,
+                                   level.priced, level.mutual);
         };
       strategy.initialize = [&, levels](const std::vector<double>& supply, const std::vector<double>& demand,
                                          double cap, MatrixStart& start, Stats& stats) {
-        PartialLevel level{D, options.p, cap, &partialDistance<D>, x, y, supply, demand};
+        PartialLevel level{D, options.p, cap, &partialDistance<D>, x, y, supply, demand,
+                           options.unbalanced.has_value(), options.unbalanced ? -2 * *options.unbalanced : 0.};
         partialMultiscaleStart(level, options, stats, start, levels);
       };
     }
@@ -403,8 +405,9 @@ namespace deblais::detail {
     };
     const auto xe = gather(source, empty_sources), ye = gather(target, empty_targets);
     const int ne = (int)empty_sources.size(), me = (int)empty_targets.size();
-    const double h = *plan.potential_mass;
-    std::vector<double> fe(ne, 0.), ge(me, 0.);
+    // Penalized potentials satisfy phi_i + psi_j <= C_ij and are at most the penalty.
+    const double h = options.unbalanced ? 0 : *plan.potential_mass, top = options.unbalanced ? *options.unbalanced : 0;
+    std::vector<double> fe(ne, top), ge(me, top);
     partialEmptyPotentials<D>(ye.data(), me, x.data(), n, f.data(), h, options.p, bound, ge);
     partialEmptyPotentials<D>(xe.data(), ne, y.data(), m, g.data(), h, options.p, bound, fe);
     partialEmptyPotentials<D>(xe.data(), ne, ye.data(), me, ge.data(), h, options.p, bound, fe);

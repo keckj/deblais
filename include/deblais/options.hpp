@@ -23,7 +23,7 @@ namespace deblais {
   enum class Method {
     /** @brief Chosen from the dimension and the sizes of the clouds, see recipe(). */
     automatic,
-    /** @brief Dimension 1: monotone rearrangement when balanced, Monge pricing for partial transport. */
+    /** @brief Dimension 1: monotone rearrangement when balanced, Monge pricing for partial and unbalanced transport. */
     line,
     /** @brief Network simplex with column generation, started from scratch. */
     simplex,
@@ -155,6 +155,14 @@ namespace deblais {
      * Near the smaller total, summation roundoff is snapped to the exact
      * capacity sum. Individual capacities are never increased. */
     double mass_sum_epsilon = std::numeric_limits<double>::epsilon();
+
+    /** @brief Unbalanced transport: penalty @f$\lambda@f$ of the total variation of both marginals.
+     * The plan minimizes @f$\langle C, P\rangle + \lambda\,(\|P1 - a\|_1 + \|P^T1 - b\|_1)@f$:
+     * the masses are not normalized, and a unit is shipped where it costs less
+     * than @f$2\lambda@f$. Finite and nonnegative; excludes transported_mass.
+     * The methods of partial transport apply, multiscale and decomposition
+     * included: their levels and cells carry the same penalty. */
+    std::optional<double> unbalanced;
 
     /**
      * @name Tuning

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Small problems against POT: ot.partial for partial transport, ot.emd for balanced transport."""
+"""Small problems against POT: ot.partial for partial and unbalanced transport, ot.emd for balanced transport."""
 import deblais
 import numpy as np
 import pytest
@@ -121,6 +121,58 @@ def test_partial_grid():
     cost = reference(a.ravel(), b.ravel(), costs, amount)[1]
     check_partial(deblais.solve_grid(a, b, m=amount), a.ravel(), b.ravel(), amount, costs, cost)
     assert deblais.wasserstein2(x, y, a.ravel(), b.ravel(), m=amount) == pytest.approx(cost, rel=1e-9)
+
+
+def penalized(plan, a, b, costs, penalty):
+    return np.sum(plan * costs) + penalty * (abs(plan.sum(1) - a).sum() + abs(plan.sum(0) - b).sum())
+
+
+@pytest.mark.parametrize("penalty", [.02, .1, .3, 2.])
+def test_unbalanced_matrix(penalty):
+    # POT gives the price of a unit, twice the penalty, and wants totals of at most one.
+    rng = np.random.default_rng(23)
+    n, q = 26, 41
+    costs = rng.random((n, q))
+    a, b = rng.random(n) + .1, rng.random(q) + .1
+    a, b = a / (1.3 * a.sum()), b / b.sum()
+    expected = ot.partial.partial_wasserstein_lagrange(a, b, costs, reg_m=2 * penalty)
+    result = deblais.solve_matrix(costs, a, b, unbalanced=penalty)
+    assert result.status == "optimal"
+    assert result.cost == pytest.approx(penalized(expected, a, b, costs, penalty), rel=1e-9)
+    assert result.transported_mass == pytest.approx(expected.sum(), rel=1e-9)
+    assert np.allclose(result.dense(), expected, rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize("dimension", [1, 2, 3])
+@pytest.mark.parametrize("p", [1., 2.])
+def test_unbalanced_clouds(dimension, p):
+    rng = np.random.default_rng(29 + dimension)
+    n, q = 31, 37
+    x, y = rng.random((n, dimension)), rng.random((q, dimension)) + .2
+    a, b = rng.random(n) + .1, rng.random(q) + .1
+    a, b = a / a.sum(), b / (1.2 * b.sum())
+    costs = distances(x, y, p)
+    for penalty in np.quantile(costs, [.02, .2, .6]) / 2:
+        expected = ot.partial.partial_wasserstein_lagrange(a, b, costs, reg_m=2 * penalty)
+        result = deblais.solve(x, y, a, b, unbalanced=penalty, p=p)
+        assert result.status == "optimal"
+        assert result.cost == pytest.approx(penalized(expected, a, b, costs, penalty), rel=1e-9)
+        assert result.transported_mass == pytest.approx(expected.sum(), rel=1e-9)
+        assert 0 < result.transported_mass < b.sum()
+
+
+def test_unbalanced_convention_of_ot_solve():
+    # The same penalty means the same objective. POT minimizes it by L-BFGS-B, from above.
+    rng = np.random.default_rng(31)
+    costs = rng.random((7, 9))
+    a, b = rng.random(7) + .1, rng.random(9) + .1
+    for penalty in (.02, .2):
+        approximate = ot.solve(costs, a, b, unbalanced=penalty, unbalanced_type="TV")
+        value = penalized(np.asarray(approximate.plan), a, b, costs, penalty)
+        assert float(approximate.value) == pytest.approx(value, rel=1e-9)
+        exact = deblais.solve_matrix(costs, a, b, unbalanced=penalty, unbalanced_type="TV")
+        assert exact.cost <= value * (1 + 1e-9)
+        assert exact.cost == pytest.approx(penalized(exact.dense(), a, b, costs, penalty), rel=1e-12)
 
 
 @pytest.mark.parametrize("dimension", [1, 2, 3])

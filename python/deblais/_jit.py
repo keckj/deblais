@@ -243,7 +243,8 @@ def _load(dim: int, source: str, compiler, cache: Path):
         return _Kernel(library)
 
 
-def solve_jit(x, y, a=None, b=None, *, cost=None, cost_grad=None, m=None, threads: int = 0,
+def solve_jit(x, y, a=None, b=None, *, cost=None, cost_grad=None, m=None, unbalanced=None,
+              unbalanced_type: str = "TV", threads: int = 0,
               flows: str = "auto", potentials: bool = True, mass_tolerance: float = 1e-6) -> Plan:
     """Solve using a native C++17 cost specialized for the input point dimension.
 
@@ -286,8 +287,10 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, cost_grad=None, m=None, thread
     marginal total is snapped within summation roundoff, as in ``solve_matrix``.
     The two reservoirs
     are internal; the custom kernel only sees real input points.
+    ``unbalanced`` selects unbalanced transport with a total variation penalty,
+    as in `solve_matrix`: the cost must then be nonnegative.
     """
-    settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m)
+    settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type)
     shapes, clouds, masses = _input_views(x, y, a, b, jit=True)
     (n, dim), (cols, _) = shapes
     source = _SQUARED
@@ -312,4 +315,4 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, cost_grad=None, m=None, thread
         kernel = _load(dim, source, compiler, cache)
     r = _core.solve_jit(px, py, ma, mb, dim, kernel.address, settings)
     return _plan(r, x, y, a, b, (n, cols), py, 2.0 if cost is None else None, (ma, mb),
-                 transported_mass=m, coordinate_variation=variation)
+                 transported_mass=m, coordinate_variation=variation, unbalanced=unbalanced)

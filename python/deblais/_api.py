@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from math import prod
+from math import fsum, prod
 from typing import Any
 
 import numpy as np
@@ -293,14 +293,21 @@ class Plan:
     :ivar potential_target: Kantorovich potential \(g\) of the targets, or None.
         For balanced transport, \(f_i + g_j \le C_{ij}\) for every allowed pair, with equality on
         the arcs, and \(\mathrm{cost} = \sum_i a_i f_i + \sum_j \tilde b_j g_j\) with target masses rescaled to the source total.
-    :ivar transported_mass: transported amount for partial transport, or None for balanced transport.
-        A request within summation roundoff of the smaller capacity total uses
+    :ivar transported_mass: transported amount for partial or unbalanced transport, or None for balanced transport.
+        A partial request within summation roundoff of the smaller capacity total uses
         that exact total internally; this field is its float64 representation.
+        An unbalanced plan chooses this amount. Its ``cost`` includes the
+        penalties, ``unbalanced * (sum(a) + sum(b) - 2 * transported_mass)``,
+        and its potentials satisfy \(f_i + g_j \le C_{ij}\),
+        \(|f_i| \le \lambda\), \(|g_j| \le \lambda\) and
+        \(\mathrm{cost} = a^T f + b^T g\): they are the gradients of the
+        cost with respect to the masses.
     :ivar potential_mass: partial dual multiplier \(h\), or None. In partial mode,
         \(f\le0\), \(g\le0\), \(f_i+g_j+h\le C_{ij}\), and the dual
         objective is \(a^T f+b^T g+m h\). PyTorch differentiates the capacities
         using \(f,g\) and the prescribed mass using \(h\), without normalizing
         the marginals. At a nondifferentiable optimum these are subgradients.
+        None for an unbalanced plan, whose price of mass is given.
     :ivar p: geometric cost exponent, or None for a matrix or custom JIT cost.
     :ivar status: ``"optimal"``, or ``"stalled"`` for a feasible plan whose optimality could not be confirmed.
     :ivar method: the method that ran: ``"line"``, ``"simplex"``,
@@ -453,7 +460,17 @@ def _check_mass_gradients(a, b, potentials):
         raise ValueError("deblais: mass gradients need potentials=True")
 
 
-def _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, transported_mass=None):
+def _penalty(unbalanced, unbalanced_type):
+    """The total variation penalty of an unbalanced solve as a float, or None."""
+    if unbalanced is None:
+        return None
+    if not isinstance(unbalanced_type, str) or unbalanced_type.upper() != "TV":
+        raise ValueError(f"deblais: unbalanced_type must be 'TV', the total variation penalty, got {unbalanced_type!r}")
+    return float(_option_scalar(unbalanced))
+
+
+def _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, transported_mass=None, unbalanced=None,
+                     unbalanced_type="TV"):
     precision = np.finfo(np.float64).eps
     if _is_torch(transported_mass) and transported_mass.is_floating_point():
         import torch
@@ -465,7 +482,8 @@ def _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, transport
             precision = max(precision, np.finfo(mass_dtype).eps)
     settings = _core.MatrixOptions(flows, int(_option_scalar(threads)), bool(_option_scalar(potentials)),
                                    float(_option_scalar(mass_tolerance)),
-                                   None if transported_mass is None else float(_option_scalar(transported_mass)), precision)
+                                   None if transported_mass is None else float(_option_scalar(transported_mass)), precision,
+                                   _penalty(unbalanced, unbalanced_type))
     _check_mass_gradients(a, b, settings.potentials)
     _check_mass_gradients(transported_mass, None, settings.potentials)
     return settings
@@ -473,25 +491,26 @@ def _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, transport
 
 def _solver_settings(a, b, /, p=2, method="auto", threads=0, potentials=True, flows="auto", mass_tolerance=1e-6,
                      sweeps=-1, cell=0, auction=True, reverse_bids=False, pool=0, helpers=-1, min_size=0,
-                     orientation="auto", race_auction=False, m=None, **unknown):
+                     orientation="auto", race_auction=False, m=None, unbalanced=None, unbalanced_type="TV", **unknown):
     if unknown:
         raise TypeError(f"deblais: unknown options {sorted(unknown)}")
     return _core.SolverOptions(
-        method, _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m),
+        method, _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type),
         int(_option_scalar(sweeps)), int(_option_scalar(cell)), bool(_option_scalar(auction)),
         bool(_option_scalar(reverse_bids)), int(_option_scalar(pool)), int(_option_scalar(helpers)),
         int(_option_scalar(min_size)), orientation, float(_option_scalar(p)), bool(_option_scalar(race_auction)),
     )
 
 
-def _solve_prepared(x, y, a, b, settings, transported_mass=None):
+def _solve_prepared(x, y, a, b, settings, transported_mass=None, unbalanced=None):
     px, py, ma, mb = _float_inputs(*_input_views(x, y, a, b, settings=settings))
     r = _core.solve(px, py, ma, mb, settings)
     return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb),
-                 transported_mass=transported_mass)
+                 transported_mass=transported_mass, unbalanced=unbalanced)
 
 
-def solve(x, y, a=None, b=None, *, m=None, p: float = 2, method: str = "auto", threads: int = 0, potentials: bool = True,
+def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str = "TV", p: float = 2,
+          method: str = "auto", threads: int = 0, potentials: bool = True,
           flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
           reverse_bids: bool = False, pool: int = 0, helpers: int = -1, min_size: int = 0, orientation: str = "auto",
           race_auction: bool = False) -> Plan:
@@ -533,6 +552,14 @@ def solve(x, y, a=None, b=None, *, m=None, p: float = 2, method: str = "auto", t
         Unit costs must fit the matrix solver's floating-point range.
         ``flows="integer"`` requires integer capacities and integer ``m``.
         A PyTorch scalar supports a first derivative when potentials are enabled.
+    :param unbalanced: optional penalty \(\lambda \ge 0\) for unbalanced transport.
+        The plan minimizes \(\sum_{ij} P_{ij} C_{ij} + \lambda \sum_i |\sum_j P_{ij} - a_i|
+        + \lambda \sum_j |\sum_i P_{ij} - b_j|\): the masses are not normalized,
+        a unit moves while it costs less than \(2\lambda\), and the plan
+        chooses its amount, returned as ``transported_mass``. ``cost`` includes
+        the penalties. Excludes ``m``. The methods of partial transport
+        apply, with the same rules for ``"auto"``. A PyTorch scalar supports a first derivative.
+    :param unbalanced_type: the penalty of ``unbalanced``: ``"TV"``, the total variation.
     :param p: exponent of the cost, positive. The default, 2, is the squared
         Euclidean cost of the Wasserstein-2 distance, on which the automatic
         mode was tuned. Any other exponent is solved exactly, but the
@@ -580,8 +607,9 @@ def solve(x, y, a=None, b=None, *, m=None, p: float = 2, method: str = "auto", t
     :raises ValueError: on invalid shapes, masses or options.
     """
     settings = _solver_settings(a, b, p, method, threads, potentials, flows, mass_tolerance, sweeps, cell, auction,
-                                reverse_bids, pool, helpers, min_size, orientation, race_auction, m)
-    return _solve_prepared(x, y, a, b, settings, m)
+                                reverse_bids, pool, helpers, min_size, orientation, race_auction, m, unbalanced,
+                                unbalanced_type)
+    return _solve_prepared(x, y, a, b, settings, m, unbalanced)
 
 
 def _dia_cost_csr(cost):
@@ -606,9 +634,9 @@ def _dia_cost_csr(cost):
     return csr_matrix((np.concatenate(prices), (np.concatenate(rows), np.concatenate(cols))), shape=cost.shape)
 
 
-def solve_matrix(cost, a=None, b=None, *, m=None, flows: str = "auto", threads: int = 0,
-                 potentials: bool = True, mass_tolerance: float = 1e-6) -> Plan:
-    """Solve balanced or fixed-mass partial transport with a rectangular cost matrix.
+def solve_matrix(cost, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str = "TV", flows: str = "auto",
+                 threads: int = 0, potentials: bool = True, mass_tolerance: float = 1e-6) -> Plan:
+    """Solve balanced, fixed-mass partial or unbalanced transport with a rectangular cost matrix.
 
     Pass a dense real array, a dense PyTorch tensor, or a SciPy sparse matrix
     or sparse array. Costs may be negative. Their absolute values must be
@@ -634,8 +662,14 @@ def solve_matrix(cost, a=None, b=None, *, m=None, flows: str = "auto", threads: 
         supports gradients when ``potentials=True``.
         In partial mode, ``flows="integer"`` requires integer capacities and
         an integer ``m`` within the native flow range.
+    :param unbalanced: optional penalty for unbalanced transport, finite and
+        nonnegative, as in `solve`: each unit of mass that a source keeps or
+        that a target misses pays it. The costs must then be nonnegative.
+        With sparse costs, mass without a stored route stays and pays the
+        penalty. Excludes ``m``.
+    :param unbalanced_type: the penalty of ``unbalanced``: ``"TV"``, the total variation.
     """
-    settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m)
+    settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type)
     matrix = _with_shape(cost)
     if len(matrix.shape) != 2:
         raise ValueError("deblais: cost must be a two-dimensional real matrix")
@@ -655,11 +689,13 @@ def solve_matrix(cost, a=None, b=None, *, m=None, flows: str = "auto", threads: 
     else:
         matrix = _numpy_data(matrix)
         values = matrix
+    if unbalanced is not None and values.size and values.min() < 0:
+        raise ValueError("deblais: unbalanced transport needs nonnegative costs")
     if sparse:
         r = _core.solve_csr(values, matrix.indptr, matrix.indices, n, cols, ma, mb, settings)
     else:
         r = _core.solve_dense(matrix, ma, mb, settings)
-    return _plan(r, cost, None, a, b, (n, cols), None, None, (ma, mb), transported_mass=m)
+    return _plan(r, cost, None, a, b, (n, cols), None, None, (ma, mb), transported_mass=m, unbalanced=unbalanced)
 
 
 def _grid_parameters(shape: tuple, spacing, origin, name: str):
@@ -745,7 +781,7 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
     a, b = _real_arrays(a, b)
     x = _grid_points(sa, *source_axes)
     y = _grid_points(sb, *target_axes)
-    return _solve_prepared(x, y, a.reshape(-1), b.reshape(-1), settings, options.get("m"))
+    return _solve_prepared(x, y, a.reshape(-1), b.reshape(-1), settings, options.get("m"), options.get("unbalanced"))
 
 
 def _exact_mass_gradients(f, g, a, b, grad_a, grad_b, repair_a, repair_b):
@@ -818,13 +854,13 @@ def _mass_gradients(f, g, a, b):
 
 
 def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | None, raw_masses: tuple,
-          transported_mass=None, coordinate_variation=None) -> Plan:
+          transported_mass=None, coordinate_variation=None, unbalanced=None) -> Plan:
     """The Plan of a result of the core, in the type of the inputs."""
     fields = dict(status=r["status"], method=r["method"], shape=shape, stats=r["stats"], p=p,
                   transported_mass=r["transported_mass"], potential_mass=r["potential_mass"])
     source, target = r["source"].astype(np.int64), r["target"].astype(np.int64)
 
-    like = next((v for v in (x, y, a, b, transported_mass) if _is_torch(v)), None)
+    like = next((v for v in (x, y, a, b, transported_mass, unbalanced) if _is_torch(v)), None)
     if like is None:
         return Plan(cost=r["cost"], source=source, target=target, mass=r["mass"],
                     potential_source=r["potential_source"], potential_target=r["potential_target"], _y=py, **fields)
@@ -879,6 +915,11 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
         _check_mass_gradients(transported_mass, None, f is not None)
         mm = transported_mass.to(**double)
         cost = cost + ((mm - mm.detach()) * r["potential_mass"]).sum().to(dtype)
+    if _is_torch(unbalanced) and unbalanced.requires_grad:
+        # Each unit that stays on either side pays the penalty once.
+        left = fsum((*(fsum(v) if v is not None else 1. for v in raw_masses), -2 * r["transported_mass"]))
+        mm = unbalanced.to(**double)
+        cost = cost + ((mm - mm.detach()) * left).sum().to(dtype)
     if dtype != torch.float64:
         # A positive arc may round to zero (or infinity) in the public tensor.
         fields["_map_mass"] = r["mass"]
@@ -946,17 +987,17 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
     max_seconds, margin = float(_option_scalar(max_seconds)), float(_option_scalar(margin))
     px, py, ma, mb = _float_inputs(*_input_views(x, y, a, b, settings=settings))
     r = _core.tune(px, py, ma, mb, settings, max_seconds, margin)
-    if r["result"]["transported_mass"] is not None:
+    if options.get("m") is not None:
         # A plain float in the reusable options loses a float32 m's precision
         # metadata. Export the canonical float64 amount used by these solves.
         for config in [r["options"], *(trial["options"] for trial in r["trials"])]:
             config["m"] = r["result"]["transported_mass"]
     return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
                 trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb),
-                                              transported_mass=options.get("m")))
+                                              transported_mass=options.get("m"), unbalanced=options.get("unbalanced")))
 
 
-def recipe(dim: int, n: int, m: int, p: float = 2, *, partial: bool = False) -> dict:
+def recipe(dim: int, n: int, m: int, p: float = 2, *, partial: bool = False, unbalanced: bool = False) -> dict:
     r"""What ``method="auto"`` chooses for ``n`` sources and ``m`` targets of dimension ``dim``.
 
     It is a prediction from the sizes alone, measured for the cost ``p = 2``;
@@ -966,11 +1007,14 @@ def recipe(dim: int, n: int, m: int, p: float = 2, *, partial: bool = False) -> 
     :param partial: predict a fixed-mass partial solve. The same rules
         apply with the partial version of each method, except that the plain
         simplex serves up to 4000 points.
+    :param unbalanced: predict an unbalanced solve, with the rules of a
+        partial solve.
 
     :returns: ``{"method": ..., "sweeps": ..., "cell": ..., "min_size": ...}``.
     """
     dim, n, m = (int(_option_scalar(k)) for k in (dim, n, m))
-    return _core.recipe(dim, n, m, float(_option_scalar(p)), bool(_option_scalar(partial)))
+    return _core.recipe(dim, n, m, float(_option_scalar(p)), bool(_option_scalar(partial)),
+                        bool(_option_scalar(unbalanced)))
 
 
 def openmp_info() -> dict:
