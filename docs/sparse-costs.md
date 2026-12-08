@@ -1,5 +1,9 @@
 # Sparse costs with SciPy
 
+For [partial transport](dense-costs.md#partial-transport), pass `m` to
+`solve_matrix`. Stored routes retain the same meaning, including free
+routes; the solver checks whether they can carry the prescribed amount.
+
 Use a sparse cost matrix when only certain routes are allowed. Its row and
 column indices select routes. Its values give the price for moving one unit
 on each selected route. This example uses SciPy and

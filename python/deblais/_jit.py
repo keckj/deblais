@@ -243,7 +243,7 @@ def _load(dim: int, source: str, compiler, cache: Path):
         return _Kernel(library)
 
 
-def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
+def solve_jit(x, y, a=None, b=None, *, cost=None, cost_grad=None, m=None, threads: int = 0,
               flows: str = "auto", potentials: bool = True, mass_tolerance: float = 1e-6) -> Plan:
     """Solve using a native C++17 cost specialized for the input point dimension.
 
@@ -260,23 +260,56 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, threads: int = 0,
     Its source runs as native code in the calling process. Linux and a C++17
     compiler (``CXX``, default ``c++``) are required. Compiled kernels are
     cached under ``$XDG_CACHE_HOME/deblais/jit`` (default ``~/.cache/deblais/jit``).
-    Marginals and return values follow `solve`. Custom native costs support
-    PyTorch mass gradients; coordinate gradients require the default cost.
+    Marginals and return values follow `solve`. PyTorch supports coordinate
+    gradients for the default squared cost and for symbolic costs. Symbolic
+    derivatives use tensor operations only on the returned plan's arcs;
+    they do not build a dense cost matrix or change the native forward value.
+    Second and higher coordinate derivatives hold the returned shipments fixed.
+    They describe the objective locally while the same plan stays optimal.
+
+    :param cost_grad: optional derivative callable for a custom cost, required
+        for coordinate gradients of a C++ lambda string. It receives two
+        float64 tensors of shape ``(arcs, dimension)`` on the result device,
+        and returns ``(gradient_source, gradient_target)`` of the unit cost
+        with the same shapes and device. Use differentiable PyTorch operations
+        to support higher derivatives. It may also override symbolic
+        differentiation for an operation unavailable in the tensor evaluator.
+        The callback runs during backward, only on occupied arcs. Finite
+        coordinate derivatives are required. At nonsmooth points the symbolic
+        path uses PyTorch's derivative conventions (not distributional derivatives).
+
+    Mass gradients remain available for all costs when potentials are enabled.
+
+    ``m`` selects fixed-mass partial transport as in ``solve_matrix``:
+    marginal masses are capacities, are not normalized, and the total shipped
+    mass is ``m`` up to floating-point rounding. A request at the smaller
+    marginal total is snapped within summation roundoff, as in ``solve_matrix``.
+    The two reservoirs
+    are internal; the custom kernel only sees real input points.
     """
-    settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance)
+    settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m)
     shapes, clouds, masses = _input_views(x, y, a, b, jit=True)
-    (n, dim), (m, _) = shapes
+    (n, dim), (cols, _) = shapes
     source = _SQUARED
+    variation = None
+    if cost_grad is not None and (cost is None or not callable(cost_grad)):
+        raise ValueError("deblais: cost_grad must be a callable supplied with a custom cost")
     if cost is not None:
         source = cost if isinstance(cost, str) else _symbolic_source(cost, dim)
         if not source.strip():
             raise ValueError("deblais: cost must be a nonempty C++ lambda string")
         if any(_is_torch(v) and v.requires_grad for v in (x, y)):
-            raise ValueError("deblais: coordinate gradients are unavailable for a custom C++ cost")
+            if isinstance(cost, str) and cost_grad is None:
+                raise ValueError("deblais: coordinate gradients for a C++ cost need cost_grad=callable")
+            from ._torch_jit import coordinate_variation, symbolic_cost
+
+            evaluator = None if cost_grad is not None else symbolic_cost(cost)
+            variation = coordinate_variation(evaluator, cost_grad)
     compiler = _compiler_context(os.environ.get("CXX", "c++"), source)
     px, py, ma, mb = _float_inputs(shapes, clouds, masses)
     cache = _cache_dir()
     with _locked_cache(cache, exclusive=False):
         kernel = _load(dim, source, compiler, cache)
     r = _core.solve_jit(px, py, ma, mb, dim, kernel.address, settings)
-    return _plan(r, x, y, a, b, (n, m), py, 2.0 if cost is None else None, (ma, mb))
+    return _plan(r, x, y, a, b, (n, cols), py, 2.0 if cost is None else None, (ma, mb),
+                 transported_mass=m, coordinate_variation=variation)

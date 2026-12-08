@@ -5,6 +5,31 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## Unreleased
+
+- Add `solve(..., m=amount)` and `Options::transported_mass` for geometric
+  partial transport, also through grid solves and `wasserstein2`. The native
+  simplex streams distances in the original coordinates and shares the
+  matrix solver's capacity and mass-dual handling. Automatic selection and
+  tuning use the partial versions of every method: Monge pricing on the line,
+  reservoir-aware multiscale refinement and local partial decomposition.
+  Auctions and auction races do not apply to partial plans.
+  Recognize floating summation roundoff in requests such as `m=b.sum()`
+  without increasing any capacity.
+- Add PyTorch position gradients for symbolic SymPy/Symox JIT costs and a
+  `cost_grad` callback for C++ costs. Derivatives are evaluated only on the
+  sparse plan's occupied arcs, support higher coordinate derivatives, and
+  preserve the native forward cost. Partial transport is supported too.
+- Add fixed-mass partial transport to `solve_matrix` and `solve_jit` with
+  `m=amount`, and to C++ matrix/callable solves with
+  `MatrixOptions::transported_mass`. Marginals become capacity bounds and
+  the sparse plan transports the chosen amount, recognizing rounded capacity totals.
+  The plan exposes the mass dual multiplier; PyTorch supports capacity,
+  transported-mass and cost gradients.
+- Add a third level of bounds to the pruned pricing on the CPU: a row first
+  rules out sets of 32 groups of targets, then the groups, then the blocks.
+  Large point clouds solve faster and return the same plans.
+
 ## 1.2.3 (2026-12-04)
 
 - Fix two data races of the parallel code. During the parallel bidding of

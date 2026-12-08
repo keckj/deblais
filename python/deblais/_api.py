@@ -278,7 +278,8 @@ class Plan:
 
     :ivar cost: transport objective \(\sum_k \mathrm{mass}_k C_{\mathrm{source}_k,\mathrm{target}_k}\).
         For PyTorch the supported gradients depend on the input. Geometric
-        costs support point gradients, dense costs support cost-entry gradients,
+        and symbolic JIT costs support point gradients; custom C++ JIT costs
+        need a ``cost_grad`` callback. Dense costs support cost-entry gradients,
         and mass gradients require potentials. Second coordinate derivatives
         use the returned shipments held fixed. They describe the objective
         locally wherever that coupling stays optimal and the arc costs are
@@ -290,8 +291,16 @@ class Plan:
     :ivar mass: masses shipped by the arcs.
     :ivar potential_source: Kantorovich potential \(f\) of the sources, or None.
     :ivar potential_target: Kantorovich potential \(g\) of the targets, or None.
-        \(f_i + g_j \le C_{ij}\) for every allowed pair, with equality on
+        For balanced transport, \(f_i + g_j \le C_{ij}\) for every allowed pair, with equality on
         the arcs, and \(\mathrm{cost} = \sum_i a_i f_i + \sum_j \tilde b_j g_j\) with target masses rescaled to the source total.
+    :ivar transported_mass: transported amount for partial transport, or None for balanced transport.
+        A request within summation roundoff of the smaller capacity total uses
+        that exact total internally; this field is its float64 representation.
+    :ivar potential_mass: partial dual multiplier \(h\), or None. In partial mode,
+        \(f\le0\), \(g\le0\), \(f_i+g_j+h\le C_{ij}\), and the dual
+        objective is \(a^T f+b^T g+m h\). PyTorch differentiates the capacities
+        using \(f,g\) and the prescribed mass using \(h\), without normalizing
+        the marginals. At a nondifferentiable optimum these are subgradients.
     :ivar p: geometric cost exponent, or None for a matrix or custom JIT cost.
     :ivar status: ``"optimal"``, or ``"stalled"`` for a feasible plan whose optimality could not be confirmed.
     :ivar method: the method that ran: ``"line"``, ``"simplex"``,
@@ -309,7 +318,7 @@ class Plan:
     """
 
     __slots__ = ("cost", "source", "target", "mass", "potential_source", "potential_target", "p", "status", "method",
-                 "shape", "stats", "_y", "_map_mass")
+                 "shape", "stats", "_y", "_map_mass", "transported_mass", "potential_mass")
 
     def __init__(self, **fields: Any) -> None:
         for name, value in fields.items():
@@ -444,33 +453,45 @@ def _check_mass_gradients(a, b, potentials):
         raise ValueError("deblais: mass gradients need potentials=True")
 
 
-def _matrix_settings(a, b, flows, threads, potentials, mass_tolerance):
+def _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, transported_mass=None):
+    precision = np.finfo(np.float64).eps
+    if _is_torch(transported_mass) and transported_mass.is_floating_point():
+        import torch
+
+        precision = max(precision, torch.finfo(transported_mass.dtype).eps)
+    elif transported_mass is not None:
+        mass_dtype = np.asarray(transported_mass).dtype
+        if np.issubdtype(mass_dtype, np.floating):
+            precision = max(precision, np.finfo(mass_dtype).eps)
     settings = _core.MatrixOptions(flows, int(_option_scalar(threads)), bool(_option_scalar(potentials)),
-                                   float(_option_scalar(mass_tolerance)))
+                                   float(_option_scalar(mass_tolerance)),
+                                   None if transported_mass is None else float(_option_scalar(transported_mass)), precision)
     _check_mass_gradients(a, b, settings.potentials)
+    _check_mass_gradients(transported_mass, None, settings.potentials)
     return settings
 
 
 def _solver_settings(a, b, /, p=2, method="auto", threads=0, potentials=True, flows="auto", mass_tolerance=1e-6,
                      sweeps=-1, cell=0, auction=True, reverse_bids=False, pool=0, helpers=-1, min_size=0,
-                     orientation="auto", race_auction=False, **unknown):
+                     orientation="auto", race_auction=False, m=None, **unknown):
     if unknown:
         raise TypeError(f"deblais: unknown options {sorted(unknown)}")
     return _core.SolverOptions(
-        method, _matrix_settings(a, b, flows, threads, potentials, mass_tolerance),
+        method, _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m),
         int(_option_scalar(sweeps)), int(_option_scalar(cell)), bool(_option_scalar(auction)),
         bool(_option_scalar(reverse_bids)), int(_option_scalar(pool)), int(_option_scalar(helpers)),
         int(_option_scalar(min_size)), orientation, float(_option_scalar(p)), bool(_option_scalar(race_auction)),
     )
 
 
-def _solve_prepared(x, y, a, b, settings):
+def _solve_prepared(x, y, a, b, settings, transported_mass=None):
     px, py, ma, mb = _float_inputs(*_input_views(x, y, a, b, settings=settings))
     r = _core.solve(px, py, ma, mb, settings)
-    return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb))
+    return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb),
+                 transported_mass=transported_mass)
 
 
-def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: int = 0, potentials: bool = True,
+def solve(x, y, a=None, b=None, *, m=None, p: float = 2, method: str = "auto", threads: int = 0, potentials: bool = True,
           flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
           reverse_bids: bool = False, pool: int = 0, helpers: int = -1, min_size: int = 0, orientation: str = "auto",
           race_auction: bool = False) -> Plan:
@@ -496,15 +517,29 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
     :param a: masses of the sources, shape ``(n,)``, non negative. By default
         the uniform probability measure.
     :param b: masses of the targets, shape ``(m,)``. The totals of ``a`` and
-        ``b`` must agree up to ``mass_tolerance``; ``b`` is rescaled to the
-        total of ``a``.
+        ``b`` must agree up to ``mass_tolerance`` in balanced mode; ``b`` is
+        then rescaled to the total of ``a``.
+    :param m: optional total mass for partial transport, in
+        ``[0, min(sum(a), sum(b))]``. The row and column sums are bounded by
+        ``a`` and ``b``, without normalization, and sum to ``m`` up to rounding.
+        Near the smaller marginal total, summation roundoff in ``a.sum()`` or
+        ``b.sum()`` is snapped to that exact total without increasing capacities.
+        Zero returns an empty plan, including for all-zero capacities.
+        All methods support partial transport. The line path uses ordered
+        Monge pricing; multiscale and decomposition retain unused capacities
+        in reservoirs through their coarse and local problems. Auctions may
+        improve equal-mass matchings inside the partial plan.
+        Unit costs must fit the matrix solver's floating-point range.
+        ``flows="integer"`` requires integer capacities and integer ``m``.
+        A PyTorch scalar supports a first derivative when potentials are enabled.
     :param p: exponent of the cost, positive. The default, 2, is the squared
         Euclidean cost of the Wasserstein-2 distance, on which the automatic
         mode was tuned. Any other exponent is solved exactly, but the
         automatic mode is not always the fastest there: `tune` finds better
         options for a given shape of problem.
     :param method: ``"auto"`` chooses from the dimension and the sizes (see
-        `recipe`): ``"line"`` (closed form, \(d = 1\) and \(p \ge 1\)),
+        `recipe`): ``"line"`` (\(d = 1\), \(p \ge 1\); closed form for
+        balanced transport, Monge pricing for partial transport),
         ``"simplex"``, ``"multiscale"`` or ``"decomposition"``. All of them
         are exact.
     :param threads: number of threads, 0 for the OpenMP default.
@@ -544,8 +579,8 @@ def solve(x, y, a=None, b=None, *, p: float = 2, method: str = "auto", threads: 
     :raises ValueError: on invalid shapes, masses or options.
     """
     settings = _solver_settings(a, b, p, method, threads, potentials, flows, mass_tolerance, sweeps, cell, auction,
-                                reverse_bids, pool, helpers, min_size, orientation, race_auction)
-    return _solve_prepared(x, y, a, b, settings)
+                                reverse_bids, pool, helpers, min_size, orientation, race_auction, m)
+    return _solve_prepared(x, y, a, b, settings, m)
 
 
 def _dia_cost_csr(cost):
@@ -570,9 +605,9 @@ def _dia_cost_csr(cost):
     return csr_matrix((np.concatenate(prices), (np.concatenate(rows), np.concatenate(cols))), shape=cost.shape)
 
 
-def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
+def solve_matrix(cost, a=None, b=None, *, m=None, flows: str = "auto", threads: int = 0,
                  potentials: bool = True, mass_tolerance: float = 1e-6) -> Plan:
-    """Solve balanced transport with a precomputed rectangular cost matrix.
+    """Solve balanced or fixed-mass partial transport with a rectangular cost matrix.
 
     Pass a dense real array, a dense PyTorch tensor, or a SciPy sparse matrix
     or sparse array. Costs may be negative. Their absolute values must be
@@ -586,16 +621,28 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
     marginals are uniform probabilities. The returned plan has `p=None` and
     its cost is the sum of shipped mass times the supplied arc cost. For a
     dense PyTorch cost, its gradient is the transport plan.
+
+    :param m: optional total mass to transport, finite and between zero and
+        the smaller marginal total. With this argument, row sums are at most
+        ``a``, column sums at most ``b``, and their total is ``m``. Capacities
+        are not normalized and ``mass_tolerance`` does not relax these bounds.
+        A request within summation roundoff of the smaller total uses that
+        exact total, so ``m=b.sum()`` can fill all targets despite a rounded sum.
+        Zero returns an empty plan. Sparse support can make a positive ``m``
+        infeasible even when the marginal totals suffice. A PyTorch scalar
+        supports gradients when ``potentials=True``.
+        In partial mode, ``flows="integer"`` requires integer capacities and
+        an integer ``m`` within the native flow range.
     """
-    settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance)
+    settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m)
     matrix = _with_shape(cost)
     if len(matrix.shape) != 2:
         raise ValueError("deblais: cost must be a two-dimensional real matrix")
-    n, m = matrix.shape
-    if not (0 < n < 1 << 29 and 0 < m < 1 << 29):
+    n, cols = matrix.shape
+    if not (0 < n < 1 << 29 and 0 < cols < 1 << 29):
         raise ValueError("deblais: matrix dimensions must be positive and below 2^29")
 
-    matrix, ma, mb = _real_arrays(matrix, *_mass_views(a, b, n, m))
+    matrix, ma, mb = _real_arrays(matrix, *_mass_views(a, b, n, cols))
     ma, mb = _float_array(ma), _float_array(mb)
     sparse = hasattr(matrix, "tocsr")
     if sparse:
@@ -608,10 +655,10 @@ def solve_matrix(cost, a=None, b=None, *, flows: str = "auto", threads: int = 0,
         matrix = _numpy_data(matrix)
         values = matrix
     if sparse:
-        r = _core.solve_csr(values, matrix.indptr, matrix.indices, n, m, ma, mb, settings)
+        r = _core.solve_csr(values, matrix.indptr, matrix.indices, n, cols, ma, mb, settings)
     else:
         r = _core.solve_dense(matrix, ma, mb, settings)
-    return _plan(r, cost, None, a, b, (n, m), None, None, (ma, mb))
+    return _plan(r, cost, None, a, b, (n, cols), None, None, (ma, mb), transported_mass=m)
 
 
 def _grid_parameters(shape: tuple, spacing, origin, name: str):
@@ -695,7 +742,7 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
     a, b = _real_arrays(a, b)
     x = _grid_points(sa, *source_axes)
     y = _grid_points(sb, *target_axes)
-    return _solve_prepared(x, y, a.reshape(-1), b.reshape(-1), settings)
+    return _solve_prepared(x, y, a.reshape(-1), b.reshape(-1), settings, options.get("m"))
 
 
 def _exact_mass_gradients(f, g, a, b, grad_a, grad_b, repair_a, repair_b):
@@ -767,12 +814,14 @@ def _mass_gradients(f, g, a, b):
     return grad_a, grad_b
 
 
-def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | None, raw_masses: tuple) -> Plan:
+def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | None, raw_masses: tuple,
+          transported_mass=None, coordinate_variation=None) -> Plan:
     """The Plan of a result of the core, in the type of the inputs."""
-    fields = dict(status=r["status"], method=r["method"], shape=shape, stats=r["stats"], p=p)
+    fields = dict(status=r["status"], method=r["method"], shape=shape, stats=r["stats"], p=p,
+                  transported_mass=r["transported_mass"], potential_mass=r["potential_mass"])
     source, target = r["source"].astype(np.int64), r["target"].astype(np.int64)
 
-    like = next((v for v in (x, y, a, b) if _is_torch(v)), None)
+    like = next((v for v in (x, y, a, b, transported_mass) if _is_torch(v)), None)
     if like is None:
         return Plan(cost=r["cost"], source=source, target=target, mass=r["mass"],
                     potential_source=r["potential_source"], potential_target=r["potential_target"], _y=py, **fields)
@@ -787,6 +836,8 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
     mass = torch.as_tensor(r["mass"], **to)
     f = None if r["potential_source"] is None else torch.as_tensor(r["potential_source"], **to)
     g = None if r["potential_target"] is None else torch.as_tensor(r["potential_target"], **to)
+    if r["potential_mass"] is not None:
+        fields["potential_mass"] = torch.as_tensor(r["potential_mass"], **to)
 
     # Envelope theorem: the plan and the potentials are constants of the
     # derivative. The cost is differentiated through the points on the arcs,
@@ -796,7 +847,11 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
     # the active arcs carry the envelope derivatives at the solver's precision.
     double = dict(device=ref.device, dtype=torch.float64)
     if any(_is_torch(v) and v.requires_grad for v in (x, y)):
-        if p is None:  # dense cost entries
+        if coordinate_variation is not None:
+            tx = torch.as_tensor(_torch_input(x), **double).reshape(shape[0], -1)
+            ty = torch.as_tensor(y if _is_torch(y) else py, **double).reshape(py.shape)
+            variation = coordinate_variation(tx, ty, src, tgt, r["mass"])
+        elif p is None:  # dense cost entries
             arc_mass = torch.as_tensor(r["mass"], **double)
             prices = x[src, tgt].to(**double)
             variation = ((prices - prices.detach()) * arc_mass).sum()
@@ -809,13 +864,18 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
         cost = cost + variation.to(dtype)
     if any(_is_torch(v) and v.requires_grad for v in (a, b)):
         _check_mass_gradients(a, b, f is not None)
-        grad_a, grad_b = _mass_gradients(r["potential_source"], r["potential_target"], *raw_masses)
-        for m, grad in ((a, grad_a), (b, grad_b)):
-            if _is_torch(m) and m.requires_grad:
+        grad_a, grad_b = ((r["potential_source"], r["potential_target"]) if r["transported_mass"] is not None else
+                          _mass_gradients(r["potential_source"], r["potential_target"], *raw_masses))
+        for weights, grad in ((a, grad_a), (b, grad_b)):
+            if _is_torch(weights) and weights.requires_grad:
                 if not np.all(np.isfinite(grad)):
                     raise OverflowError("deblais: mass gradient exceeds the numeric range")
-                mm = m.to(**double)
+                mm = weights.to(**double)
                 cost = cost + ((mm - mm.detach()) * torch.as_tensor(grad, **double)).sum().to(dtype)
+    if _is_torch(transported_mass) and transported_mass.requires_grad:
+        _check_mass_gradients(transported_mass, None, f is not None)
+        mm = transported_mass.to(**double)
+        cost = cost + ((mm - mm.detach()) * r["potential_mass"]).sum().to(dtype)
     if dtype != torch.float64:
         # A positive arc may round to zero (or infinity) in the public tensor.
         fields["_map_mass"] = r["mass"]
@@ -883,21 +943,31 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
     max_seconds, margin = float(_option_scalar(max_seconds)), float(_option_scalar(margin))
     px, py, ma, mb = _float_inputs(*_input_views(x, y, a, b, settings=settings))
     r = _core.tune(px, py, ma, mb, settings, max_seconds, margin)
+    if r["result"]["transported_mass"] is not None:
+        # A plain float in the reusable options loses a float32 m's precision
+        # metadata. Export the canonical float64 amount used by these solves.
+        for config in [r["options"], *(trial["options"] for trial in r["trials"])]:
+            config["m"] = r["result"]["transported_mass"]
     return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
-                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb)))
+                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb),
+                                              transported_mass=options.get("m")))
 
 
-def recipe(dim: int, n: int, m: int, p: float = 2) -> dict:
+def recipe(dim: int, n: int, m: int, p: float = 2, *, partial: bool = False) -> dict:
     r"""What ``method="auto"`` chooses for ``n`` sources and ``m`` targets of dimension ``dim``.
 
     It is a prediction from the sizes alone, measured for the cost ``p = 2``;
     `tune` measures on the clouds, for any cost. The exponent ``p`` only
     matters on the line, where the closed form needs \(p \ge 1\).
 
+    :param partial: predict a fixed-mass partial solve. The same rules
+        apply with the partial version of each method, except that the plain
+        simplex serves up to 4000 points.
+
     :returns: ``{"method": ..., "sweeps": ..., "cell": ..., "min_size": ...}``.
     """
     dim, n, m = (int(_option_scalar(k)) for k in (dim, n, m))
-    return _core.recipe(dim, n, m, float(_option_scalar(p)))
+    return _core.recipe(dim, n, m, float(_option_scalar(p)), bool(_option_scalar(partial)))
 
 
 def openmp_info() -> dict:

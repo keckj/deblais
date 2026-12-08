@@ -29,3 +29,11 @@ set_tests_properties(deblais_certificate_precision PROPERTIES ENVIRONMENT "OMP_N
 add_executable(deblais_matrix_precision test_matrix_precision.cpp)
 target_link_libraries(deblais_matrix_precision PRIVATE deblais::deblais)
 add_test(NAME deblais_matrix_precision COMMAND deblais_matrix_precision)
+
+add_executable(deblais_partial test_partial.cpp)
+target_link_libraries(deblais_partial PRIVATE deblais::deblais)
+add_test(NAME deblais_partial COMMAND deblais_partial)
+
+add_executable(deblais_partial_geometry test_partial_geometry.cpp)
+target_link_libraries(deblais_partial_geometry PRIVATE deblais::deblais)
+add_test(NAME deblais_partial_geometry COMMAND deblais_partial_geometry)

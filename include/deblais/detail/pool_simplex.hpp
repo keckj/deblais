@@ -77,6 +77,13 @@ namespace deblais::detail {
     const std::atomic<bool>* stop = nullptr;
     bool keep_greedy_residuals = false;  ///< preserve small deficits for a restricted matrix support
     bool check_objective_scale = false;  ///< tighten final pricing for nonnegative geometric costs
+    /// Scale the pricing tolerance by the potentials instead of the largest
+    /// cost. An arc that can enter costs at most twice the largest potential,
+    /// so this is the scale of the rounding of its reduced cost: with a
+    /// largest cost far above the potentials (partial transport, whose
+    /// potentials stay below the price of the mass), the default tolerance
+    /// hides arcs that the exact certificate then refuses.
+    bool potential_tolerance = false;
     /// With check_objective_scale: a lower bound, per unit of shipped mass, of
     /// the cost that the caller's problem adds to the internal one on every
     /// feasible plan (clouds centered separately, see centeringOffset()).
@@ -216,7 +223,7 @@ namespace deblais::detail {
           GArc g = {_cost_fn.cost(_init_i[a], _init_j[a]), _init_i[a], _init_j[a]};
           arcs[a] = g;
         }
-        greedyTree(arcs);
+        greedyTree(arcs, opt.keep_greedy_residuals);
       }
       _pool_cap = opt.pool_cap;
       _pool_j.assign((size_t)_n1 * _pool_cap, 0);
@@ -603,7 +610,8 @@ namespace deblais::detail {
         in.ku = _pk.data();
         in.v0 = _v0.data();
         in.v1 = _v1.data();
-        _tol = std::min(final_tolerance, 16 * eps * (_max_cost + max_lo));
+        const double cost_scale = opt.potential_tolerance ? std::min(_max_cost, 2 * max_lo) : _max_cost;
+        _tol = std::min(final_tolerance, 16 * eps * (cost_scale + max_lo));
         // From the second pass on, the arcs that are close to violation are
         // asked too (reduced cost below slack times the mean violation of
         // the arcs that entered since the previous pass): they let the pool
@@ -935,6 +943,13 @@ namespace deblais::detail {
     /// Dual values (valid after run(): the potentials are rebuilt before the last pass)
     double potentialSource(int i) const { return lo(i) + (kk(i) - _kmin) * _big; }
     double potentialTarget(int j) const { return lo(_n1 + j) + (kk(_n1 + j) - _kmin) * _big; }
+    // The same potential in two parts: adding the artificial cost of
+    // its level rounds away the low part, exact within a level.
+    double potentialTargetLow(int j) const { return lo(_n1 + j); }
+    int potentialTargetLevel(int j) const { return kk(_n1 + j); }
+    double potentialSourceLow(int i) const { return lo(i); }
+    int potentialSourceLevel(int i) const { return kk(i); }
+    double artificialCost() const { return _big; }
 
     // After pricing, a real arc entering the expensive artificial side
     // would improve the basis. A net shortage there proves infeasibility

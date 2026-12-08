@@ -35,6 +35,50 @@ side. For a differentiable dense PyTorch cost matrix, the gradient of
 `plan.cost` with respect to the matrix is the optimal plan wherever the
 optimum is unique.
 
+## Partial transport
+
+Pass `m` to choose how much mass to transport. The supplied masses become
+capacities: row sums must not exceed `a`, column sums must not exceed `b`,
+and the total shipped mass is `m`. The capacities are not normalized.
+
+```python
+C = np.array([[0., 5.], [2., 1.]])
+plan = deblais.solve_matrix(C, a=[3., 1.], b=[2., 4.], m=3.)
+plan.dense()  # [[2., 0.], [0., 1.]]
+plan.cost     # 1.0
+```
+
+The amount must be finite and satisfy `0 <= m <= min(sum(a), sum(b))`.
+Omitted capacities are uniform probabilities of total one. `m=0` returns
+an empty plan, including when a marginal is all zero. Without `m`, the
+solver uses the balanced formulation. `mass_tolerance` does not relax
+partial capacities. When `m` is within floating-point summation roundoff
+of the smaller marginal total, the solver uses that exact total. This makes
+`m=b.sum()` fill the targets even when the sum rounds slightly up or down.
+The precision of a NumPy or PyTorch scalar `m` is taken into account;
+individual capacities remain unchanged. `plan.transported_mass` reports
+the float64 representation of the amount used.
+For partial transport, `flows="integer"` requires integer capacities and
+an integer transported amount within the native flow range; `"auto"`
+selects real flows for other inputs.
+
+This also works with sparse costs, `solve_jit`, `solve` and `solve_grid`. A restricted support
+may not carry the requested amount even if both marginal totals suffice.
+The solver adds two internal reservoirs without copying the cost matrix;
+returned indices and shipments refer only to the original points.
+
+The returned partial potentials satisfy `f <= 0`, `g <= 0` and
+`f[i] + g[j] + h <= C[i,j]`, where `h = plan.potential_mass`. Their objective
+is `a @ f + b @ g + m*h`. The transported amount is in `plan.transported_mass`.
+With PyTorch, these potentials supply the gradients of the capacities and
+of a tensor `m`; cost-entry gradients are still the shipped masses.
+At a corner of the value function they are subgradients. Requesting mass
+gradients requires `potentials=True`.
+
+Geometric partial solves share the same capacity and certificate handling.
+They also support the 1D Monge path, multiscale starts and domain decomposition.
+See the [Python API](python.md).
+
 ## Numeric range of unit costs
 
 For an \(n\)-by-\(m\) problem, matrix and callable costs must satisfy
@@ -44,5 +88,8 @@ price, including prices at zero-mass sites. To solve a problem above this
 limit, divide all prices by the same positive factor. The optimal plans
 are the same, and multiplying the resulting objective and potentials by
 that factor restores their original units.
+
+For a partial problem with an `n`-by-`q` matrix, the bound is
+`DBL_MAX / (4 * (n + q + 2))` because of the two reservoirs.
 
 [Download the CUDA example](../examples/dense_costs_torch.py) · [Restricting allowed routes with SciPy](sparse-costs.md)

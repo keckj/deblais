@@ -273,7 +273,8 @@ def geometric_variation(x, y, source, target, result, p, raw_masses):
     def occupied(values, indices, raw, marginal):
         # A feasible uniform marginal touches every point. If it has exactly
         # one arc per point there is no need to count the incidences.
-        uniform_once = marginal is None and len(raw) == len(values) and result["status"] == "optimal"
+        uniform_once = (marginal is None and result.get("transported_mass") is None
+                        and len(raw) == len(values) and result["status"] == "optimal")
         if values.requires_grad and not uniform_once and (len(raw) > len(values) or (np.bincount(raw) > 1).any()):
             return values, indices
         # A one-to-one gather needs no per-row reduction or accuracy check.

@@ -98,10 +98,11 @@ namespace {
     return deblais::Cloud(points.data(), n, marginal(masses, n, keep, who));
   }
 
-  deblais::MatrixOptions matrixOptions(const std::string& flow_mode, int threads, bool potentials, double mass_tolerance) {
+  deblais::MatrixOptions matrixOptions(const std::string& flow_mode, int threads, bool potentials, double mass_tolerance,
+                                       std::optional<double> transported_mass, double mass_sum_epsilon) {
     if (mass_tolerance < 0 || !std::isfinite(mass_tolerance))
       throw py::value_error("deblais: mass_tolerance must be finite and nonnegative");
-    return {flows(flow_mode), threads, potentials, mass_tolerance};
+    return {flows(flow_mode), threads, potentials, mass_tolerance, transported_mass, 0, -1, mass_sum_epsilon};
   }
 
   deblais::Options options(const std::string& method_, const deblais::MatrixOptions& common, int sweeps,
@@ -116,6 +117,8 @@ namespace {
     o.threads = common.threads;
     o.potentials = common.potentials;
     o.mass_tolerance = common.mass_tolerance;
+    o.transported_mass = common.transported_mass;
+    o.mass_sum_epsilon = common.mass_sum_epsilon;
     o.sweeps = sweeps;
     o.cell = cell;
     o.auction = auction;
@@ -141,6 +144,7 @@ namespace {
     if (o.race_auction) d["race_auction"] = true;
     d["orientation"] = name(o.orientation);
     if (o.p != 2) d["p"] = o.p;  // the cost, so that solve(**options) solves the same problem
+    if (o.transported_mass) d["m"] = *o.transported_mass;
     return d;
   }
 
@@ -166,6 +170,8 @@ namespace {
     r["source"] = toArray(plan.source);
     r["target"] = toArray(plan.target);
     r["mass"] = toArray(plan.mass);
+    r["transported_mass"] = plan.transported_mass;
+    r["potential_mass"] = plan.potential_mass;
     if (plan.potential_source.empty()) {
       r["potential_source"] = py::none();
       r["potential_target"] = py::none();
@@ -292,10 +298,11 @@ namespace {
     return r;
   }
 
-  py::dict recipe(int dim, std::size_t n1, std::size_t n2, double p) {
+  py::dict recipe(int dim, std::size_t n1, std::size_t n2, double p, bool partial) {
     if (dim < 1) throw py::value_error("deblais: the dimension must be positive");
     deblais::Options o;
     o.p = p;
+    if (partial) o.transported_mass = 0;
     const deblais::Recipe r = deblais::recipe(dim, n1, n2, o);
     py::dict d;
     d["method"] = name(r.method);
@@ -324,7 +331,9 @@ PYBIND11_MODULE(_core, m) {
   m.def("solve_dense", &solveDense);
   m.def("solve_csr", &solveCsr);
   py::class_<deblais::MatrixOptions>(m, "MatrixOptions")
-      .def(py::init(&matrixOptions), py::arg("flows"), py::arg("threads"), py::arg("potentials"), py::arg("mass_tolerance"))
+      .def(py::init(&matrixOptions), py::arg("flows"), py::arg("threads"), py::arg("potentials"), py::arg("mass_tolerance"),
+           py::arg("transported_mass") = py::none(),
+           py::arg("mass_sum_epsilon") = std::numeric_limits<double>::epsilon())
       .def_readonly("potentials", &deblais::MatrixOptions::potentials);
   py::class_<deblais::Options>(m, "SolverOptions")
       .def(py::init(&options), py::arg("method"), py::arg("common"), py::arg("sweeps"), py::arg("cell"), py::arg("auction"), py::arg("reverse_bids"),
@@ -340,6 +349,6 @@ PYBIND11_MODULE(_core, m) {
   m.def("solve", &solve, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("options"));
   m.def("tune", &tune, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("options"),
         py::arg("max_seconds"), py::arg("margin"));
-  m.def("recipe", &recipe, py::arg("dim"), py::arg("n1"), py::arg("n2"), py::arg("p"));
+  m.def("recipe", &recipe, py::arg("dim"), py::arg("n1"), py::arg("n2"), py::arg("p"), py::arg("partial") = false);
   m.def("max_threads", [] { return deblais::detail::maxThreads(); });
 }

@@ -50,6 +50,31 @@ it; the compile time grows with it. `solve<D>` has no such limit.
 The calls are reentrant, and a solve uses its own threads: do not call
 `solve` from inside an OpenMP parallel region expecting nested speed-ups.
 
+For partial geometric transport, set `Options::transported_mass`:
+
+```cpp
+deblais::Options options;
+options.transported_mass = 3.0;
+auto plan = deblais::solve<2>(source, target, options);
+```
+
+Marginals are then capacity bounds, without normalization, and the total
+shipment is the prescribed amount. Zero permits all-zero capacities.
+Requests within summation roundoff of the smaller total use that exact
+capacity sum. `mass_sum_epsilon` describes the precision of the supplied
+scalar total (binary64 by default); capacities themselves are unchanged.
+The native solvers evaluate physical distances on demand; unit costs must
+fit the matrix solver's numeric range. All methods support partial transport.
+`Method::line` uses Monge pricing on sorted 1D points for `p >= 1`.
+`Method::multiscale` keeps reservoirs separate while clustering and refining
+real points; `Method::decomposition` also solves local partial problems that
+can replace used atoms with unused ones. A partial plan chooses its atoms, so
+`auction` and `race_auction` have no effect on it.
+`flows`, `threads`, `pool`, `helpers`, `orientation` and `potentials` apply.
+`recipe` and `tune` respect the partial option. The independent `certify()`
+interface currently accepts balanced plans only; partial solves verify
+their capacities and dual certificate internally.
+
 ## Precomputed transport costs
 
 ```cpp
@@ -90,6 +115,23 @@ auto plan = deblais::solveMatrix(routes, a, b);  // cost = 7
 ```
 
 [Walk through this plan in SciPy](sparse-costs.md)
+
+For fixed-mass partial transport, set `MatrixOptions::transported_mass`.
+Both marginals are then capacities and are not rescaled. The amount must be
+between zero and the smaller marginal total. Dense, CSR and callable costs
+share this option; unavailable routes can still make the problem infeasible.
+
+```cpp
+deblais::MatrixOptions partial;
+partial.transported_mass = 3.0;
+auto plan = deblais::solveMatrix(dense, a, b, partial);
+```
+
+The returned plan contains only real shipments. `Plan::transported_mass`
+stores the transported amount and `Plan::potential_mass` stores the dual
+multiplier `h`, with `f <= 0`, `g <= 0`, `f[i] + g[j] + h <= cost(i,j)` and
+objective `a.f + b.g + transported_mass*h`. Both fields are optional;
+balanced plans leave them unset, and disabling potentials also clears `h`.
 
 ## Callable costs
 

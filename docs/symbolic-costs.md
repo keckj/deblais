@@ -41,7 +41,70 @@ with NumPy and passed to the dense matrix solver.
 
 [Download the Symox example](../examples/jit_symox.py)
 
+## Position gradients with PyTorch
+
+Symbolic costs support gradients of the optimal cost with respect to the
+source and target positions. The solver still computes its objective with
+the native kernel. Backward evaluates tensor expressions only on the arcs
+of its sparse plan, without constructing a dense cost matrix.
+
+```python
+import torch
+
+u, v = deblais.symbols(2)  # backend="symox" works too
+cost = 4*(u[0]-v[0])**2 + (u[1]-v[1])**4
+x = torch.tensor([[0., 0.], [2., 1.]], requires_grad=True)
+y = torch.tensor([[1., 0.], [3., 2.]], requires_grad=True)
+plan = deblais.solve_jit(x, y, cost=cost)
+plan.cost.backward()
+print(x.grad, y.grad)
+```
+
+This also works with partial transport (`m=...`), on CPU or CUDA, and with
+`potentials=False` when no mass gradients are requested. Higher coordinate
+derivatives keep the returned shipments fixed, as in the geometric solver;
+they apply locally while this coupling remains optimal. At nonsmooth points,
+the tensor evaluator uses PyTorch's derivative conventions. Piecewise branches
+are evaluated only where their conditions hold.
+
+The evaluator supports scalar arithmetic, elementary trigonometric and
+hyperbolic functions, exponentials, logarithms, absolute value, min/max,
+comparisons, piecewise expressions, floor/ceiling, modulo, erf/erfc,
+loggamma, sign and Heaviside. An unsupported symbolic operation raises an
+error when coordinate gradients are requested; supply explicit derivatives
+to cover additional functions.
+
+For a C++ lambda, provide `cost_grad(x, y)`, returning the two **unit-cost**
+derivatives as tensors of shape `(arcs, dimension)`. The arguments are
+float64 tensors on the result device. Deblais supplies the transported-mass
+weights and accumulates the contributions at each original point.
+
+```python
+cost = """[](const double* x, const double* y) {
+    double total = 0;
+    for (int d = 0; d < D; ++d) total += std::pow(x[d]-y[d], 4);
+    return total;
+}"""
+
+def cost_grad(x, y):
+    derivative = 4*(x-y)**3
+    return derivative, -derivative
+
+plan = deblais.solve_jit(x, y, cost=cost, cost_grad=cost_grad)
+plan.cost.backward()
+```
+
+The callback must return finite floating tensors on the input device.
+Implement it with differentiable PyTorch operations, without detaching
+the coordinates, to retain higher derivatives. A C++ cost without this
+callback still supports solves and mass gradients, but rejects a request
+for position gradients.
+
 ## Evaluation and cache
+
+`solve_jit(..., m=amount)` selects [partial transport](dense-costs.md#partial-transport)
+with fixed transported mass and marginal capacity bounds. It uses the same
+compiled cost kernel, evaluated only on original point pairs.
 
 The kernel sees the original coordinates as float64. It must return a finite,
 deterministic unit cost for each pair and support concurrent calls. Use
@@ -73,6 +136,6 @@ removed = deblais.clear_jit_cache()  # number of compiled libraries removed
 The purge clears this process's cache and the shared files. A running solve
 keeps its kernel loaded until it finishes. Clearing the cache or evicting an
 unused kernel releases that kernel's loader reference. With PyTorch, custom
-costs support mass gradients when potentials are enabled. Coordinate gradients
-require the built-in squared cost.
+costs support mass gradients when potentials are enabled. Symbolic costs
+and C++ costs with `cost_grad` also support coordinate gradients.
 [Python API](python.md) · [Native C++ callable costs](cpp.md#callable-costs)

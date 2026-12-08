@@ -8,6 +8,7 @@
 #define DEBLAIS_OPTIONS_HPP
 
 #include <cstddef>
+#include <limits>
 #include <optional>
 
 namespace deblais {
@@ -22,7 +23,7 @@ namespace deblais {
   enum class Method {
     /** @brief Chosen from the dimension and the sizes of the clouds, see recipe(). */
     automatic,
-    /** @brief Closed form on the line (monotone rearrangement). Dimension 1 only. */
+    /** @brief Dimension 1: monotone rearrangement when balanced, Monge pricing for partial transport. */
     line,
     /** @brief Network simplex with column generation, started from scratch. */
     simplex,
@@ -144,6 +145,16 @@ namespace deblais {
      * the sources. Beyond it, solve() throws `std::invalid_argument`.
      */
     double mass_tolerance = 1e-6;
+
+    /** @brief Fixed mass for partial transport, in [0, min(sum(a), sum(b))].
+     * Marginals are capacities and are not normalized. All methods apply;
+     * the line path prices sorted Monge costs and the multiscale/decomposition
+     * paths retain unused capacity in reservoirs throughout the hierarchy. */
+    std::optional<double> transported_mass;
+    /** @brief Precision of a rounded marginal total supplied as transported_mass.
+     * Near the smaller total, summation roundoff is snapped to the exact
+     * capacity sum. Individual capacities are never increased. */
+    double mass_sum_epsilon = std::numeric_limits<double>::epsilon();
 
     /**
      * @name Tuning

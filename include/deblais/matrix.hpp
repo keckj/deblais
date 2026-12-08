@@ -7,7 +7,9 @@
 #include <deque>
 
 #include "detail/forest_marginals.hpp"
-#include "solve.hpp"
+#include "detail/input.hpp"
+#include "detail/pool_simplex.hpp"
+#include "detail/pricing.hpp"
 
 namespace deblais {
 
@@ -34,9 +36,32 @@ namespace deblais {
     int threads = 0;                 ///< Worker threads, zero for the OpenMP default.
     bool potentials = true;          ///< Return source and target dual potentials.
     double mass_tolerance = 1e-6;    ///< Maximum relative difference between marginal totals.
+    std::optional<double> transported_mass;  ///< Partial transport: fixed mass in [0, min(sum(a), sum(b))].
+    int pool = 0;                   ///< Arcs kept per source, zero for the default.
+    int helpers = -1;               ///< Pricing helper threads, negative for automatic.
+    double mass_sum_epsilon = std::numeric_limits<double>::epsilon();  ///< Precision of a supplied rounded marginal total.
   };
 
   namespace detail {
+
+    struct MatrixStart {
+      std::vector<int> source, target;
+      // Partial starts: estimated potentials of the sources, then of the
+      // reservoir row, counted from the reservoir of the sources. They only
+      // place the components of the start against each other, so any values
+      // are valid. Empty without an estimate.
+      std::vector<double> offsets;
+      const std::atomic<bool>* stop = nullptr;
+    };
+
+    // Geometry supplies a specialized pricer and/or a coarse-to-fine basis.
+    // Marginals, reservoirs, flow recovery and final certificates stay shared.
+    struct PartialStrategy {
+      Pricer pricer;  // real arcs only: the reservoir arcs are priced by the matrix layer
+      std::function<void(const std::vector<double>&, const std::vector<double>&, double,
+                         MatrixStart&, Stats&)> initialize;
+      const std::atomic<bool>* stop = nullptr;
+    };
 
     inline void checkMatrixShape(int rows, int cols) {
       if (rows <= 0 || cols <= 0 || rows >= (1 << 29) || cols >= (1 << 29))
@@ -98,6 +123,65 @@ namespace deblais {
       for (auto k = m.offsets[i]; k < m.offsets[i + 1]; ++k) visit((int)m.indices[k], m.values[k]);
     }
 
+    // Two reservoirs balance a partial problem. Their mutual arc is absent,
+    // so exactly the prescribed mass crosses between the original vertices.
+    // Keep the original cost storage, including explicit zeros on sparse arcs.
+    template <class Cost>
+    struct PartialMatrixCost {
+      const Cost& original;
+      int rows, cols;
+      double bound;
+      double maxCost() const { return bound; }
+      double cost(int i, int j) const { return i == rows || j == cols ? 0 : original.cost(i, j); }
+    };
+
+    template <class Cost, class Visit>
+    void matrixRow(const PartialMatrixCost<Cost>& cost, int, int i, const Visit& visit) {
+      if (i == cost.rows) {
+        for (int j = 0; j < cost.cols; ++j) visit(j, 0.);
+      } else {
+        matrixRow(cost.original, cost.cols, i, visit);
+        visit(cost.cols, 0.);
+      }
+    }
+
+    // Row scans of the certificates. Every scan compares c(i,j) - g[j] with
+    // a limit that only decreases. A cost with geometry may specialize this
+    // class and skip the columns whose exact c(i,j) - g[j] exceeds limit():
+    // they cannot change the result. A null g stands for zeros.
+    template <class Cost>
+    struct MatrixScan {
+      static constexpr bool pruning = false;
+      const Cost& cost;
+      int cols;
+      MatrixScan(const Cost& c, int count, const double*) : cost(c), cols(count) {}
+      template <class Limit, class Visit>
+      void row(int i, const Limit&, const Visit& visit) const { matrixRow(cost, cols, i, visit); }
+    };
+
+    template <class Cost>
+    struct MatrixScan<PartialMatrixCost<Cost>> {
+      static constexpr bool pruning = MatrixScan<Cost>::pruning;
+      const PartialMatrixCost<Cost>& cost;
+      MatrixScan<Cost> inner;
+      MatrixScan(const PartialMatrixCost<Cost>& c, int, const double* g) : cost(c), inner(c.original, c.cols, g) {}
+      template <class Limit, class Visit>
+      void row(int i, const Limit& limit, const Visit& visit) const {
+        if (i == cost.rows) {
+          for (int j = 0; j < cost.cols; ++j) visit(j, 0.);
+        } else {
+          inner.row(i, limit, visit);
+          visit(cost.cols, 0.);
+        }
+      }
+    };
+
+    inline double matrixRoundUp(long double value) {
+      double rounded = (double)value;
+      if (rounded < value) rounded = std::nextafter(rounded, std::numeric_limits<double>::infinity());
+      return rounded;
+    }
+
     template <class Row>
     Pricer makeMatrixPricer(int rows, Row row) {
       return [rows, row](const PricingInput& in, std::vector<Candidate>& out) {
@@ -106,6 +190,7 @@ namespace deblais {
         std::vector<int> count(rows);
         DEBLAIS_OMP(parallel for schedule(dynamic, 16) num_threads(passThreads(rows)))
         for (int i = 0; i < rows; ++i) {
+          if (stopRequested(in.stop)) continue;
           const double* v = in.ku[i] ? in.v1 : in.v0;
           TopK top(K, -in.tol);
           row(i, [&](int j, double value) {
@@ -214,6 +299,8 @@ namespace deblais {
       const double* a;
       const double* b;
       Sum source_scale, target_scale, denominator;
+      Sum partial_amount;
+      std::vector<Sum> partial_capacity;
 
       double source(int i) const { return a ? a[i] : 1.; }
       double target(int j) const { return b ? b[j] : 1.; }
@@ -246,8 +333,77 @@ namespace deblais {
         denominator.addScaled(source_scale, a ? 1 : n);
       }
 
+      MatrixMarginals(int rows, int cols, const double* sources, const double* targets, double transported,
+                      double mass_sum_epsilon)
+          : n(rows + 1), m(cols + 1), a(sources), b(targets), partial_capacity(n + m) {
+        if (!(transported >= 0) || !std::isfinite(transported))
+          throw std::invalid_argument("deblais: transported mass must be finite and nonnegative");
+        checkMatrixExponent<Sum>(transported);
+        // Implicit marginals are exact probabilities, including 1/3, etc.
+        // A common denominator also keeps B-m and A-m exact when m is tiny.
+        const double da = a ? 1. : rows, db = b ? 1. : cols;
+        denominator.product(da, db);
+        Sum A, B, amount;
+        int positive[2] = {};
+        amount.addScaled(denominator, transported);
+        for (int side = 0; side < 2; ++side) {
+          const int count = side ? cols : rows, offset = side ? n : 0;
+          const double* weights = side ? b : a;
+          for (int k = 0; k < count; ++k) {
+            const double w = weights ? weights[k] : 1.;
+            if (!(w >= 0) || !std::isfinite(w))
+              throw std::invalid_argument("deblais: partial marginal masses must be finite and nonnegative");
+            checkMatrixExponent<Sum>(w);
+            positive[side] += w > 0;
+            Sum value;
+            if (weights) value.addScaled(denominator, w);
+            else value.product(side ? da : db, w);
+            (side ? B : A).addScaled(value, 1);
+            partial_capacity[offset + k].addScaled(value, side ? -1 : 1);
+          }
+        }
+        // m=a.sum() / b.sum() is a rounded scalar. At the smaller total,
+        // recognize summation roundoff and use the exact capacity sum for
+        // the reservoirs. Capacities themselves are never enlarged.
+        Sum difference = A;
+        difference.addScaled(B, -1);
+        const int smaller = matrixSign(difference) > 0 ? 1 : 0;
+        const Sum& limit = smaller ? B : A;
+        const bool explicit_limit = smaller ? b != nullptr : a != nullptr;
+        if (transported > 0 && explicit_limit && positive[smaller] > 1) {
+          Sum error = amount, allowance;
+          error.addScaled(limit, -1);
+          if (matrixSign(error) < 0) {
+            Sum magnitude;
+            magnitude.addScaled(error, -1);
+            error = std::move(magnitude);
+          }
+          const double epsilon = mass_sum_epsilon + 4 * std::numeric_limits<double>::epsilon() *
+                                                    std::ceil(std::log2(positive[smaller]));
+          allowance.addScaled(limit, epsilon);
+          error.addScaled(allowance, -1);
+          if (matrixSign(error) <= 0) amount = limit;
+        }
+        partial_amount = amount;
+        partial_capacity[rows] = B;
+        partial_capacity[rows].addScaled(amount, -1);
+        partial_capacity[n + cols] = amount;
+        partial_capacity[n + cols].addScaled(A, -1);
+        if (matrixSign(partial_capacity[rows]) < 0 || matrixSign(partial_capacity[n + cols]) > 0)
+          throw std::invalid_argument("deblais: transported mass exceeds a marginal total");
+        Sum total = A;
+        total.addScaled(B, 1);
+        total.addScaled(amount, -1);
+        if (matrixRatio(total, denominator) > std::numeric_limits<double>::max() / 4)
+          throw std::invalid_argument("deblais: total mass exceeds the numeric range of the simplex");
+      }
+
       MatrixFlow<Sum> capacity(int u) const {
         MatrixFlow<Sum> cap;
+        if (!partial_capacity.empty()) {
+          cap.addScaled(partial_capacity[u], 1);
+          return cap;
+        }
         if (u < n) cap.addScaled(source_scale, source(u));
         else cap.addScaled(target_scale, -target(u - n));
         return cap;
@@ -296,8 +452,7 @@ namespace deblais {
         // still preserve every local marginal, including subnormal atoms.
         for (int u = 0; u < n + m; ++u) {
           Sum expected, residual;
-          if (u < n) expected.addScaled(source_scale, source(u));
-          else expected.addScaled(target_scale, target(u - n));
+          expected.addScaled(capacity(u), u < n ? 1 : -1);
           residual.addProduct(shipped[u], denominator);
           residual.addScaled(expected, -1);
           if (!matrixWithinTolerance(residual, expected))
@@ -310,7 +465,8 @@ namespace deblais {
 
     template <class Cost, class Flow, class Sum>
     Plan matrixSimplex(const Cost& cost, const Pricer& pricer, const std::vector<double>& supply,
-                        const std::vector<double>& demand, const MatrixMarginals<Sum>& marginals) {
+                        const std::vector<double>& demand, const MatrixMarginals<Sum>& marginals,
+                        const MatrixOptions& settings, const MatrixStart* start) {
       Plan plan;
       using Solver = PoolSimplex<Cost, Flow>;
       const int n = (int)supply.size(), m = (int)demand.size();
@@ -321,7 +477,15 @@ namespace deblais {
         solver.supply(supply.data(), demand.data());
       }
       SimplexOptions options;
-      options.greedy_start = !std::is_same_v<Flow, MatrixFlow<Sum>>;
+      if (start) {
+        solver.initialArcs(start->source, start->target);
+        options.stop = start->stop;
+      }
+      if (settings.pool > 0) options.pool_cap = settings.pool;
+      if (settings.helpers >= 0) options.pricing_helpers = settings.helpers;
+      // Preserve a supplied coarse/local basis. Rebuilding a greedy basis on
+      // the first pricing pool would discard it as soon as one arc improves.
+      options.greedy_start = !std::is_same_v<Flow, MatrixFlow<Sum>> && (!start || start->source.empty());
       options.keep_greedy_residuals = true;
       const auto status = solver.run(pricer, options);
       if constexpr (std::is_same_v<Flow, MatrixFlow<Sum>>) {
@@ -348,14 +512,295 @@ namespace deblais {
       return plan;
     }
 
+    template <class Cost>
+    struct IsPartialCost : std::false_type {};
+    template <class Cost>
+    struct IsPartialCost<PartialMatrixCost<Cost>> : std::true_type {};
+
+    // The simplex scans its rows in turn, and a row holds a bounded pool
+    // of candidate arcs. A single reservoir row would carry every free
+    // arc towards an unserved target: one eligible row per sweep of all
+    // the others. Split it instead. Each group of consecutive targets has
+    // its own row, holding the whole capacity of the group: this mass
+    // either stays on the targets of the group (unserved capacity) or goes
+    // to one extra column, whose demand is the transported mass. Exactly
+    // the reservoir mass then stays on the targets, as with a single row.
+    // Simplex rows: real sources, then groups. Columns: real targets, the
+    // reservoir of the sources, then the column of the groups.
+    template <class Cost>
+    struct PartialSplitCost {
+      const Cost& original;
+      int rows, cols, group;
+      double bound;
+      double maxCost() const { return bound; }
+      double cost(int i, int j) const {
+        if (i < rows) return j < cols ? original.cost(i, j) : j == cols ? 0 : bound;
+        return j == cols + 1 || (j < cols && j / group == i - rows) ? 0 : bound;
+      }
+    };
+
+    // The real arcs of `real`, then the free arcs of the split reservoirs.
+    // The result holds a reference to `real`.
+    inline Pricer partialSplitPricer(const Pricer& real, int rows, int cols, int group) {
+    return [&real, rows, cols, group](const PricingInput& in, std::vector<Candidate>& out) {
+      const int n = rows + (cols + group - 1) / group;
+      std::vector<Candidate> found;
+      real(in, found);
+      // Keep the rows grouped when the real pricer returns them in order.
+      bool ordered = true;
+      for (std::size_t k = 1; k < found.size() && ordered; ++k) ordered = found[k - 1].i <= found[k].i;
+      if (!ordered) out.insert(out.end(), found.begin(), found.end());
+      std::size_t k = 0;
+      for (int i = 0; i < rows; ++i) {
+        while (ordered && k < found.size() && found[k].i == i) out.push_back(found[k++]);
+        const double* v = in.ku[i] ? in.v1 : in.v0;
+        const double rc = in.u[i] - v[cols];
+        if (rc < -in.tol) out.push_back({rc, i, cols});
+      }
+      for (int i = rows; i < n; ++i) {
+        const double* v = in.ku[i] ? in.v1 : in.v0;
+        const int first = (i - rows) * group;
+        for (int j = first; j < std::min(cols, first + group); ++j)
+          if (in.u[i] - v[j] < -in.tol) out.push_back({in.u[i] - v[j], i, j});
+        if (in.u[i] - v[cols + 1] < -in.tol) out.push_back({in.u[i] - v[cols + 1], i, cols + 1});
+      }
+    };
+    }
+
+    // Arcs of a start on one reservoir row, moved to the rows of the groups.
+    // The simplex ships as much as it can on each arc in turn. A start in
+    // leaf elimination order fills a target from the reservoir, except on
+    // the last arc of the reservoir when it leads to its parent: this arc
+    // ships what the reservoir has left. A group has the same amount left
+    // once its column has what the targets receive, so the arcs to this
+    // column come just before, the group of this last arc after the others.
+    inline void partialSplitStart(const std::vector<int>& source, const std::vector<int>& target, int rows, int cols,
+                                  int group, std::vector<int>& si, std::vector<int>& tj) {
+      const int groups = (cols + group - 1) / group;
+      si.reserve(source.size() + groups);
+      tj.reserve(source.size() + groups);
+      std::size_t last = source.size();
+      for (std::size_t k = source.size(); k-- > 0;)
+        if (source[k] == rows && target[k] < cols) {
+          last = k;
+          break;
+        }
+      // What a group does not leave on its targets is the mass they receive.
+      const auto columns = [&](int final_group) {
+        for (int g = 0; g < groups; ++g)
+          if (g != final_group) {
+            si.push_back(rows + g);
+            tj.push_back(cols + 1);
+          }
+        if (final_group >= 0) {
+          si.push_back(rows + final_group);
+          tj.push_back(cols + 1);
+        }
+      };
+      for (std::size_t k = 0; k < source.size(); ++k) {
+        const int i = source[k], j = target[k];
+        if (i == rows && j == cols) continue;
+        if (k == last) columns(j / group);
+        si.push_back(i == rows ? rows + j / group : i);
+        tj.push_back(j);
+      }
+      if (last == source.size()) columns(-1);
+    }
+
+    // Supplies of the split problem, from those of the single reservoirs.
+    inline void partialSplitSupply(const double* supply, const double* demand, int rows, int cols, int group,
+                                   std::vector<double>& s, std::vector<double>& d) {
+      const int groups = (cols + group - 1) / group;
+      s.assign(rows + groups, 0.);
+      d.assign(cols + 2, 0.);
+      std::copy(supply, supply + rows, s.begin());
+      std::copy(demand, demand + cols + 1, d.begin());
+      long double total = 0;
+      for (int j = 0; j < cols; ++j) {
+        s[rows + j / group] -= demand[j];
+        total -= demand[j];
+      }
+      d[cols + 1] = (double)(supply[rows] - total);
+    }
+
+    constexpr int kPartialGroup = 16;
+
+    // MatrixStart::offsets on the rows of the split problem: every group
+    // row stands for the reservoir row.
+    template <class Solver>
+    void partialSplitOffsets(Solver& solver, const std::vector<double>& offsets, int rows, int groups) {
+      if ((int)offsets.size() != rows + 1) return;
+      std::vector<double> split(offsets.begin(), offsets.end() - 1);
+      split.resize(rows + groups, offsets[rows]);
+      solver.rootOffsets(split.data());
+    }
+
+    // Floating-point split simplex of a level of a multiscale start, from
+    // arcs on single reservoirs and back to them. False without a basis.
+    // duals, when given, receives the potentials as in MatrixStart::offsets.
+    template <class Cost, class Visit>
+    bool partialSplitFlows(const Cost& original, int rows, int cols, double bound, const Pricer& real,
+                           const double* supply, const double* demand, const MatrixStart& start,
+                           SimplexOptions options, const Visit& visit, std::vector<double>* duals = nullptr) {
+      const int group = kPartialGroup, groups = (cols + group - 1) / group;
+      const PartialSplitCost<Cost> split{original, rows, cols, group, bound};
+      PoolSimplex<PartialSplitCost<Cost>> solver(split, rows + groups, cols + 2);
+      std::vector<double> s, d;
+      partialSplitSupply(supply, demand, rows, cols, group, s, d);
+      solver.supply(s.data(), d.data());
+      std::vector<int> si, tj;
+      partialSplitStart(start.source, start.target, rows, cols, group, si, tj);
+      solver.initialArcs(si, tj);
+      partialSplitOffsets(solver, start.offsets, rows, groups);
+      if (options.pool_cap <= group) options.pool_cap = group + 1;
+      options.potential_tolerance = true;
+      const auto status = solver.run(partialSplitPricer(real, rows, cols, group), options);
+      if (status != decltype(solver)::OPTIMAL && status != decltype(solver)::STALLED) return false;
+      // The arcs without flow that the basis holds from a real source are
+      // visited too, with a zero mass: they tie the trees of the shipments.
+      solver.forEachFlow([&](int i, int j, double mass) {
+        if (j <= cols && (i < rows || mass != 0)) visit(std::min(i, rows), j, mass);
+      }, true);
+      if (duals) {
+        // A node that an artificial arc separates from the reservoir of the
+        // sources has no estimate: it keeps the one of the start, or 0.
+        const double zero = solver.potentialTargetLow(cols);
+        const int level = solver.potentialTargetLevel(cols);
+        const bool given = (int)start.offsets.size() == rows + 1;
+        duals->resize(rows + 1);
+        for (int i = 0; i < rows; ++i)
+          (*duals)[i] = solver.potentialSourceLevel(i) == level ? solver.potentialSourceLow(i) - zero :
+                        given ? start.offsets[i] : 0;
+        (*duals)[rows] = solver.potentialTargetLevel(cols + 1) == level ? solver.potentialTargetLow(cols + 1) - zero :
+                         given ? start.offsets[rows] : 0;
+        for (auto& value : *duals)
+          if (!std::isfinite(value)) value = 0;
+      }
+      return true;
+    }
+
+    template <class Flow, class Cost, class Sum>
+    Plan partialSplitSimplex(const PartialMatrixCost<Cost>& cost, const Pricer& real, const std::vector<double>& supply,
+                             const std::vector<double>& demand, const MatrixMarginals<Sum>& marginals,
+                             const MatrixOptions& settings, const MatrixStart* start, int group) {
+      const int rows = cost.rows, cols = cost.cols, groups = (cols + group - 1) / group;
+      const int n = rows + groups, m = cols + 2;
+      const PartialSplitCost<Cost> split{cost.original, rows, cols, group, cost.bound};
+      using Solver = PoolSimplex<PartialSplitCost<Cost>, Flow>;
+      Solver solver(split, n, m);
+      if constexpr (std::is_same_v<Flow, MatrixFlow<Sum>>) {
+        solver.supplyInFlowUnits([&](int u) {
+          if (u < rows) return marginals.capacity(u);
+          MatrixFlow<Sum> cap;
+          if (u < n) {
+            const int first = (u - rows) * group;
+            for (int j = first; j < std::min(cols, first + group); ++j)
+              cap.addScaled(marginals.capacity(rows + 1 + j), -1);
+          } else if (u - n <= cols) {
+            cap = marginals.capacity(rows + 1 + (u - n));
+          } else {
+            cap.addScaled(marginals.partial_amount, -1);
+          }
+          return cap;
+        });
+      } else {
+        std::vector<double> s, d;
+        partialSplitSupply(supply.data(), demand.data(), rows, cols, group, s, d);
+        solver.supply(s.data(), d.data());
+      }
+      SimplexOptions options;
+      const bool warm = start && !start->source.empty();
+      if (start) options.stop = start->stop;
+      if (warm) {
+        std::vector<int> si, tj;
+        partialSplitStart(start->source, start->target, rows, cols, group, si, tj);
+        solver.initialArcs(si, tj);
+        partialSplitOffsets(solver, start->offsets, rows, groups);
+      }
+      if (settings.pool > 0) options.pool_cap = std::max(settings.pool, group + 1);
+      if (settings.helpers >= 0) options.pricing_helpers = settings.helpers;
+      options.greedy_start = !std::is_same_v<Flow, MatrixFlow<Sum>> && !warm;
+      // The rounded flows of a start leave residuals of the order of the
+      // rounding: kept, they hang whole components by artificial arcs, and
+      // the plan fails the exact restoration. Only the exact flows and the
+      // cold starts keep them.
+      options.keep_greedy_residuals = std::is_same_v<Flow, MatrixFlow<Sum>> || !warm;
+      options.potential_tolerance = true;
+      const Pricer pricer = partialSplitPricer(real, rows, cols, group);
+      const auto status = solver.run(pricer, options);
+      if constexpr (std::is_same_v<Flow, MatrixFlow<Sum>>) {
+        if (!solver.stats().stalled && solver.hasDeficientCut())
+          throw std::invalid_argument("deblais: transport is infeasible on the supplied matrix arcs");
+      }
+      if (status != Solver::OPTIMAL && status != Solver::STALLED && status != Solver::INFEASIBLE)
+        throw std::runtime_error("deblais: matrix simplex did not find a plan");
+
+      // Back to one reservoir row. The groups that ship to their column
+      // meet there, and the others only feed targets without real inflow:
+      // merging the group rows keeps the support a forest.
+      Plan plan;
+      std::vector<std::pair<int, int>> support;
+      solver.forEachFlow([&](int i, int j, const Flow& f) {
+        if (f > 0 && j <= cols) support.emplace_back(std::min(i, rows), j);
+      });
+      std::sort(support.begin(), support.end());
+      for (auto [i, j] : support) {
+        plan.source.push_back(i);
+        plan.target.push_back(j);
+      }
+      plan.stats.pivots = solver.stats().pivots;
+      plan.stats.passes = solver.stats().passes;
+      // With z the potential of the column of the groups, a group row has
+      // a potential of at most -z, and of -z when it ships to this column.
+      // Then min(g_j, z) on the targets and g on the reservoir of the
+      // sources are feasible for a single reservoir row at potential -z,
+      // with the same dual objective. A potential is a low part on a level
+      // of artificial cost: the sum would round the low part away, so
+      // compare by level first and only add the levels that differ.
+      plan.potential_source.resize(rows + 1);
+      plan.potential_target.resize(cols + 1);
+      const double z = solver.potentialTargetLow(cols + 1);
+      const int z_level = solver.potentialTargetLevel(cols + 1);
+      std::vector<int> level(cols + 1);
+      int top = std::numeric_limits<int>::min();
+      for (int j = 0; j <= cols; ++j) {
+        double low = solver.potentialTargetLow(j);
+        level[j] = solver.potentialTargetLevel(j);
+        if (j < cols && (level[j] > z_level || (level[j] == z_level && low > z))) {
+          low = z;
+          level[j] = z_level;
+        }
+        plan.potential_target[j] = low;
+        top = std::max(top, level[j]);
+      }
+      for (int j = 0; j <= cols; ++j)
+        if (level[j] != top) plan.potential_target[j] += (level[j] - top) * solver.artificialCost();
+      return plan;
+    }
+
     template <class Cost, class Flow, class OriginalCost, class Sum>
     Plan matrixSimplexWithMarginals(const Cost& cost, const Pricer& pricer, const std::vector<double>& supply,
                                     const std::vector<double>& demand, const MatrixMarginals<Sum>& marginals,
-                                    const OriginalCost& original_cost, Sum& scaled_primal) {
-      auto plan = matrixSimplex<Cost, Flow>(cost, pricer, supply, demand, marginals);
+                                    const OriginalCost& original_cost, Sum& scaled_primal, const MatrixOptions& settings,
+                                    const MatrixStart* start, int split = 0) {
+      if constexpr (IsPartialCost<Cost>::value) {
+        if (split > 0) {
+          auto plan = partialSplitSimplex<Flow>(cost, pricer, supply, demand, marginals, settings, start, split);
+          if (!marginals.restore(plan, original_cost, scaled_primal)) {
+            auto retry = partialSplitSimplex<MatrixFlow<Sum>>(cost, pricer, supply, demand, marginals, settings, start, split);
+            if (!marginals.restore(retry, original_cost, scaled_primal))
+              throw std::runtime_error("deblais: matrix simplex could not recover both marginal masses");
+            retry.stats.pivots += plan.stats.pivots;
+            retry.stats.passes += plan.stats.passes;
+            plan = std::move(retry);
+          }
+          return plan;
+        }
+      }
+      auto plan = matrixSimplex<Cost, Flow>(cost, pricer, supply, demand, marginals, settings, start);
       if (!marginals.restore(plan, original_cost, scaled_primal)) {
         const MatrixFallbackCost original{[&](int i, int j) { return cost.cost(i, j); }, cost.maxCost()};
-        auto retry = matrixSimplex<MatrixFallbackCost, MatrixFlow<Sum>>(original, pricer, supply, demand, marginals);
+        auto retry = matrixSimplex<MatrixFallbackCost, MatrixFlow<Sum>>(original, pricer, supply, demand, marginals, settings, start);
         if (!marginals.restore(retry, original_cost, scaled_primal))
           throw std::runtime_error("deblais: matrix simplex could not recover both marginal masses");
         retry.stats.pivots += plan.stats.pivots;
@@ -368,14 +813,19 @@ namespace deblais {
     struct MatrixCheck {
       long double slack = 0;
       bool optimal = false;
+      // The plan is optimal: only its rounded potentials are too loose.
       bool rounding = false;
+      // The exact prices of the support rule the plan out.
+      bool refuted = false;
     };
 
     // A tolerance on rounded public potentials can hide a genuine improving
     // cycle under large row/column offsets. Reconstruct exactly tight prices
     // on the occupied forest and check dual feasibility in the original units.
+    // A plan is optimal exactly when this succeeds. On success, exact
+    // receives the target potentials of this dual, rounded.
     template <class Cost>
-    bool matrixSupportOptimal(const Cost& cost, const Plan& plan, int n, int m) {
+    bool matrixSupportOptimal(const Cost& cost, const Plan& plan, int n, int m, std::vector<double>* exact = nullptr) {
       std::vector<std::vector<std::pair<int, double>>> edges(n + m);
       for (std::size_t k = 0; k < plan.size(); ++k) {
         const int i = plan.source[k], j = plan.target[k];
@@ -386,6 +836,7 @@ namespace deblais {
       std::vector<MatrixSum> potential(n + m);
       std::vector<int> component(n + m, -1), stack;
       std::vector<std::vector<int>> rows;
+      std::size_t reached = 0;
       for (int j = 0; j < m; ++j) {
         const int root = n + j;
         if (component[root] >= 0 || edges[root].empty()) continue;
@@ -397,6 +848,7 @@ namespace deblais {
         while (!stack.empty()) {
           const int u = stack.back();
           stack.pop_back();
+          ++reached;
           if (u < n) rows[id].push_back(u);
           for (const auto& [v, price] : edges[u]) {
             if (component[v] >= 0) continue;
@@ -407,60 +859,212 @@ namespace deblais {
           }
         }
       }
+      // A support with a cycle has shipments off the tree that gave the
+      // prices: they need the same equality.
+      if (plan.size() + rows.size() != reached)
+        for (std::size_t k = 0; k < plan.size(); ++k) {
+          MatrixSum value = potential[plan.source[k]];
+          value.addScaled(potential[n + plan.target[k]], 1);
+          value.add(-cost.cost(plan.source[k], plan.target[k]));
+          if (value.value() != 0) return false;
+        }
 
       // Each component c admits an arbitrary shift +h[c] on its sources
       // and -h[c] on its targets. An arc (i,j) gives a difference constraint
       // h[target] >= h[source] + f[i] + g[j] - price. Relax these using
-      // exact expansions. A positive cycle rules out this support; an
-      // empty queue gives a feasible dual with equality on every shipment.
+      // exact expansions. A positive cycle rules out this support; a round
+      // without request gives a feasible dual with equality on every shipment.
       const auto upperBound = [](const MatrixSum& value) {
         long double hi = 0;
+        // A zero term is exact: rounding it up would give a subnormal
+        // bound, and every later operation on it a slow one.
         value.forEachTerm([&](long double t) {
-          hi = std::nextafter(hi + t, std::numeric_limits<long double>::infinity());
+          if (t != 0) hi = std::nextafter(hi + t, std::numeric_limits<long double>::infinity());
         });
         return hi;
       };
       std::vector<long double> target_upper(m);
-      for (int j = 0; j < m; ++j) target_upper[j] = upperBound(potential[n + j]);
+      std::vector<double> target_limit(m);
+      for (int j = 0; j < m; ++j) {
+        target_upper[j] = upperBound(potential[n + j]);
+        target_limit[j] = matrixRoundUp(target_upper[j]);
+      }
+      const MatrixScan<Cost> scan(cost, m, target_limit.data());
 
       const int count = (int)rows.size();
       std::vector<MatrixSum> shift(count);
-      std::vector<int> depth(count, 0);
-      std::deque<int> queue(count);
-      std::iota(queue.begin(), queue.end(), 0);
-      std::vector<bool> queued(count, true);
-      while (!queue.empty()) {
-        const int c = queue.front();
-        queue.pop_front();
-        queued[c] = false;
-        for (int i : rows[c]) {
-          MatrixSum source = potential[i];
-          source.addScaled(shift[c], 1);
-          const long double source_upper = upperBound(source);
-          bool feasible = true;
-          matrixRow(cost, m, i, [&](int j, double price) {
+      // A raise remembers the component it comes from: a cycle of these
+      // origins is a positive cycle.
+      std::vector<int> origin(count, -1);
+      const auto cyclic = [&] {
+        std::vector<int> walk(count, -1);
+        for (int c = 0; c < count; ++c) {
+          int u = c;
+          for (; u >= 0 && walk[u] < 0; u = origin[u]) walk[u] = c;
+          if (u >= 0 && walk[u] == c) return true;
+        }
+        return false;
+      };
+
+      // First the arcs between components that are tight or nearly so, in
+      // one scan of every row. While no shift leaves the margin of this
+      // scan, the other arcs stay slack and the longest paths follow the
+      // kept ones alone: a degenerate plan has many components, and their
+      // rounded offsets ask for many small raises.
+      struct Near {
+        int from, to;
+        MatrixSum value;
+      };
+      std::vector<long double> source_upper(n, 0);
+      long double size = 0;
+      for (int j = 0; j < m; ++j) size = std::max(size, std::abs(target_upper[j]));
+      for (const auto& list : rows)
+        for (int i : list) {
+          source_upper[i] = upperBound(potential[i]);
+          size = std::max(size, std::abs(source_upper[i]));
+        }
+      const long double near = std::isfinite(size) ? 0x1p-30L * size : 0, margin = near / 2;
+      std::vector<Near> arcs;
+      bool feasible = true;
+      DEBLAIS_OMP(parallel num_threads(passThreads(n)))
+      {
+        std::vector<Near> local;
+        bool fine = true;
+        DEBLAIS_OMP(for schedule(dynamic, 64) nowait)
+        for (int i = 0; i < n; ++i) {
+          const int c = component[i];
+          if (c < 0) continue;
+          const long double wide = std::nextafter(source_upper[i] + near, std::numeric_limits<long double>::infinity());
+          scan.row(i, [&] { return wide; }, [&](int j, double price) {
             const int d = component[n + j];
             // Zero-mass sites can lower their dual without changing the objective.
             // Every shift is nonnegative, so target_upper remains an upper bound.
-            if (!feasible || d < 0 || price > source_upper + target_upper[j]) return;
-            MatrixSum violation = source;
-            violation.addScaled(potential[n + j], 1);
-            violation.add(-price);
-            violation.addScaled(shift[d], -1);
-            const long double v = violation.value();
-            if (v <= 0) return;
-            if (!std::isfinite(v) || c == d || depth[c] + 1 >= count) {
-              feasible = false;
-              return;
-            }
-            shift[d].addScaled(violation, 1);
-            depth[d] = depth[c] + 1;
-            if (!queued[d]) {
-              queue.push_back(d);
-              queued[d] = true;
-            }
+            if (!fine || d < 0 || price > wide + target_upper[j]) return;
+            MatrixSum value = potential[i];
+            value.addScaled(potential[n + j], 1);
+            value.add(-price);
+            const long double v = value.value();
+            if (v <= -near) return;
+            if (!std::isfinite(v) || (c == d && v > 0)) fine = false;
+            else if (c != d) local.push_back({c, d, std::move(value)});
           });
-          if (!feasible) return false;
+        }
+        DEBLAIS_OMP(critical(deblais_matrix_support))
+        {
+          feasible = feasible && fine;
+          for (auto& arc : local) arcs.push_back(std::move(arc));
+        }
+      }
+      if (!feasible) return false;
+      std::vector<int> active, todo;
+      std::vector<char> marked(count, 0);
+      bool left = false;
+      {
+        std::sort(arcs.begin(), arcs.end(), [](const Near& a, const Near& b) { return a.from < b.from; });
+        std::vector<std::size_t> first(count + 1, 0);
+        for (const auto& arc : arcs) ++first[arc.from + 1];
+        for (int c = 0; c < count; ++c) {
+          if (first[c + 1]) active.push_back(c);
+          first[c + 1] += first[c];
+        }
+        for (int round = 0; !active.empty() && !left; ++round) {
+          // A shift that still grows after a round per component follows a positive cycle.
+          if (round > count || (round % 8 == 7 && cyclic())) return false;
+          todo.clear();
+          for (int c : active)
+            for (std::size_t k = first[c]; k < first[c + 1]; ++k) {
+              const int d = arcs[k].to;
+              MatrixSum value = shift[c];
+              value.addScaled(arcs[k].value, 1);
+              MatrixSum more = value;
+              more.addScaled(shift[d], -1);
+              if (!(more.value() > 0)) continue;
+              left = left || upperBound(value) > margin;
+              shift[d] = std::move(value);
+              origin[d] = c;
+              if (!marked[d]) todo.push_back(d);
+              marked[d] = 1;
+            }
+          for (int c : todo) marked[c] = 0;
+          active.swap(todo);
+        }
+      }
+
+      // A shift beyond the margin can reach arcs that the first scan left
+      // out. Longest paths by rounds: every thread scans the rows of the
+      // components whose shift grew in the previous round, then the
+      // largest requests are applied.
+      struct Raise {
+        int from, target;
+        MatrixSum value;
+      };
+      if (left) {
+        active.resize(count);
+        std::iota(active.begin(), active.end(), 0);
+      }
+      for (int round = 0; !active.empty(); ++round) {
+        // A shift that still grows after a round per component follows a positive cycle.
+        if (round > count || (round % 8 == 7 && cyclic())) return false;
+        todo.clear();
+        for (int c : active) todo.insert(todo.end(), rows[c].begin(), rows[c].end());
+        std::vector<Raise> raises;
+        DEBLAIS_OMP(parallel num_threads(passThreads((int)todo.size())))
+        {
+          std::vector<Raise> local;
+          bool fine = true;
+          DEBLAIS_OMP(for schedule(dynamic, 64) nowait)
+          for (std::int64_t k = 0; k < (std::int64_t)todo.size(); ++k) {
+            const int i = todo[k], c = component[i];
+            MatrixSum source = potential[i];
+            source.addScaled(shift[c], 1);
+            const long double limit = upperBound(source);
+            scan.row(i, [&] { return limit; }, [&](int j, double price) {
+              const int d = component[n + j];
+              if (!fine || d < 0 || price > limit + target_upper[j]) return;
+              MatrixSum value = source;
+              value.addScaled(potential[n + j], 1);
+              value.add(-price);
+              MatrixSum violation = value;
+              violation.addScaled(shift[d], -1);
+              const long double v = violation.value();
+              if (v <= 0) return;
+              if (!std::isfinite(v) || c == d) fine = false;
+              else local.push_back({c, d, std::move(value)});
+            });
+          }
+          DEBLAIS_OMP(critical(deblais_matrix_support))
+          {
+            feasible = feasible && fine;
+            for (auto& raise : local) raises.push_back(std::move(raise));
+          }
+        }
+        if (!feasible) return false;
+        active.clear();
+        for (auto& raise : raises) {
+          MatrixSum more = raise.value;
+          more.addScaled(shift[raise.target], -1);
+          if (!(more.value() > 0)) continue;
+          shift[raise.target] = std::move(raise.value);
+          origin[raise.target] = raise.from;
+          if (!marked[raise.target]) active.push_back(raise.target);
+          marked[raise.target] = 1;
+        }
+        for (int c : active) marked[c] = 0;
+      }
+      if (exact) {
+        // A target without shipment keeps its potential, lowered like the
+        // most shifted of the others: it stays below every source.
+        long double largest = 0;
+        for (const auto& value : shift) largest = std::max(largest, upperBound(value));
+        for (int j = 0; j < m; ++j) {
+          const int d = component[n + j];
+          if (d >= 0) {
+            MatrixSum value = potential[n + j];
+            value.addScaled(shift[d], -1);
+            (*exact)[j] = (double)value.value();
+          } else if (largest > 0) {
+            (*exact)[j] = -matrixRoundUp(largest - (long double)(*exact)[j]);
+          }
         }
       }
       return true;
@@ -481,52 +1085,77 @@ namespace deblais {
                                      : std::max(*ends.first, 0.) + std::min(*ends.second, 0.);
       if (origin != 0)
         for (auto& v : g) v -= origin;
-      double least_nonzero = std::numeric_limits<double>::infinity();
-      DEBLAIS_OMP(parallel for schedule(static) num_threads(passThreads(n)) reduction(min : least_nonzero))
-      for (int i = 0; i < n; ++i) {
-        double upper = std::numeric_limits<double>::infinity();
-        matrixRow(cost, m, i, [&](int j, double c) {
-          if (c != 0) least_nonzero = std::min(least_nonzero, std::abs(c));
-          double limit = c - g[j];
-          if (limit <= upper) {
-            if (matrixReducedCost(c, limit, g[j]) < 0)
-              limit = std::nextafter(limit, -std::numeric_limits<double>::infinity());
-            upper = std::min(upper, limit);
-          }
-        });
-        f[i] = upper == std::numeric_limits<double>::infinity() ? 0 : upper;
-      }
-      if (!std::isfinite(least_nonzero)) least_nonzero = 0;
+      // Tighten each source for the current targets. Its potential is a
+      // rounded difference on its limiting arc: reach keeps the size of
+      // the two terms, the scale of this roundoff.
+      std::vector<double> reach(n);
+      const auto tighten = [&] {
+        const MatrixScan<Cost> scan(cost, m, g.data());
+        DEBLAIS_OMP(parallel for schedule(dynamic, 64) num_threads(passThreads(n)))
+        for (int i = 0; i < n; ++i) {
+          double upper = std::numeric_limits<double>::infinity(), size = 0;
+          scan.row(i, [&] { return upper; }, [&](int j, double c) {
+            double limit = c - g[j];
+            if (limit <= upper) {
+              if (matrixReducedCost(c, limit, g[j]) < 0)
+                limit = std::nextafter(limit, -std::numeric_limits<double>::infinity());
+              const double terms = std::abs(c) + std::abs(g[j]);
+              size = limit < upper ? terms : std::max(size, terms);
+              upper = std::min(upper, limit);
+            }
+          });
+          f[i] = upper == std::numeric_limits<double>::infinity() ? 0 : upper;
+          reach[i] = size;
+        }
+      };
       constexpr long double relative = 128 * std::numeric_limits<double>::epsilon();
-      const long double price_resolution = std::sqrt(std::numeric_limits<double>::epsilon()) * (long double)least_nonzero;
       MatrixCheck check;
-      bool tight = true;
-      for (std::size_t k = 0; k < plan.size(); ++k) {
-        const int i = plan.source[k], j = plan.target[k];
-        const double price = cost.cost(i, j);
-        const long double slack = matrixReducedCost(price, f[i], g[j]);
-        check.slack = std::max(check.slack, slack);
-        // Allow roundoff of the stored potentials, but preserve at least
-        // half the significand of the smallest nonzero input price.
-        const long double rounding = relative * (std::abs((long double)price) + std::abs((long double)f[i]) +
-                                                  std::abs((long double)g[j]));
-        tight = tight && slack >= 0 && slack <= std::min(rounding, price_resolution);
-      }
-      Sum source_dual, target_dual, difference = scaled_primal;
-      for (int i = 0; i < n; ++i) {
-        checkMatrixExponent<Sum>(f[i]);
-        source_dual.product(-marginals.source(i), f[i]);
-      }
-      for (int j = 0; j < m; ++j) {
-        checkMatrixExponent<Sum>(g[j]);
-        target_dual.product(-marginals.target(j), g[j]);
-      }
-      difference.addProduct(source_dual, marginals.source_scale);
-      difference.addProduct(target_dual, marginals.target_scale);
+      bool tight = true, gap_ok = true;
+      const auto measure = [&] {
+        check.slack = 0;
+        tight = true;
+        for (std::size_t k = 0; k < plan.size(); ++k) {
+          const int i = plan.source[k], j = plan.target[k];
+          const double price = cost.cost(i, j);
+          const long double slack = matrixReducedCost(price, f[i], g[j]);
+          check.slack = std::max(check.slack, slack);
+          // Allow roundoff of the stored potentials, on this arc and on
+          // the one that limits its source.
+          const long double rounding = relative * (std::abs((long double)price) + std::abs((long double)f[i]) +
+                                                    std::abs((long double)g[j]) + (long double)reach[i]);
+          tight = tight && slack >= 0 && slack <= rounding;
+        }
+        Sum difference = scaled_primal;
+        for (int i = 0; i < n; ++i) {
+          checkMatrixExponent<Sum>(f[i]);
+          difference.addScaled(marginals.capacity(i), -f[i]);
+        }
+        for (int j = 0; j < m; ++j) {
+          checkMatrixExponent<Sum>(g[j]);
+          difference.addScaled(marginals.capacity(n + j), g[j]);
+        }
+        gap_ok = matrixWithinTolerance(difference, scaled_primal);
+      };
+      tighten();
+      measure();
       plan.cost = matrixRatio(scaled_primal, marginals.denominator);
-      const bool gap_ok = std::isfinite(plan.cost) && matrixWithinTolerance(difference, scaled_primal);
-      check.optimal = tight && gap_ok && (check.slack == 0 || matrixSupportOptimal(cost, plan, n, m));
-      check.rounding = !check.optimal && gap_ok && check.slack <= price_resolution;
+      const bool finite = std::isfinite(plan.cost);
+      // Potentials tight to the last bit are a proof. A positive slack can
+      // hide an improving cycle: the exact prices of the support then
+      // decide, and give the potentials when the rounded ones are loose.
+      bool proved = tight && gap_ok && check.slack == 0;
+      if (!proved && finite) {
+        std::vector<double> exact = g;
+        proved = matrixSupportOptimal(cost, plan, n, m, &exact);
+        check.refuted = !proved;
+        if (proved && !(tight && gap_ok)) {
+          g = std::move(exact);
+          tighten();
+          measure();
+        }
+      }
+      check.optimal = proved && finite && tight && gap_ok;
+      check.rounding = proved && !check.optimal;
       return check;
     }
 
@@ -549,21 +1178,130 @@ namespace deblais {
       double cost(int i, int j) const { return reduced(i, j, original.cost(i, j)); }
     };
 
+    // Pricing of the second simplex. With u, v its potentials and s its
+    // scale, the reduced cost of an arc is negative only when
+    // c - (g + s v) < f - s u: a scan with geometry skips the other columns.
+    template <class Cost>
+    Pricer makeReducedMatrixPricer(const ReducedMatrixCost<Cost>& residual, int n, int m) {
+      return [&residual, n, m](const PricingInput& in, std::vector<Candidate>& out) {
+        const int K = std::min<int>(in.per_row, TopK::MAXK);
+        const Cost& cost = residual.original;
+        const auto& f = residual.first.potential_source;
+        const auto& g = residual.first.potential_target;
+        const long double scale = residual.scale;
+        // Targets as the rows of each level of artificial cost see them,
+        // rounded up: a scan may visit too many columns, never too few.
+        std::vector<double> shifted[2];
+        long double largest[2] = {0, 0};
+        if (MatrixScan<Cost>::pruning) {
+          bool level[2] = {false, false};
+          for (int i = 0; i < n; ++i) level[in.ku[i] != 0] = true;
+          for (int k = 0; k < 2; ++k) {
+            if (!level[k]) continue;
+            const double* v = k ? in.v1 : in.v0;
+            shifted[k].resize(m);
+            for (int j = 0; j < m; ++j) {
+              shifted[k][j] = matrixRoundUp((long double)g[j] + scale * (long double)v[j]);
+              largest[k] = std::max(largest[k], std::abs((long double)v[j]));
+            }
+          }
+        }
+        const MatrixScan<Cost> scans[2] = {{cost, m, shifted[0].empty() ? nullptr : shifted[0].data()},
+                                           {cost, m, shifted[1].empty() ? nullptr : shifted[1].data()}};
+        std::vector<Candidate> best((std::size_t)n * K);
+        std::vector<int> count(n);
+        DEBLAIS_OMP(parallel for schedule(dynamic, 16) num_threads(passThreads(n)))
+        for (int i = 0; i < n; ++i) {
+          if (stopRequested(in.stop)) continue;
+          const int k = in.ku[i] != 0;
+          const double* v = k ? in.v1 : in.v0;
+          TopK top(K, -in.tol);
+          // The margin covers the rounding of the reduced cost below.
+          const long double u = in.u[i], margin = 0x1p-40L * (1 + std::abs(u) + largest[k]);
+          const long double base = (long double)f[i] - scale * (u - margin);
+          scans[k].row(i, [&] { return matrixRoundUp(base + scale * (long double)top.thr); }, [&](int j, double c) {
+            const double rc = (residual.reduced(i, j, c) + in.u[i]) - v[j];
+            if (rc < top.thr) top.push(rc, j);
+          });
+          count[i] = top.cnt;
+          for (int q = 0; q < top.cnt; ++q) best[(std::size_t)i * K + q] = {top.rc[q], i, top.j[q]};
+        }
+        appendCandidates(best, count, K, out);
+      };
+    }
+
+    // Arcs of a forest by leaf elimination: the simplex ships as much as it
+    // can on each arc of a start in turn, here the remainder of a leaf.
+    // Other lists are left as they are.
+    inline void leafEliminationOrder(int n, int m, std::vector<int>& source, std::vector<int>& target) {
+      const std::size_t count = source.size();
+      // A node with one arc left finds it in the xor of the arcs it had.
+      std::vector<int> degree(n + m, 0), queue;
+      std::vector<std::size_t> arcs(n + m, 0);
+      for (std::size_t k = 0; k < count; ++k) {
+        const int i = source[k], j = n + target[k];
+        ++degree[i];
+        ++degree[j];
+        arcs[i] ^= k;
+        arcs[j] ^= k;
+      }
+      for (int u = 0; u < n + m; ++u)
+        if (degree[u] == 1) queue.push_back(u);
+      std::vector<int> si, tj;
+      si.reserve(count);
+      tj.reserve(count);
+      for (std::size_t head = 0; head < queue.size(); ++head) {
+        const int u = queue[head];
+        if (degree[u] != 1) continue;
+        const std::size_t k = arcs[u];
+        const int other = u < n ? n + target[k] : source[k];
+        si.push_back(source[k]);
+        tj.push_back(target[k]);
+        degree[u] = 0;
+        arcs[other] ^= k;
+        if (--degree[other] == 1) queue.push_back(other);
+      }
+      if (si.size() != count) return;
+      source = std::move(si);
+      target = std::move(tj);
+    }
+
     template <class Cost, class Flow, class Sum>
     Plan runMatrix(const Cost& cost, const Pricer& pricer, const std::vector<double>& supply,
-                   const std::vector<double>& demand, const MatrixMarginals<Sum>& marginals) {
+                   const std::vector<double>& demand, const MatrixMarginals<Sum>& marginals,
+                   const MatrixOptions& settings, Sum* objective = nullptr, const MatrixStart* start = nullptr,
+                   int split = 0) {
+      // With split > 0, a partial cost takes a pricer of its real arcs only.
       Sum scaled_primal;
-      Plan plan = matrixSimplexWithMarginals<Cost, Flow>(cost, pricer, supply, demand, marginals, cost, scaled_primal);
+      Plan plan = matrixSimplexWithMarginals<Cost, Flow>(cost, pricer, supply, demand, marginals, cost, scaled_primal, settings, start, split);
       MatrixCheck check = checkMatrixPlan(cost, marginals, scaled_primal, plan);
-      if (!check.optimal && check.slack > 0 && std::isfinite(check.slack)) {
+      // Potentials of an optimal plan can stay loose in the original gauge.
+      // Center the targets and verify the same plan again.
+      const auto center = [&] {
+        if (!check.rounding) return;
+        auto f = plan.potential_source, g = plan.potential_target;
+        const auto centered = checkMatrixPlan(cost, marginals, scaled_primal, plan, true);
+        if (centered.optimal) check = centered;
+        else {
+          plan.potential_source = std::move(f);
+          plan.potential_target = std::move(g);
+        }
+      };
+      // The second simplex is for a plan that can improve.
+      if (!check.optimal && !check.rounding && check.slack > 0 && std::isfinite(check.slack)) {
         const int n = (int)supply.size(), m = (int)demand.size();
         const ReducedMatrixCost<Cost> residual{cost, plan, check.slack, (double)(n + m + 1)};
-        const auto residual_pricer = makeMatrixPricer(n, [&](int i, const auto& visit) {
-          matrixRow(cost, m, i, [&](int j, double c) { visit(j, residual.reduced(i, j, c)); });
-        });
+        const auto residual_pricer = makeReducedMatrixPricer(residual, n, m);
+        // The first plan is optimal up to its pricing tolerance: its
+        // support is a far better basis than the original start.
+        MatrixStart warm;
+        warm.source = plan.source;
+        warm.target = plan.target;
+        leafEliminationOrder(n, m, warm.source, warm.target);
+        if (start) warm.stop = start->stop;
         Sum second_primal;
         auto second = matrixSimplexWithMarginals<ReducedMatrixCost<Cost>, Flow>(
-            residual, residual_pricer, supply, demand, marginals, cost, second_primal);
+            residual, residual_pricer, supply, demand, marginals, cost, second_primal, settings, &warm);
         for (int j = 0; j < m; ++j)
           second.potential_target[j] = (double)std::fma(check.slack, (long double)second.potential_target[j],
                                                         (long double)plan.potential_target[j]);
@@ -580,27 +1318,174 @@ namespace deblais {
         plan.stats.pivots = pivots;
         plan.stats.passes = passes;
       }
-      if (check.rounding) {
-        // A tight low-price arc can have two near-zero potentials in the
-        // original gauge. Center the targets and verify the same plan again.
-        auto f = plan.potential_source, g = plan.potential_target;
-        const auto centered = checkMatrixPlan(cost, marginals, scaled_primal, plan, true);
-        if (centered.optimal) check = centered;
-        else {
-          plan.potential_source = std::move(f);
-          plan.potential_target = std::move(g);
-        }
-      }
+      center();
       if (!std::isfinite(plan.cost)) throw std::overflow_error("deblais: matrix objective exceeds the numeric range");
       plan.status = check.optimal ? Status::optimal : Status::stalled;
       plan.stats.max_violation = check.optimal ? 0 : (double)check.slack;
+      if (objective) *objective = std::move(scaled_primal);
+      return plan;
+    }
+
+    template <class Cost, class Sum>
+    Plan partialMatrixPlan(int rows, int cols, const Cost& original, const double* a, const double* b,
+                           const MatrixOptions& options, Sum, const PartialStrategy* strategy = nullptr) {
+      const double transported = *options.transported_mass;
+      if (options.flows == Flows::integer && std::floor(transported) != transported)
+        throw std::invalid_argument("deblais: partial integer flows need an integer transported mass");
+      const MatrixMarginals<Sum> marginals(rows, cols, a, b, transported, options.mass_sum_epsilon);
+      const PartialMatrixCost<Cost> cost{original, rows, cols, checkCostBound(original.maxCost(), rows + cols + 2)};
+      const int n = rows + 1, m = cols + 1;
+      std::vector<double> supply(n), demand(m);
+      bool integral = true;
+      long double total = 0;
+      for (int u = 0; u < n + m; ++u) {
+        const auto cap = marginals.capacity(u);
+        const double value = matrixRatio(cap, marginals.denominator);
+        Sum residual = cap;
+        residual.addScaled(marginals.denominator, -value);
+        integral = integral && std::floor(value) == value && matrixSign(residual) == 0;
+        if (u < n) { supply[u] = value; total += value; }
+        else demand[u - n] = value;
+      }
+      const bool eligible = integral && total < std::numeric_limits<std::int32_t>::max() / 4;
+      if (options.flows == Flows::integer && !eligible)
+        throw std::invalid_argument("deblais: partial integer flows need integer capacities and transported mass within range");
+      const bool integer = options.flows != Flows::real && eligible;
+      Plan plan;
+      if (transported == 0) {
+        plan.potential_source.assign(rows, 0.);
+        plan.potential_target.assign(cols, 0.);
+        plan.potential_mass = -cost.bound;
+      } else {
+        const auto pricer = strategy && strategy->pricer ? strategy->pricer :
+            makeMatrixPricer(rows, [&](int i, const auto& visit) { matrixRow(original, cols, i, visit); });
+        const int split = kPartialGroup;
+        MatrixStart start;
+        Stats initial;
+        if (strategy) {
+          start.stop = strategy->stop;
+          if (strategy->initialize) {
+            const auto time = Clock::now();
+            strategy->initialize(supply, demand, cost.bound, start, initial);
+            initial.seconds_start = seconds(time);
+          }
+        }
+        Sum objective;
+        plan = integer ? runMatrix<PartialMatrixCost<Cost>, std::int32_t>(cost, pricer, supply, demand, marginals, options, &objective, &start, split)
+                       : runMatrix<PartialMatrixCost<Cost>, double>(cost, pricer, supply, demand, marginals, options, &objective, &start, split);
+        plan.stats.seconds_start = initial.seconds_start;
+        plan.stats.levels = initial.levels;
+        plan.stats.local_problems = initial.local_problems;
+        plan.stats.auction_bids = initial.auction_bids;
+        const double f_reservoir = plan.potential_source[rows], g_reservoir = plan.potential_target[cols];
+        plan.potential_source.resize(rows);
+        plan.potential_target.resize(cols);
+        const auto add_down = [](double x, double y) {
+          double value = x + y;
+          if (!std::isfinite(value))
+            throw std::overflow_error("deblais: partial potential exceeds the numeric range");
+          Sum tail(x);
+          tail.add(y);
+          tail.add(-value);
+          if (matrixSign(tail) < 0) value = std::nextafter(value, -std::numeric_limits<double>::infinity());
+          return value;
+        };
+        // All three terms must round down: their exact sums inherit the
+        // augmented dual inequalities, whereas independent nearest rounding
+        // can turn a tight original arc into a small positive violation.
+        for (auto& f : plan.potential_source) f = add_down(f, g_reservoir);
+        for (auto& g : plan.potential_target) g = add_down(g, f_reservoir);
+        plan.potential_mass = add_down(-f_reservoir, -g_reservoir);
+
+        std::size_t kept = 0;
+        Sum shipped;
+        for (std::size_t k = 0; k < plan.size(); ++k) {
+          if (plan.source[k] == rows || plan.target[k] == cols) continue;
+          shipped.add(plan.mass[k]);
+          plan.source[kept] = plan.source[k];
+          plan.target[kept] = plan.target[k];
+          plan.mass[kept++] = plan.mass[k];
+        }
+        plan.source.resize(kept);
+        plan.target.resize(kept);
+        plan.mass.resize(kept);
+        const double rounded_amount = matrixRatio(marginals.partial_amount, marginals.denominator);
+        Sum amount(rounded_amount), mass_error = shipped;
+        mass_error.add(-rounded_amount);
+        if (!matrixWithinTolerance(mass_error, amount))
+          throw std::range_error("deblais: matrix shipments cannot represent the prescribed transported mass");
+
+        // The augmented solve certifies the support. Also check the returned
+        // partial dual after changing its gauge and rounding its three terms.
+        Sum gap = objective;
+        gap.addScaled(marginals.partial_amount, -*plan.potential_mass);
+        double violation = 0;
+        for (int i = 0; i < rows; ++i) {
+          const double f = plan.potential_source[i];
+          if (!std::isfinite(f)) throw std::overflow_error("deblais: partial source potential exceeds the numeric range");
+          gap.addScaled(marginals.capacity(i), -f);
+          violation = std::max(violation, f);
+        }
+        // A column with price - g_j > f_i + h has a positive slack.
+        const MatrixScan<Cost> scan(original, cols, plan.potential_target.data());
+        const double mass_potential = *plan.potential_mass;
+        DEBLAIS_OMP(parallel for schedule(dynamic, 64) num_threads(passThreads(rows)) reduction(max : violation))
+        for (int i = 0; i < rows; ++i) {
+          const double f = plan.potential_source[i];
+          const long double limit = std::nextafter((long double)f + mass_potential,
+                                                   std::numeric_limits<long double>::infinity());
+          scan.row(i, [&] { return limit; }, [&](int j, double price) {
+            // With nonpositive capacity potentials, f_i + g_j + h <= h
+            // exactly. Most distant pairs satisfy price >= h, so no expanded
+            // sum is needed to certify them. Keep the exact check otherwise.
+            if (f <= 0 && plan.potential_target[j] <= 0 && price >= mass_potential) return;
+            Sum slack(price);
+            slack.add(-f);
+            slack.add(-plan.potential_target[j]);
+            slack.add(-mass_potential);
+            if (matrixSign(slack) < 0) violation = std::max(violation, (double)-slack.value());
+          });
+        }
+        for (int j = 0; j < cols; ++j) {
+          const double g = plan.potential_target[j];
+          if (!std::isfinite(g)) throw std::overflow_error("deblais: partial target potential exceeds the numeric range");
+          gap.addScaled(marginals.capacity(n + j), g);
+          violation = std::max(violation, g);
+        }
+        if (violation > 0 || !matrixWithinTolerance(gap, objective)) plan.status = Status::stalled;
+        plan.stats.max_violation = std::max(plan.stats.max_violation, violation);
+      }
+      plan.transported_mass = matrixRatio(marginals.partial_amount, marginals.denominator);
+      plan.stats.integer_flows = integer;
       return plan;
     }
 
     template <class Cost>
     Plan matrixPlan(int rows, int cols, const Cost& cost, const Pricer& pricer, const double* a, const double* b,
-                    const MatrixOptions& options, Clock::time_point start) {
+                    const MatrixOptions& options, Clock::time_point start, const PartialStrategy* strategy = nullptr) {
       const ThreadScope scope(options.threads);
+      if (options.transported_mass) {
+        if (options.mass_tolerance < 0 || !std::isfinite(options.mass_tolerance))
+          throw std::invalid_argument("deblais: mass_tolerance must be finite and nonnegative");
+        if (!(options.mass_sum_epsilon >= 0 && options.mass_sum_epsilon < 1))
+          throw std::invalid_argument("deblais: mass_sum_epsilon must be finite and in [0, 1)");
+        Plan partial;
+        if constexpr (narrow_matrix_sums) {
+          try { partial = partialMatrixPlan(rows, cols, cost, a, b, options, MatrixSum{}, strategy); }
+          catch (const MatrixExponentRange&) {
+            partial = partialMatrixPlan(rows, cols, cost, a, b, options, DyadicMatrixSum{}, strategy);
+          }
+        } else partial = partialMatrixPlan(rows, cols, cost, a, b, options, MatrixSum{}, strategy);
+        if (!options.potentials) {
+          partial.potential_source.clear();
+          partial.potential_target.clear();
+          partial.potential_mass.reset();
+        }
+        partial.p = std::numeric_limits<double>::quiet_NaN();
+        partial.stats.threads = maxThreads();
+        partial.stats.seconds = seconds(start);
+        return partial;
+      }
       Side s = readMasses(rows, a, "source"), t = readMasses(cols, b, "target");
       if (std::max(s.total, t.total) > std::numeric_limits<double>::max() / 4)
         throw std::invalid_argument("deblais: total mass exceeds the numeric range of the simplex");
@@ -612,8 +1497,8 @@ namespace deblais {
       for (std::size_t k = 0; k < t.index.size(); ++k) demand[t.index[k]] = -t.mass[k];
       const auto compute = [&](auto sum) {
         const MatrixMarginals<decltype(sum)> marginals(rows, cols, a, b);
-        return integer ? runMatrix<Cost, std::int32_t>(cost, pricer, supply, demand, marginals)
-                       : runMatrix<Cost, double>(cost, pricer, supply, demand, marginals);
+        return integer ? runMatrix<Cost, std::int32_t>(cost, pricer, supply, demand, marginals, options)
+                       : runMatrix<Cost, double>(cost, pricer, supply, demand, marginals, options);
       };
       Plan plan;
       if constexpr (narrow_matrix_sums) {
@@ -634,7 +1519,7 @@ namespace deblais {
     }
   }  // namespace detail
 
-  /// Solve balanced transport with precomputed costs. Omitted marginals are uniform probabilities.
+  /// Solve balanced or fixed-mass partial transport. Omitted marginals are uniform probabilities.
   /// The simplex checks the original objective and complementary slackness on all shipments.
   /// Unresolved roundoff on mixed price scales yields Status::stalled, also for the CSR and callable overloads.
   /// @param matrix Dense view of finite unit prices for every source-target pair. Keep its arrays alive during the call.
