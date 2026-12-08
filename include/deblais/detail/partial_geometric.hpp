@@ -240,6 +240,49 @@ namespace deblais::detail {
     return bound;
   }
 
+  // Atoms that can ship mass: all of them without capacities.
+  inline std::size_t partialAtoms(const Cloud& cloud) {
+    if (!cloud.masses) return cloud.size;
+    return (std::size_t)std::count_if(cloud.masses, cloud.masses + cloud.size, [](double v) { return v != 0; });
+  }
+
+  // Potentials of atoms without capacity, which the solve left out. Lowers
+  // each value until value + other_j + h <= cost exactly for every atom of
+  // the other side: the largest such value below its entry. The costs are
+  // symmetric, so either side can stand for the rows. A value at most zero
+  // against potentials at most zero only reads the pairs cheaper than h.
+  template <int D>
+  void partialEmptyPotentials(const double* points, int count, const double* others, int m, const double* other,
+                              double h, double p, double bound, std::vector<double>& values) {
+    if (!count || !m) return;
+    const double inf = std::numeric_limits<double>::infinity();
+    const PartialCloudCost<D> cost(points, count, others, m, p, bound);
+    const MatrixScan<PartialCloudCost<D>> scan(cost, m, other);
+    DEBLAIS_OMP(parallel for schedule(dynamic, 64) num_threads(passThreads(count)))
+    for (int i = 0; i < count; ++i) {
+      double value = values[i];
+      const auto reach = [&] { return std::nextafter((long double)value + h, (long double)inf); };
+      long double limit = reach();
+      scan.row(i, [&] { return limit; }, [&](int j, double price) {
+        if (value <= 0 && other[j] <= 0 && price >= h) return;
+        const auto slack = [&](double v) {
+          MatrixSum sum(price);
+          sum.add(-v);
+          sum.add(-other[j]);
+          sum.add(-h);
+          return matrixSign(sum);
+        };
+        if (slack(value) >= 0) return;
+        double lower = (double)(((long double)price - other[j]) - h);
+        if (!std::isfinite(lower)) throw std::overflow_error("deblais: partial potential exceeds the numeric range");
+        while (slack(lower) < 0) lower = std::nextafter(lower, -inf);
+        value = lower;
+        limit = reach();
+      });
+      values[i] = value;
+    }
+  }
+
   template <int D>
   Plan solvePartialGeometric(const Cloud& source, const Cloud& target, const Options& options,
                              const std::atomic<bool>* stop = nullptr) {
@@ -250,15 +293,34 @@ namespace deblais::detail {
     checkPoints(source, D, "source");
     checkPoints(target, D, "target");
     const auto t0 = Clock::now();
-    const auto si = partialOrder<D>(source), tj = partialOrder<D>(target);
-    std::vector<double> x(source.size * D), y(target.size * D), a, b;
-    if (source.masses) a.resize(source.size);
-    if (target.masses) b.resize(target.size);
-    for (std::size_t i = 0; i < source.size; ++i) {
+    auto si = partialOrder<D>(source), tj = partialOrder<D>(target);
+    // An atom without capacity ships nothing, yet it would enter the simplex
+    // as one more degenerate node. Such atoms leave the problem, and their
+    // potentials are completed from the others at the end. Extreme scales
+    // keep them: every pair is then validated as it is given.
+    std::vector<int> empty_sources, empty_targets;
+    if (partialAtoms(source) && partialAtoms(target) &&
+        partialCloudBound<D>(source.points, source.size, target.points, target.size, options.p,
+                             (int)std::min<std::size_t>(source.size + target.size + 2,
+                                                        std::numeric_limits<int>::max())) >= 0) {
+      const auto drop = [](const Cloud& cloud, std::vector<int>& order, std::vector<int>& dropped) {
+        if (!cloud.masses) return;
+        const auto kept = std::stable_partition(order.begin(), order.end(), [&](int i) { return cloud.masses[i] != 0; });
+        dropped.assign(kept, order.end());
+        order.erase(kept, order.end());
+      };
+      drop(source, si, empty_sources);
+      drop(target, tj, empty_targets);
+    }
+    const std::size_t kept_sources = si.size(), kept_targets = tj.size();
+    std::vector<double> x(kept_sources * D), y(kept_targets * D), a, b;
+    if (source.masses) a.resize(kept_sources);
+    if (target.masses) b.resize(kept_targets);
+    for (std::size_t i = 0; i < kept_sources; ++i) {
       for (int d = 0; d < D; ++d) x[i * D + d] = source.points[(std::size_t)si[i] * D + d];
       if (source.masses) a[i] = source.masses[si[i]];
     }
-    for (std::size_t j = 0; j < target.size; ++j) {
+    for (std::size_t j = 0; j < kept_targets; ++j) {
       for (int d = 0; d < D; ++d) y[j * D + d] = target.points[(std::size_t)tj[j] * D + d];
       if (target.masses) b[j] = target.masses[tj[j]];
     }
@@ -273,13 +335,13 @@ namespace deblais::detail {
     PartialStrategy strategy;
     strategy.stop = stop;
     if (options.method == Method::line)
-      strategy.pricer = makePartialLinePricer((int)source.size, (int)target.size, [&](int i, int j) {
+      strategy.pricer = makePartialLinePricer((int)kept_sources, (int)kept_targets, [&](int i, int j) {
         return partialDistance<D>(x.data() + (std::size_t)i * D, y.data() + (std::size_t)j * D, options.p);
       });
-    const int n = (int)source.size, m = (int)target.size;
+    const int n = (int)kept_sources, m = (int)kept_targets;
     const double* masses_a = source.masses ? a.data() : nullptr;
     const double* masses_b = target.masses ? b.data() : nullptr;
-    const double bound = partialCloudBound<D>(x.data(), source.size, y.data(), target.size, options.p, n + m + 2);
+    const double bound = partialCloudBound<D>(x.data(), kept_sources, y.data(), kept_targets, options.p, n + m + 2);
     if (options.method == Method::multiscale || options.method == Method::decomposition) {
       PartialLevelSolver levels;
       if (bound >= 0)
@@ -325,8 +387,29 @@ namespace deblais::detail {
       plan.target[k] = cols[order[k]];
       plan.mass[k] = mass[order[k]];
     }
+    if (f.empty() && g.empty()) return plan;
+    plan.potential_source.assign(source.size, 0.);
+    plan.potential_target.assign(target.size, 0.);
     for (std::size_t i = 0; i < f.size(); ++i) plan.potential_source[si[i]] = f[i];
     for (std::size_t j = 0; j < g.size(); ++j) plan.potential_target[tj[j]] = g[j];
+    if (empty_sources.empty() && empty_targets.empty()) return plan;
+    // The empty targets first, against the sources of the plan. Then the
+    // empty sources against every target, the empty ones included.
+    const auto gather = [](const Cloud& cloud, const std::vector<int>& index) {
+      std::vector<double> points(index.size() * D);
+      for (std::size_t k = 0; k < index.size(); ++k)
+        for (int d = 0; d < D; ++d) points[k * D + d] = cloud.points[(std::size_t)index[k] * D + d];
+      return points;
+    };
+    const auto xe = gather(source, empty_sources), ye = gather(target, empty_targets);
+    const int ne = (int)empty_sources.size(), me = (int)empty_targets.size();
+    const double h = *plan.potential_mass;
+    std::vector<double> fe(ne, 0.), ge(me, 0.);
+    partialEmptyPotentials<D>(ye.data(), me, x.data(), n, f.data(), h, options.p, bound, ge);
+    partialEmptyPotentials<D>(xe.data(), ne, y.data(), m, g.data(), h, options.p, bound, fe);
+    partialEmptyPotentials<D>(xe.data(), ne, ye.data(), me, ge.data(), h, options.p, bound, fe);
+    for (int k = 0; k < ne; ++k) plan.potential_source[empty_sources[k]] = fe[k];
+    for (int k = 0; k < me; ++k) plan.potential_target[empty_targets[k]] = ge[k];
     return plan;
   }
 

@@ -1340,7 +1340,10 @@ namespace deblais {
       throw std::invalid_argument("deblais: the exponent p of the cost must be positive and finite");
 
     if (options.transported_mass) {
-      const auto r = recipe(D, source.size, target.size, options);
+      // The sizes of the problem that is solved: atoms without capacity leave it.
+      const std::size_t atoms = detail::partialAtoms(source), others = detail::partialAtoms(target);
+      const bool kept = atoms && others;
+      const auto r = recipe(D, kept ? atoms : source.size, kept ? others : target.size, options);
       Options partial = options;
       partial.method = r.method;
       partial.min_size = r.min_size;

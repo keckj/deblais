@@ -37,3 +37,5 @@ add_test(NAME deblais_partial COMMAND deblais_partial)
 add_executable(deblais_partial_geometry test_partial_geometry.cpp)
 target_link_libraries(deblais_partial_geometry PRIVATE deblais::deblais)
 add_test(NAME deblais_partial_geometry COMMAND deblais_partial_geometry)
+# A simplex that cycles on tied arcs never returns.
+set_tests_properties(deblais_partial_geometry PROPERTIES TIMEOUT 300)

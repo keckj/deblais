@@ -185,3 +185,27 @@ def test_torch_rounded_capacity_sum_and_gradient():
     with pytest.raises(ValueError, match="integer"):
         deblais.solve([0., 1.], [2., 3.], [1., 1.], [1., 1.],
                       m=np.nextafter(2., 0.), flows="integer")
+
+
+@pytest.mark.parametrize("method", ["auto", "multiscale"])
+def test_partial_grid_leaves_empty_cells_out(method):
+    # Cut and fill: every cell is empty on one side.
+    i, j = np.meshgrid(np.arange(40.), np.arange(30.), indexing="ij")
+    height = np.sin(.37 * i + 1) * np.cos(.29 * j) + .3 * np.sin(.11 * i * j)
+    cut, fill = np.maximum(height, 0), np.maximum(-height, 0)
+    amount = .8 * min(cut.sum(), fill.sum())
+    plan = deblais.solve_grid(cut, fill, m=amount, method=method, threads=2)
+    points = np.stack((i, j), -1).reshape(-1, 2)
+    a, b = cut.ravel(), fill.ravel()
+    kept = deblais.solve(points[a > 0], points[b > 0], a[a > 0], b[b > 0], m=amount, method=method, threads=2)
+    assert plan.status == kept.status == "optimal" and plan.method == kept.method
+    assert plan.cost == pytest.approx(kept.cost, rel=1e-12)
+    # The empty cells leave the solve, which costs what the occupied cells cost alone.
+    assert plan.stats["pivots"] <= 2 * kept.stats["pivots"] + 64
+    assert np.all(a[plan.source] > 0) and np.all(b[plan.target] > 0)
+    # They still receive potentials: feasible, and the largest ones.
+    slack = ((points[:, None] - points)**2).sum(-1) - plan.f[:, None] - plan.g - plan.potential_mass
+    assert np.all(plan.f <= 0) and np.all(plan.g <= 0) and slack.min() >= -1e-9
+    assert np.all((plan.f[a == 0] == 0) | (slack[a == 0].min(1) < 1e-9))
+    assert np.all((plan.g[b == 0] == 0) | (slack[:, b == 0].min(0) < 1e-9))
+    assert a @ plan.f + b @ plan.g + amount * plan.potential_mass == pytest.approx(plan.cost, rel=1e-10)

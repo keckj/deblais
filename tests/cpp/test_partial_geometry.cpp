@@ -2,9 +2,12 @@
 #include <deblais/solve.hpp>
 #include <deblais/certificate.hpp>
 
+#include <array>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <random>
+#include <vector>
 
 namespace {
 void check(bool pass, const char* message) {
@@ -173,6 +176,92 @@ int main() {
         check(std::abs(cols[j]+level.b[j]) < 1e-10, "partial cells consumed the same target capacity");
     }
     check(stats.local_problems > 4, "multi-cell partial test did not solve multiple cells");
+  }
+
+  // Atoms without capacity leave the problem. On a cut-and-fill grid every
+  // cell is empty on one side: the solve costs what its occupied cells cost
+  // alone, and the empty cells still receive the largest feasible potentials.
+  // Aligned points and the distance itself: arcs tie exactly while the
+  // potentials are rounded. The first pass of the simplex has a zero pricing
+  // tolerance, and two tied arcs must not replace each other forever (the
+  // test has a time limit).
+  for (const auto& [rows, cols, phase] : {std::array<int, 3>{16, 20, 0}, {20, 24, 0}, {20, 24, 2}, {24, 30, 2}}) {
+    std::vector<double> points, cut, fill;
+    double cut_total = 0, fill_total = 0;
+    for (int i = 0; i < rows; ++i)
+      for (int j = 0; j < cols; ++j) {
+        const double height = std::sin(.37 * i + 1 + phase) * std::cos(.29 * j) + .3 * std::sin(.11 * i * j + phase) - .1;
+        points.insert(points.end(), {(double)i, (double)j});
+        cut.push_back(std::max(height, 0.));
+        fill.push_back(std::max(-height, 0.));
+        cut_total += cut.back();
+        fill_total += fill.back();
+      }
+    deblais::Options tied;
+    tied.threads = 1;
+    tied.p = 1;
+    tied.transported_mass = std::min(cut_total, fill_total);
+    const auto plan = deblais::solve<2>({points.data(), cut.size(), cut.data()}, {points.data(), fill.size(), fill.data()}, tied);
+    check(plan.status == deblais::Status::optimal && plan.method == deblais::Method::simplex, "tied partial arcs");
+    double dual = *plan.potential_mass * *plan.transported_mass;
+    for (std::size_t i = 0; i < cut.size(); ++i) dual += cut[i] * plan.potential_source[i] + fill[i] * plan.potential_target[i];
+    check(std::abs(dual - plan.cost) <= 1e-9 * plan.cost, "tied partial dual objective");
+  }
+
+  {
+    constexpr int side = 40;
+    std::vector<double> points, cut, fill, cut_points, fill_points, cut_kept, fill_kept;
+    double cut_total = 0, fill_total = 0;
+    for (int i = 0; i < side; ++i)
+      for (int j = 0; j < side; ++j) {
+        const double height = std::round(8 * (std::sin(.37 * i + 1) * std::cos(.29 * j) + .3 * std::sin(.11 * i * j)));
+        points.insert(points.end(), {(double)i, (double)j});
+        cut.push_back(std::max(height, 0.));
+        fill.push_back(std::max(-height, 0.));
+        if (height > 0) { cut_points.insert(cut_points.end(), {(double)i, (double)j}); cut_kept.push_back(height); }
+        if (height < 0) { fill_points.insert(fill_points.end(), {(double)i, (double)j}); fill_kept.push_back(-height); }
+        cut_total += cut.back();
+        fill_total += fill.back();
+      }
+    const std::size_t cells = side * side;
+    deblais::Options grid;
+    grid.threads = 2;
+    grid.transported_mass = std::floor(.8 * std::min(cut_total, fill_total));
+    const double amount = *grid.transported_mass;
+    for (auto method : {deblais::Method::automatic, deblais::Method::multiscale}) {
+      grid.method = method;
+      const auto plan = deblais::solve<2>({points.data(), cells, cut.data()}, {points.data(), cells, fill.data()}, grid);
+      const auto kept = deblais::solve<2>({cut_points.data(), cut_kept.size(), cut_kept.data()},
+                                          {fill_points.data(), fill_kept.size(), fill_kept.data()}, grid);
+      check(plan.status == deblais::Status::optimal && kept.status == deblais::Status::optimal && plan.cost == kept.cost,
+            "empty atoms changed the partial optimum");
+      check(plan.method == kept.method, "empty atoms changed the partial recipe");
+      check(plan.stats.pivots <= 2 * kept.stats.pivots + 64, "empty atoms stayed in the partial solve");
+      for (std::size_t k = 0; k < plan.size(); ++k)
+        check(cut[plan.source[k]] > 0 && fill[plan.target[k]] > 0, "an empty atom ships mass");
+      check(plan.potential_source.size() == cells && plan.potential_target.size() == cells, "partial potential sizes");
+      const double h = *plan.potential_mass;
+      long double dual = (long double)amount * h;
+      std::vector<double> source_slack(cells, 1e300), target_slack(cells, 1e300);
+      for (std::size_t i = 0; i < cells; ++i) {
+        dual += (long double)cut[i] * plan.potential_source[i] + (long double)fill[i] * plan.potential_target[i];
+        check(plan.potential_source[i] <= 0 && plan.potential_target[i] <= 0, "positive partial potential");
+        for (std::size_t j = 0; j < cells; ++j) {
+          // Integer coordinates: the squared distances are exact.
+          const double dx = points[2*i] - points[2*j], dy = points[2*i + 1] - points[2*j + 1];
+          const double slack = (double)(((long double)(dx*dx + dy*dy) - plan.potential_source[i]) -
+                                        plan.potential_target[j] - h);
+          check(slack >= 0, "infeasible partial potentials with empty atoms");
+          source_slack[i] = std::min(source_slack[i], slack);
+          target_slack[j] = std::min(target_slack[j], slack);
+        }
+      }
+      check(std::abs((double)(dual - plan.cost)) <= 1e-9 * plan.cost, "partial dual objective with empty atoms");
+      for (std::size_t i = 0; i < cells; ++i) {
+        check(cut[i] > 0 || plan.potential_source[i] == 0 || source_slack[i] <= 1e-9, "loose potential of an empty source");
+        check(fill[i] > 0 || plan.potential_target[i] == 0 || target_slack[i] <= 1e-9, "loose potential of an empty target");
+      }
+    }
   }
 
   // A nearly optimal supplied start needs only the two crossed assignments

@@ -683,6 +683,12 @@ namespace deblais::detail {
         }
         DEBLAIS_TICK(7)
         const bool reenter = opt.reenter_leaving;
+        // With potential_tolerance, the tolerance of a pass comes from the
+        // potentials at its start: zero for a first pass from artificial
+        // arcs. Two arcs that tie exactly (aligned points and distances)
+        // would then replace each other forever on the rounding of one
+        // shift. An arc enters only below the rounding of its own terms.
+        const bool own_rounding = opt.potential_tolerance;
         // ---- sequential simplex on the pool
         size_t pass_pivots = 0;
         int idle = 0;  // rows scanned since the last pivot
@@ -794,9 +800,15 @@ namespace deblais::detail {
                 const double c = k < ROW_INLINE ? h.c[k] : _pool_c[base + k];
                 const int t = _n1 + j;
                 const TreeNode &et = _nd[t];
-                const double rc = (c + (lo_i - (et.val + _blazy[et.blk[0]]))) + (k_i - (et.k + _bklazy[et.blk[0]])) * _big;
+                const double lo_t = et.val + _blazy[et.blk[0]];
+                const double rc = (c + (lo_i - lo_t)) + (k_i - (et.k + _bklazy[et.blk[0]])) * _big;
                 if (rc < row_min && (dyn ? !((tm >> k) & 1) : (ei.parent != t && et.parent != i))) {
                   if (rc < best) {
+                    if (own_rounding && rc >= -8 * eps * (std::abs(c) + std::abs(lo_i) + std::abs(lo_t))) {
+                      // The next full pass prices this arc again, from rebuilt potentials.
+                      row_min = std::min(row_min, 0.);
+                      continue;
+                    }
                     if (_stats.tightened_pricing && !improvingCycle(i, t, c)) {
                       // Revisit this row after a basis change. A different
                       // eligible arc in the same row can still enter now.
