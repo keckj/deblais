@@ -5,6 +5,40 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## Unreleased
+
+### Added
+
+- **Unbalanced transport with total variation penalties.** Pass the penalty
+  to `deblais.solve(x, y, a, b, unbalanced=penalty)`, `solve_grid`,
+  `solve_matrix`, `solve_jit`, `wasserstein2` and `tune` in Python, or set
+  `Options::unbalanced` and `MatrixOptions::unbalanced` in C++. The plan
+  minimizes the transport cost plus the penalty times the mass that each
+  side keeps: a unit moves while it costs less than twice the penalty, and
+  the solver chooses the amount. The plans are exact and certified, and
+  `plan.cost` is differentiable with respect to the positions, the masses
+  and the penalty. One solve replaces the bisection on the amount of a
+  partial plan. The costs must be nonnegative. The methods of partial
+  transport apply, multiscale start and domain decomposition included: the
+  coarse levels and the cells solve problems with the same penalty, so a
+  large geometric problem is solved as fast as a partial one. See the
+  page [Unbalanced transport](https://keckj.github.io/deblais/unbalanced-transport/).
+- **Examples.** The cut and fill and particle tracking examples now use
+  unbalanced transport, one solve instead of a bisection. A third one
+  dispatches drivers to ride requests, and earns 10 % more than the nearest
+  driver first. Two new examples use partial transport: rebalancing bike
+  stations overnight, with the number of bikes a crew can move, and the
+  free boundaries of Caffarelli and McCann, which part of two shapes moves
+  as the amount grows.
+
+### Fixed
+
+- A partial simplex could exchange two arcs of equal reduced cost forever
+  when the potentials had been shifted many times: the test that an arc
+  only enters below the rounding of its own terms now counts both parts of
+  each potential. This happened with aligned points at `p = 1` and a large
+  unbalanced penalty.
+
 ## 1.3.0 (2026-12-08)
 
 Version 1.3.0 adds partial transport: a prescribed amount of mass moves, and

@@ -4,28 +4,33 @@
 links the detections of 2 000 particles through 12 frames of a flow with two
 vortices. Between two frames some particles leave the field of view, new
 ones come in, and the detector misses 4 % of them. A particle without a
-counterpart must stay alone, so the linking is a
-[partial assignment](partial-transport.md): unit
-capacities, and \(m\) pairs of least total squared displacement.
+counterpart must stay alone.
 
 The number of links is not known, but their price is: a link is worth making
 while it costs less than the square of the largest displacement that is
-allowed. The optimal cost is a convex function of \(m\), so the price of the
-\(m\)-th link grows with \(m\). It is the multiplier `plan.potential_mass`
-of a plan that ships \(m - 1/2\), and a bisection finds the last link that
-is worth its price. Trackers based on linear assignment give each particle
-a fixed cost to stay alone (Jaqaman et al., *Nature Methods* 5, 2008): the
-multiplier plays that role here.
+allowed. [Unbalanced transport](unbalanced-transport.md) with unit masses
+takes this price. Each detection left alone pays half of it, so a link is
+made while its squared displacement is below the square of the largest one,
+and the links minimize the total squared displacement:
 
-![The tracks of the particles in two vortices with the last births and deaths, and the displacement of the m-th link against the number of links](examples/particle-tracking.png)
+```python
+plan = deblais.solve(x, y, a, b, unbalanced=reach**2 / 2, flows="integer")
+```
 
-Of the 19 535 links of the simulation, the partial assignment misses 709 and
+Trackers based on linear assignment give each particle a fixed cost to stay
+alone (Jaqaman et al., *Nature Methods* 5, 2008): the penalty plays that
+role here.
+
+![The tracks of the particles in two vortices with the last births and deaths, and the wrong and missed links against the largest displacement of a link](examples/particle-tracking.png)
+
+Of the 19 535 links of the simulation, unbalanced transport misses 709 and
 makes 886 wrong ones. The usual greedy rule, the closest pairs first, with
 the same largest displacement, misses 2 441 and makes 2 317 wrong ones. The
-curve on the right shows why a price works: the displacement of the next
-link rises sharply once the particles that are in both frames are linked.
-The eleven pairs of frames take 3 seconds on a laptop with 8 cores, the
-bisections included.
+curve on the right repeats the comparison on the first two frames for other
+largest displacements: unbalanced transport makes the fewest errors at the
+value used for the tracks, and the greedy rule never comes close.
+The eleven pairs of frames take 0.4 second with 4 threads, both methods
+included.
 
 ```bash
 python examples/particle_tracking.py

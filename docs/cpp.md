@@ -77,6 +77,21 @@ largest feasible values.
 interface currently accepts balanced plans only; partial solves verify
 their capacities and dual certificate internally.
 
+For [unbalanced transport](unbalanced-transport.md), set `Options::unbalanced`
+to the penalty of the total variation of both marginals:
+
+```cpp
+deblais::Options options;
+options.unbalanced = 0.1;
+auto plan = deblais::solve<2>(source, target, options);
+```
+
+The masses are not normalized. `Plan::cost` includes the penalties and
+`Plan::transported_mass` holds the amount that the plan chose to move. The
+potentials satisfy `f[i] + g[j] <= cost(i,j)` and lie within the penalty;
+`Plan::potential_mass` stays unset. Every method of partial transport
+applies, and `recipe` follows the same rules.
+
 ## Precomputed transport costs
 
 ```cpp
@@ -134,6 +149,16 @@ stores the transported amount and `Plan::potential_mass` stores the dual
 multiplier `h`, with `f <= 0`, `g <= 0`, `f[i] + g[j] + h <= cost(i,j)` and
 objective `a.f + b.g + transported_mass*h`. Both fields are optional;
 balanced plans leave them unset, and disabling potentials also clears `h`.
+
+`MatrixOptions::unbalanced` selects [unbalanced transport](unbalanced-transport.md)
+for the same three kinds of costs. The prices must be nonnegative, and it
+excludes `transported_mass`:
+
+```cpp
+deblais::MatrixOptions unbalanced;
+unbalanced.unbalanced = 0.1;  // penalty of the mass that stays, on each side
+auto plan = deblais::solveMatrix(dense, a, b, unbalanced);
+```
 
 ## Callable costs
 

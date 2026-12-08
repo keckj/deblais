@@ -1,8 +1,9 @@
 # Examples
 
-The examples come in two families. In optimal transport all of the mass of
+The examples come in three families. In optimal transport all of the mass of
 the sources goes to the targets. In partial optimal transport a prescribed
-amount moves, and the solver chooses which.
+amount moves, and the solver chooses which. In unbalanced optimal transport
+the mass that stays pays a price, and the solver chooses how much moves.
 
 Three larger problems run in the browser, as interactive demos:
 [Paris to London](paris-london.md),
@@ -44,18 +45,12 @@ squared Wasserstein-2 distance as its loss.
 
 ## Partial optimal transport
 
-A part of the data has no counterpart: earth that is not worth its haul, the
-hidden part of a shape, particles that appear or vanish. The page on
-[partial transport](partial-transport.md) gives the problem and its options.
+A part of the data has no counterpart, and the amount that moves is known:
+the hidden part of a shape, the bikes a crew can move in one night. The page
+on [partial transport](partial-transport.md) gives the problem and its
+options.
 
 <div class="grid cards three" markdown>
-
--   [![A site with its cuts and fills, the haul of least price, and the distance of the last cubic metre](examples/thumbnails/earthworks.jpg){ .no-zoom }](cut-and-fill.md)
-
-    **[Cut and fill](cut-and-fill.md)**
-
-    How much earth to move on a building site, and how far: the problem of
-    Monge, with a spoil heap and a borrow pit.
 
 -   [![A letter R placed on a rotated scan of a part of it, among clutter](examples/thumbnails/registration.jpg){ .no-zoom }](registration.md)
 
@@ -64,12 +59,51 @@ hidden part of a shape, particles that appear or vanish. The page on
     A shape is aligned with a scan that holds only a part of it, among
     points that belong to nothing.
 
--   [![The tracks of particles in two vortices, and the price of one more link](examples/thumbnails/particle-tracking.jpg){ .no-zoom }](particle-tracking.md)
+-   [![Bikes moved overnight from the full stations of a city centre to the empty ones of its outskirts](examples/thumbnails/bike-rebalancing.jpg){ .no-zoom }](bike-rebalancing.md)
+
+    **[Rebalancing bike stations](bike-rebalancing.md)**
+
+    A crew moves 500 bikes overnight: which stations to serve, and what
+    one more bike would cost.
+
+-   [![The parts of an ellipse and a crescent that a partial transport moves, for growing amounts](examples/thumbnails/free-boundaries.jpg){ .no-zoom }](free-boundaries.md)
+
+    **[Free boundaries](free-boundaries.md)**
+
+    Which part of each shape moves, as the amount grows: the active regions
+    of Caffarelli and McCann.
+
+</div>
+
+## Unbalanced optimal transport
+
+A part of the data has no counterpart, and its price is known: the earth
+that is not worth its haul, the particles that appear or vanish. The page
+on [unbalanced transport](unbalanced-transport.md) gives the problem and
+its options.
+
+<div class="grid cards three" markdown>
+
+-   [![A site with its cuts and fills, and the haul of least price](examples/thumbnails/earthworks.jpg){ .no-zoom }](cut-and-fill.md)
+
+    **[Cut and fill](cut-and-fill.md)**
+
+    How much earth to move on a building site, and how far: the problem of
+    Monge, with a spoil heap and a borrow pit.
+
+-   [![The tracks of particles in two vortices, with the last births and deaths](examples/thumbnails/particle-tracking.jpg){ .no-zoom }](particle-tracking.md)
 
     **[Tracking particles that appear and vanish](particle-tracking.md)**
 
     The detections of two frames are linked at a price per link, and the
     particles without a counterpart stay alone.
+
+-   [![Drivers sent to the ride requests of a city at rush hour](examples/thumbnails/ride-dispatch.jpg){ .no-zoom }](ride-dispatch.md)
+
+    **[Dispatching rides](ride-dispatch.md)**
+
+    Which requests to serve and with which drivers, when a long pickup
+    costs more than the ride earns.
 
 </div>
 

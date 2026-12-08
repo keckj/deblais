@@ -6,13 +6,12 @@ most of them moved a little, some left the field of view or were missed,
 and new ones came in. Linking the frames is an assignment problem, but not
 a balanced one: a particle without a counterpart must stay alone.
 
-Partial transport with unit capacities links exactly ``m`` pairs, those of
-least total squared displacement. The number of links is not known, but
-their price is: a link is worth making while it costs less than the squared
-largest displacement ``d``. The optimal cost is a convex function of ``m``,
-so the price of the ``m``-th link, ``cost(m) - cost(m - 1)``, grows with
-``m``. It is the multiplier ``plan.potential_mass`` of a plan that ships
-``m - 1/2``. A bisection finds the last link that is worth its price.
+The number of links is not known, but their price is: a link is worth
+making while it costs less than the squared largest displacement ``reach``.
+Unbalanced transport with unit masses takes this price: each detection left
+alone pays the penalty ``reach**2 / 2``, so a link is made while its
+squared displacement is below ``reach**2``, and the links minimize the
+total squared displacement. One solve gives them, with integer flows.
 
 The same frames are linked by the usual greedy rule, the closest pairs
 first, to compare both with the truth of the simulation.
@@ -58,18 +57,10 @@ def simulate(n: int, frames: int, step: float, noise: float, loss: float, rng: n
 
 
 def link(x: np.ndarray, y: np.ndarray, reach: float, threads: int):
-    """Pairs of the partial assignment whose last link costs at most reach^2."""
+    """Links of least total squared displacement, each shorter than reach."""
     a, b = np.ones(len(x)), np.ones(len(y))
-
-    def price(m: int) -> float:  # of the m-th link
-        return deblais.solve(x, y, a, b, m=m - 0.5, threads=threads).potential_mass
-
-    lo, hi = 0, min(len(x), len(y))  # the price of link lo is within reach, not the one of hi + 1
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        lo, hi = (mid, hi) if price(mid) <= reach**2 else (lo, mid - 1)
-    plan = deblais.solve(x, y, a, b, m=lo, flows="integer", threads=threads)
-    return plan.source, plan.target, price
+    plan = deblais.solve(x, y, a, b, unbalanced=reach**2 / 2, flows="integer", threads=threads)
+    return plan.source, plan.target
 
 
 def greedy(x: np.ndarray, y: np.ndarray, reach: float):
@@ -111,15 +102,24 @@ def main() -> None:
     start = time.perf_counter()
     links, totals = [], np.zeros((2, 3), int)  # right, made, possible: transport, then greedy
     for (x, ids), (y, next_ids) in zip(frames, frames[1:]):
-        source, target, price = link(x, y, args.reach, args.threads)
+        source, target = link(x, y, args.reach, args.threads)
         links.append((source, target))
         for row, (s, t) in enumerate(((source, target), greedy(x, y, args.reach))):
             right, possible = score(s, t, ids, next_ids)
             totals[row] += right, len(s), possible
     seconds = time.perf_counter() - start
-    for name, (right, made, possible) in zip(("partial transport", "closest pairs first"), totals):
+    for name, (right, made, possible) in zip(("unbalanced transport", "closest pairs first"), totals):
         print(f"{name:20s} {made} links, {made - right} wrong, {possible - right} missed of {possible}")
     print(f"{len(links)} pairs of frames in {seconds:.1f} s (both methods)")
+
+    # Both methods on the first two frames, for other largest displacements.
+    (x, ids), (y, next_ids) = frames[0], frames[1]
+    reaches = args.reach * np.geomspace(0.25, 4, 17)
+    errors = np.zeros((2, len(reaches), 2))  # wrong, missed: transport, then greedy
+    for k, reach in enumerate(reaches):
+        for row, (s, t) in enumerate((link(x, y, reach, args.threads), greedy(x, y, reach))):
+            right, possible = score(s, t, ids, next_ids)
+            errors[row, k] = len(s) - right, possible - right
 
     import matplotlib
 
@@ -142,19 +142,15 @@ def main() -> None:
            title=f"{args.frames} frames, {args.n} particles: tracks, and the last births and deaths")
     ax.legend(loc="upper right", fontsize=8, framealpha=0.9)
 
-    # The price of the m-th link between the first two frames.
-    (x, ids), (y, next_ids) = frames[0], frames[1]
-    count = len(links[0][0])
-    amounts = np.unique(np.linspace(count - 120, min(len(x), len(y)), 41).astype(int))
-    _, _, price = link(x, y, args.reach, args.threads)
-    prices = [np.sqrt(price(int(m))) for m in amounts]
-    bx.plot(amounts, prices, color="#2c3e50", marker="o", markersize=3)
-    bx.axhline(args.reach, color="#c0392b", linewidth=1, linestyle="--", label="largest displacement of a link")
-    bx.axvline(count, color="0.5", linewidth=1, linestyle=":", label=f"{count} links")
-    bx.axvline(len(np.intersect1d(ids, next_ids)), color="#27ae60", linewidth=1, label="particles in both frames")
-    bx.set(xlabel="number of links m", ylabel="displacement of the m-th link", yscale="log",
-           title="First two frames: the price of one more link")
-    bx.legend(fontsize=8)
+    # Wrong and missed links between the first two frames, against the largest displacement.
+    for row, (name, color) in enumerate((("unbalanced transport", "#2c3e50"), ("closest pairs first", "#e67e22"))):
+        bx.plot(reaches, errors[row, :, 0] + errors[row, :, 1], color=color, marker="o", markersize=3,
+                label=f"{name}: wrong + missed")
+        bx.plot(reaches, errors[row, :, 0], color=color, linestyle=":", label=f"{name}: wrong")
+    bx.axvline(args.reach, color="#c0392b", linewidth=1, linestyle="--", label=f"reach of the tracking above, {args.reach}")
+    bx.set(xlabel="largest displacement of a link", ylabel="links", xscale="log", yscale="log",
+           title="First two frames: errors against the price of a link")
+    bx.legend(fontsize=7)
     fig.tight_layout()
     fig.savefig(args.out, dpi=200, facecolor="white")
     print(f"figure: {args.out}")

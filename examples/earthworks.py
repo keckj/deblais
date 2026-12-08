@@ -9,13 +9,12 @@ filled.
 
 Hauling everything is not the cheapest plan. Past some distance it costs
 less to leave the earth of a cut on a spoil heap, and to buy the earth of a
-fill from a borrow pit nearby. Partial transport hauls a volume ``m`` only,
-and the solver chooses which earth moves. Its multiplier
-``plan.potential_mass`` is the distance of the last cubic metre: no
-shipment of the plan travels further. The haul of least total price is the
-one whose multiplier equals the distance at which a cubic metre hauled
-costs as much as one spoiled and one borrowed. It is found by bisection,
-because the multiplier grows with ``m``.
+fill from a borrow pit nearby. Unbalanced transport takes these prices:
+every cubic metre spoiled, and every cubic metre borrowed, costs the
+penalty ``unbalanced``, here half the distance ``limit`` at which a hauled
+cubic metre costs as much as one spoiled and one borrowed. The solver
+chooses the volume to haul, and which earth moves: no shipment of the plan
+travels further than ``limit``. One solve gives the plan of least price.
 
     python examples/earthworks.py
     python examples/earthworks.py --limit 250 --rows 120 --cols 180
@@ -62,32 +61,32 @@ def main() -> None:
     most = min(cut.sum(), fill.sum())
     print(f"site of {site.sum() * cell**2 / 1e4:.0f} ha: {cut.sum():,.0f} m3 to cut, {fill.sum():,.0f} m3 to fill")
 
-    def haul(volume: float):
+    def haul(limit: float):
         # Cells without earth to move take no part in the solve. p=1: the work is volume times distance.
-        return deblais.solve_grid(cut, fill, spacing=cell, m=volume, p=1, threads=args.threads)
+        # A cubic metre spoiled and one borrowed cost limit / 2 each: a haul is worth it below limit.
+        return deblais.solve_grid(cut, fill, spacing=cell, unbalanced=limit / 2, p=1, threads=args.threads)
+
+    # The cost of an unbalanced plan is the price of the work: hauling, spoiling and borrowing.
+    def work(p, limit: float):  # the haul alone: the price less the volumes spoiled and borrowed
+        return p.cost - limit / 2 * (cut.sum() + fill.sum() - 2 * p.transported_mass)
 
     start = time.perf_counter()
-    # The multiplier grows with the volume: bisect for the last cubic metre worth its haul.
-    lo, hi = 0.0, most
-    for _ in range(12):
-        mid = 0.5 * (lo + hi)
-        lo, hi = (mid, hi) if haul(mid).potential_mass <= args.limit else (lo, mid)
-    plan, full = haul(lo), haul(most)
-    volumes = most * np.linspace(0.04, 1, 25)
-    sweep = [haul(v) for v in volumes]
+    plan = haul(args.limit)
     seconds = time.perf_counter() - start
-
-    def price(p):  # in cubic metres times kilometres: hauling, then spoiling and borrowing the rest
-        return (p.cost + args.limit * (most - p.transported_mass)) / 1e3
+    full = deblais.solve_grid(cut, fill, spacing=cell, m=most, p=1, threads=args.threads)
+    limits = args.limit * np.linspace(0.1, 2.5, 25)
+    sweep = [haul(limit) for limit in limits]
+    hauled = plan.transported_mass
 
     shipped = np.bincount(plan.source, plan.mass, minlength=cut.size).reshape(cut.shape)
     received = np.bincount(plan.target, plan.mass, minlength=fill.size).reshape(fill.shape)
+    everything = (full.cost + args.limit / 2 * (cut.sum() + fill.sum() - 2 * most)) / 1e3
     print(f"hauling everything: {most:,.0f} m3, {full.cost / most:.0f} m on average, the last m3 over "
-          f"{full.potential_mass:.0f} m, price {price(full):,.0f} m3.km")
-    print(f"hauling up to {args.limit:.0f} m: {lo:,.0f} m3 ({100 * lo / most:.0f} %), {plan.cost / lo:.0f} m on average, "
-          f"price {price(plan):,.0f} m3.km")
+          f"{full.potential_mass:.0f} m, price {everything:,.0f} m3.km")
+    print(f"hauling up to {args.limit:.0f} m: {hauled:,.0f} m3 ({100 * hauled / most:.0f} %), "
+          f"{work(plan, args.limit) / hauled:.0f} m on average, price {plan.cost / 1e3:,.0f} m3.km")
     print(f"  spoil {(cut - shipped).sum():,.0f} m3, borrow {(fill - received).sum():,.0f} m3")
-    print(f"{14 + len(volumes)} solves of {np.count_nonzero(cut)} x {np.count_nonzero(fill)} cells in {seconds:.1f} s")
+    print(f"one solve of {np.count_nonzero(cut)} x {np.count_nonzero(fill)} cells in {seconds:.2f} s")
 
     import matplotlib
 
@@ -125,22 +124,22 @@ def main() -> None:
                          ((0.30, 0.52, 0.74), "fill, from the cuts"), ((0.75, 0.87, 0.93), "fill, borrowed")):
         bx.plot([], [], "s", color=color, label=label)
     bx.legend(fontsize=7, loc="lower left", ncol=2, framealpha=0.9)
-    bx.set_title(f"Least price: {100 * lo / most:.0f} % hauled, no further than {args.limit:.0f} m")
+    bx.set_title(f"Least price: {100 * hauled / most:.0f} % hauled, no further than {args.limit:.0f} m")
     for a in (ax, bx):
         a.set(xticks=[], yticks=[], xlim=(0, cols * cell), ylim=(rows * cell, 0))
 
-    # The distance of the last cubic metre, and the price of the whole work.
-    cx.plot(volumes / 1e3, [p.potential_mass for p in sweep], color="#2c3e50", label="distance of the last m3 (multiplier)")
-    cx.plot(volumes / 1e3, [p.cost / p.transported_mass for p in sweep], color="#2c3e50", linestyle=":", label="mean distance")
-    cx.axhline(args.limit, color="#c0392b", linewidth=1, linestyle="--", label="limit of an economical haul")
-    cx.axvline(lo / 1e3, color="0.5", linewidth=1, linestyle=":")
-    cx.set(xlabel="hauled volume m, thousands of m3", ylabel="distance, m", title="How far the last cubic metre travels")
+    # The hauled volume and the mean distance against the limit: one solve each.
+    cx.plot(limits, [100 * p.transported_mass / most for p in sweep], color="#2c3e50", marker="o", markersize=3,
+            label="hauled volume, % of the largest haul")
+    cx.axvline(args.limit, color="#c0392b", linewidth=1, linestyle="--", label=f"limit of this site, {args.limit:.0f} m")
+    cx.set(xlabel="limit of an economical haul, m", ylabel="hauled volume, %", ylim=(0, 105),
+           title="How much earth is worth its haul")
     dx = cx.twinx()
-    dx.plot(volumes / 1e3, [price(p) for p in sweep], color="#27ae60", label="price of the work")
-    dx.plot([lo / 1e3], [price(plan)], "o", color="#27ae60")
-    dx.set_ylabel("price, m3.km", color="#27ae60")
-    lines = cx.get_lines()[:3] + dx.get_lines()[:1]
-    cx.legend(lines, [line.get_label() for line in lines], fontsize=7, loc="upper left")
+    dx.plot(limits, [work(p, l) / p.transported_mass if p.transported_mass > 0 else np.nan for p, l in zip(sweep, limits)],
+            color="#27ae60", label="mean distance of the haul")
+    dx.set_ylabel("mean distance, m", color="#27ae60")
+    lines = cx.get_lines()[:2] + dx.get_lines()[:1]
+    cx.legend(lines, [line.get_label() for line in lines], fontsize=7, loc="lower right")
     fig.tight_layout()
     fig.savefig(args.out, dpi=200, facecolor="white")
     print(f"figure: {args.out}")

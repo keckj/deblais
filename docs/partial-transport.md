@@ -152,9 +152,14 @@ With `potentials=False` the three fields are `None`.
 
 Often the amount is not known, but a price is: a unit is worth shipping
 while it costs less than some value, the largest displacement of a particle
-between two frames or the distance past which a haul stops paying. Since
-\(h\) grows with \(m\), a bisection finds the amount whose last unit has
-that price:
+between two frames or the distance past which a haul stops paying.
+[Unbalanced transport](unbalanced-transport.md) solves this problem
+directly: `solve(x, y, a, b, unbalanced=price / 2)` returns the plan and its
+amount in one solve.
+
+The partial solver reaches the same plan by a bisection, which also shows
+how the two problems are related. Since \(h\) grows with \(m\), it
+finds the amount whose last unit has that price:
 
 ```python
 def at_price(price, steps=40):
@@ -170,9 +175,7 @@ The plan it returns minimizes \(\sum_{ij} P_{ij} (C_{ij} - \text{price})\)
 under the capacities alone. With unit capacities the cost has a corner at
 every integer, and the price of the \(m\)-th pair,
 \(\text{cost}(m) - \text{cost}(m - 1)\), is the multiplier of a plan that
-ships \(m - 1/2\). The [cut and fill](cut-and-fill.md) and
-[tracking](particle-tracking.md) examples
-choose their amount this way.
+ships \(m - 1/2\).
 
 ## Gradients with PyTorch
 
@@ -265,20 +268,23 @@ independent solvers: the linear programming solver of SciPy and
 ## Limits
 
 - The amount is prescribed. Transport that pays a penalty for the mass it
-  does not move, with a Kullback-Leibler term for instance, is unbalanced
-  transport: see [remblais](remblais.md).
+  does not move is [unbalanced transport](unbalanced-transport.md), exact
+  for a total variation penalty. For an entropic loss with a
+  Kullback-Leibler penalty, see [remblais](remblais.md).
 - With sparse costs, the stored routes may not carry the requested amount,
   even when both totals suffice. The solve then raises a `ValueError`.
 
 ## Examples
 
-- [Cut and fill](cut-and-fill.md): how much earth to move on a
-  building site, and how far. The problem of Monge, with a spoil heap and a
-  borrow pit.
 - [Registration with clutter](registration.md):
   aligning a shape with a scan that holds only a part of it, among outliers.
-- [Tracking particles that appear and vanish](particle-tracking.md):
-  linking the detections of two frames at a price per link.
+- [Rebalancing bike stations](bike-rebalancing.md): the bikes a crew
+  moves in one night, and what one more bike would cost.
+- [Free boundaries](free-boundaries.md): which part of each shape moves
+  as the amount grows.
+
+When a price is known rather than the amount, the examples of
+[unbalanced transport](unbalanced-transport.md#examples) apply.
 
 ## References
 

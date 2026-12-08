@@ -33,8 +33,9 @@ divergences):
   against GridOT, MatryoshkaIIO, HALO, HOT and BSP-OT:
   <https://keckj.github.io/deblais/dotmark/>
 - More examples (morphing, color transfer, stippling, a generative network
-  trained with the exact distance, and three uses of partial transport: cut
-  and fill, registration with clutter, particle tracking):
+  trained with the exact distance, registration with clutter, bike
+  stations and free boundaries with partial transport, cut and fill,
+  particle tracking and ride dispatch with unbalanced transport):
   <https://keckj.github.io/deblais/examples/>
 
 ```python
@@ -72,6 +73,10 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   fill. The plan is exact as well, and its dual gives the price of the last
   unit of mass
   ([Partial transport](https://keckj.github.io/deblais/partial-transport/)).
+- **Unbalanced transport.** `unbalanced=...` gives a price instead of an
+  amount: mass that stays pays a total variation penalty, and the plan
+  chooses how much to move. Exact as well, in one solve
+  ([Unbalanced transport](https://keckj.github.io/deblais/unbalanced-transport/)).
 - **Automatic.** `method="auto"` picks the algorithm from the dimension, the
   sizes and the masses. `deblais.tune` times a few solves of your clouds and
   returns the fastest options; run it once for an exponent other than 2
@@ -353,7 +358,7 @@ two solvers for the two ways of computing discrete-discrete optimal transport.
 | Interface | C++17 headers, NumPy, PyTorch | PyTorch, drop-in replacement of GeomLoss |
 
 Use deblais for an exact plan, assignment or reference value. Use remblais
-for a smooth entropic loss or for unbalanced transport. The page [deblais and remblais](https://keckj.github.io/deblais/remblais/) compares them in
+for a smooth entropic loss or for unbalanced transport with a Kullback-Leibler penalty. The page [deblais and remblais](https://keckj.github.io/deblais/remblais/) compares them in
 detail and shows how to use them together.
 
 ## About the name

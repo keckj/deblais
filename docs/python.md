@@ -25,6 +25,13 @@ normalization. For example, `m=b.sum()` fills every target when
 works with `solve_grid`, `wasserstein2` and `tune`;
 `recipe(..., partial=True)` predicts the partial method.
 
+For [unbalanced transport](unbalanced-transport.md) with a total variation
+penalty, use `solve(x, y, a, b, unbalanced=penalty)`. The masses are not
+normalized, and the plan chooses its amount: a unit moves while it costs
+less than twice the penalty. The same option works with `solve_grid`,
+`solve_matrix`, `solve_jit`, `wasserstein2` and `tune`;
+`recipe(..., unbalanced=True)` predicts the method.
+
 All methods support partial transport without a dense cost matrix or a JIT
 compiler. Automatic selection keeps the usual dimension and size thresholds:
 the 1D path uses sorted Monge pricing for convex costs; multiscale solves

@@ -80,6 +80,7 @@ nav:
       - Concepts: concepts.md
       - Automatic mode: automatic-mode.md
       - Partial transport: partial-transport.md
+      - Unbalanced transport: unbalanced-transport.md
       - deblais and remblais: remblais.md
   - Custom costs:
       - Dense costs: dense-costs.md
@@ -93,9 +94,13 @@ nav:
           - Stippling: stippling.md
           - A generative network: generative.md
       - Partial optimal transport:
-          - Cut and fill: cut-and-fill.md
           - Registration with clutter: registration.md
+          - Rebalancing bike stations: bike-rebalancing.md
+          - Free boundaries: free-boundaries.md
+      - Unbalanced optimal transport:
+          - Cut and fill: cut-and-fill.md
           - Tracking particles: particle-tracking.md
+          - Dispatching rides: ride-dispatch.md
   - Interactive demos:
       - Paris to London: paris-london.md
       - From the Earth to a galaxy: earth-galaxy.md
