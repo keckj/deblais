@@ -1237,6 +1237,25 @@ namespace {
     CHECK(roundedQuotient(Sum(-3 * u), Sum(2), true) == -u);
     CHECK(roundedQuotient(Sum(0), Sum(1), true) == 0);
 
+    // A product keeps its exact rounding tail, the one of an fma, also
+    // where the factors are split instead: near one and at exponents on
+    // both sides of the range of the split.
+    std::mt19937_64 bits(7);
+    for (int trial = 0; trial < 200000; ++trial) {
+      const auto draw = [&](int scale) {
+        const long double m = std::ldexp((long double)(bits() | (std::uint64_t)1 << 63), -63);
+        const int e = scale ? scale * (7900 + (int)(bits() % 200)) : (int)(bits() % 121) - 60;
+        return std::ldexp(bits() & 1 ? m : -m, e);
+      };
+      const int range = trial % 4;  // near one, large, small, mixed
+      const long double x = draw(range == 0 ? 0 : range == 2 ? -1 : 1), y = draw(range == 0 ? 0 : range == 1 ? 1 : -1);
+      const long double high = x * y;
+      Sum tail;
+      tail.product(x, y);
+      tail.add(-high);
+      CHECK(tail.value() == std::fma(x, y, -high));
+    }
+
     // All shipments from row 0 cost +1 and those from row 1 cost -1.
     // The exact row sums cancel even when their individual arcs round.
     const double a[] = {1, 1}, b[] = {1, std::nextafter(1., 2.)};

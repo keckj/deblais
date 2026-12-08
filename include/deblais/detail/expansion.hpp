@@ -25,6 +25,32 @@ namespace deblais::detail {
       return lo;
     }
 
+    static constexpr T powerOfTwo(int exponent) {
+      T value = 1;
+      for (int k = 0; k < exponent; ++k) value *= 2;
+      return value;
+    }
+
+    // The rounding tail of the product hi = fl(a b). The fma of an x87
+    // long double is a slow software routine: split the two factors
+    // instead (Dekker), away from the exponents where a half overflows or
+    // a partial product underflows. Both give the same exact tail.
+    static T productTail(T a, T b, T hi) {
+      if constexpr (std::numeric_limits<T>::radix == 2 && std::numeric_limits<T>::digits == 64) {
+        constexpr T large = powerOfTwo(std::numeric_limits<T>::max_exponent / 2 - 192), small = 1 / large;
+        const T x = std::abs(a), y = std::abs(b);
+        if (x > small && x < large && y > small && y < large) {
+          constexpr T splitter = powerOfTwo(32) + 1;
+          T c = splitter * a;
+          const T ah = c - (c - a), al = a - ah;
+          c = splitter * b;
+          const T bh = c - (c - b), bl = b - bh;
+          return (((ah * bh - hi) + ah * bl) + al * bh) + al * bl;
+        }
+      }
+      return std::fma(a, b, -hi);
+    }
+
    public:
     explicit Expansion(T initial = 0) : leading_(initial) {}
 
@@ -55,7 +81,7 @@ namespace deblais::detail {
       if (a == 0 || b == 0) return;
       const T hi = a * b;
       add(hi);
-      if (std::isfinite(hi)) add(std::fma(a, b, -hi));
+      if (std::isfinite(hi)) add(productTail(a, b, hi));
     }
 
     void addScaled(const Expansion& other, T scale) {

@@ -29,6 +29,10 @@ of the corresponding [GitHub release](https://github.com/keckj/deblais/releases)
 - Add a third level of bounds to the pruned pricing on the CPU: a row first
   rules out sets of 32 groups of targets, then the groups, then the blocks.
   Large point clouds solve faster and return the same plans.
+- Speed up the exact sums of the certificates where `long double` is the
+  80-bit x87 format: the rounding tail of a product comes from a Dekker
+  split instead of the software `fma` of the C library. The sums are
+  identical bit for bit.
 
 ## 1.2.3 (2026-12-04)
 
