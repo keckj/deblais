@@ -5,6 +5,59 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## 1.5.0 (2026-12-09)
+
+Version 1.5.0 adds two penalties to unbalanced transport, the
+Kullback-Leibler divergence and the quadratic penalty, and gives each side
+its own penalty, infinite to fix it. The plans stay exact: sparse, with
+their dual certificate, and without entropic regularization.
+
+### Added
+
+- **Unbalanced transport with Kullback-Leibler and quadratic penalties.**
+  `unbalanced_type="KL"` and `unbalanced_type="L2"` in `deblais.solve`,
+  `solve_grid` and `tune`, or `Options::penalty` in C++, replace the total
+  variation of each marginal by `penalty * KL(r | a)` or
+  `penalty / 2 * |r - a|^2`. Under the first every mass is multiplied by a
+  factor and never vanishes, a growth or a decay; under the second it moves
+  in proportion to its price and can reach zero, a supply or a demand
+  curve. Both are solved exactly, without entropic regularization, by a
+  simplex on forests: the plan is sparse, its potentials are the dual
+  solution, and every pair is checked against them. `plan.cost` is
+  differentiable with respect to the positions, the masses and the
+  penalties. Any dimension and any exponent `p`; fastest for `p=2` in
+  dimension 1 to 3. `"TV"`, the total variation, stays the default.
+- **One penalty per side**, with the three penalties:
+  `unbalanced=(penalty_of_sources, penalty_of_targets)` in Python,
+  `Options::unbalanced_target` and `MatrixOptions::unbalanced_target` in
+  C++. An infinite penalty fixes the marginal of its side, as in balanced
+  transport, and a penalty of zero makes it free of charge.
+- **A penalty for each side of the total variation**, for point clouds,
+  grids, cost matrices and compiled costs, with every method and with
+  integer flows. The side that pays more never holds more than its masses.
+  The side that pays less may: a unit that the other side would lack is
+  created on its nearest point when the cost to it plus the smaller penalty
+  is less than the larger one. With an infinite penalty every point of
+  that side is served in full. The problem is reduced exactly to the one of
+  a single penalty, on costs lowered point by point, and keeps its
+  certificate. See [a penalty for each side](https://keckj.github.io/deblais/unbalanced-transport/#a-penalty-for-each-side).
+- **Experimental: a penalty of your own.** `deblais.solve(..., penalty=...)`
+  takes a convex divergence as a SymPy or Symox expression, a C++ lambda or
+  a Python function, and `Options::penalty_function` does in C++. The plan
+  is the fixed point of quadratic problems tangent to the divergence. This
+  interface is not documented outside the docstrings and may change.
+- **Two examples**: the growth of a population of cells between two
+  snapshots, with the Kullback-Leibler penalty and fixed targets
+  (`examples/population_growth.py`), and the prices of a grain between
+  farms and towns, with the quadratic penalty and one slope per side
+  (`examples/grain_markets.py`).
+
+### Changed
+
+- A very light Kullback-Leibler penalty, under which the simplex on forests
+  loses precision, is solved by the method of the penalty functions: the
+  same optimum, checked by its marginals and its potentials.
+
 ## 1.4.0 (2026-12-08)
 
 Version 1.4.0 adds unbalanced transport with total variation penalties: each

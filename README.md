@@ -74,8 +74,10 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   unit of mass
   ([Partial transport](https://keckj.github.io/deblais/partial-transport/)).
 - **Unbalanced transport.** `unbalanced=...` gives a price instead of an
-  amount: mass that stays pays a total variation penalty, and the plan
-  chooses how much to move. Exact as well, in one solve
+  amount: mass that stays pays a penalty, and the plan chooses how much to
+  move. Three penalties, `unbalanced_type="TV"` (total variation), `"KL"`
+  (Kullback-Leibler) and `"L2"` (quadratic), all exact, in one solve, with
+  one penalty for both sides or one for each, infinite to fix a side
   ([Unbalanced transport](https://keckj.github.io/deblais/unbalanced-transport/)).
 - **Automatic.** `method="auto"` picks the algorithm from the dimension, the
   sizes and the masses. `deblais.tune` times a few solves of your clouds and
@@ -100,7 +102,7 @@ C++, with CMake:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v1.4.0)
+FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v1.5.0)
 FetchContent_MakeAvailable(deblais)
 target_link_libraries(my_program PRIVATE deblais::deblais)
 ```
