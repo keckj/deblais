@@ -8,7 +8,9 @@ empty drive to the rider costs per kilometre: here a pickup of 3 km costs
 the margin of a ride. The service does not have to serve every request nor
 to use every driver.
 
-[Unbalanced transport](unbalanced-transport.md) with unit masses takes this
+[Unbalanced transport](unbalanced-transport.md) with a
+[total variation penalty](unbalanced-transport.md#three-penalties) and unit
+masses takes this
 price. Each idle driver and each waiting request pays half of it, and the
 cost is the pickup distance (`p=1`): a driver goes to a rider while the
 pickup is shorter than 3 km, and the plan earns the most, the margins less

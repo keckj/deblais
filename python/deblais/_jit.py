@@ -55,6 +55,63 @@ LAMBDA
 }
 """
 
+# A penalty of unbalanced transport: the divergence D(r | a) of a marginal r from the mass a of
+# its point, its derivative in r and its second derivative, in one call.
+_PENALTY_TEMPLATE = """#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numeric>
+extern "C" void deblais_penalty(double r, double a, double* out) noexcept {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    try {
+        const auto value = (
+#line 1 "deblais_user_penalty"
+VALUE
+#line 1 "deblais_penalty"
+        );
+        const auto slope = (
+#line 1 "deblais_user_penalty_grad"
+SLOPE
+#line 1 "deblais_penalty"
+        );
+        out[0] = value(r, a);
+        out[1] = slope(r, a);
+CURVATURE
+    } catch (...) {
+        out[0] = out[1] = out[2] = nan;
+    }
+}
+"""
+
+_PENALTY_CURVATURE = """        const auto curvature = (
+#line 1 "deblais_user_penalty_hess"
+HESS
+#line 1 "deblais_penalty"
+        );
+        out[2] = curvature(r, a);"""
+
+# Without a second derivative: the slope, differenced over a hundred-thousandth of r (at zero,
+# over a millionth of a, on its right). It sets the speed of the solve, not its result.
+_PENALTY_DIFFERENCE = """        if (r > 0) {
+            const double h = 1e-5 * r;
+            out[2] = (slope(r + h, a) - slope(r - h, a)) / (2 * h);
+        } else {
+            const double h = 1e-6 * a;
+            out[2] = (slope(h, a) - out[1]) / h;
+        }"""
+
+
+def _backend(name: str, what: str):
+    if name not in ("sympy", "symox"):
+        raise ValueError("deblais: backend must be 'sympy' or 'symox'")
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as error:
+        if error.name != name:
+            raise
+        raise ImportError(f"deblais.{what} needs {name!r} for this backend. "
+                          f"Install it with: python -m pip install {name}") from error
+
 
 def symbols(dim: int, backend: str = "sympy") -> tuple[np.ndarray, np.ndarray]:
     """Return source and target coordinate vectors for a symbolic JIT cost.
@@ -68,15 +125,7 @@ def symbols(dim: int, backend: str = "sympy") -> tuple[np.ndarray, np.ndarray]:
     dim = _option_scalar(dim)
     if isinstance(dim, (bool, np.bool_)) or not 1 <= operator.index(dim) <= np.iinfo(np.intc).max:
         raise ValueError("deblais: dim must fit in a positive C++ int")
-    if backend not in ("sympy", "symox"):
-        raise ValueError("deblais: backend must be 'sympy' or 'symox'")
-    try:
-        symbolic = importlib.import_module(backend)
-    except ModuleNotFoundError as error:
-        if error.name != backend:
-            raise
-        raise ImportError(f"deblais.symbols needs {backend!r} for this backend. "
-                          f"Install it with: python -m pip install {backend}") from error
+    symbolic = _backend(backend, "symbols")
 
     def coordinates(name):
         return np.array([symbolic.Symbol(f"{name}[{i}]", real=True) for i in range(dim)], dtype=object)
@@ -84,13 +133,155 @@ def symbols(dim: int, backend: str = "sympy") -> tuple[np.ndarray, np.ndarray]:
     return coordinates("x"), coordinates("y")
 
 
-def _symbolic_source(cost, dim: int) -> str:
+def penalty_symbols(backend: str = "sympy") -> tuple:
+    """Return the symbols ``(r, a)`` of a symbolic penalty of unbalanced transport.
+
+    ``r`` is the marginal of the plan at a point and ``a`` the mass given
+    there, both positive, from the selected backend (``"sympy"`` or
+    ``"symox"``). Pass an expression of them as ``penalty`` to `solve`, for
+    example ``penalty=(sympy.sqrt(r) - sympy.sqrt(a))**2`` after
+    ``r, a = deblais.penalty_symbols()``.
+    """
+    symbolic = _backend(backend, "penalty_symbols")
+    return symbolic.Symbol("r", positive=True), symbolic.Symbol("a", positive=True)
+
+
+def _expression_backend(expression):
+    """The loaded symbolic backend an expression belongs to, with its name, or (None, None)."""
     # An expression's backend is already loaded. Leave the other backend optional.
     for name in ("sympy", "symox"):
         backend = sys.modules.get(name)
-        if backend is not None and isinstance(cost, backend.Expr):
-            break
-    else:
+        if backend is not None and isinstance(expression, backend.Expr):
+            return name, backend
+    return None, None
+
+
+def _penalty_lambda(expression, backend) -> str:
+    """A C++ lambda of (r, a) that evaluates a symbolic expression of the penalty symbols."""
+    code = backend.cxxcode(expression, assign_to="result", standard="c++17")
+    body = "double result;\n" + code + "\nreturn result;"
+    body = body.replace("std::min(", "std::min<double>(").replace("std::max(", "std::max<double>(")
+    return "[](double r, double a) {\n(void)r; (void)a;\n" + body + "\n}"
+
+
+def _penalty_sources(penalty, grad, hess) -> tuple:
+    """The C++ lambdas of a penalty, of its derivative in r and of its second one (or None)."""
+    name, backend = _expression_backend(penalty)
+    if backend is not None:
+        if grad is not None or hess is not None:
+            raise ValueError("deblais: a symbolic penalty is differentiated symbolically: "
+                             "leave penalty_grad and penalty_hess out")
+        if getattr(penalty, "is_scalar", True) is False or penalty.is_real is False:
+            raise ValueError("deblais: the symbolic penalty must be a real scalar")
+        marginal = None
+        for symbol in penalty.free_symbols:
+            if not symbol.is_Symbol or str(symbol) not in ("r", "a"):
+                raise ValueError(f"deblais: unexpected penalty symbol {symbol!s}. "
+                                 "Use deblais.penalty_symbols() and substitute any other parameters.")
+            if str(symbol) == "r":
+                marginal = symbol
+        if marginal is None:
+            raise ValueError("deblais: the penalty must depend on the marginal r of deblais.penalty_symbols()")
+        slope = backend.diff(penalty, marginal)
+        return tuple(_penalty_lambda(e, backend) for e in (penalty, slope, backend.diff(slope, marginal)))
+    if not isinstance(penalty, str):
+        raise ValueError("deblais: penalty must be a SymPy or Symox expression of deblais.penalty_symbols(), "
+                         "a C++ lambda string, or a Python function compiled by Numba")
+    if not isinstance(grad, str):
+        raise ValueError("deblais: a C++ penalty needs penalty_grad, the C++ lambda of its derivative in r")
+    if hess is not None and not isinstance(hess, str):
+        raise ValueError("deblais: penalty_hess must be a C++ lambda string, as the penalty")
+    for source in (penalty, grad, hess):
+        if source is not None and not source.strip():
+            raise ValueError("deblais: a C++ penalty lambda must be nonempty")
+    return penalty, grad, hess
+
+
+class _NumbaKernel:
+    """A penalty made of Python functions, compiled by Numba to the C function of a kernel."""
+
+    def __init__(self, value, grad, hess):
+        try:
+            import numba
+        except ModuleNotFoundError as error:
+            if error.name != "numba":
+                raise
+            raise ImportError("deblais: a penalty given as Python functions needs 'numba'. Install it with: "
+                              "python -m pip install numba, or give a symbolic expression or C++ lambdas") from error
+        if not callable(grad):
+            raise ValueError("deblais: a Python penalty needs penalty_grad, the function of its derivative in r")
+        if hess is not None and not callable(hess):
+            raise ValueError("deblais: penalty_hess must be a Python function, as the penalty")
+
+        def compiled(function):
+            # The model of NumPy: a division by zero gives an infinity, not an exception.
+            return function if isinstance(function, numba.core.dispatcher.Dispatcher) else \
+                numba.njit(error_model="numpy")(function)
+
+        f, g = compiled(value), compiled(grad)
+        signature = numba.types.void(numba.types.float64, numba.types.float64, numba.types.CPointer(numba.types.float64))
+        if hess is not None:
+            h = compiled(hess)
+
+            def kernel(r, a, out):
+                out[0] = f(r, a)
+                out[1] = g(r, a)
+                out[2] = h(r, a)
+        else:
+            def kernel(r, a, out):
+                out[0] = f(r, a)
+                out[1] = g(r, a)
+                if r > 0:
+                    step = 1e-5 * r
+                    out[2] = (g(r + step, a) - g(r - step, a)) / (2 * step)
+                else:
+                    step = 1e-6 * a
+                    out[2] = (g(step, a) - out[1]) / step
+        try:
+            self._function = numba.cfunc(signature, nopython=True, error_model="numpy")(kernel)
+        except numba.core.errors.NumbaError as error:
+            raise ValueError(f"deblais: Numba could not compile the penalty\n{error}") from error
+        self.address = self._function.address
+
+
+def _penalty_kernels(penalty, grad, hess) -> tuple:
+    """The compiled kernels of the penalty of the sources and of the targets.
+
+    Each of the three arguments is one object for both sides or a pair. The
+    kernels returned must stay alive during the solve.
+    """
+    def pair(value):
+        if isinstance(value, (tuple, list)):
+            if len(value) != 2:
+                raise ValueError("deblais: a penalty is one function, or a pair: the sources' and the targets'")
+            return tuple(value)
+        return value, value
+
+    sides = tuple(zip(pair(penalty), pair(grad), pair(hess)))
+    kernels = []
+    for side in sides:
+        if kernels and side[0] is sides[0][0] and side[1] is sides[0][1] and side[2] is sides[0][2]:
+            kernels.append(kernels[0])
+        elif callable(side[0]) and _expression_backend(side[0])[1] is None:
+            kernels.append(_NumbaKernel(*side))
+        else:
+            value, slope, curvature = _penalty_sources(*side)
+            # One pass over the template: the sources of the user are not searched for its marks.
+            parts = dict(VALUE=value, SLOPE=slope,
+                         CURVATURE=_PENALTY_DIFFERENCE if curvature is None else
+                         "".join(curvature if piece == "HESS" else piece
+                                 for piece in re.split("(HESS)", _PENALTY_CURVATURE)))
+            code = re.sub("VALUE|SLOPE|CURVATURE", lambda found: parts[found[0]], _PENALTY_TEMPLATE)
+            compiler = _compiler_context(os.environ.get("CXX", "c++"), code)
+            cache = _cache_dir()
+            with _locked_cache(cache, exclusive=False):
+                kernels.append(_load(0, code, compiler, cache, "deblais_penalty"))
+    return tuple(kernels)
+
+
+def _symbolic_source(cost, dim: int) -> str:
+    name, backend = _expression_backend(cost)
+    if backend is None:
         raise ValueError("deblais: cost must be a scalar SymPy or Symox expression or a C++ lambda string")
 
     if getattr(cost, "is_scalar", True) is False or cost.is_real is False:
@@ -170,7 +361,7 @@ def clear_jit_cache() -> int:
 class _Kernel:
     """Own one loader reference until both the cache and active solves release the kernel."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, symbol: str = "deblais_cost_row"):
         # Match dlopen and dlclose explicitly: dropping a ctypes.CDLL leaves its handle open.
         import _ctypes
 
@@ -178,7 +369,7 @@ class _Kernel:
         release = weakref.finalize(self, _ctypes.dlclose, handle)
         release.atexit = False  # live kernels can still be in use during interpreter shutdown
         try:
-            self.address = _ctypes.dlsym(handle, "deblais_cost_row")
+            self.address = _ctypes.dlsym(handle, symbol)
         except OSError:
             release()
             raise
@@ -203,13 +394,15 @@ def _compiler_context(cxx: str, source: str):
 
 
 @functools.lru_cache(maxsize=64)
-def _load(dim: int, source: str, compiler, cache: Path):
+def _load(dim: int, source: str, compiler, cache: Path, symbol: str = "deblais_cost_row"):
     # The kernel uses only a C ABI with double pointers and a block length.
     # It can be reused across Python processes and deblais wheels.
+    # A penalty (symbol deblais_penalty) gives the whole code of its kernel as its source.
     import fcntl
 
     command, modified_ns, cwd, includes = compiler
-    code = _TEMPLATE.replace("DIMENSION", str(dim)).replace("LAMBDA", source)
+    cost = symbol == "deblais_cost_row"
+    code = _TEMPLATE.replace("DIMENSION", str(dim)).replace("LAMBDA", source) if cost else source
     flags = ["-std=c++17", "-O3", "-shared", "-fPIC"]
     identity = [code, command, flags, modified_ns, platform.machine(), sys.platform]
     if cwd is not None or includes:
@@ -222,7 +415,7 @@ def _load(dim: int, source: str, compiler, cache: Path):
         library = next(cache.glob(key + ".[0-9]*.so"), cache / (key + ".so"))
         if library.exists():
             try:
-                return _Kernel(library)
+                return _Kernel(library, symbol)
             except OSError:
                 # A truncated binary or a cache copied from another system.
                 library.unlink()
@@ -237,10 +430,10 @@ def _load(dim: int, source: str, compiler, cache: Path):
             build = subprocess.run([*command, *flags, "-x", "c++", "-", "-o", str(output)],
                                    input=code, capture_output=True, text=True, cwd=cwd, env=env)
             if build.returncode:
-                raise ValueError(f"deblais: C++ cost compilation failed\n{build.stderr}")
+                raise ValueError(f"deblais: C++ {'cost' if cost else 'penalty'} compilation failed\n{build.stderr}")
             library = cache / f"{key}.{output.stat().st_ino}.so"
             os.replace(output, library)
-        return _Kernel(library)
+        return _Kernel(library, symbol)
 
 
 def solve_jit(x, y, a=None, b=None, *, cost=None, cost_grad=None, m=None, unbalanced=None,
@@ -288,7 +481,9 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, cost_grad=None, m=None, unbala
     The two reservoirs
     are internal; the custom kernel only sees real input points.
     ``unbalanced`` selects unbalanced transport with a total variation penalty,
-    as in `solve_matrix`: the cost must then be nonnegative.
+    as in `solve_matrix`: the cost must then be nonnegative. ``unbalanced_type``
+    takes ``"TV"`` only: the Kullback-Leibler and quadratic penalties are for
+    the costs of `solve`.
     """
     settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type)
     shapes, clouds, masses = _input_views(x, y, a, b, jit=True)

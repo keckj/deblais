@@ -8,6 +8,7 @@
 #include <pybind11/stl.h>
 
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <string>
 
@@ -84,6 +85,28 @@ namespace {
     throw py::value_error("deblais: unknown orientation '" + s + "' (auto, as_given, swapped)");
   }
 
+  const char* name(deblais::Penalty penalty) {
+    switch (penalty) {
+      case deblais::Penalty::kullback_leibler: return "KL";
+      case deblais::Penalty::quadratic: return "L2";
+      case deblais::Penalty::custom: return "custom";
+      default: return "TV";
+    }
+  }
+
+  deblais::Penalty penalty(const std::string& s) {
+    for (deblais::Penalty v : {deblais::Penalty::total_variation, deblais::Penalty::kullback_leibler,
+                               deblais::Penalty::quadratic, deblais::Penalty::custom})
+      if (s == name(v)) return v;
+    throw py::value_error("deblais: unknown unbalanced_type '" + s + "' (TV, KL, L2, custom)");
+  }
+
+  // A penalty function compiled by the Python side: the address of
+  // void kernel(double r, double a, double* out), which writes the divergence, its slope and its curvature.
+  void penaltyKernel(double r, double a, double* out, const void* context) {
+    reinterpret_cast<void (*)(double, double, double*)>(reinterpret_cast<std::uintptr_t>(context))(r, a, out);
+  }
+
   const double* marginal(const py::object& masses, std::size_t n, Array& keep, const char* who) {
     if (masses.is_none()) return nullptr;
     keep = Array::ensure(masses);
@@ -100,19 +123,29 @@ namespace {
 
   deblais::MatrixOptions matrixOptions(const std::string& flow_mode, int threads, bool potentials, double mass_tolerance,
                                        std::optional<double> transported_mass, double mass_sum_epsilon,
-                                       std::optional<double> unbalanced) {
+                                       std::optional<double> unbalanced, std::optional<double> unbalanced_target) {
     if (mass_tolerance < 0 || !std::isfinite(mass_tolerance))
       throw py::value_error("deblais: mass_tolerance must be finite and nonnegative");
     if (unbalanced && transported_mass)
       throw py::value_error("deblais: unbalanced transport takes no transported mass m");
-    if (unbalanced && !(*unbalanced >= 0 && std::isfinite(2 * *unbalanced)))
+    if (unbalanced_target && !unbalanced)
+      throw py::value_error("deblais: the penalty of the targets needs the one of the sources");
+    if (unbalanced_target && *unbalanced_target == *unbalanced) unbalanced_target.reset();
+    if (unbalanced && !unbalanced_target && !(*unbalanced >= 0 && std::isfinite(2 * *unbalanced)))
       throw py::value_error("deblais: the unbalanced penalty must be finite and nonnegative");
-    return {flows(flow_mode), threads, potentials, mass_tolerance, transported_mass, 0, -1, mass_sum_epsilon, unbalanced};
+    // One penalty per side of the total variation: either one may be infinite, and fixes its side.
+    if (unbalanced_target && (!(*unbalanced >= 0 && *unbalanced_target >= 0) ||
+                              !std::isfinite(2 * std::min(*unbalanced, *unbalanced_target))))
+      throw py::value_error("deblais: the unbalanced penalties must be nonnegative, and one of them finite");
+    return {flows(flow_mode), threads, potentials, mass_tolerance, transported_mass, 0, -1, mass_sum_epsilon, unbalanced,
+            unbalanced_target};
   }
 
   deblais::Options options(const std::string& method_, const deblais::MatrixOptions& common, int sweeps,
                            int cell, bool auction, bool reverse_bids, int pool, int helpers, int min_size,
-                           const std::string& orientation_, double p, bool race_auction) {
+                           const std::string& orientation_, double p, bool race_auction,
+                           const std::string& penalty_, std::optional<std::pair<double, double>> penalties,
+                           std::optional<std::pair<std::uintptr_t, std::uintptr_t>> kernels) {
     if (!(p > 0) || !std::isfinite(p))
       throw py::value_error("deblais: the exponent p of the cost must be positive and finite");
     deblais::Options o;
@@ -124,6 +157,18 @@ namespace {
     o.mass_tolerance = common.mass_tolerance;
     o.transported_mass = common.transported_mass;
     o.unbalanced = common.unbalanced;
+    o.unbalanced_target = common.unbalanced_target;
+    o.penalty = penalty(penalty_);
+    if (penalties) {  // one for each side, Kullback-Leibler or quadratic
+      o.unbalanced = penalties->first;
+      o.unbalanced_target = penalties->second;
+    }
+    if ((o.penalty == deblais::Penalty::custom) != (bool)kernels || (kernels && !(kernels->first && kernels->second)))
+      throw py::value_error("deblais: the custom penalty goes with its two compiled functions");
+    if (kernels) {  // the caller keeps the compiled functions loaded for as long as these options live
+      o.penalty_function = {&penaltyKernel, reinterpret_cast<const void*>(kernels->first)};
+      o.penalty_function_target = {&penaltyKernel, reinterpret_cast<const void*>(kernels->second)};
+    }
     o.mass_sum_epsilon = common.mass_sum_epsilon;
     o.sweeps = sweeps;
     o.cell = cell;
@@ -151,7 +196,11 @@ namespace {
     d["orientation"] = name(o.orientation);
     if (o.p != 2) d["p"] = o.p;  // the cost, so that solve(**options) solves the same problem
     if (o.transported_mass) d["m"] = *o.transported_mass;
-    if (o.unbalanced) d["unbalanced"] = *o.unbalanced;
+    if (o.unbalanced_target && *o.unbalanced_target != *o.unbalanced)
+      d["unbalanced"] = py::make_tuple(*o.unbalanced, *o.unbalanced_target);
+    else if (o.unbalanced)
+      d["unbalanced"] = *o.unbalanced;
+    if (o.unbalanced && o.penalty != deblais::Penalty::total_variation) d["unbalanced_type"] = name(o.penalty);
     return d;
   }
 
@@ -342,12 +391,13 @@ PYBIND11_MODULE(_core, m) {
       .def(py::init(&matrixOptions), py::arg("flows"), py::arg("threads"), py::arg("potentials"), py::arg("mass_tolerance"),
            py::arg("transported_mass") = py::none(),
            py::arg("mass_sum_epsilon") = std::numeric_limits<double>::epsilon(),
-           py::arg("unbalanced") = py::none())
+           py::arg("unbalanced") = py::none(), py::arg("unbalanced_target") = py::none())
       .def_readonly("potentials", &deblais::MatrixOptions::potentials);
   py::class_<deblais::Options>(m, "SolverOptions")
       .def(py::init(&options), py::arg("method"), py::arg("common"), py::arg("sweeps"), py::arg("cell"), py::arg("auction"), py::arg("reverse_bids"),
            py::arg("pool"), py::arg("helpers"), py::arg("min_size"), py::arg("orientation"), py::arg("p"),
-           py::arg("race_auction"))
+           py::arg("race_auction"), py::arg("penalty") = "TV", py::arg("penalties") = py::none(),
+           py::arg("kernels") = py::none())
       .def_readonly("p", &deblais::Options::p)
       .def("check_dimension", [](const deblais::Options& o, int dim) {
         if (o.method == deblais::Method::line && dim != 1)

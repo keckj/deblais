@@ -30,7 +30,19 @@ penalty, use `solve(x, y, a, b, unbalanced=penalty)`. The masses are not
 normalized, and the plan chooses its amount: a unit moves while it costs
 less than twice the penalty. The same option works with `solve_grid`,
 `solve_matrix`, `solve_jit`, `wasserstein2` and `tune`;
-`recipe(..., unbalanced=True)` predicts the method.
+`recipe(..., unbalanced=True)` predicts the method. A pair gives
+[a penalty to each side](unbalanced-transport.md#a-penalty-for-each-side),
+and `math.inf` fixes a side: `unbalanced=(0.1, math.inf)` serves every
+target in full, the sources shipping more than their masses where it takes.
+
+Between point clouds and grids, `unbalanced_type="KL"` and `"L2"` select
+the [Kullback-Leibler and quadratic penalties](unbalanced-transport.md#kullback-leibler-and-quadratic-penalties),
+exact as well. `unbalanced` may be a pair there too, the penalty of the
+sources and the one of the targets, and `math.inf` fixes a side:
+
+```python
+plan = deblais.solve(x, y, a, b, unbalanced=(0.1, math.inf), unbalanced_type="KL")
+```
 
 All methods support partial transport without a dense cost matrix or a JIT
 compiler. Automatic selection keeps the usual dimension and size thresholds:

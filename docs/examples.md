@@ -78,10 +78,24 @@ options.
 
 ## Unbalanced optimal transport
 
-A part of the data has no counterpart, and its price is known: the earth
-that is not worth its haul, the particles that appear or vanish. The page
-on [unbalanced transport](unbalanced-transport.md) gives the problem and
-its options.
+A part of the data has no counterpart, and what it pays for staying is
+known. This price can be counted in
+[three ways](unbalanced-transport.md#three-penalties), and each penalty has
+its examples below. The page on
+[unbalanced transport](unbalanced-transport.md) gives the problem and its
+options.
+
+| Penalty | What it models | `unbalanced_type` |
+| --- | --- | --- |
+| [Total variation](#total-variation) | a price per unit: a unit moves or stays | `"TV"`, the default |
+| [Kullback-Leibler](#kullback-leibler) | a growth: each mass is multiplied by a factor | `"KL"` |
+| [Quadratic](#quadratic) | a supply or a demand curve: each mass moves with its price | `"L2"` |
+
+### Total variation
+
+Each unit that stays pays the same price: the earth that is not worth its
+haul, the particles that appear or vanish. This is the penalty of the
+library, `unbalanced=...`.
 
 <div class="grid cards three" markdown>
 
@@ -105,6 +119,38 @@ its options.
 
     Which requests to serve and with which drivers, when a long pickup
     costs more than the ride earns.
+
+</div>
+
+### Kullback-Leibler
+
+Each mass is multiplied by a factor and never vanishes, as a population
+that grows or dies out.
+
+<div class="grid cards three" markdown>
+
+-   [![The growth of each cell of a population, read on the plan between two snapshots](examples/thumbnails/growth.jpg){ .no-zoom }](population-growth.md)
+
+    **[Growth of a population](population-growth.md)**
+
+    How many descendants each cell left between two snapshots, with no
+    other data than the two clouds.
+
+</div>
+
+### Quadratic
+
+Each mass moves in proportion to its price and can reach zero, as a supply
+or a demand curve.
+
+<div class="grid cards three" markdown>
+
+-   [![The price of a grain at each farm and in each town of a country](examples/thumbnails/markets.jpg){ .no-zoom }](grain-markets.md)
+
+    **[Prices between farms and towns](grain-markets.md)**
+
+    The prices where every market clears when the grain pays its
+    freight, and the farms too far from any town to grow anything.
 
 </div>
 

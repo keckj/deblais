@@ -97,7 +97,14 @@ namespace deblais {
      * Partial requests at a capacity total are snapped within summation roundoff.
      * An unbalanced plan chooses this amount, and its cost includes the penalties:
      * cost = <C,P> + unbalanced * (sum(a) + sum(b) - 2 * transported_mass). Its
-     * potentials satisfy f_i + g_j <= C_ij, |f_i| <= unbalanced, |g_j| <= unbalanced. */
+     * potentials satisfy f_i + g_j <= C_ij, |f_i| <= unbalanced, |g_j| <= unbalanced.
+     * With a penalty per side (Options::unbalanced_target), each side pays its own:
+     * cost = <C,P> + unbalanced * |P1 - a|_1 + unbalanced_target * |P^T1 - b|_1,
+     * |f_i| <= unbalanced, |g_j| <= unbalanced_target, and the amount counts the mass
+     * that the cheaper side holds beyond its own.
+     * With Penalty::kullback_leibler or Penalty::quadratic the cost holds that penalty instead,
+     * the potentials are not bounded by it, and the marginals of the plan follow them:
+     * a_i exp(-f_i / unbalanced), or max(a_i - f_i / unbalanced, 0). */
     std::optional<double> transported_mass;
     /** @brief Partial dual multiplier h: f <= 0, g <= 0, f_i + g_j + h <= C_ij.
      * The dual objective is a.f + b.g + transported_mass * h. Unset without potentials,

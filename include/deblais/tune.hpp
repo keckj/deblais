@@ -127,6 +127,13 @@ namespace deblais {
     };
     const auto out = [&] { return bounds.max_seconds > 0 && detail::seconds(t0) > bounds.max_seconds; };
 
+    // The Kullback-Leibler and quadratic penalties have one method and no tuning field: timed as given.
+    if (base.unbalanced && base.penalty != Penalty::total_variation) {
+      tu.options = base;
+      tu.seconds = tu.seconds_automatic = measure(base, tu.plan);
+      return tu;
+    }
+
     // The automatic mode, made explicit
     const std::size_t n1 = source.size, n2 = target.size, n = std::max(n1, n2);
     const int most = base.threads > 0 ? base.threads : detail::maxThreads();

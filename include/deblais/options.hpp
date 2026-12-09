@@ -88,6 +88,59 @@ namespace deblais {
     swapped,
   };
 
+  /** @brief Penalty of unbalanced transport on the marginals of the plan: Options::unbalanced times one of these. */
+  enum class Penalty {
+    /**
+     * @brief Total variation: @f$\lambda\,\|P1 - a\|_1@f$.
+     *
+     * A unit is shipped where it costs less than @f$2\lambda@f$, and left where
+     * it is otherwise: the marginals of the plan never exceed the masses given.
+     */
+    total_variation,
+    /**
+     * @brief Kullback-Leibler divergence: @f$\lambda\,\mathrm{KL}(P1 \mid a)@f$, with
+     *        @f$\mathrm{KL}(r \mid a) = \sum_i r_i \log(r_i / a_i) - r_i + a_i@f$.
+     *
+     * At the optimum @f$P1 = a\,e^{-f/\lambda}@f$, @f$f@f$ the potential: every point
+     * that has mass ships some, and a point may ship more than it has.
+     */
+    kullback_leibler,
+    /**
+     * @brief Squared distance: @f$\tfrac{\lambda}{2}\,\|P1 - a\|_2^2@f$.
+     *
+     * At the optimum @f$P1 = \max(a - f/\lambda, 0)@f$, @f$f@f$ the potential: a
+     * point may ship more than it has, a point without mass included.
+     */
+    quadratic,
+    /**
+     * @brief A divergence of the user's: @f$\lambda \sum_i D(P1_i \mid a_i)@f$, with
+     *        @f$D@f$ given by Options::penalty_function. Experimental, may change in a later version.
+     *
+     * At the optimum @f$\lambda\,D'(P1_i \mid a_i) = -f_i@f$, @f$f@f$ the potential, wherever a
+     * point ships something. A point without mass takes no part.
+     */
+    custom,
+  };
+
+  /**
+   * @brief A divergence @f$D(r \mid a)@f$ of a marginal @f$r \ge 0@f$ from the mass @f$a > 0@f$ of
+   *        its point, for Penalty::custom.
+   *
+   * For every @f$a@f$ it must be convex and differentiable in @f$r > 0@f$, with a derivative
+   * that increases strictly and takes a positive value: a marginal costs more and more as it
+   * grows. The derivative may be infinite at zero (every point then ships something) or stay
+   * below a bound (the potentials then stay above its opposite).
+   */
+  struct PenaltyFunction {
+    /** @brief Writes @f$D(r \mid a)@f$ in out[0], its derivative in @f$r@f$ in out[1] and its second
+     * derivative in out[2]. The second one need not be exact: it sets the speed of the solve,
+     * not its result. Called from several threads at once, and at @f$r = 0@f$, where a value
+     * that is not a number is replaced by its limit. */
+    void (*evaluate)(double r, double a, double* out, const void* context) = nullptr;
+    /** @brief Passed as is to evaluate. */
+    const void* context = nullptr;
+  };
+
   /** @brief Outcome of a solve. */
   enum class Status {
     /**
@@ -160,9 +213,36 @@ namespace deblais {
      * The plan minimizes @f$\langle C, P\rangle + \lambda\,(\|P1 - a\|_1 + \|P^T1 - b\|_1)@f$:
      * the masses are not normalized, and a unit is shipped where it costs less
      * than @f$2\lambda@f$. Finite and nonnegative; excludes transported_mass.
+     * Options::unbalanced_target gives the targets a penalty of their own.
      * The methods of partial transport apply, multiscale and decomposition
      * included: their levels and cells carry the same penalty. */
     std::optional<double> unbalanced;
+
+    /** @brief Penalty of the targets, when it is not the one of the sources: Options::unbalanced
+     * is then the penalty of the sources alone. Either one may be infinite: the marginal of
+     * that side is then fixed to its masses, and the other side alone gains or loses mass.
+     *
+     * With the total variation, the plan minimizes
+     * @f$\langle C, P\rangle + \lambda_s\,\|P1 - a\|_1 + \lambda_t\,\|P^T1 - b\|_1@f$. The side that
+     * pays more never holds more than its masses. The side that pays less may: a unit that the
+     * other side would leave is shipped to or from its nearest point, when the cost to it plus
+     * the smaller penalty is less than the larger one. Every point of that side may hold such
+     * mass, the ones without mass included. */
+    std::optional<double> unbalanced_target;
+
+    /** @brief Penalty that Options::unbalanced multiplies on each marginal.
+     * The Kullback-Leibler and quadratic penalties are solved exactly by a simplex on forests,
+     * for point clouds (solve()), with real flows and the automatic method. */
+    Penalty penalty = Penalty::total_variation;
+
+    /** @brief Experimental, may change in a later version. The divergence of Penalty::custom,
+     * for the sources, and for the targets unless Options::penalty_function_target gives theirs. Options::unbalanced and
+     * Options::unbalanced_target weigh it as they do the other penalties, an infinite weight
+     * fixing its side. */
+    PenaltyFunction penalty_function;
+
+    /** @brief The divergence of the targets under Penalty::custom, when it is not the one of the sources. */
+    PenaltyFunction penalty_function_target;
 
     /**
      * @name Tuning
@@ -226,7 +306,8 @@ namespace deblais {
     std::size_t passes = 0;
     /** @brief Levels of the multiscale start. */
     int levels = 0;
-    /** @brief Local problems solved by the domain decomposition. */
+    /** @brief Local problems solved by the domain decomposition; under Penalty::custom, the
+     * quadratic problems solved (the pivots are those of all of them). */
     std::size_t local_problems = 0;
     /** @brief Bids of the auctions (assignment problems). */
     std::size_t auction_bids = 0;

@@ -92,6 +92,28 @@ potentials satisfy `f[i] + g[j] <= cost(i,j)` and lie within the penalty;
 `Plan::potential_mass` stays unset. Every method of partial transport
 applies, and `recipe` follows the same rules.
 
+`Options::penalty` chooses what the penalty multiplies:
+`Penalty::total_variation`, the default, `Penalty::kullback_leibler` or
+`Penalty::quadratic`. The last two are solved exactly too, by a simplex on
+forests. All three take one penalty per side: `Options::unbalanced` is then
+the one of the sources and `Options::unbalanced_target` the one of the
+targets, the same when it is unset. An infinite penalty fixes the marginal
+of its side. With the total variation, the side that pays less may hold
+more than its masses, as [a penalty for each side](unbalanced-transport.md#a-penalty-for-each-side)
+explains.
+
+```cpp
+deblais::Options options;
+options.penalty = deblais::Penalty::kullback_leibler;
+options.unbalanced = 0.1;
+options.unbalanced_target = std::numeric_limits<double>::infinity();  // the targets receive their masses
+auto plan = deblais::solve<2>(source, target, options);
+```
+
+Their potentials are not bounded by the penalty: the marginals of the plan
+follow them, as [the page on unbalanced transport](unbalanced-transport.md#kullback-leibler-and-quadratic-penalties)
+describes.
+
 ## Precomputed transport costs
 
 ```cpp
@@ -159,6 +181,10 @@ deblais::MatrixOptions unbalanced;
 unbalanced.unbalanced = 0.1;  // penalty of the mass that stays, on each side
 auto plan = deblais::solveMatrix(dense, a, b, unbalanced);
 ```
+
+`MatrixOptions::unbalanced_target` gives the targets
+[a penalty of their own](unbalanced-transport.md#a-penalty-for-each-side),
+infinite to fix them.
 
 ## Callable costs
 

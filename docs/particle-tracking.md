@@ -8,7 +8,8 @@ counterpart must stay alone.
 
 The number of links is not known, but their price is: a link is worth making
 while it costs less than the square of the largest displacement that is
-allowed. [Unbalanced transport](unbalanced-transport.md) with unit masses
+allowed. [Unbalanced transport](unbalanced-transport.md) with a
+[total variation penalty](unbalanced-transport.md#three-penalties) and unit masses
 takes this price. Each detection left alone pays half of it, so a link is
 made while its squared displacement is below the square of the largest one,
 and the links minimize the total squared displacement:
@@ -18,7 +19,8 @@ plan = deblais.solve(x, y, a, b, unbalanced=reach**2 / 2, flows="integer")
 ```
 
 Trackers based on linear assignment give each particle a fixed cost to stay
-alone (Jaqaman et al., *Nature Methods* 5, 2008): the penalty plays that
+alone ([Jaqaman et al., *Nature Methods* 5, 2008](https://doi.org/10.1038/nmeth.1237)):
+the penalty plays that
 role here.
 
 ![The tracks of the particles in two vortices with the last births and deaths, and the wrong and missed links against the largest displacement of a link](examples/particle-tracking.png)

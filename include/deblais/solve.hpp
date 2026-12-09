@@ -1206,7 +1206,10 @@ namespace deblais {
     Plan solveOriented(const Cloud& source, const Cloud& target, const Options& options, const std::atomic<bool>* stop) {
       if (!swapClouds<D>(source, target, options)) return solveAsGiven<D>(source, target, options, stop);
       // Balance in the caller's source units before solving the transpose.
-      Plan plan = solveAsGiven<D>(target, source, options, stop, false, true);
+      Options transposed = options;
+      std::swap(transposed.unbalanced, transposed.unbalanced_target);
+      if (!transposed.unbalanced) std::swap(transposed.unbalanced, transposed.unbalanced_target);
+      Plan plan = solveAsGiven<D>(target, source, transposed, stop, false, true);
       std::swap(plan.source, plan.target);
       std::swap(plan.potential_source, plan.potential_target);
       const std::size_t m = plan.mass.size();
@@ -1294,6 +1297,12 @@ namespace deblais {
 
   }  // namespace detail
 
+  namespace detail {
+    // Unbalanced transport with a Kullback-Leibler or quadratic penalty: detail/smooth_penalty.hpp.
+    template <int D>
+    Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options& options);
+  }  // namespace detail
+
   /**
    * @brief Solves the optimal transport problem between two weighted point
    *        clouds for the cost @f$|x - y|^p@f$ (Options::p, 2 by default).
@@ -1331,6 +1340,10 @@ namespace deblais {
     static_assert(D >= 1, "the dimension must be positive");
     const auto t0 = detail::Clock::now();
     const detail::ThreadScope scope(options.threads);
+    if (options.unbalanced_target && !options.unbalanced)
+      throw std::invalid_argument("deblais: unbalanced_target needs unbalanced, the penalty of the sources");
+    if (options.unbalanced && options.penalty != Penalty::total_variation)
+      return detail::solveSmoothPenalty<D>(source, target, options);
     auto run = [&](const Options& o, const std::atomic<bool>* stop) {
       return detail::solveOriented<D>(source, target, o, stop);
     };
@@ -1906,5 +1919,7 @@ namespace deblais {
   }
 
 }  // namespace deblais
+
+#include "detail/smooth_penalty.hpp"
 
 #endif

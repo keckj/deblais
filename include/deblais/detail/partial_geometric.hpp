@@ -415,6 +415,30 @@ namespace deblais::detail {
       throw std::invalid_argument("deblais: Method::line needs dimension 1 and p >= 1");
     checkPoints(source, D, "source");
     checkPoints(target, D, "target");
+    // A penalty per side, see SidedPenalty: the dearer side becomes the
+    // targets, which the symmetric cost allows.
+    const bool sided = sidedPenalties(options.unbalanced, options.unbalanced_target);
+    SidedPenalty side;
+    if (sided) side = sidedPenalty(*options.unbalanced, *options.unbalanced_target);
+    if (sided && !side.columns) {
+      Options transposed = options;
+      std::swap(transposed.unbalanced, transposed.unbalanced_target);
+      Plan plan = solvePartialGeometric<D>(target, source, transposed, stop);
+      std::swap(plan.potential_source, plan.potential_target);
+      std::vector<std::size_t> order(plan.size());
+      std::iota(order.begin(), order.end(), (std::size_t)0);
+      std::sort(order.begin(), order.end(), [&](std::size_t i, std::size_t j) {
+        return std::pair{plan.target[i], plan.source[i]} < std::pair{plan.target[j], plan.source[j]};
+      });
+      const auto rows = plan.target, cols = plan.source;
+      const auto mass = plan.mass;
+      for (std::size_t k = 0; k < order.size(); ++k) {
+        plan.source[k] = rows[order[k]];
+        plan.target[k] = cols[order[k]];
+        plan.mass[k] = mass[order[k]];
+      }
+      return plan;
+    }
     const auto t0 = Clock::now();
     auto si = partialOrder<D>(source), tj = partialOrder<D>(target);
     // An atom without capacity ships nothing, yet it would enter the simplex
@@ -447,24 +471,75 @@ namespace deblais::detail {
       for (int d = 0; d < D; ++d) y[j * D + d] = target.points[(std::size_t)tj[j] * D + d];
       if (target.masses) b[j] = target.masses[tj[j]];
     }
-    const double ordering_seconds = seconds(t0);
-    const MatrixOptions common{options.flows, options.threads, options.potentials,
-                               options.mass_tolerance, options.transported_mass, options.pool, options.helpers,
-                               options.mass_sum_epsilon, options.unbalanced};
-    const std::function<void(int, int, int, double*)> fill = [&](int i, int j, int count, double* out) {
-      for (int k = 0; k < count; ++k)
-        out[k] = partialDistance<D>(x.data() + (std::size_t)i * D, y.data() + (std::size_t)(j + k) * D, options.p);
-    };
-    PartialStrategy strategy;
-    strategy.stop = stop;
-    if (options.method == Method::line)
-      strategy.pricer = makePartialLinePricer((int)kept_sources, (int)kept_targets, [&](int i, int j) {
-        return partialDistance<D>(x.data() + (std::size_t)i * D, y.data() + (std::size_t)j * D, options.p);
-      });
     const int n = (int)kept_sources, m = (int)kept_targets;
     const double* masses_a = source.masses ? a.data() : nullptr;
     const double* masses_b = target.masses ? b.data() : nullptr;
     const double bound = partialCloudBound<D>(x.data(), kept_sources, y.data(), kept_targets, options.p, n + m + 2);
+    const auto gather = [](const Cloud& cloud, const std::vector<int>& index) {
+      std::vector<double> points(index.size() * D);
+      for (std::size_t k = 0; k < index.size(); ++k)
+        for (int d = 0; d < D; ++d) points[k * D + d] = cloud.points[(std::size_t)index[k] * D + d];
+      return points;
+    };
+    const auto xe = gather(source, empty_sources), ye = gather(target, empty_targets);
+    const int ne = (int)empty_sources.size(), me = (int)empty_targets.size();
+    // A penalty per side: the least cost from each target to a source, the
+    // ones without mass included, since they may create mass. Their
+    // numbers follow the ones of the others.
+    std::vector<double> nearest_empty(sided ? me : 0, std::numeric_limits<double>::infinity());
+    if (sided) {
+      const auto nearest = [&](const std::vector<double>& points, int count, const std::vector<double>& others, int total,
+                               int first, std::vector<double>& least, std::vector<int>* who) {
+        if (!count || !total) return;
+        std::optional<PartialCloudCost<D>> cost;
+        std::optional<MatrixScan<PartialCloudCost<D>>> scan;
+        if (bound >= 0) {
+          cost.emplace(points.data(), count, others.data(), total, options.p, bound);
+          scan.emplace(*cost, total, nullptr);
+        }
+        DEBLAIS_OMP(parallel for schedule(dynamic, 64) num_threads(passThreads(count)))
+        for (int i = 0; i < count; ++i) {
+          double best = least[i];
+          int at = -1;
+          const auto visit = [&](int j, double price) {
+            if (price < best) { best = price; at = first + j; }
+          };
+          if (scan) scan->row(i, [&] { return best; }, visit);
+          else
+            for (int j = 0; j < total; ++j)
+              visit(j, partialDistance<D>(points.data() + (std::size_t)i * D, others.data() + (std::size_t)j * D, options.p));
+          least[i] = best;
+          if (who && at >= 0) (*who)[i] = at;
+        }
+      };
+      side.nearest.assign(m, std::numeric_limits<double>::infinity());
+      side.who.assign(m, 0);
+      nearest(y, m, x, n, 0, side.nearest, &side.who);
+      nearest(y, m, xe, ne, n, side.nearest, &side.who);
+      nearest(ye, me, x, n, 0, nearest_empty, nullptr);
+      nearest(ye, me, xe, ne, n, nearest_empty, nullptr);
+      sidedOffsets(side, masses_b);
+      si.insert(si.end(), empty_sources.begin(), empty_sources.end());
+    }
+    const double* offsets = sided ? side.offset.data() : nullptr;
+    const auto price = [&x, &y, offsets, p = options.p](int i, int j) {
+      const double value = partialDistance<D>(x.data() + (std::size_t)i * D, y.data() + (std::size_t)j * D, p);
+      return offsets ? loweredCost(value, offsets[j]) : value;
+    };
+    const double ordering_seconds = seconds(t0);
+    const MatrixOptions common{options.flows, options.threads, options.potentials,
+                               options.mass_tolerance, options.transported_mass, options.pool, options.helpers,
+                               options.mass_sum_epsilon, options.unbalanced,
+                               std::nullopt};  // the two penalties are handled here, by the lowered costs
+    const std::function<void(int, int, int, double*)> fill = [&](int i, int j, int count, double* out) {
+      for (int k = 0; k < count; ++k) out[k] = price(i, j + k);
+    };
+    PartialStrategy strategy;
+    strategy.stop = stop;
+    std::vector<double> left;
+    if (sided) strategy.left = &left;
+    if (options.method == Method::line)
+      strategy.pricer = makePartialLinePricer((int)kept_sources, (int)kept_targets, price);
     if (options.method == Method::multiscale || options.method == Method::decomposition) {
       PartialLevelSolver levels;
       if (bound >= 0)
@@ -489,12 +564,21 @@ namespace deblais::detail {
       const auto start = Clock::now();
       checkMatrixShape(n, m);
       const PartialCloudCost<D> cost(x.data(), n, y.data(), m, options.p, bound);
-      if (!strategy.pricer) strategy.pricer = partialCloudPricer<D>(x.data(), n, y.data(), m, options.p);
-      plan = matrixPlan(n, m, cost, Pricer{}, masses_a, masses_b, common, start, &strategy);
+      if (!strategy.pricer) {
+        strategy.pricer = partialCloudPricer<D>(x.data(), n, y.data(), m, options.p);
+        if (sided) strategy.pricer = offsetPricer(strategy.pricer, n, m, nullptr, offsets);
+      }
+      if (sided) {
+        const OffsetCost<PartialCloudCost<D>> lowered{cost, nullptr, offsets};
+        plan = matrixPlan(n, m, lowered, Pricer{}, masses_a, masses_b, common, start, &strategy);
+      } else {
+        plan = matrixPlan(n, m, cost, Pricer{}, masses_a, masses_b, common, start, &strategy);
+      }
     } else {
       // Extreme scales: every pair is validated, priced and checked.
       plan = solveCostRows(n, m, fill, masses_a, masses_b, common, &strategy);
     }
+    if (sided) completeSided(plan, side, left, n, m);
     plan.p = options.p;
     plan.method = options.method;
     plan.stats.seconds_start += ordering_seconds;
@@ -520,17 +604,14 @@ namespace deblais::detail {
     if (empty_sources.empty() && empty_targets.empty()) return plan;
     // The empty targets first, against the sources of the plan. Then the
     // empty sources against every target, the empty ones included.
-    const auto gather = [](const Cloud& cloud, const std::vector<int>& index) {
-      std::vector<double> points(index.size() * D);
-      for (std::size_t k = 0; k < index.size(); ++k)
-        for (int d = 0; d < D; ++d) points[k * D + d] = cloud.points[(std::size_t)index[k] * D + d];
-      return points;
-    };
-    const auto xe = gather(source, empty_sources), ye = gather(target, empty_targets);
-    const int ne = (int)empty_sources.size(), me = (int)empty_targets.size();
     // Penalized potentials satisfy phi_i + psi_j <= C_ij and are at most the penalty.
     const double h = options.unbalanced ? 0 : *plan.potential_mass, top = options.unbalanced ? *options.unbalanced : 0;
     std::vector<double> fe(ne, top), ge(me, top);
+    // With a penalty per side, the targets pay more: theirs, or the
+    // creation of the unit on the nearest source.
+    if (sided)
+      for (int k = 0; k < me; ++k)
+        ge[k] = std::min(directedSum(side.low, side.gap, false), directedSum(side.low, nearest_empty[k], false));
     partialEmptyPotentials<D>(ye.data(), me, x.data(), n, f.data(), h, options.p, bound, ge);
     partialEmptyPotentials<D>(xe.data(), ne, y.data(), m, g.data(), h, options.p, bound, fe);
     partialEmptyPotentials<D>(xe.data(), ne, ye.data(), me, ge.data(), h, options.p, bound, fe);

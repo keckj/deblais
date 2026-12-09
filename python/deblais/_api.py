@@ -301,7 +301,13 @@ class Plan:
         and its potentials satisfy \(f_i + g_j \le C_{ij}\),
         \(|f_i| \le \lambda\), \(|g_j| \le \lambda\) and
         \(\mathrm{cost} = a^T f + b^T g\): they are the gradients of the
-        cost with respect to the masses.
+        cost with respect to the masses. With ``unbalanced_type="KL"`` or
+        ``"L2"``, the cost holds that penalty instead, the potentials are not
+        bounded by \(\lambda\), and the marginals of the plan follow them:
+        \(a_i e^{-f_i/\lambda}\) or \(\max(a_i - f_i/\lambda, 0)\), each
+        side with its own \(\lambda\) when ``unbalanced`` is a pair. A side
+        whose penalty is infinite keeps its masses, and its potentials are
+        the gradients of the cost with respect to them.
     :ivar potential_mass: partial dual multiplier \(h\), or None. In partial mode,
         \(f\le0\), \(g\le0\), \(f_i+g_j+h\le C_{ij}\), and the dual
         objective is \(a^T f+b^T g+m h\). PyTorch differentiates the capacities
@@ -460,17 +466,61 @@ def _check_mass_gradients(a, b, potentials):
         raise ValueError("deblais: mass gradients need potentials=True")
 
 
-def _penalty(unbalanced, unbalanced_type):
-    """The total variation penalty of an unbalanced solve as a float, or None."""
+def _penalty_type(unbalanced_type, clouds=True):
+    """The penalty of an unbalanced solve: "TV", "KL", "L2", or "custom" for a penalty given by its function."""
+    kind = unbalanced_type.upper() if isinstance(unbalanced_type, str) else None
+    if kind == "CUSTOM":
+        if not clouds:
+            raise ValueError("deblais: a penalty function applies to point clouds (solve); "
+                             "a cost matrix or a custom cost takes the total variation, 'TV'")
+        return "custom"
+    if kind not in ("TV", "KL", "L2"):
+        raise ValueError("deblais: unbalanced_type must be 'TV' (total variation), 'KL' (Kullback-Leibler) "
+                         f"or 'L2' (quadratic), got {unbalanced_type!r}")
+    if kind != "TV" and not clouds:
+        raise ValueError(f"deblais: unbalanced_type={kind!r} applies to point clouds (solve, solve_grid); "
+                         "a cost matrix or a custom cost takes the total variation, 'TV'")
+    return kind
+
+
+def _penalty_sides(unbalanced):
+    """The penalties given: none, one for both sides, or one for the sources and one for the targets."""
     if unbalanced is None:
+        return ()
+    if isinstance(unbalanced, (tuple, list)):
+        sides = tuple(unbalanced)
+    else:
+        shape = getattr(unbalanced, "shape", ())
+        sides = (unbalanced[0], unbalanced[1]) if len(shape) == 1 and shape[0] == 2 else (unbalanced,)
+    if len(sides) not in (1, 2) or any(v is None for v in sides):
+        raise ValueError("deblais: unbalanced takes one penalty, or a pair: the sources' and the targets'")
+    return sides
+
+
+def _penalty(unbalanced, unbalanced_type, clouds=True):
+    """The total variation penalties of an unbalanced solve, the sources' and the targets' (None when it is
+    the same), or two None for another solve."""
+    kind = _penalty_type(unbalanced_type, clouds)
+    sides = _penalty_sides(unbalanced)
+    if kind != "TV":
+        if not sides:
+            raise ValueError(f"deblais: unbalanced_type={kind!r} needs its penalty, unbalanced")
+        return None, None
+    values = [float(_option_scalar(v)) for v in sides]
+    return (values + [None, None])[:2]
+
+
+def _penalty_pair(unbalanced, unbalanced_type):
+    """The penalties of the sources and of the targets, other than the total variation; None for another solve."""
+    sides = _penalty_sides(unbalanced)
+    if not sides or _penalty_type(unbalanced_type) == "TV":
         return None
-    if not isinstance(unbalanced_type, str) or unbalanced_type.upper() != "TV":
-        raise ValueError(f"deblais: unbalanced_type must be 'TV', the total variation penalty, got {unbalanced_type!r}")
-    return float(_option_scalar(unbalanced))
+    pair = tuple(float(_option_scalar(v)) for v in sides)
+    return pair if len(pair) == 2 else pair * 2
 
 
 def _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, transported_mass=None, unbalanced=None,
-                     unbalanced_type="TV"):
+                     unbalanced_type="TV", clouds=False):
     precision = np.finfo(np.float64).eps
     if _is_torch(transported_mass) and transported_mass.is_floating_point():
         import torch
@@ -483,7 +533,7 @@ def _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, transport
     settings = _core.MatrixOptions(flows, int(_option_scalar(threads)), bool(_option_scalar(potentials)),
                                    float(_option_scalar(mass_tolerance)),
                                    None if transported_mass is None else float(_option_scalar(transported_mass)), precision,
-                                   _penalty(unbalanced, unbalanced_type))
+                                   *_penalty(unbalanced, unbalanced_type, clouds))
     _check_mass_gradients(a, b, settings.potentials)
     _check_mass_gradients(transported_mass, None, settings.potentials)
     return settings
@@ -491,29 +541,36 @@ def _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, transport
 
 def _solver_settings(a, b, /, p=2, method="auto", threads=0, potentials=True, flows="auto", mass_tolerance=1e-6,
                      sweeps=-1, cell=0, auction=True, reverse_bids=False, pool=0, helpers=-1, min_size=0,
-                     orientation="auto", race_auction=False, m=None, unbalanced=None, unbalanced_type="TV", **unknown):
+                     orientation="auto", race_auction=False, m=None, unbalanced=None, unbalanced_type="TV",
+                     kernels=None, **unknown):
     if unknown:
+        if any(name.startswith("penalty") for name in unknown):
+            raise TypeError("deblais: a penalty function (penalty, penalty_grad, penalty_hess) is for solve only")
         raise TypeError(f"deblais: unknown options {sorted(unknown)}")
+    if kernels is None and unbalanced is not None and _penalty_type(unbalanced_type) == "custom":
+        raise ValueError("deblais: unbalanced_type='custom' needs its function: solve(..., penalty=...)")
     return _core.SolverOptions(
-        method, _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type),
+        method, _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type, True),
         int(_option_scalar(sweeps)), int(_option_scalar(cell)), bool(_option_scalar(auction)),
         bool(_option_scalar(reverse_bids)), int(_option_scalar(pool)), int(_option_scalar(helpers)),
         int(_option_scalar(min_size)), orientation, float(_option_scalar(p)), bool(_option_scalar(race_auction)),
+        "TV" if unbalanced is None else _penalty_type(unbalanced_type), _penalty_pair(unbalanced, unbalanced_type),
+        None if kernels is None else tuple(kernel.address for kernel in kernels),
     )
 
 
-def _solve_prepared(x, y, a, b, settings, transported_mass=None, unbalanced=None):
+def _solve_prepared(x, y, a, b, settings, transported_mass=None, unbalanced=None, unbalanced_type="TV"):
     px, py, ma, mb = _float_inputs(*_input_views(x, y, a, b, settings=settings))
     r = _core.solve(px, py, ma, mb, settings)
     return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb),
-                 transported_mass=transported_mass, unbalanced=unbalanced)
+                 transported_mass=transported_mass, unbalanced=unbalanced, unbalanced_type=unbalanced_type)
 
 
 def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str = "TV", p: float = 2,
           method: str = "auto", threads: int = 0, potentials: bool = True,
           flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
           reverse_bids: bool = False, pool: int = 0, helpers: int = -1, min_size: int = 0, orientation: str = "auto",
-          race_auction: bool = False) -> Plan:
+          race_auction: bool = False, penalty=None, penalty_grad=None, penalty_hess=None) -> Plan:
     r"""Exact optimal transport between two weighted point clouds, cost \(|x - y|^p\).
 
     Solves
@@ -559,7 +616,65 @@ def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str
         chooses its amount, returned as ``transported_mass``. ``cost`` includes
         the penalties. Excludes ``m``. The methods of partial transport
         apply, with the same rules for ``"auto"``. A PyTorch scalar supports a first derivative.
-    :param unbalanced_type: the penalty of ``unbalanced``: ``"TV"``, the total variation.
+        A pair ``(penalty of the sources, penalty of the targets)`` gives
+        each side its own, and ``math.inf`` fixes a side: its marginal is then
+        its masses, and the other side alone gains or loses mass. One penalty
+        at least must be finite. A side whose penalty is 0 is free of charge.
+        With the total variation, the side that pays more never holds more
+        than its masses; the side that pays less may: a unit that the other
+        side would leave is shipped to or from its nearest point, when the
+        cost to it plus the smaller penalty is less than the larger one.
+        Every point of that side may hold such mass, the ones without mass
+        included: remove them from the cloud if they must not.
+    :param unbalanced_type: what ``unbalanced`` multiplies, with \(r\) a marginal
+        of the plan and \(a\) the masses given on that side:
+
+        - ``"TV"``, the total variation \(\lambda \sum_i |r_i - a_i|\) above: mass
+          moves or stays, the plan is sparse and the unmatched mass is whole.
+        - ``"KL"``, the Kullback-Leibler divergence
+          \(\lambda \sum_i (r_i \log(r_i / a_i) - r_i + a_i)\): every point
+          with mass ships some, \(r_i = a_i e^{-f_i/\lambda}\). Points without
+          mass are left out.
+        - ``"L2"``, the quadratic penalty \(\tfrac{\lambda}{2} \sum_i (r_i - a_i)^2\):
+          \(r_i = \max(a_i - f_i/\lambda, 0)\), and a point may ship more than it holds.
+
+        ``"KL"`` and ``"L2"`` are solved exactly too, by a simplex on forests,
+        with ``method="auto"`` and real flows; the other options of the
+        methods are not used. They are fastest for ``p=2`` in dimension
+        1 to 3. ``cost`` includes the penalty, the potentials are the dual
+        solution, and PyTorch differentiates the cost with respect to the
+        points, the masses and \(\lambda\).
+    :param penalty: experimental, may change in a later version. A divergence
+        \(D(r \mid a)\) of your own, in place of the
+        three of ``unbalanced_type``: the plan pays
+        \(\lambda \sum_i D(r_i \mid a_i)\) on each side, with \(\lambda\) given by
+        ``unbalanced`` (one weight or a pair, ``math.inf`` fixing a side). It
+        is given in one of three forms:
+
+        - an expression of ``r, a = deblais.penalty_symbols()``, SymPy or
+          Symox, differentiated symbolically and compiled to native code;
+        - a C++17 lambda string ``"[](double r, double a) { return ...; }"``,
+          with ``penalty_grad`` its derivative in \(r\) in the same form;
+        - a Python function ``f(r, a)`` of two floats, with ``penalty_grad``
+          its derivative in \(r\), both compiled by Numba.
+
+        A pair gives the sources and the targets each their divergence. For
+        every \(a > 0\), \(D\) must be convex and differentiable in \(r > 0\),
+        with a derivative that increases strictly and becomes positive. The
+        plan is exact: it is the fixed point of quadratic problems tangent to
+        \(D\), each solved by the simplex on forests of ``"L2"``. Penalties
+        with a kink or a linear piece (the total variation, a Huber
+        function) are not of this kind. Points without mass are left out.
+        ``cost`` includes the penalty and the potentials are the dual
+        solution; PyTorch differentiates the cost with respect to the points
+        only. Compilation follows `solve_jit`: Linux, a C++17 compiler
+        (``CXX``), kernels cached on disk; the source runs as native code in
+        the calling process.
+    :param penalty_grad: derivative of ``penalty`` in \(r\), for a C++ lambda
+        or a Python function. A symbolic penalty takes none.
+    :param penalty_hess: optional second derivative in \(r\), in the form of
+        ``penalty_grad``. It sets the speed of the solve, not its result:
+        without it the derivative is differenced.
     :param p: exponent of the cost, positive. The default, 2, is the squared
         Euclidean cost of the Wasserstein-2 distance, on which the automatic
         mode was tuned. Any other exponent is solved exactly, but the
@@ -606,10 +721,25 @@ def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str
     :returns: the optimal `Plan`.
     :raises ValueError: on invalid shapes, masses or options.
     """
+    kernels = None
+    if penalty is not None:
+        if unbalanced is None:
+            raise ValueError("deblais: a penalty function needs its weight, unbalanced")
+        if not isinstance(unbalanced_type, str) or unbalanced_type.upper() not in ("TV", "CUSTOM"):
+            raise ValueError("deblais: a penalty function replaces unbalanced_type: leave it out")
+        if any(_is_torch(v) and v.requires_grad for v in (a, b, *_penalty_sides(unbalanced))):
+            raise ValueError("deblais: with a penalty function the cost is differentiated with respect to the points "
+                             "only, not the masses or the weight of the penalty")
+        from ._jit import _penalty_kernels
+
+        kernels = _penalty_kernels(penalty, penalty_grad, penalty_hess)  # kept loaded until the solve returns
+        unbalanced_type = "custom"
+    elif penalty_grad is not None or penalty_hess is not None:
+        raise ValueError("deblais: penalty_grad and penalty_hess go with penalty")
     settings = _solver_settings(a, b, p, method, threads, potentials, flows, mass_tolerance, sweeps, cell, auction,
                                 reverse_bids, pool, helpers, min_size, orientation, race_auction, m, unbalanced,
-                                unbalanced_type)
-    return _solve_prepared(x, y, a, b, settings, m, unbalanced)
+                                unbalanced_type, kernels)
+    return _solve_prepared(x, y, a, b, settings, m, unbalanced, unbalanced_type)
 
 
 def _dia_cost_csr(cost):
@@ -666,8 +796,13 @@ def solve_matrix(cost, a=None, b=None, *, m=None, unbalanced=None, unbalanced_ty
         nonnegative, as in `solve`: each unit of mass that a source keeps or
         that a target misses pays it. The costs must then be nonnegative.
         With sparse costs, mass without a stored route stays and pays the
-        penalty. Excludes ``m``.
-    :param unbalanced_type: the penalty of ``unbalanced``: ``"TV"``, the total variation.
+        penalty. Excludes ``m``. A pair ``(penalty of the sources, penalty of
+        the targets)`` gives each side its own, as in `solve`, and
+        ``math.inf`` fixes a side: each of its points with mass then needs a
+        stored route.
+    :param unbalanced_type: the penalty of ``unbalanced``. A cost matrix takes
+        ``"TV"``, the total variation; ``"KL"`` and ``"L2"`` are for point
+        clouds, see `solve`.
     """
     settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type)
     matrix = _with_shape(cost)
@@ -781,7 +916,8 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
     a, b = _real_arrays(a, b)
     x = _grid_points(sa, *source_axes)
     y = _grid_points(sb, *target_axes)
-    return _solve_prepared(x, y, a.reshape(-1), b.reshape(-1), settings, options.get("m"), options.get("unbalanced"))
+    return _solve_prepared(x, y, a.reshape(-1), b.reshape(-1), settings, options.get("m"), options.get("unbalanced"),
+                           options.get("unbalanced_type", "TV"))
 
 
 def _exact_mass_gradients(f, g, a, b, grad_a, grad_b, repair_a, repair_b):
@@ -853,14 +989,45 @@ def _mass_gradients(f, g, a, b):
     return grad_a, grad_b
 
 
+def _smooth_penalty(kind, penalties, r, shape, raw_masses):
+    """Derivatives of the cost of a Kullback-Leibler or quadratic plan: by the masses, and by the penalty of each side."""
+    grads, left = [], []
+    for side, n, potential, given, penalty in zip(("source", "target"), shape,
+                                                  (r["potential_source"], r["potential_target"]), raw_masses, penalties):
+        masses = np.full(n, 1. / n) if given is None else np.asarray(given, dtype=np.float64)
+        held = np.bincount(r[side], weights=r["mass"], minlength=n)
+        if potential is None:
+            grads.append(None)
+        elif penalty == np.inf:  # a fixed marginal, as in balanced transport
+            grads.append(potential)
+        elif penalty == 0:  # a marginal free of charge: its masses do not count
+            grads.append(np.zeros(n))
+        elif kind == "KL":
+            # d/da of penalty * KL(r | a) at r = a exp(-f / penalty)
+            with np.errstate(over="ignore"):
+                grads.append(-penalty * np.expm1(-potential / penalty))
+        else:
+            # d/da of penalty / 2 * (r - a)^2 at r = max(a - f / penalty, 0)
+            grads.append(np.minimum(potential, penalty * masses))
+        if penalty == np.inf:
+            left.append(0.)
+        elif kind == "KL":
+            some = held > 0
+            left.append(fsum(held[some] * np.log(held[some] / masses[some])) - fsum(held) + fsum(masses))
+        else:
+            left.append(fsum((held - masses) ** 2) / 2)
+    return grads[0], grads[1], left
+
+
 def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | None, raw_masses: tuple,
-          transported_mass=None, coordinate_variation=None, unbalanced=None) -> Plan:
+          transported_mass=None, coordinate_variation=None, unbalanced=None, unbalanced_type="TV") -> Plan:
     """The Plan of a result of the core, in the type of the inputs."""
     fields = dict(status=r["status"], method=r["method"], shape=shape, stats=r["stats"], p=p,
                   transported_mass=r["transported_mass"], potential_mass=r["potential_mass"])
     source, target = r["source"].astype(np.int64), r["target"].astype(np.int64)
 
-    like = next((v for v in (x, y, a, b, transported_mass, unbalanced) if _is_torch(v)), None)
+    sides = _penalty_sides(unbalanced)
+    like = next((v for v in (x, y, a, b, transported_mass, *sides) if _is_torch(v)), None)
     if like is None:
         return Plan(cost=r["cost"], source=source, target=target, mass=r["mass"],
                     potential_source=r["potential_source"], potential_target=r["potential_target"], _y=py, **fields)
@@ -877,6 +1044,11 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
     g = None if r["potential_target"] is None else torch.as_tensor(r["potential_target"], **to)
     if r["potential_mass"] is not None:
         fields["potential_mass"] = torch.as_tensor(r["potential_mass"], **to)
+
+    kind = "TV" if unbalanced is None else _penalty_type(unbalanced_type)
+    smooth = None
+    if kind != "TV" and any(_is_torch(v) and v.requires_grad for v in (a, b, *sides)):
+        smooth = _smooth_penalty(kind, _penalty_pair(unbalanced, unbalanced_type), r, shape, raw_masses)
 
     # Envelope theorem: the plan and the potentials are constants of the
     # derivative. The cost is differentiated through the points on the arcs,
@@ -903,8 +1075,12 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
         cost = cost + variation.to(dtype)
     if any(_is_torch(v) and v.requires_grad for v in (a, b)):
         _check_mass_gradients(a, b, f is not None)
-        grad_a, grad_b = ((r["potential_source"], r["potential_target"]) if r["transported_mass"] is not None else
-                          _mass_gradients(r["potential_source"], r["potential_target"], *raw_masses))
+        if smooth:
+            grad_a, grad_b = smooth[:2]
+        elif r["transported_mass"] is not None:
+            grad_a, grad_b = r["potential_source"], r["potential_target"]
+        else:
+            grad_a, grad_b = _mass_gradients(r["potential_source"], r["potential_target"], *raw_masses)
         for weights, grad in ((a, grad_a), (b, grad_b)):
             if _is_torch(weights) and weights.requires_grad:
                 if not np.all(np.isfinite(grad)):
@@ -915,10 +1091,20 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
         _check_mass_gradients(transported_mass, None, f is not None)
         mm = transported_mass.to(**double)
         cost = cost + ((mm - mm.detach()) * r["potential_mass"]).sum().to(dtype)
-    if _is_torch(unbalanced) and unbalanced.requires_grad:
-        # Each unit that stays on either side pays the penalty once.
-        left = fsum((*(fsum(v) if v is not None else 1. for v in raw_masses), -2 * r["transported_mass"]))
-        mm = unbalanced.to(**double)
+    for k, weight in enumerate(sides):
+        if not (_is_torch(weight) and weight.requires_grad) or not bool(torch.isfinite(weight).all()):
+            continue
+        # Each unit that stays on either side pays the penalty once; a smooth penalty is linear in its weight.
+        if smooth:
+            left = smooth[2][k] if len(sides) == 2 else fsum(smooth[2])
+        elif len(sides) == 2:  # the total variation of the marginal of this side
+            index, count = (source, shape[0]) if k == 0 else (target, shape[1])
+            held = np.bincount(index, weights=r["mass"], minlength=count)
+            given = np.full(count, 1. / count) if raw_masses[k] is None else np.asarray(raw_masses[k], dtype=np.float64)
+            left = float(np.abs(held - given.reshape(-1)).sum())
+        else:
+            left = fsum((*(fsum(v) if v is not None else 1. for v in raw_masses), -2 * r["transported_mass"]))
+        mm = weight.to(**double)
         cost = cost + ((mm - mm.detach()) * left).sum().to(dtype)
     if dtype != torch.float64:
         # A positive arc may round to zero (or infinity) in the public tensor.
@@ -994,7 +1180,8 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
             config["m"] = r["result"]["transported_mass"]
     return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
                 trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb),
-                                              transported_mass=options.get("m"), unbalanced=options.get("unbalanced")))
+                                              transported_mass=options.get("m"), unbalanced=options.get("unbalanced"),
+                                              unbalanced_type=options.get("unbalanced_type", "TV")))
 
 
 def recipe(dim: int, n: int, m: int, p: float = 2, *, partial: bool = False, unbalanced: bool = False) -> dict:

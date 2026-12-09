@@ -98,9 +98,14 @@ nav:
           - Rebalancing bike stations: bike-rebalancing.md
           - Free boundaries: free-boundaries.md
       - Unbalanced optimal transport:
-          - Cut and fill: cut-and-fill.md
-          - Tracking particles: particle-tracking.md
-          - Dispatching rides: ride-dispatch.md
+          - Total variation:
+              - Cut and fill: cut-and-fill.md
+              - Tracking particles: particle-tracking.md
+              - Dispatching rides: ride-dispatch.md
+          - Kullback-Leibler:
+              - Growth of a population: population-growth.md
+          - Quadratic:
+              - Prices between farms and towns: grain-markets.md
   - Interactive demos:
       - Paris to London: paris-london.md
       - From the Earth to a galaxy: earth-galaxy.md

@@ -43,3 +43,18 @@ set_tests_properties(deblais_partial_geometry PROPERTIES TIMEOUT 300)
 add_executable(deblais_unbalanced test_unbalanced.cpp)
 target_link_libraries(deblais_unbalanced PRIVATE deblais::deblais)
 add_test(NAME deblais_unbalanced COMMAND deblais_unbalanced)
+
+add_executable(deblais_sided_penalty test_sided_penalty.cpp)
+target_link_libraries(deblais_sided_penalty PRIVATE deblais::deblais)
+add_test(NAME deblais_sided_penalty COMMAND deblais_sided_penalty)
+set_tests_properties(deblais_sided_penalty PROPERTIES TIMEOUT 600)
+
+add_executable(deblais_smooth_penalty test_smooth_penalty.cpp)
+target_link_libraries(deblais_smooth_penalty PRIVATE deblais::deblais)
+add_test(NAME deblais_smooth_penalty COMMAND deblais_smooth_penalty)
+set_tests_properties(deblais_smooth_penalty PROPERTIES TIMEOUT 900)
+
+add_executable(deblais_custom_penalty test_custom_penalty.cpp)
+target_link_libraries(deblais_custom_penalty PRIVATE deblais::deblais)
+add_test(NAME deblais_custom_penalty COMMAND deblais_custom_penalty)
+set_tests_properties(deblais_custom_penalty PROPERTIES TIMEOUT 900)

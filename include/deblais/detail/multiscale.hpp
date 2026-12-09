@@ -48,6 +48,9 @@ namespace deblais::detail {
     // (auction.hpp) instead of the simplex, which only runs at the end, from a
     // starting tree made of the assignment and of the tight arcs of the auction.
     bool auction = true;
+    /// Cells of the sweeps with equal numbers of sources along each axis (quantiles) instead of
+    /// a regular grid of their box: for clouds that crowd a small part of it.
+    bool even_cells = false;
     double p = 2;  ///< exponent of the cost |x - y|^p, see the transforms of cost.hpp
     double auc_e0 = 3e-2, auc_e1 = 1e-3, auc_theta = 6;  // first and last eps and their ratio, eps in units of h^p (h: mean spacing of the points)
     double auc_thr = 4;                                  // first pools of the auction, in units of h^p
@@ -429,12 +432,30 @@ namespace deblais::detail {
       for (int d = 0; d < Dd; ++d) ncell *= H;
       std::vector<int> cell(n1);
       const bool par_glue = plan.size() >= 200000;
+      // even_cells: the G - 1 cuts of each axis, quantiles of a sample of the sources
+      std::vector<double> cuts;
+      if (mo.even_cells) {
+        const int step = std::max(1, n1 / 65536);
+        std::vector<double> v;
+        cuts.resize((size_t)Dd * (G - 1));
+        for (int d = 0; d < Dd; ++d) {
+          v.clear();
+          for (int i = 0; i < n1; i += step) v.push_back(x[(size_t)i * D + d]);
+          std::sort(v.begin(), v.end());
+          for (int k = 1; k < G; ++k) cuts[(size_t)d * (G - 1) + k - 1] = v[(size_t)k * v.size() / G];
+        }
+      }
       DEBLAIS_OMP(parallel for schedule(static) if (par_glue))
       for (int i = 0; i < n1; ++i) {
         int c = 0;
         for (int d = 0; d < Dd; ++d) {
           const double w = bbox[2 * d + 1] - bbox[2 * d];
-          int q = w > 0 ? (int)((x[(size_t)i * D + d] - bbox[2 * d]) / w * G) : 0;
+          int q;
+          if (mo.even_cells) {
+            const double *cd = cuts.data() + (size_t)d * (G - 1);
+            q = (int)(std::upper_bound(cd, cd + (G - 1), x[(size_t)i * D + d]) - cd);
+          } else
+            q = w > 0 ? (int)((x[(size_t)i * D + d] - bbox[2 * d]) / w * G) : 0;
           q = std::min(G - 1, std::max(0, q));
           c = c * H + (q + parity) / 2;
         }

@@ -1,0 +1,1825 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Forest simplex for unbalanced transport with L2 or KL penalties on the
+// marginals. Same model and same pivots as adns.cpp, but a pivot only touches
+// the paths to the roots and the smaller of the trees it cuts or joins.
+//
+//   min_{P >= 0}  <C, P> + psi1(P 1) + psi2(P^T 1)
+//
+// Every tree has a level t: the potential of a node is base + s * level, with
+// s = -1 on the sources and +1 on the targets. Raising the level of a tree
+// makes its sources send more and its targets receive less. The signed mass of
+// a subtree (sources minus targets) is then an increasing function of the
+// level, known from two sums over the subtree:
+//
+//   L2: Q(t) = a + b t                      a = sum -s (m - c base), b = sum c
+//   KL: Q(t) = a exp(tau1 t) - b exp(-tau2 t)   a, b = masses of the sources, of the targets at t = 0
+//
+// The arc above a node carries -s Q(t): it cancels where Q does, at a level
+// that does not move while the subtree is left alone. A tree at rest sits at
+// the zero of the function of its root. Shifting a tree is one addition, and
+// the arc that cancels first is the top of a heap of these zeros.
+//
+// A pivot on the arc (a, b), a in the tree A and b in the tree B: A rises by
+// x, B falls by y, x + y is the violation, and the mass that A exports is the
+// mass that B imports. On the path from a to its root the subtree holds the
+// exporting node, so the arc sees the function of the rest of the tree: these
+// arcs are tested one by one. If a and b are in one tree, the arc of the cycle
+// that cancels first is cut before, which leaves two trees.
+#ifndef DEBLAIS_DETAIL_FOREST_SIMPLEX_HPP
+#define DEBLAIS_DETAIL_FOREST_SIMPLEX_HPP
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <utility>
+#include <vector>
+
+#include "parallel.hpp"
+
+namespace deblais::detail::forest {
+
+constexpr double INF = std::numeric_limits<double>::infinity();
+
+/// Thrown where the sums of a tree are no longer numbers. Under a Kullback-Leibler penalty the
+/// sums are masses times exponentials of potentials over the penalty: with a penalty that is
+/// very light for the costs, between clouds apart, they leave the range of a double.
+struct Unstable {};
+
+// The cost of a squared distance: its power p / 2, with the square root itself for p = 1 (as
+// the library does) and nothing to compute for p = 2. One function for the solver, the
+// transforms and the check, so that all three see the same numbers.
+inline double power(double d2, double p) { return p == 2 ? d2 : p == 1 ? std::sqrt(d2) : std::pow(d2, p / 2); }
+
+inline double now() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+struct Cost {
+  int n1 = 0, n2 = 0, dim = 0;
+  const double* dense = nullptr;  // n1 x n2, or null: |x - y|^p between two clouds
+  const double* x = nullptr;      // n1 x dim
+  std::vector<std::vector<double>> y;  // one array per coordinate
+  double p = 2;
+
+  double operator()(int i, int j) const {
+    if (dense) return dense[(std::size_t)i * n2 + j];
+    double d2 = 0;
+    for (int k = 0; k < dim; ++k) {
+      const double d = x[(std::size_t)i * dim + k] - y[k][j];
+      d2 += d * d;
+    }
+    return power(d2, p);
+  }
+  // out[j] = f + g[j] - C(i, j)
+  void violations(int i, double f, const double* g, double* out) const {
+    if (dense) {
+      const double* row = dense + (std::size_t)i * n2;
+      for (int j = 0; j < n2; ++j) out[j] = f + g[j] - row[j];
+      return;
+    }
+    if (p == 2) {
+      for (int j = 0; j < n2; ++j) out[j] = f + g[j];
+      for (int k = 0; k < dim; ++k) {
+        const double xk = x[(std::size_t)i * dim + k];
+        const double* yk = y[k].data();
+        for (int j = 0; j < n2; ++j) out[j] -= (xk - yk[j]) * (xk - yk[j]);
+      }
+      return;
+    }
+    for (int j = 0; j < n2; ++j) out[j] = 0;
+    for (int k = 0; k < dim; ++k) {
+      const double xk = x[(std::size_t)i * dim + k];
+      const double* yk = y[k].data();
+      for (int j = 0; j < n2; ++j) out[j] += (xk - yk[j]) * (xk - yk[j]);
+    }
+    for (int j = 0; j < n2; ++j) out[j] = f + g[j] - power(out[j], p);
+  }
+};
+
+struct Entry {
+  double key;
+  int node;
+  unsigned ver;
+};
+inline bool above(const Entry& a, const Entry& b) { return a.key > b.key; }
+inline bool below(const Entry& a, const Entry& b) { return a.key < b.key; }
+
+// All of a node on one line of cache.
+struct alignas(64) Node {
+  double A, B, base;  // sums of the subtree, as a function of the level of the tree; own potential at level 0
+  int parent, first, next, prev, id, cnt;
+  unsigned mark, ver;
+};
+
+struct Forest {
+  int n1, n2, n, kind;  // kind 0: L2, 1: KL
+  double tau1 = 0, tau2 = 0;
+  const double *m, *c;
+  std::vector<Node> nd;  // `id` is the block of the node
+  // A tree is made of blocks: connected pieces, each with its own level, its own heaps, and
+  // sums written for its own level (those of a node cover all that hangs under it, the other
+  // blocks included). A pivot moves a whole side of a tree: the nodes of its blocks are left
+  // alone, the levels of the blocks alone change.
+  // per block
+  std::vector<double> off;  // level of a block = its offset + the height of its tree: a tree moves as one, no block drifts
+  std::vector<double> baseOf;  // copies of the bases and of the blocks of the nodes, for the sweeps
+  std::vector<int> idOf;
+  std::vector<int> topOf, size, group, freeIds;  // its top node, its number of nodes, its tree
+  std::vector<std::vector<Entry>> up, down;      // zeros of the targets (least first), of the sources (largest first)
+  std::vector<char> hasHeap, unseen;             // unseen: the block was never searched, a heap may not be worth building
+  // A heap holds the zeros nearest to the level only: all those of the targets up to top, all
+  // those of the sources down to bot. The arcs of a large tree carry flows far from zero, most
+  // of all the ones near the root, whose sums change at every pivot.
+  std::vector<double> top, bot;
+  // per tree
+  std::vector<std::vector<int>> blocks;
+  std::vector<int> rootOf, freeTrees;
+  std::vector<double> height;
+  int share = 8, least = 128;  // one zero in `share` is kept, `least` of them at least
+  int merge = 256;  // a block of fewer nodes melts into the one it hangs under
+  bool sift = true;  // dead entries are sifted out of the heaps (false: the heaps are built again)
+  int held = -1;                // block whose nodes `order` lists, if any
+  // scratch
+  std::vector<int> order, pathA, pathB, pathE, chain, some;
+  std::vector<unsigned> seenAt;
+  std::vector<char> isUnder;
+  unsigned stamp = 0, epoch = 0;
+  int small = 48;
+  // counters
+  std::int64_t pivots = 0, cycles = 0, events = 0, steps = 0, work = 0, pushes = 0, pops = 0, scans = 0, builds = 0;
+
+  int sgn(int u) const { return u < n1 ? -1 : 1; }
+  double lev(int s) const { return off[s] + height[group[s]]; }
+  double pot(int u) const { return nd[u].base + sgn(u) * lev(nd[u].id); }
+  /// The arc (a, b) is in the forest.
+  bool linked(int a, int b) const { return nd[a].parent == b || nd[b].parent == a; }
+  // The same from the copies of the bases and of the blocks: 12 bytes a node to read instead of 64.
+  double potOf(int u) const { return baseOf[u] + sgn(u) * lev(idOf[u]); }
+  int tree(int u) const { return group[nd[u].id]; }
+
+  void own(int v, double& a, double& b) const {
+    const double base = nd[v].base;
+    if (kind == 0) { a = -sgn(v) * (m[v] - c[v] * base); b = c[v]; }
+    else if (v < n1) { a = m[v] * std::exp(-tau1 * base); b = 0; }
+    else { a = 0; b = m[v] * std::exp(-tau2 * base); }
+  }
+  // Level at which the function cancels. It increases: +INF if it stays negative.
+  double zero(double a, double b) const {
+    if (kind == 0) return b > 0 ? -a / b : (a > 0 ? -INF : INF);
+    if (a > 0 && b > 0) return (std::log(b) - std::log(a)) / (tau1 + tau2);
+    return a > 0 ? -INF : INF;
+  }
+  double value(double a, double b, double t) const {
+    return kind == 0 ? a + b * t : a * std::exp(tau1 * t) - b * std::exp(-tau2 * t);
+  }
+  // The same function, of t + d.
+  void rebased(double& a, double& b, double d) const {
+    if (kind == 0) a += b * d;
+    else { a *= std::exp(tau1 * d); b *= std::exp(-tau2 * d); }
+  }
+  // The sums of a node, written for the level of the block `to`.
+  struct Lens {
+    int from = -1, to = -1;
+    double d = 0, e1 = 1, e2 = 1;
+  };
+  void seen(Lens& g, const Node& x, int to, double& a, double& b) const {
+    if (x.id != g.from || to != g.to) {
+      g.from = x.id;
+      g.to = to;
+      g.d = off[x.id] - off[to];
+      if (kind == 1) { g.e1 = std::exp(tau1 * g.d); g.e2 = std::exp(-tau2 * g.d); }
+    }
+    if (kind == 0) { a = x.A + x.B * g.d; b = x.B; }
+    else { a = x.A * g.e1; b = x.B * g.e2; }
+  }
+  // Sums carried up a path, written for the block `in`: now for the block `to`.
+  void carry(double& a, double& b, int& in, int to) const {
+    if (in == to) return;
+    rebased(a, b, off[in] - off[to]);
+    in = to;
+  }
+
+  void detach(int u) {
+    Node& x = nd[u];
+    const int p = x.parent;
+    if (p < 0) return;
+    if (x.prev >= 0) nd[x.prev].next = x.next; else nd[p].first = x.next;
+    if (x.next >= 0) nd[x.next].prev = x.prev;
+    x.parent = x.next = x.prev = -1;
+  }
+  void attach(int u, int p) {
+    Node& x = nd[u];
+    Node& y = nd[p];
+    x.parent = p;
+    x.prev = -1;
+    x.next = y.first;
+    if (y.first >= 0) nd[y.first].prev = u;
+    y.first = u;
+  }
+  // v becomes the root of its tree. The sums follow: above the path they are those of the
+  // whole tree less those of the node that was below. The top of each block crossed is the
+  // node by which the path came in.
+  void evert(int v) {
+    pathE.clear();
+    for (int u = v; u >= 0; u = nd[u].parent) pathE.push_back(u);
+    const int k = (int)pathE.size();
+    if (k == 1) return;
+    const Node whole = nd[pathE[k - 1]];
+    Lens above, below;
+    double ta, tb, ua, ub;
+    for (int i = k - 1; i >= 1; --i) {
+      Node& x = nd[pathE[i]];
+      const Node& under = nd[pathE[i - 1]];
+      x.cnt = whole.cnt - under.cnt;
+      if (x.cnt == 1) own(pathE[i], x.A, x.B);
+      else {
+        seen(above, whole, x.id, ta, tb);
+        seen(below, under, x.id, ua, ub);
+        x.A = ta - ua;
+        x.B = tb - ub;
+      }
+    }
+    seen(above, whole, nd[v].id, ta, tb);
+    nd[v].A = ta; nd[v].B = tb; nd[v].cnt = whole.cnt;
+    for (int i = 0; i < k; ++i)
+      if (i == 0 || nd[pathE[i - 1]].id != nd[pathE[i]].id) topOf[nd[pathE[i]].id] = pathE[i];
+    int last = v, cur = nd[v].parent;
+    detach(v);
+    while (cur >= 0) {
+      const int next = nd[cur].parent;
+      detach(cur);
+      attach(cur, last);
+      last = cur;
+      cur = next;
+      ++steps;
+    }
+  }
+  // All that hangs under r, r first, whatever the blocks.
+  void collectAll(int r) {
+    held = -1;
+    order.clear();
+    order.push_back(r);
+    for (std::size_t k = 0; k < order.size(); ++k) {
+      if (k + 4 < order.size()) {  // the children of the nodes to come are on their way to the cache
+        const int ahead = nd[order[k + 4]].first;
+        if (ahead >= 0) __builtin_prefetch(&nd[ahead]);
+      }
+      for (int v = nd[order[k]].first; v >= 0; v = nd[v].next) order.push_back(v);
+    }
+    work += (std::int64_t)order.size();
+  }
+  // The nodes of the block of r that hang under r, r first. false: more than `limit` of them.
+  bool collect(int r, std::size_t limit = SIZE_MAX) {
+    held = -1;
+    const int s = nd[r].id;
+    order.clear();
+    order.push_back(r);
+    for (std::size_t k = 0; k < order.size(); ++k) {
+      if (k + 4 < order.size()) {
+        const int ahead = nd[order[k + 4]].first;
+        if (ahead >= 0) __builtin_prefetch(&nd[ahead]);
+      }
+      for (int v = nd[order[k]].first; v >= 0; v = nd[v].next)
+        if (nd[v].id == s) order.push_back(v);
+      if (order.size() > limit) { work += (std::int64_t)order.size(); return false; }
+    }
+    work += (std::int64_t)order.size();
+    return true;
+  }
+  // The nodes of the block s, in `order`: kept from the last walk when it was this block.
+  void nodesOf(int s) {
+    if (held == s) return;
+    collect(topOf[s]);
+    held = s;
+  }
+
+  int newId() {
+    const int t = freeIds.back();
+    freeIds.pop_back();
+    unseen[t] = 1;
+    return t;
+  }
+  void drop(int t) {
+    if (up[t].capacity() > 4096) std::vector<Entry>().swap(up[t]); else up[t].clear();
+    if (down[t].capacity() > 4096) std::vector<Entry>().swap(down[t]); else down[t].clear();
+    hasHeap[t] = 0;
+  }
+  void release(int t) {
+    drop(t);
+    freeIds.push_back(t);
+  }
+  void push(int v) {
+    const Node& x = nd[v];
+    const double k = zero(x.A, x.B);
+    if (v < n1) {
+      if (k == -INF || k < bot[x.id]) return;
+      auto& h = down[x.id];
+      h.push_back({k, v, x.ver});
+      std::push_heap(h.begin(), h.end(), below);
+    } else {
+      if (k == INF || k > top[x.id]) return;
+      auto& h = up[x.id];
+      h.push_back({k, v, x.ver});
+      std::push_heap(h.begin(), h.end(), above);
+    }
+    ++pushes;
+  }
+  // The sums of v changed.
+  void changed(int v) {
+    Node& x = nd[v];
+    ++x.ver;
+    if (x.parent >= 0 && hasHeap[x.id] && x.mark != stamp) push(v);
+  }
+  // The heaps of the block s, complete up to `high` and down to `low` at least.
+  void build(int s, double high, double low) {
+    auto& u = up[s];
+    auto& d = down[s];
+    u.clear();
+    d.clear();
+    nodesOf(s);
+    for (const int v : order) {
+      const Node& x = nd[v];
+      if (x.parent < 0) continue;
+      const double key = zero(x.A, x.B);
+      if (v < n1) { if (key != -INF) d.push_back({key, v, x.ver}); }
+      else if (key != INF) u.push_back({key, v, x.ver});
+    }
+    top[s] = INF;
+    bot[s] = -INF;
+    if (u.size() > (std::size_t)least) {
+      const std::size_t k = std::max((std::size_t)least, u.size() / share);
+      std::nth_element(u.begin(), u.begin() + k, u.end(), below);
+      const double bound = top[s] = std::max(u[k].key, high);
+      u.erase(std::partition(u.begin(), u.end(), [bound](const Entry& e) { return e.key <= bound; }), u.end());
+    }
+    if (d.size() > (std::size_t)least) {
+      const std::size_t k = std::max((std::size_t)least, d.size() / share);
+      std::nth_element(d.begin(), d.begin() + k, d.end(), above);
+      const double bound = bot[s] = std::min(d[k].key, low);
+      d.erase(std::partition(d.begin(), d.end(), [bound](const Entry& e) { return e.key >= bound; }), d.end());
+    }
+    std::make_heap(u.begin(), u.end(), above);
+    std::make_heap(d.begin(), d.end(), below);
+    hasHeap[s] = 1;
+    builds += (std::int64_t)order.size();
+  }
+  // Too many dead entries in the heaps of the block s: the live ones stay, and the windows with
+  // them (every node inside a window still has its entry). No zero is computed again.
+  void compact(int s) {
+    for (auto* h : {&up[s], &down[s]}) {
+      std::size_t keep = 0;
+      for (const Entry& e : *h) {
+        const Node& x = nd[e.node];
+        if (e.ver == x.ver && x.id == s && x.parent >= 0) (*h)[keep++] = e;
+      }
+      h->resize(keep);
+    }
+    std::make_heap(up[s].begin(), up[s].end(), above);
+    std::make_heap(down[s].begin(), down[s].end(), below);
+  }
+  // false: walk the block, it is small, or it was never searched and may melt soon.
+  bool ready(int s, double high, double low) {
+    if (size[s] <= small) {
+      if (hasHeap[s]) drop(s);
+      return false;
+    }
+    if (hasHeap[s]) {
+      if (up[s].size() + down[s].size() > (std::size_t)size[s] + 1024) {
+        if (sift) compact(s);
+        // windows grown too wide for the block: new ones
+        if (up[s].size() + down[s].size() > (std::size_t)size[s] / 2 + 512) build(s, high, low);
+      }
+      return true;
+    }
+    if (unseen[s]) {
+      unseen[s] = 0;
+      if (size[s] <= merge) return false;
+    }
+    build(s, high, low);
+    return true;
+  }
+  // Target of the block, off the path, whose arc cancels first when the block rises. Exact up
+  // to the level `limit` of the block: a zero beyond it may be missed.
+  void blockUp(int s, double limit, int& node, double& key) {
+    node = -1;
+    key = INF;
+    if (!ready(s, limit, lev(s))) {
+      nodesOf(s);
+      scans += (std::int64_t)order.size();
+      for (const int v : order) {
+        const Node& x = nd[v];
+        if (v < n1 || x.parent < 0 || x.mark == stamp) continue;
+        const double z = zero(x.A, x.B);
+        if (z < key) { key = z; node = v; }
+      }
+      return;
+    }
+    for (;;) {
+      auto& h = up[s];
+      while (!h.empty()) {
+        const Entry e = h.front();
+        if (e.ver == nd[e.node].ver && nd[e.node].mark != stamp) {
+          if (e.key <= top[s] || limit <= top[s]) { node = e.node; key = e.key; return; }
+          break;
+        }
+        std::pop_heap(h.begin(), h.end(), above);
+        h.pop_back();
+        ++pops;
+      }
+      if (limit <= top[s]) return;
+      build(s, limit, lev(s));  // the heap ran dry before the level wanted
+    }
+  }
+  // Source of the block, off the path, whose arc cancels first when the block falls. Exact down to `limit`.
+  void blockDown(int s, double limit, int& node, double& key) {
+    node = -1;
+    key = -INF;
+    if (!ready(s, lev(s), limit)) {
+      nodesOf(s);
+      scans += (std::int64_t)order.size();
+      for (const int v : order) {
+        const Node& x = nd[v];
+        if (v >= n1 || x.parent < 0 || x.mark == stamp) continue;
+        const double z = zero(x.A, x.B);
+        if (z > key) { key = z; node = v; }
+      }
+      return;
+    }
+    for (;;) {
+      auto& h = down[s];
+      while (!h.empty()) {
+        const Entry e = h.front();
+        if (e.ver == nd[e.node].ver && nd[e.node].mark != stamp) {
+          if (e.key >= bot[s] || limit >= bot[s]) { node = e.node; key = e.key; return; }
+          break;
+        }
+        std::pop_heap(h.begin(), h.end(), below);
+        h.pop_back();
+        ++pops;
+      }
+      if (limit >= bot[s]) return;
+      build(s, lev(s), limit);
+    }
+  }
+  // The same over the blocks of the tree k, levels being those of its root block.
+  void nextUp(int k, double limit, int& node, double& key) {
+    node = -1;
+    key = INF;
+    const double base = off[nd[rootOf[k]].id];
+    for (const int s : blocks[k]) {
+      const double shift = base - off[s];
+      int v;
+      double z;
+      blockUp(s, std::min(limit, key) - shift, v, z);
+      if (v >= 0 && z + shift < key) { key = z + shift; node = v; }
+    }
+  }
+  void nextDown(int k, double limit, int& node, double& key) {
+    node = -1;
+    key = -INF;
+    const double base = off[nd[rootOf[k]].id];
+    for (const int s : blocks[k]) {
+      const double shift = base - off[s];
+      int v;
+      double z;
+      blockDown(s, std::max(limit, key) - shift, v, z);
+      if (v >= 0 && z + shift > key) { key = z + shift; node = v; }
+    }
+  }
+  void raise(int k, double by) { height[k] += by; }
+
+  // The block s loses the arc above u, already detached: the smaller of its two parts takes
+  // a new block. alone: the tree has no other block, the counts tell which part is smaller.
+  void split(int s, int u, bool alone) {
+    const int fresh = newId();
+    off[fresh] = off[s];
+    top[fresh] = INF;
+    bot[fresh] = -INF;
+    bool lower;
+    if (alone) {
+      lower = 2 * nd[u].cnt <= size[s];
+      collect(lower ? u : topOf[s]);
+    } else {
+      lower = collect(u, (std::size_t)size[s] / 2);
+      if (!lower) collect(topOf[s]);
+    }
+    for (const int v : order) { nd[v].id = idOf[v] = fresh; ++nd[v].ver; }
+    size[fresh] = (int)order.size();
+    size[s] -= size[fresh];
+    if (lower) topOf[fresh] = u;
+    else { topOf[fresh] = topOf[s]; topOf[s] = u; }
+    group[fresh] = group[s];
+    blocks[group[s]].push_back(fresh);
+    held = fresh;
+  }
+  // The blocks of the tree k that hang under u, the top of its block, make a tree of their own.
+  void divide(int k, int u) {
+    const int fresh = freeTrees.back();
+    freeTrees.pop_back();
+    auto& all = blocks[k];
+    auto& under = blocks[fresh];
+    under.clear();
+    ++epoch;
+    seenAt[nd[u].id] = epoch;
+    isUnder[nd[u].id] = 1;
+    std::size_t keep = 0;
+    for (std::size_t q = 0; q < all.size(); ++q) {
+      const int s = all[q];
+      chain.clear();
+      bool in = false;
+      for (int cur = s;;) {
+        if (seenAt[cur] == epoch) { in = isUnder[cur]; break; }
+        chain.push_back(cur);
+        const int above = nd[topOf[cur]].parent;
+        if (above < 0) break;
+        cur = nd[above].id;
+      }
+      for (const int b : chain) { seenAt[b] = epoch; isUnder[b] = in; }
+      if (in) { under.push_back(s); group[s] = fresh; }
+      else all[keep++] = s;
+    }
+    all.resize(keep);
+    rootOf[fresh] = u;
+    height[fresh] = height[k];
+  }
+  // Removes the arc above u: what hangs under u is a tree of its own.
+  void cutAt(int u) {
+    const int s = nd[u].id, p = nd[u].parent, k = group[s], under = nd[u].cnt;
+    double a = nd[u].A, b = nd[u].B;
+    int in = s;
+    detach(u);
+    ++nd[u].ver;
+    if (nd[p].id == s) split(s, u, blocks[k].size() == 1);
+    in = nd[u].id;  // same level as s: the sums of u read the same
+    for (int v = p; v >= 0; v = nd[v].parent) {
+      Node& x = nd[v];
+      carry(a, b, in, x.id);
+      x.cnt -= under;
+      if (x.cnt == 1) own(v, x.A, x.B);
+      else { x.A -= a; x.B -= b; }
+      changed(v);
+      ++steps;
+    }
+    divide(k, u);
+  }
+  // The block s melts into the one it hangs under: the potentials stay, so the functions are
+  // those of the level of that block + the gap between the two.
+  void absorb(int s) {
+    const int to = nd[nd[topOf[s]].parent].id, k = group[s];
+    nodesOf(s);
+    const double d = off[s] - off[to];
+    const double e1 = kind == 0 ? 0 : std::exp(tau1 * d), e2 = kind == 0 ? 0 : std::exp(-tau2 * d);
+    const bool heap = hasHeap[to];
+    for (const int v : order) {
+      Node& x = nd[v];
+      x.id = idOf[v] = to;
+      x.base += sgn(v) * d;
+      baseOf[v] = x.base;
+      if (kind == 0) x.A += x.B * d;
+      else { x.A *= e1; x.B *= e2; }
+      ++x.ver;
+      if (heap && x.mark != stamp) push(v);
+    }
+    size[to] += size[s];
+    auto& all = blocks[k];
+    all.erase(std::find(all.begin(), all.end(), s));
+    release(s);
+    held = -1;
+  }
+  // The small blocks of the tree k melt, its root block apart.
+  void tidy(int k) {
+    if (blocks[k].size() < 2) return;
+    const int first = nd[rootOf[k]].id;
+    some.assign(blocks[k].begin(), blocks[k].end());
+    for (const int s : some)
+      if (s != first && size[s] <= merge) absorb(s);
+  }
+  // Both ends in one tree: the arc of the cycle that cancels first leaves.
+  void cycle(int a, int b) {
+    ++cycles;
+    int u = a, v = b, ku = 0, kv = 0, cut = -1, at = -1;
+    double first = INF, e1 = 0, e2 = 0;
+    while (u != v) {
+      const bool left = nd[u].cnt < nd[v].cnt;
+      int& w = left ? u : v;
+      int& k = left ? ku : kv;
+      const Node& x = nd[w];
+      if (k % 2 == 0) {
+        if (x.id != at) {
+          at = x.id;
+          const double l = lev(at);
+          e1 = kind == 0 ? l : std::exp(tau1 * l);
+          e2 = kind == 0 ? 0 : std::exp(-tau2 * l);
+        }
+        const double q = kind == 0 ? x.A + x.B * e1 : x.A * e1 - x.B * e2;
+        const double flow = -sgn(w) * q;
+        if (flow < first) { first = flow; cut = w; }
+      }
+      w = x.parent;
+      ++k;
+      ++steps;
+    }
+    if (cut < 0) throw Unstable{};  // no flow of the cycle is a number
+    cutAt(cut);
+  }
+
+  // The arc (a, b) of cost `cost` enters: f_a + g_b > cost.
+  void pivot(int a, int b, double cost) {
+    ++pivots;
+    ++stamp;
+    double gap = pot(a) + pot(b) - cost;
+    if (tree(a) == tree(b)) cycle(a, b);
+    tidy(tree(a));
+    tidy(tree(b));
+    pathA.clear();
+    pathB.clear();
+    for (int u = a; u >= 0; u = nd[u].parent) { nd[u].mark = stamp; pathA.push_back(u); ++steps; }
+    for (int u = b; u >= 0; u = nd[u].parent) { nd[u].mark = stamp; pathB.push_back(u); ++steps; }
+    for (;;) {
+      const int ta = tree(a), tb = tree(b), ra = rootOf[ta], rb = rootOf[tb], sa = nd[ra].id, sb = nd[rb].id;
+      const double la = lev(sa), lb = lev(sb);
+      int ua, ub;
+      double ka, kb, ca, cb;
+      // Rest level of the union, B seen from the level of A.
+      double qa = nd[rb].A, qb = nd[rb].B;
+      rebased(qa, qb, lb - la - gap);
+      const double rest = zero(nd[ra].A + qa, nd[ra].B + qb);
+      const double x = std::min(gap, std::max(0., rest - la)), y = gap - x;
+      const double margin = 1e-9 * (std::abs(la) + std::abs(lb) + gap);
+      Lens lens;
+      nextUp(ta, la + x + margin, ua, ka);
+      for (int u = a; nd[u].parent >= 0; u = nd[u].parent)
+        if (u < n1) {
+          if (nd[ra].cnt - nd[u].cnt == 1) own(ra, ca, cb);
+          else { seen(lens, nd[u], sa, ca, cb); ca = nd[ra].A - ca; cb = nd[ra].B - cb; }
+          const double z = zero(ca, cb);
+          if (z < ka) { ka = z; ua = u; }
+        }
+      const double xa = ua >= 0 ? std::max(0., ka - la) : INF;
+      nextDown(tb, lb - y - margin, ub, kb);
+      for (int u = b; nd[u].parent >= 0; u = nd[u].parent)
+        if (u >= n1) {
+          if (nd[rb].cnt - nd[u].cnt == 1) own(rb, ca, cb);
+          else { seen(lens, nd[u], sb, ca, cb); ca = nd[rb].A - ca; cb = nd[rb].B - cb; }
+          const double z = zero(ca, cb);
+          if (z > kb) { kb = z; ub = u; }
+        }
+      const double yb = ub >= 0 ? std::max(0., lb - kb) : INF;
+      const double ea = xa < x ? value(nd[ra].A, nd[ra].B, la + xa) : INF;
+      const double eb = yb < y ? -value(nd[rb].A, nd[rb].B, lb - yb) : INF;
+      if (ea == INF && eb == INF) {
+        raise(ta, x);
+        raise(tb, -y);
+        break;
+      }
+      if ((ea <= eb ? ua : ub) < 0) throw Unstable{};  // sums that are not numbers name no arc
+      if (ea <= eb) { raise(ta, xa); gap -= xa; cutAt(ua); }
+      else { raise(tb, -yb); gap -= yb; cutAt(ub); }
+      ++events;
+    }
+    // The smaller tree hangs under the other by the new arc: its blocks stay as they are.
+    int lo = b, hi = a;
+    if (nd[rootOf[tree(a)]].cnt < nd[rootOf[tree(b)]].cnt) std::swap(lo, hi);
+    const int ts = tree(lo), tg = tree(hi);
+    const double lift = height[ts] - height[tg];
+    for (const int s : blocks[ts]) { off[s] += lift; group[s] = tg; blocks[tg].push_back(s); }
+    blocks[ts].clear();
+    freeTrees.push_back(ts);
+    evert(lo);
+    attach(lo, hi);
+    double ma = nd[lo].A, mb = nd[lo].B;
+    int in = nd[lo].id;
+    const int count = nd[lo].cnt;
+    for (int v = hi; v >= 0; v = nd[v].parent) {
+      Node& x = nd[v];
+      carry(ma, mb, in, x.id);
+      x.A += ma; x.B += mb; x.cnt += count;
+      ++steps;
+    }
+    if (size[nd[lo].id] <= merge) absorb(nd[lo].id);
+    for (const auto* path : {&pathA, &pathB})
+      for (int v : *path) {
+        Node& x = nd[v];
+        ++x.ver;
+        if (x.parent >= 0 && hasHeap[x.id]) push(v);
+      }
+  }
+
+  void init(int n1_, int n2_, int kind_, const double* m_, const double* c_, const int* parent_, const double* pot_) {
+    n1 = n1_; n2 = n2_; n = n1 + n2; kind = kind_; m = m_; c = c_;
+    if (kind == 1) { tau1 = c[0]; tau2 = c[n1]; }
+    nd.assign(n, Node{0, 0, 0, -1, -1, -1, -1, -1, 1, 0, 0});
+    baseOf.assign(pot_, pot_ + n);
+    idOf.assign(n, -1);
+    for (int u = 0; u < n; ++u) nd[u].base = pot_[u];
+    off.assign(n, 0); height.assign(n, 0); rootOf.assign(n, -1); up.resize(n); down.resize(n); hasHeap.assign(n, 0); unseen.assign(n, 1);
+    top.assign(n, INF); bot.assign(n, -INF);
+    topOf.assign(n, -1); size.assign(n, 0); group.assign(n, -1); blocks.resize(n); seenAt.assign(n, 0); isUnder.assign(n, 0);
+    for (int u = 0; u < n; ++u)
+      if (parent_[u] >= 0) attach(u, parent_[u]);
+    // One block and one tree per root: `refresh`, which always comes next, labels the other
+    // nodes and computes the sums.
+    freeIds.clear();
+    freeTrees.clear();
+    int trees = 0;
+    for (int u = 0; u < n; ++u)
+      if (nd[u].parent < 0) {
+        nd[u].id = idOf[u] = trees;
+        rootOf[trees] = topOf[trees] = u;
+        group[trees] = trees;
+        blocks[trees].push_back(trees);
+        ++trees;
+      }
+    for (int t = n - 1; t >= trees; --t) { freeIds.push_back(t); freeTrees.push_back(t); }
+  }
+  // Makes a basis of any forest: the arcs of negative flow are cut, the pieces
+  // find their rest, until no flow is negative. A node loses one arc per round
+  // at most, so that no piece is left with one side only, leaves apart: a leaf of negative flow
+  // asks for a negative mass (L2 only), it is cut whatever else its parent loses, and rests alone
+  // at zero mass. (One arc per round there too: a node holding thousands of such leaves, as the
+  // balanced plans do around what the unbalanced one destroys, took as many rounds, each one
+  // a walk of the whole forest.)
+  void repair(const Cost& cost, int& rounds, std::int64_t& removed) {
+    double scale = 0;
+    for (int u = 0; u < n; ++u) scale = std::max(scale, std::abs(m[u]));
+    std::vector<int> cut;
+    for (rounds = 0;; ++rounds) {
+      refresh(cost);
+      ++stamp;
+      cut.clear();
+      for (int u = 0; u < n; ++u) {
+        const int p = nd[u].parent;
+        if (p < 0) continue;
+        const bool leaf = nd[u].first < 0;
+        if (!leaf && (nd[u].mark == stamp || nd[p].mark == stamp)) continue;
+        if (-sgn(u) * value(nd[u].A, nd[u].B, lev(nd[u].id)) < -1e-12 * scale) {
+          if (!leaf) nd[u].mark = nd[p].mark = stamp;
+          cut.push_back(u);
+        }
+      }
+      if (cut.empty()) return;
+      // Each piece cut off gets a block and a tree of its own, at the potential of its top:
+      // read first, while the blocks they leave still give the levels. `refresh` does the rest.
+      for (int u : cut) nd[u].base = baseOf[u] = pot(u);
+      for (int u : cut) {
+        detach(u);
+        const int s = newId(), k = freeTrees.back();
+        freeTrees.pop_back();
+        nd[u].id = idOf[u] = s;
+        off[s] = height[k] = 0;
+        group[s] = k;
+        blocks[k].assign(1, s);
+        rootOf[k] = topOf[s] = u;
+      }
+      removed += (std::int64_t)cut.size();
+    }
+  }
+  // Potentials from the arcs of the forest, sums from scratch, trees at rest, one block per tree.
+  void refresh(const Cost& cost) {
+    for (int t = 0; t < n; ++t)
+      if (hasHeap[t]) drop(t);
+    for (int r = 0; r < n; ++r) {
+      if (nd[r].parent >= 0) continue;
+      const int s = nd[r].id, k = group[s];
+      nd[r].base = baseOf[r] = pot(r);
+      for (const int other : blocks[k])
+        if (other != s) freeIds.push_back(other);
+      blocks[k].assign(1, s);
+      rootOf[k] = topOf[s] = r;
+      off[s] = height[k] = 0;
+      collectAll(r);
+      size[s] = (int)order.size();
+      for (std::size_t q = 1; q < order.size(); ++q) {
+        const int v = order[q], p = nd[v].parent;
+        nd[v].base = baseOf[v] = (v < n1 ? cost(v, p - n1) : cost(p, v - n1)) - nd[p].base;
+      }
+      for (int v : order) { nd[v].id = idOf[v] = s; own(v, nd[v].A, nd[v].B); nd[v].cnt = 1; ++nd[v].ver; }
+      for (std::size_t q = order.size(); q-- > 1;) {
+        const Node& x = nd[order[q]];
+        Node& y = nd[x.parent];
+        y.A += x.A; y.B += x.B; y.cnt += x.cnt;
+      }
+      const double rest = zero(nd[r].A, nd[r].B);
+      if (std::isfinite(rest)) height[k] = rest;
+    }
+  }
+};
+
+struct Candidate {
+  int i, j;
+  double c;
+};
+
+struct Pool {
+  int cap;
+  std::vector<int> j, size;
+  std::vector<double> c;
+};
+
+// Boxes over a cloud, halved along their widest side down to `leaf` points.
+// The points of a box are consecutive slots. With the potentials of the points
+// loaded, a box knows its largest one: no point of the box can do better than
+// f + top - dist(x, box)^p against a source x of potential f.
+//
+// Where the plan has a mean step d (clouds apart), g falls like -2 d.y across the targets and the
+// largest g of a box is far above the g of its points near x: nothing is pruned. But
+//     f + g - |x - y|^2 = (f - 2 d.x + |d|^2) + (g + 2 d.y) - |x - d - y|^2,
+// so a box may as well know its largest g + 2 d.y and be reached from x - d. The identity holds
+// whatever d: a poor d costs time, never an arc. The values themselves are computed as before.
+//
+// The step d for which g + 2 d.y is flattest over the targets, in the sense of least squares.
+inline void flattest(const double* y, const double* g, int n, int dim, double* d) {
+  for (int k = 0; k < dim; ++k) d[k] = 0;
+  if (n < 2 || dim > 3) return;
+  double centre[3] = {0, 0, 0}, mean = 0, a[3][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+  for (int j = 0; j < n; ++j) {
+    mean += g[j];
+    for (int k = 0; k < dim; ++k) centre[k] += y[(std::size_t)j * dim + k];
+  }
+  mean /= n;
+  for (int k = 0; k < dim; ++k) centre[k] /= n;
+  for (int j = 0; j < n; ++j) {
+    double dy[3];
+    for (int k = 0; k < dim; ++k) dy[k] = y[(std::size_t)j * dim + k] - centre[k];
+    for (int k = 0; k < dim; ++k) {
+      for (int l = 0; l < dim; ++l) a[k][l] += dy[k] * dy[l];
+      a[k][3] += dy[k] * (g[j] - mean);
+    }
+  }
+  double trace = 0;
+  for (int k = 0; k < dim; ++k) trace += a[k][k];
+  for (int col = 0; col < dim; ++col) {
+    int best = col;
+    for (int r = col + 1; r < dim; ++r)
+      if (std::abs(a[r][col]) > std::abs(a[best][col])) best = r;
+    if (!(std::abs(a[best][col]) > 1e-9 * trace)) return;  // a flat cloud, or numbers that are not: no step
+    std::swap(a[col], a[best]);
+    for (int r = 0; r < dim; ++r) {
+      if (r == col) continue;
+      const double ratio = a[r][col] / a[col][col];
+      for (int l = col; l < 4; ++l) a[r][l] -= ratio * a[col][l];
+    }
+  }
+  double step[3];
+  for (int k = 0; k < dim; ++k) {
+    step[k] = -a[k][3] / a[k][k] / 2;
+    if (!(std::abs(step[k]) < INF)) return;
+  }
+  for (int k = 0; k < dim; ++k) d[k] = step[k];
+}
+
+struct Boxes {
+  int dim = 0, n = 0, leaf = 32;
+  std::vector<int> perm;               // slot -> point
+  std::vector<std::vector<double>> y;  // coordinate k of the slots
+  std::vector<int> lo, hi, kid;        // slots [lo, hi) of a box; its two boxes are kid and kid + 1, -1 for a leaf
+  std::vector<double> corner;          // 2 dim per box: lower corner, upper corner
+  std::vector<double> top, g;          // largest g + 2 d.y of a box, potential g of a slot
+  std::vector<double> tilt, lift;      // per box: its step d (3 numbers), and what its bound is raised by
+
+  // The boxes are numbered breadth first, the two halves of a box side by side and after it:
+  // the numbering depends on the number of points alone and comes first. The halving itself
+  // then goes by tasks, each on its own stretch of the permutation.
+  void number(int n_, int dim_) {
+    n = n_; dim = dim_;
+    perm.resize(n);
+    for (int j = 0; j < n; ++j) perm[j] = j;
+    lo.assign(1, 0); hi.assign(1, n); kid.assign(1, -1);
+    for (std::size_t b = 0; b < lo.size(); ++b) {
+      if (hi[b] - lo[b] <= leaf) continue;
+      const int l = lo[b], h = hi[b], mid = (l + h) / 2;
+      kid[b] = (int)lo.size();
+      lo.push_back(l); hi.push_back(mid); kid.push_back(-1);
+      lo.push_back(mid); hi.push_back(h); kid.push_back(-1);
+    }
+    corner.resize(2 * (std::size_t)dim * lo.size());
+  }
+  // To be called inside a parallel region, by one thread.
+  void halve(const double* pts, int b) {
+    double* low = corner.data() + 2 * (std::size_t)dim * b;
+    double* high = low + dim;
+    for (int k = 0; k < dim; ++k) { low[k] = INF; high[k] = -INF; }
+    for (int s = lo[b]; s < hi[b]; ++s)
+      for (int k = 0; k < dim; ++k) {
+        const double v = pts[(std::size_t)perm[s] * dim + k];
+        low[k] = std::min(low[k], v);
+        high[k] = std::max(high[k], v);
+      }
+    if (kid[b] < 0) return;
+    int wide = 0;
+    for (int k = 1; k < dim; ++k)
+      if (high[k] - low[k] > high[wide] - low[wide]) wide = k;
+    const int mid = hi[kid[b]];
+    std::nth_element(perm.begin() + lo[b], perm.begin() + mid, perm.begin() + hi[b], [&](int p, int q) {
+      return pts[(std::size_t)p * dim + wide] < pts[(std::size_t)q * dim + wide];
+    });
+    const int left = kid[b];
+    if (hi[b] - lo[b] > 32768) {
+      DEBLAIS_OMP(task)
+      halve(pts, left);
+      halve(pts, left + 1);
+    } else {
+      halve(pts, left);
+      halve(pts, left + 1);
+    }
+  }
+  // The coordinates of the slots, for the searches: not needed when the order alone is wanted.
+  void settle(const double* pts) {
+    y.assign(dim, std::vector<double>(n));
+    DEBLAIS_OMP(parallel for schedule(static))
+    for (int s = 0; s < n; ++s)
+      for (int k = 0; k < dim; ++k) y[k][s] = pts[(std::size_t)perm[s] * dim + k];
+    g.assign(n, 0);
+    top.assign(lo.size(), 0);
+    tilt.assign(3 * lo.size(), 0);
+    lift.assign(lo.size(), 0);
+  }
+  void build(const double* pts, int n_, int dim_) {
+    number(n_, dim_);
+    DEBLAIS_OMP(parallel)
+    DEBLAIS_OMP(single)
+    halve(pts, 0);
+    settle(pts);
+  }
+  // Each box has a step d of its own (see `flattest`): the slope of g over its own points, by
+  // least squares, so that what is left of g + 2 d.y in a box is the curvature of g alone, which
+  // falls like the square of the width of the box where a slope falls like the width. `tilting`:
+  // 0 for no step, 1 for the step of the whole cloud in every box, 2 for one step per box.
+  // `largest`: the largest potential of either side, `reach`: the largest coordinate; the bound
+  // of a box is raised by |d|^2 and by far more than the rounding of the shifted numbers.
+  void load(const double* potential, int tilting = 0, double largest = 0, double reach = 0) {
+    const std::size_t count = lo.size();
+    DEBLAIS_OMP(parallel for schedule(static))
+    for (int s = 0; s < n; ++s) g[s] = potential[perm[s]];
+    tilt.assign(3 * count, 0);
+    lift.assign(count, 0);
+    if (tilting > 0 && dim <= 3 && n >= 2) {
+      // Moments about the middle of the cloud, of the leaves then of their unions:
+      // number, sums of y, of g, of y y', of y g.
+      const int width = 17;
+      std::vector<double> moment(width * count, 0);
+      double centre[3] = {0, 0, 0};
+      for (int k = 0; k < dim; ++k) centre[k] = (corner[k] + corner[dim + k]) / 2;
+      DEBLAIS_OMP(parallel for schedule(dynamic, 64))
+      for (std::size_t b = 0; b < count; ++b) {
+        if (kid[b] >= 0) continue;
+        double* m = moment.data() + width * b;
+        for (int s = lo[b]; s < hi[b]; ++s) {
+          double z[3] = {0, 0, 0};
+          for (int k = 0; k < dim; ++k) z[k] = y[k][s] - centre[k];
+          m[0] += 1; m[4] += g[s];
+          for (int k = 0; k < 3; ++k) {
+            m[1 + k] += z[k]; m[14 + k] += z[k] * g[s];
+            for (int l = 0; l < 3; ++l) m[5 + 3 * k + l] += z[k] * z[l];
+          }
+        }
+      }
+      for (std::size_t b = count; b-- > 0;) {
+        double* m = moment.data() + width * b;
+        if (kid[b] >= 0)
+          for (int t = 0; t < width; ++t) m[t] = moment[width * (std::size_t)kid[b] + t] + moment[width * (std::size_t)(kid[b] + 1) + t];
+        if (tilting == 1 && b > 0) continue;
+        if (m[0] < 2 * (dim + 1)) continue;
+        double a[3][4], trace = 0;
+        for (int k = 0; k < dim; ++k) {
+          for (int l = 0; l < dim; ++l) a[k][l] = m[5 + 3 * k + l] - m[1 + k] * m[1 + l] / m[0];
+          a[k][3] = m[14 + k] - m[1 + k] * m[4] / m[0];
+          trace += a[k][k];
+        }
+        bool sound = true;
+        for (int col = 0; col < dim && sound; ++col) {
+          int best = col;
+          for (int r = col + 1; r < dim; ++r)
+            if (std::abs(a[r][col]) > std::abs(a[best][col])) best = r;
+          if (!(std::abs(a[best][col]) > 1e-9 * trace)) { sound = false; break; }
+          std::swap(a[col], a[best]);
+          for (int r = 0; r < dim; ++r) {
+            if (r == col) continue;
+            const double ratio = a[r][col] / a[col][col];
+            for (int l = col; l < 4; ++l) a[r][l] -= ratio * a[col][l];
+          }
+        }
+        double step[3] = {0, 0, 0}, d2 = 0;
+        for (int k = 0; k < dim && sound; ++k) {
+          step[k] = -a[k][3] / a[k][k] / 2;
+          d2 += step[k] * step[k];
+        }
+        const double raised = d2 + 1e-13 * (2 * largest + d2 + 8 * dim * std::sqrt(d2) * reach + 4 * dim * reach * reach);
+        if (!sound || !(d2 > 0) || !(raised < INF)) continue;
+        for (int k = 0; k < dim; ++k) tilt[3 * b + k] = step[k];
+        lift[b] = raised;
+      }
+      if (tilting == 1)
+        for (std::size_t b = 1; b < count; ++b) {
+          for (int k = 0; k < 3; ++k) tilt[3 * b + k] = tilt[k];
+          lift[b] = lift[0];
+        }
+    }
+    DEBLAIS_OMP(parallel for schedule(dynamic, 16))
+    for (std::size_t b = 0; b < count; ++b) {
+      const double* d = tilt.data() + 3 * b;
+      double best = -INF;
+      if (dim == 2) {
+        const double *y0 = y[0].data(), *y1 = y[1].data();
+        for (int s = lo[b]; s < hi[b]; ++s) best = std::max(best, g[s] + 2 * (d[0] * y0[s] + d[1] * y1[s]));
+      } else {
+        for (int s = lo[b]; s < hi[b]; ++s) {
+          double along = 0;
+          for (int k = 0; k < dim && k < 3; ++k) along += d[k] * y[k][s];
+          best = std::max(best, g[s] + 2 * along);
+        }
+      }
+      top[b] = best;
+    }
+  }
+  // What no point of the box b can exceed against the source x of potential f, less the cost:
+  // f - 2 d.x + |d|^2 + top, and the squared distance of x - d to the box. The distance is never
+  // more than to a point of the box, rounding included, the sum being taken in the order of the
+  // coordinates. No step: the numbers of always, to the bit.
+  void reached(const double* x, double f, int b, double& head, double& d2) const {
+    const double* low = corner.data() + 2 * (std::size_t)dim * b;
+    const double* high = low + dim;
+    const double* d = tilt.data() + 3 * (std::size_t)b;
+    head = f + lift[b];
+    d2 = 0;
+    for (int k = 0; k < dim; ++k) {
+      const double step = k < 3 ? d[k] : 0, xk = x[k] - step;
+      head -= 2 * step * x[k];
+      const double e = std::max(0., std::max(low[k] - xk, xk - high[k]));
+      d2 += e * e;
+    }
+    head += top[b];
+  }
+  // Squared distance of x to the box b: never more than to a point of the box,
+  // rounding included, the sum being taken in the order of the coordinates.
+  double dist2(const double* x, int b) const {
+    const double* low = corner.data() + 2 * (std::size_t)dim * b;
+    const double* high = low + dim;
+    double d2 = 0;
+    for (int k = 0; k < dim; ++k) {
+      const double d = std::max(0., std::max(low[k] - x[k], x[k] - high[k]));
+      d2 += d * d;
+    }
+    return d2;
+  }
+};
+
+// The `width` best values seen, and the arcs that give them.
+struct Best {
+  int width, filled = 0, weakest = 0;
+  double* v;
+  int* j;
+  double floor, top = -INF;  // only a value above the floor is of interest
+  bool all = false;          // keeps all that is above the floor, whatever the values, and stops once full
+  Best(int width_, double* v_, int* j_, double floor_) : width(width_), v(v_), j(j_), floor(floor_) {}
+  void offer(double value, int target) {
+    top = std::max(top, value);
+    if (filled < width) {
+      v[filled] = value; j[filled] = target;
+      if (++filled < width) return;
+      if (all) { floor = INF; return; }
+    } else {
+      v[weakest] = value; j[weakest] = target;
+    }
+    weakest = 0;
+    for (int k = 1; k < width; ++k)
+      if (v[k] < v[weakest]) weakest = k;
+    floor = std::max(floor, v[weakest]);
+  }
+};
+
+// Best arcs of the source x of potential f, among the targets of the boxes.
+inline void search(const Boxes& t, const double* x, double f, double p, Best& best,
+                   std::vector<std::pair<double, int>>& stack, std::int64_t& priced) {
+  const auto bound = [&](int b) {
+    double head, d2;
+    t.reached(x, f, b, head, d2);
+    return head - power(d2, p);
+  };
+  double value[64];
+  stack.clear();
+  stack.push_back({bound(0), 0});
+  while (!stack.empty()) {
+    const auto [limit, b] = stack.back();
+    stack.pop_back();
+    if (limit <= best.floor) continue;
+    if (t.kid[b] < 0) {
+      const int lo = t.lo[b], count = t.hi[b] - lo;
+      for (int s = 0; s < count; ++s) value[s] = 0;
+      for (int k = 0; k < t.dim; ++k) {
+        const double xk = x[k];
+        const double* yk = t.y[k].data() + lo;
+        for (int s = 0; s < count; ++s) value[s] += (xk - yk[s]) * (xk - yk[s]);
+      }
+      const double* g = t.g.data() + lo;
+      if (p == 2) for (int s = 0; s < count; ++s) value[s] = (f + g[s]) - value[s];
+      else if (p == 1) for (int s = 0; s < count; ++s) value[s] = (f + g[s]) - std::sqrt(value[s]);
+      else for (int s = 0; s < count; ++s) value[s] = (f + g[s]) - std::pow(value[s], p / 2);
+      for (int s = 0; s < count; ++s)
+        if (value[s] > best.floor) best.offer(value[s], t.perm[lo + s]);
+      priced += count;
+      continue;
+    }
+    const int l = t.kid[b], r = l + 1;
+    const double bl = bound(l), br = bound(r);
+    if (bl >= br) { stack.push_back({br, r}); stack.push_back({bl, l}); }
+    else { stack.push_back({bl, l}); stack.push_back({br, r}); }
+  }
+}
+
+
+// Solves from the forest `parent` and the potentials `pot`, both overwritten.
+// A full pass prices the arcs and feeds a pool of at most `cap` arcs per
+// source: the `per_row` best arcs of the source among those violated or within
+// `slack` mean violations of it (the mean of the pass before). Between two
+// clouds the pass descends boxes over the targets and leaves out those that
+// hold no such arc. The pivots run on the pool, by blocks of `block` sources,
+// until it holds no arc violated by more than `theta` times the worst
+// violation of the pass, tol / 2 at least.
+// Returns the number of full passes, negative if max_passes was reached.
+// With `mend`, the forest given may carry negative flows: it is repaired first.
+struct Report {
+  double violation = 0;  // largest f_i + g_j - C_ij of the last full pass
+  int passes = 0, largest = 0, rounds = 0;  // full passes, nodes of the largest tree, rounds of the repair
+  std::int64_t pivots = 0, cycles = 0, events = 0, steps = 0, work = 0, pushes = 0, pops = 0, scans = 0, builds = 0;
+  std::int64_t pool = 0, cut = 0, sweeps = 0, priced = 0, scanned = 0, listed = 0;  // cut: arcs removed by the repair
+  double seconds_setup = 0, seconds_pass = 0, seconds_pool = 0, seconds_refresh = 0, seconds_sweep = 0;
+};
+inline int solveOrdered(int n1, int n2, int kind, const double* m, const double* c, const double* dense,
+                        const double* x, const double* y, int dim, double p, int* parent, double* pot, int per_row,
+                        int cap, int block, double slack, double theta, double fade, double asked, int max_passes,
+                        int mend, Report& report, Boxes* given = nullptr) {
+  const double began = now();
+  // The tolerance asked for is on the scale of the costs. The potentials can be far larger (a
+  // heavy penalty between unequal masses): their sums are then rounded beyond it, and pivots on
+  // that rounding never end. The tolerance follows the potentials from there on.
+  double tol = asked;
+  Cost cost;
+  cost.n1 = n1; cost.n2 = n2; cost.dim = dim; cost.dense = dense; cost.x = x; cost.p = p;
+  Boxes boxes;
+  std::vector<int> rows(n1);
+  for (int i = 0; i < n1; ++i) rows[i] = i;
+  if (!dense) {
+    cost.y.assign(dim, std::vector<double>(n2));
+    for (int j = 0; j < n2; ++j)
+      for (int k = 0; k < dim; ++k) cost.y[k][j] = y[(std::size_t)j * dim + k];
+    // The caller gives the points in the order of their boxes: the sources are priced in
+    // their order, neighbours descending the same boxes, and the boxes of the targets are its own.
+    if (given) boxes = std::move(*given); else boxes.build(y, n2, dim);
+  }
+  Forest f;
+  f.init(n1, n2, kind, m, c, parent, pot);
+  Pool pool;
+  per_row = std::max(1, std::min(per_row, n2));
+  block = std::max(1, block);
+  cap = std::max(cap, per_row);
+  pool.cap = cap;
+  pool.j.assign((std::size_t)n1 * cap, -1);
+  pool.c.assign((std::size_t)n1 * cap, 0);
+  pool.size.assign(n1, 0);
+  std::vector<double> absolute(n1 + n2), current(n1 + n2);
+  double worst = INF, t_full = 0, t_pool = 0, t_refresh = 0, margin = INF, t_sweep = 0;
+  std::int64_t priced = 0, scanned = 0, listed = 0, sweeps = 0, arcs_in_pool = 0;
+  std::vector<Candidate> list, watch;
+  const int tilting = 2;  // the boxes follow the slope of the potentials, as a plane then as a paraboloid
+  double reach = 0;  // largest coordinate
+  if (!dense) {
+    for (std::size_t t = 0; t < (std::size_t)n1 * dim; ++t) reach = std::max(reach, std::abs(x[t]));
+    for (std::size_t t = 0; t < (std::size_t)n2 * dim; ++t) reach = std::max(reach, std::abs(y[t]));
+  }
+  const int watching = 2;  // looks at the watch between two sweeps, at most
+  std::int64_t looks = 0;
+  std::vector<std::vector<Candidate>> found(omp_get_max_threads());
+  // Wide rows. A source that serves thousands of targets (the plans that destroy most of the
+  // mass are stars) has as many arcs a hair under zero: those to the targets of the star next
+  // to it. Its row of the pool holds `cap` of them: each pass would swap a handful, which
+  // moves its whole star by the violation removed and leaves as much to its neighbour, a pass
+  // later. Once few rows are violated, a source with many arcs in the tree keeps here all its
+  // arcs within the worst violation of zero: the size of the moves that the pivots can make.
+  struct Wide {
+    std::vector<int> row, j;
+    std::vector<std::size_t> first;
+    std::vector<double> c;
+    void clear() { row.clear(); j.clear(); first.clear(); c.clear(); }
+  };
+  std::vector<Wide> wide(omp_get_max_threads());
+  const int widening = 1;
+  const int wide_width = 1 << 17;
+  const int hub = 16;  // arcs of the tree at a source for it to be a star
+  bool tailing = false;
+  std::vector<char> isStar(widening > 0 ? n1 : 0, 0);
+  double wide_margin = 0;
+  std::int64_t wide_rows = 0, wide_arcs = 0;
+  // One sweep of the pool: lists its arcs violated by more than `bar`, returns the worst violation.
+  auto sweep = [&](double bar) {
+    const double s0 = now();
+    double top = -INF;
+    for (auto& part : found) part.clear();  // all of them: the team may be smaller than last time
+    DEBLAIS_OMP(parallel reduction(max : top))
+    {
+      // small shares handed out on demand: a thread held up by another job of the machine delays one share only
+      DEBLAIS_OMP(for schedule(dynamic, 4096))
+      for (int u = 0; u < n1 + n2; ++u) current[u] = f.potOf(u);
+      const double* gj = current.data() + n1;
+      std::vector<Candidate>& mine = found[omp_get_thread_num()];
+      DEBLAIS_OMP(for schedule(dynamic, 512))
+      for (int r = 0; r < n1; ++r) {
+        const int i = rows[r];
+        const double fi = current[i];
+        const int* pj = pool.j.data() + (std::size_t)i * cap;
+        const double* pc = pool.c.data() + (std::size_t)i * cap;
+        for (int k = 0; k < pool.size[i]; ++k) {
+          const double value = fi + gj[pj[k]] - pc[k];
+          if (value > bar) { mine.push_back({i, pj[k], pc[k]}); top = std::max(top, value); }
+        }
+      }
+      DEBLAIS_OMP(for schedule(dynamic, 1))
+      for (int part = 0; part < (int)wide.size(); ++part) {
+        const Wide& w = wide[part];
+        for (std::size_t r = 0; r < w.row.size(); ++r) {
+          const int i = w.row[r];
+          const double fi = current[i];
+          const std::size_t end = r + 1 < w.row.size() ? w.first[r + 1] : w.j.size();
+          for (std::size_t k = w.first[r]; k < end; ++k) {
+            const double value = fi + gj[w.j[k]] - w.c[k];
+            if (value > bar) { mine.push_back({i, w.j[k], w.c[k]}); top = std::max(top, value); }
+          }
+        }
+      }
+    }
+    scanned += arcs_in_pool;
+    ++sweeps;
+    list.clear();
+    for (const auto& part : found) list.insert(list.end(), part.begin(), part.end());
+    t_sweep += now() - s0;
+    return top;
+  };
+  // The pivots on the pool: a sweep lists the violated arcs; the pivots run on the list, by
+  // blocks, the arcs that stopped being violated leaving it, until it is empty; then the pool is
+  // swept again, until a sweep lists few arcs. Returns the worst violation of the last sweep.
+  // An arc that left the list can be violated again a few pivots later, and a sweep of the
+  // whole pool to find it again is dear: the arcs listed since the start of the phase are kept
+  // on watch, in the order of their rows, and looked at again whenever the list is empty. The
+  // pool is swept again only once none of them is violated.
+  auto phase = [&](double bar) {
+    std::size_t initial = 0;
+    const auto before = [](const Candidate& a, const Candidate& b) { return a.i != b.i ? a.i < b.i : a.j < b.j; };
+    watch.clear();
+    for (int turn = 0;; ++turn) {
+      const double top = sweep(bar);
+      if (turn == 0) initial = list.size();
+      std::size_t known = 0;
+      if (watching) {
+        const std::size_t had = watch.size();
+        for (const Candidate& e : list) {
+          if (std::binary_search(watch.begin(), watch.begin() + had, e, before)) ++known;
+          else watch.push_back(e);
+        }
+        std::sort(watch.begin() + had, watch.end(), before);
+        std::inplace_merge(watch.begin(), watch.begin() + had, watch.end(), before);
+      }
+      if (list.empty() || (double)list.size() < fade * (double)initial) return top;
+      const std::int64_t pivoted = f.pivots;
+      for (int look = 0;; ++look) {
+        while (!list.empty()) {
+          std::size_t keep = 0;
+          for (std::size_t start = 0; start < list.size(); start += block) {
+            const std::size_t end = std::min(list.size(), start + (std::size_t)block);
+            double most = bar;
+            Candidate best{-1, -1, 0};
+            for (std::size_t k = start; k < end; ++k) {
+              const Candidate e = list[k];
+              const double value = f.pot(e.i) + f.pot(n1 + e.j) - e.c;
+              // An arc of the forest is tight: what it shows is rounding, no pivot takes it away.
+              if (value <= bar || f.linked(e.i, n1 + e.j)) continue;
+              list[keep++] = e;
+              if (value > most) { most = value; best = e; }
+            }
+            listed += (std::int64_t)(end - start);
+            if (best.i >= 0) f.pivot(best.i, n1 + best.j, best.c);
+          }
+          list.resize(keep);
+        }
+        if (look >= watching) break;
+        ++looks;
+        for (const Candidate& e : watch)
+          if (f.pot(e.i) + f.pot(n1 + e.j) - e.c > bar && !f.linked(e.i, n1 + e.j)) list.push_back(e);
+        listed += (std::int64_t)watch.size();
+        if (list.empty()) break;
+      }
+      if (f.pivots == pivoted) return top;  // the arcs listed were all of the forest
+    }
+  };
+  // Sixteen units of rounding of the largest potential under the lowest bar of the pivots, tol / 128.
+  auto settle = [&] {
+    double largest = 0;
+    for (int u = 0; u < n1 + n2; ++u) largest = std::max(largest, std::abs(f.pot(u)));
+    if (largest < INF) tol = std::max(asked, 4e-13 * largest);
+  };
+  int rounds = 0;
+  std::int64_t removed = 0;
+  if (mend) {
+    // The arcs of the forest given enter the pool; the repair cuts those whose flow is negative
+    // and leaves each piece at its own level, some far from where they belong (a pair of nodes
+    // of unequal masses, say). Pivots on these arcs alone bring the pieces back before any arc
+    // is priced: otherwise the odd pieces draw every source and fill the pool with their arcs.
+    for (int u = 0; u < n1 + n2; ++u) {
+      const int v = parent[u];
+      if (v < 0) continue;
+      const int i = u < n1 ? u : v, j = (u < n1 ? v : u) - n1;
+      if (pool.size[i] == cap) continue;
+      const std::size_t slot = (std::size_t)i * cap + pool.size[i]++;
+      pool.j[slot] = j;
+      pool.c[slot] = cost(i, j);
+    }
+    for (int i = 0; i < n1; ++i) arcs_in_pool += pool.size[i];
+    f.repair(cost, rounds, removed);
+    settle();
+    const double depth = 1e-6;
+    double top = sweep(tol), first = top;
+    for (int k = 0; k < 400 && top > std::max(tol, depth * first); ++k) {
+      top = phase(std::max(tol / 2, theta * top));
+      top = sweep(tol);
+    }
+  }
+  const double t_setup = now() - began;
+  int passes = 0, extra = 0;
+  bool done = false;
+  for (;;) {
+    ++passes;
+    double t0 = now();
+    f.refresh(cost);
+    settle();
+    for (int u = 0; u < n1 + n2; ++u) absolute[u] = f.pot(u);
+    const double* g = absolute.data() + n1;
+    if (!dense) {
+      double largest = 0;
+      if (tilting > 0)
+        for (int u = 0; u < n1 + n2; ++u) largest = std::max(largest, std::abs(absolute[u]));
+      boxes.load(g, p == 2 ? tilting : 0, largest, reach);
+    }
+    double t1 = now();
+    t_refresh += t1 - t0;
+    double sum = 0;
+    int violated = 0;
+    worst = -INF;
+    for (Wide& w : wide) w.clear();
+    wide_rows = wide_arcs = 0;
+    // The stars share the room: each keeps its arcs nearest to zero.
+    std::int64_t stars = 0;
+    if (tailing) {
+      DEBLAIS_OMP(parallel for schedule(static) reduction(+ : stars))
+      for (int i = 0; i < n1; ++i) {
+        int degree = f.nd[i].parent >= 0;
+        for (int k = f.nd[i].first; k >= 0 && degree < hub; k = f.nd[k].next) ++degree;
+        isStar[i] = degree >= hub;
+        stars += isStar[i];
+      }
+    }
+    const double wide_room = 1.0;
+    const std::int64_t wide_most = std::max<std::int64_t>(1 << 20, (std::int64_t)(wide_room * n1 * cap));
+    const int wide_each = (int)std::min<std::int64_t>(wide_width, wide_most / std::max<std::int64_t>(1, stars));
+    DEBLAIS_OMP(parallel reduction(max : worst) reduction(+ : sum, violated, priced, wide_rows, wide_arcs))
+    {
+      std::vector<double> v(dense ? n2 : 0), found_v(per_row), wide_v(tailing ? wide_width : 0);
+      std::vector<int> found_j(per_row), wide_j(tailing ? wide_width : 0);
+      Wide& mine = wide[omp_get_thread_num()];
+      std::vector<std::pair<double, int>> order_w;
+      std::vector<std::pair<double, int>> stack;
+      DEBLAIS_OMP(for schedule(dynamic, 32))
+      for (int r = 0; r < n1; ++r) {
+        const int i = rows[r];
+        const double fi = absolute[i];
+        Best best(per_row, found_v.data(), found_j.data(), -margin);
+        if (dense) {
+          cost.violations(i, fi, g, v.data());
+          for (int j = 0; j < n2; ++j)
+            if (v[j] > best.floor) best.offer(v[j], j);
+          priced += n2;
+        } else {
+          search(boxes, x + (std::size_t)i * dim, fi, p, best, stack, priced);
+        }
+        worst = std::max(worst, best.top);
+        if (best.top > tol) { sum += best.top; ++violated; }
+        // Feed the pool: a full row gives up its arc of least reduced cost.
+        int* pj = pool.j.data() + (std::size_t)i * cap;
+        double* pc = pool.c.data() + (std::size_t)i * cap;
+        int& size = pool.size[i];
+        for (int k = 0; k < best.filled; ++k) {
+          const int j = found_j[k];
+          const double value = found_v[k];
+          bool present = false;
+          for (int q = 0; q < size; ++q) present |= pj[q] == j;
+          if (present) continue;
+          int slot = size;
+          if (size == cap) {
+            double least = value;
+            slot = -1;
+            for (int q = 0; q < size; ++q) {
+              const double w = fi + g[pj[q]] - pc[q];
+              if (w < least) { least = w; slot = q; }
+            }
+            if (slot < 0) continue;
+          } else {
+            ++size;
+          }
+          pj[slot] = j;
+          pc[slot] = cost(i, j);
+        }
+        if (tailing && isStar[i]) {
+          Best every(wide_width, wide_v.data(), wide_j.data(), -std::max(margin, wide_margin));
+          every.all = true;
+          search(boxes, x + (std::size_t)i * dim, fi, p, every, stack, priced);
+          int kept = every.filled;
+          if (kept > wide_each) {
+            order_w.resize(kept);
+            for (int k = 0; k < kept; ++k) order_w[k] = {wide_v[k], wide_j[k]};
+            std::nth_element(order_w.begin(), order_w.begin() + wide_each, order_w.end(), [](const std::pair<double, int>& a, const std::pair<double, int>& b) { return a.first > b.first; });
+            kept = wide_each;
+            for (int k = 0; k < kept; ++k) wide_j[k] = order_w[k].second;
+          }
+          mine.row.push_back(i);
+          mine.first.push_back(mine.j.size());
+          for (int k = 0; k < kept; ++k) {
+            const int j = wide_j[k];
+            bool present = false;
+            for (int q = 0; q < size; ++q) present |= pj[q] == j;
+            if (present) continue;
+            mine.j.push_back(j);
+            mine.c.push_back(cost(i, j));
+            ++wide_arcs;
+          }
+          ++wide_rows;
+        }
+      }
+    }
+    const int tail_share = 16;
+    tailing = widening > 0 && !dense && (std::int64_t)violated * tail_share < n1;
+    margin = slack * sum / std::max(1, violated);
+    wide_margin = worst * widening;
+    arcs_in_pool = 0;
+    for (int i = 0; i < n1; ++i) arcs_in_pool += pool.size[i];
+    t0 = now();
+    t_full += t0 - t1;
+    // Under the tolerance, the arcs still violated beyond the rounding are few: they are
+    // removed too (the bound of the certificate is the worst of them times the whole mass),
+    // in two more passes at most.
+    const double rounding = tol / 64;
+    if (worst <= rounding || (worst <= tol && ++extra > 2)) { done = true; break; }
+    if (passes > max_passes) break;
+    // The bar follows the mean violation of the rows, not the worst one: a few far outliers
+    // (small trees left at odd levels by the repair) would otherwise cost one pass per notch.
+    const double lift = 1.0;
+    const double bar = worst <= tol ? rounding / 2 : std::max(tol / 2, theta * std::min(worst, lift * sum / std::max(1, violated)));
+    phase(bar);  // what the pool misses, the next pass finds
+    t_pool += now() - t0;
+  }
+  // The potentials returned are those of the last pass: the ones that were priced.
+  std::int64_t arcs = 0;
+  int largest = 0;
+  for (int i = 0; i < n1; ++i) arcs += pool.size[i];
+  for (int u = 0; u < n1 + n2; ++u) {
+    parent[u] = f.nd[u].parent;
+    pot[u] = absolute[u];
+    if (f.nd[u].parent < 0) largest = std::max(largest, f.nd[u].cnt);
+  }
+  report.violation = worst; report.passes = passes; report.largest = largest; report.rounds = rounds;
+  report.pivots = f.pivots; report.cycles = f.cycles; report.events = f.events; report.steps = f.steps;
+  report.work = f.work; report.pushes = f.pushes; report.pops = f.pops; report.scans = f.scans;
+  report.builds = f.builds; report.pool = arcs; report.cut = removed; report.sweeps = sweeps;
+  report.priced = priced; report.scanned = scanned; report.listed = listed;
+  report.seconds_setup = t_setup; report.seconds_pass = t_full; report.seconds_pool = t_pool;
+  report.seconds_refresh = t_refresh; report.seconds_sweep = t_sweep;
+  return done ? passes : -passes;
+}
+
+// The same, the points of two clouds being first put in the order of their
+// boxes: neighbours in space, hence in the trees, are then neighbours in memory.
+inline int solve(int n1, int n2, int kind, const double* m, const double* c, const double* dense, const double* x,
+                 const double* y, int dim, double p, int* parent, double* pot, int per_row, int cap, int block,
+                 double slack, double theta, double fade, double tol, int max_passes, int mend, Report& report) {
+  const double began = now();
+  if (dense)
+    return solveOrdered(n1, n2, kind, m, c, dense, x, y, dim, p, parent, pot, per_row, cap, block, slack, theta,
+                        fade, tol, max_passes, mend, report);
+  const int n = n1 + n2;
+  std::vector<int> from(n), to(n);  // from[new] = old, to[old] = new
+  Boxes targets;
+  {
+    Boxes sources;
+    sources.number(n1, dim);
+    targets.number(n2, dim);
+    DEBLAIS_OMP(parallel)
+    DEBLAIS_OMP(single)
+    {
+      DEBLAIS_OMP(task)
+      sources.halve(x, 0);
+      targets.halve(y, 0);
+    }
+    targets.settle(y);
+    DEBLAIS_OMP(parallel for schedule(static))
+    for (int k = 0; k < n; ++k) from[k] = k < n1 ? sources.perm[k] : n1 + targets.perm[k - n1];
+    // the boxes of the targets go to the solver, over the targets in their new order
+    for (int k = 0; k < n2; ++k) targets.perm[k] = k;
+  }
+  DEBLAIS_OMP(parallel for schedule(static))
+  for (int k = 0; k < n; ++k) to[from[k]] = k;
+  std::vector<double> m2(n), c2(n), pot2(n), x2((std::size_t)n1 * dim), y2((std::size_t)n2 * dim);
+  std::vector<int> parent2(n);
+  DEBLAIS_OMP(parallel for schedule(static))
+  for (int k = 0; k < n; ++k) {
+    const int u = from[k];
+    m2[k] = m[u]; c2[k] = c[u]; pot2[k] = pot[u];
+    parent2[k] = parent[u] < 0 ? -1 : to[parent[u]];
+    const double* point = u < n1 ? x + (std::size_t)u * dim : y + (std::size_t)(u - n1) * dim;
+    double* slot = k < n1 ? x2.data() + (std::size_t)k * dim : y2.data() + (std::size_t)(k - n1) * dim;
+    for (int d = 0; d < dim; ++d) slot[d] = point[d];
+  }
+  const double t_order = now() - began;
+  const int passes = solveOrdered(n1, n2, kind, m2.data(), c2.data(), nullptr, x2.data(), y2.data(), dim, p,
+                                  parent2.data(), pot2.data(), per_row, cap, block, slack, theta, fade, tol,
+                                  max_passes, mend, report, &targets);
+  report.seconds_setup += t_order;
+  DEBLAIS_OMP(parallel for schedule(static))
+  for (int k = 0; k < n; ++k) {
+    const int u = from[k];
+    pot[u] = pot2[k];
+    parent[u] = parent2[k] < 0 ? -1 : from[parent2[k]];
+  }
+  return passes;
+}
+
+// Sums over the subtrees of a forest given by its parents (-1 at a root): s and t hold one
+// value per node on entry, the sum over its subtree on return; root[u] is the root above u.
+// For the certificate: reads the parents alone. Returns 0, or -1 when the parents hold a cycle.
+inline int treeSums(int n, const int* parent, double* s, double* t, int* root) {
+  std::vector<int> start(n + 1, 0), kids(n), order;
+  for (int u = 0; u < n; ++u)
+    if (parent[u] >= 0) ++start[parent[u] + 1];
+  for (int u = 0; u < n; ++u) start[u + 1] += start[u];
+  std::vector<int> fill(start.begin(), start.end() - 1);
+  order.reserve(n);
+  for (int u = 0; u < n; ++u) {
+    if (parent[u] >= 0) kids[fill[parent[u]]++] = u;
+    else { root[u] = u; order.push_back(u); }
+  }
+  for (std::size_t q = 0; q < order.size(); ++q) {
+    const int u = order[q];
+    for (int k = start[u]; k < start[u + 1]; ++k) { root[kids[k]] = root[u]; order.push_back(kids[k]); }
+  }
+  if ((int)order.size() != n) return -1;
+  for (int q = n - 1; q >= 0; --q) {
+    const int u = order[q], p = parent[u];
+    if (p >= 0) { s[p] += s[u]; t[p] += t[u]; }
+  }
+  return 0;
+}
+
+// Parents of a forest spanning the arcs (u[k], v[k]) between n nodes. An arc
+// that closes a cycle is left out.
+inline void forestOf(int n, int arcs, const int* u, const int* v, int* parent) {
+  std::vector<int> start(n + 1, 0), to(2 * (std::size_t)arcs), queue;
+  for (int k = 0; k < arcs; ++k) { ++start[u[k] + 1]; ++start[v[k] + 1]; }
+  for (int i = 0; i < n; ++i) start[i + 1] += start[i];
+  std::vector<int> fill(start.begin(), start.end() - 1);
+  for (int k = 0; k < arcs; ++k) { to[fill[u[k]]++] = v[k]; to[fill[v[k]]++] = u[k]; }
+  std::vector<char> seen(n, 0);
+  for (int r = 0; r < n; ++r) {
+    if (seen[r]) continue;
+    seen[r] = 1;
+    parent[r] = -1;
+    queue.assign(1, r);
+    for (std::size_t q = 0; q < queue.size(); ++q) {
+      const int w = queue[q];
+      for (int k = start[w]; k < start[w + 1]; ++k)
+        if (!seen[to[k]]) { seen[to[k]] = 1; parent[to[k]] = w; queue.push_back(to[k]); }
+    }
+  }
+}
+
+// Largest f_i + g_j - C_ij over all the arcs, by plain loops of its own: the
+// check of the certificate shares no code with the solver.
+inline double violation(int n1, int n2, const double* dense, const double* x, const double* y, int dim, double p,
+                        const double* pot) {
+  double worst = -INF;
+  DEBLAIS_OMP(parallel for schedule(static) reduction(max : worst))
+  for (int i = 0; i < n1; ++i) {
+    double mine = -INF;
+    for (int j = 0; j < n2; ++j) {
+      double cij;
+      if (dense) {
+        cij = dense[(std::size_t)i * n2 + j];
+      } else {
+        double d2 = 0;
+        for (int k = 0; k < dim; ++k) {
+          const double d = x[(std::size_t)i * dim + k] - y[(std::size_t)j * dim + k];
+          d2 += d * d;
+        }
+        cij = power(d2, p);
+      }
+      mine = std::max(mine, pot[i] + pot[n1 + j] - cij);
+    }
+    worst = std::max(worst, mine);
+  }
+  return worst;
+}
+
+
+// The same number for two clouds, without reading all the arcs. Written apart from the
+// pricing of the solver, and sharing nothing with it, so that a fault of one is not in the other.
+//
+// Boxes over the targets, each with the largest potential inside. For a source x of potential f,
+// no arc into a box is above f + top - (distance from x to the box)^p; the distance is shortened
+// by one part in 1e9, far more than its rounding, and sums and differences of floating numbers
+// keep the order: a box whose bound is not above the largest value found holds nothing larger.
+// The arcs of the boxes left are priced with the very expression of `violation`.
+//
+// With a step d (see `flattest`: any d will do, the identity does not depend on it) a box knows
+// its largest g + 2 d.y, and is reached from x - d with f - 2 d.x + |d|^2, to which is added a
+// thousand times the rounding of all these numbers. Only the bounds are shifted: the values
+// found are those of the arcs themselves, in the frame of the problem.
+namespace verify {
+
+struct Tree {
+  int dim = 0;
+  double p = 2;
+  std::vector<int> index;                // targets, box after box
+  std::vector<double> point, g;          // their coordinates and potentials, in that order
+  std::vector<double> lo, hi, top;       // of each box
+  std::vector<int> left, right, begin, end;
+  double tilt[3] = {0, 0, 0};            // the step d
+
+  int build(int a, int b) {
+    const int id = (int)top.size();
+    top.push_back(-INF);
+    left.push_back(-1); right.push_back(-1); begin.push_back(a); end.push_back(b);
+    lo.resize(lo.size() + dim, INF);
+    hi.resize(hi.size() + dim, -INF);
+    for (int t = a; t < b; ++t) {
+      double along = 0;
+      for (int k = 0; k < dim && k < 3; ++k) along += tilt[k] * point[(std::size_t)t * dim + k];
+      top[id] = std::max(top[id], g[t] + 2 * along);
+      for (int k = 0; k < dim; ++k) {
+        const double v = point[(std::size_t)t * dim + k];
+        lo[(std::size_t)id * dim + k] = std::min(lo[(std::size_t)id * dim + k], v);
+        hi[(std::size_t)id * dim + k] = std::max(hi[(std::size_t)id * dim + k], v);
+      }
+    }
+    if (b - a <= 16) return id;
+    int wide = 0;
+    for (int k = 1; k < dim; ++k)
+      if (hi[(std::size_t)id * dim + k] - lo[(std::size_t)id * dim + k] >
+          hi[(std::size_t)id * dim + wide] - lo[(std::size_t)id * dim + wide])
+        wide = k;
+    // the slots a..b hold whole records (index, point, g): sort the slots through a list of them
+    std::vector<int> slot(b - a);
+    for (int t = a; t < b; ++t) slot[t - a] = t;
+    const int half = (b - a) / 2;
+    std::nth_element(slot.begin(), slot.begin() + half, slot.end(), [&](int u, int v) {
+      return point[(std::size_t)u * dim + wide] < point[(std::size_t)v * dim + wide];
+    });
+    std::vector<int> index2(b - a);
+    std::vector<double> g2(b - a), point2((std::size_t)(b - a) * dim);
+    for (int t = 0; t < b - a; ++t) {
+      index2[t] = index[slot[t]];
+      g2[t] = g[slot[t]];
+      for (int k = 0; k < dim; ++k) point2[(std::size_t)t * dim + k] = point[(std::size_t)slot[t] * dim + k];
+    }
+    std::copy(index2.begin(), index2.end(), index.begin() + a);
+    std::copy(g2.begin(), g2.end(), g.begin() + a);
+    std::copy(point2.begin(), point2.end(), point.begin() + (std::size_t)a * dim);
+    const int l = build(a, a + half);
+    const int r = build(a + half, b);
+    left[id] = l; right[id] = r;
+    return id;
+  }
+
+  double bound(int id, const double* x, double f) const {
+    double d2 = 0;
+    for (int k = 0; k < dim; ++k) {
+      const double under = lo[(std::size_t)id * dim + k] - x[k], over = x[k] - hi[(std::size_t)id * dim + k];
+      const double d = std::max(0.0, std::max(under, over));
+      d2 += d * d;
+    }
+    const double least = power(d2, p) * (1 - 1e-9);
+    return f + top[id] - least;
+  }
+
+  void visit(int id, double mine, const double* x, double f, const double* xb, double fb, double& best,
+             std::int64_t& priced) const {
+    if (!(mine > best)) return;
+    if (left[id] < 0) {
+      for (int t = begin[id]; t < end[id]; ++t) {
+        double d2 = 0;
+        for (int k = 0; k < dim; ++k) {
+          const double d = x[k] - point[(std::size_t)t * dim + k];
+          d2 += d * d;
+        }
+        const double cij = power(d2, p);
+        best = std::max(best, f + g[t] - cij);
+      }
+      priced += end[id] - begin[id];
+      return;
+    }
+    const double a = bound(left[id], xb, fb), b = bound(right[id], xb, fb);
+    if (a >= b) {
+      visit(left[id], a, x, f, xb, fb, best, priced);
+      visit(right[id], b, x, f, xb, fb, best, priced);
+    } else {
+      visit(right[id], b, x, f, xb, fb, best, priced);
+      visit(left[id], a, x, f, xb, fb, best, priced);
+    }
+  }
+};
+
+}  // namespace verify
+
+// out[i] = min_j |x_i - Y_j|^p - G_j: the potential that the points Y, with potentials G, leave
+// to x_i. `arg`, if given, receives the j of the least value. For p = 2 the boxes are tilted (the
+// bound of a box follows the slope of G); for another power they are not, the tilt belongs to
+// the squared distance.
+inline void transform(int n, const double* x, int count, const double* Y, const double* G, int dim, double p, double* out,
+                      int* arg = nullptr) {
+  if (count == 0) { for (int i = 0; i < n; ++i) { out[i] = INF; if (arg) arg[i] = -1; } return; }
+  Boxes boxes;
+  boxes.build(Y, count, dim);
+  double largest = 0, reach = 0;
+  for (int j = 0; j < count; ++j) largest = std::max(largest, std::abs(G[j]));
+  for (std::size_t t = 0; t < (std::size_t)n * dim; ++t) reach = std::max(reach, std::abs(x[t]));
+  for (std::size_t t = 0; t < (std::size_t)count * dim; ++t) reach = std::max(reach, std::abs(Y[t]));
+  boxes.load(G, p == 2 ? 2 : 0, largest, reach);
+  DEBLAIS_OMP(parallel)
+  {
+    std::vector<std::pair<double, int>> stack;
+    std::int64_t priced = 0;
+    DEBLAIS_OMP(for schedule(dynamic, 256))
+    for (int i = 0; i < n; ++i) {
+      double value = -INF;
+      int j = -1;
+      Best best(1, &value, &j, -INF);
+      search(boxes, x + (std::size_t)i * dim, 0.0, p, best, stack, priced);
+      out[i] = -best.top;
+      if (arg) arg[i] = j;
+    }
+  }
+}
+
+inline double violationTree(int n1, int n2, const double* x, const double* y, int dim, double p, const double* pot,
+                            double* priced = nullptr) {
+  verify::Tree tree;
+  tree.dim = dim; tree.p = p;
+  tree.index.resize(n2);
+  tree.g.assign(pot + n1, pot + n1 + n2);
+  tree.point.assign(y, y + (std::size_t)n2 * dim);
+  for (int j = 0; j < n2; ++j) tree.index[j] = j;
+  double lifted = 0;
+  if (p == 2 && dim <= 3 && n2 > 0) {
+    flattest(y, pot + n1, n2, dim, tree.tilt);
+    double d2 = 0, largest = 0, reach = 0;
+    for (int k = 0; k < dim; ++k) d2 += tree.tilt[k] * tree.tilt[k];
+    if (d2 > 0) {
+      for (int u = 0; u < n1 + n2; ++u) largest = std::max(largest, std::abs(pot[u]));
+      for (std::size_t t = 0; t < (std::size_t)n1 * dim; ++t) reach = std::max(reach, std::abs(x[t]));
+      for (std::size_t t = 0; t < (std::size_t)n2 * dim; ++t) reach = std::max(reach, std::abs(y[t]));
+      lifted = d2 + 1e-13 * (2 * largest + d2 + 8 * dim * std::sqrt(d2) * reach + 4 * dim * reach * reach);
+      if (!(lifted < INF)) { lifted = 0; for (int k = 0; k < 3; ++k) tree.tilt[k] = 0; }
+    }
+  }
+  if (n2 > 0) tree.build(0, n2);
+  std::atomic<double> shared(-INF);
+  std::int64_t count = 0;
+  bool bad = false;
+  DEBLAIS_OMP(parallel reduction(+ : count) reduction(|| : bad))
+  {
+    double best = -INF;
+    std::vector<double> xb(dim);
+    DEBLAIS_OMP(for schedule(dynamic, 256))
+    for (int i = 0; i < n1; ++i) {
+      if (n2 == 0) continue;
+      const double seen = shared.load(std::memory_order_relaxed);
+      if (seen > best) best = seen;
+      const double f = pot[i];
+      const double* xi = x + (std::size_t)i * dim;
+      double fb = f + lifted;
+      for (int k = 0; k < dim; ++k) {
+        const double d = k < 3 ? tree.tilt[k] : 0;
+        xb[k] = xi[k] - d;
+        fb -= 2 * d * xi[k];
+      }
+      const double mine = tree.bound(0, xb.data(), fb);
+      if (!(mine == mine) || !(f == f)) bad = true;  // a number that is not one: nothing can be said
+      tree.visit(0, mine, xi, f, xb.data(), fb, best, count);
+      double old = shared.load(std::memory_order_relaxed);
+      while (best > old && !shared.compare_exchange_weak(old, best, std::memory_order_relaxed)) {}
+    }
+  }
+  if (priced) *priced = (double)count;
+  return bad ? std::numeric_limits<double>::quiet_NaN() : shared.load();
+}
+
+}  // namespace deblais::detail::forest
+
+#endif

@@ -5,6 +5,7 @@
 #define DEBLAIS_MATRIX_HPP
 
 #include <deque>
+#include <numeric>
 
 #include "detail/forest_marginals.hpp"
 #include "detail/input.hpp"
@@ -43,6 +44,10 @@ namespace deblais {
     /// Unbalanced transport: penalty of the total variation of both marginals. The plan minimizes
     /// <C,P> + unbalanced * (|P1 - a|_1 + |P^T1 - b|_1). Needs nonnegative costs; excludes transported_mass.
     std::optional<double> unbalanced;
+    /// Penalty of the targets when it is not the one of the sources, which unbalanced then is:
+    /// <C,P> + unbalanced * |P1 - a|_1 + unbalanced_target * |P^T1 - b|_1. Either one may be
+    /// infinite: that side keeps its masses. The side that pays less may hold more than its masses.
+    std::optional<double> unbalanced_target;
   };
 
   namespace detail {
@@ -64,6 +69,9 @@ namespace deblais {
       std::function<void(const std::vector<double>&, const std::vector<double>&, double,
                          MatrixStart&, Stats&)> initialize;
       const std::atomic<bool>* stop = nullptr;
+      // With a price, when set: the mass that the plan leaves on each
+      // source, then the mass that each target lacks.
+      std::vector<double>* left = nullptr;
     };
 
     inline void checkMatrixShape(int rows, int cols) {
@@ -189,6 +197,99 @@ namespace deblais {
         }
       }
     };
+
+    // The sum of two numbers, rounded down or up.
+    inline double directedSum(double a, double b, bool up) {
+      const double s = a + b, part = s - a;
+      const double error = (a - (s - part)) + (b - part);
+      const double inf = std::numeric_limits<double>::infinity();
+      if (up) return error > 0 ? std::nextafter(s, inf) : s;
+      return error < 0 ? std::nextafter(s, -inf) : s;
+    }
+
+    // A cost minus an offset, rounded down: potentials that are valid for
+    // the lowered costs are valid, with the offsets back, for the given ones.
+    inline double loweredCost(double cost, double offset) { return directedSum(cost, -offset, false); }
+
+    // Costs minus an offset of each row, or of each column: the costs of a
+    // total variation with a penalty per side, see SidedPenalty.
+    template <class Cost>
+    struct OffsetCost {
+      const Cost& original;
+      const double* row;     // one of the two is null
+      const double* column;
+      double maxCost() const { return original.maxCost(); }
+      double offset(int i, int j) const { return row ? row[i] : column[j]; }
+      double cost(int i, int j) const { return loweredCost(original.cost(i, j), offset(i, j)); }
+      const double* rowCostsRange(int i, int j, int end, double* out) const {
+        const double* values = original.rowCostsRange(i, j, end, out);
+        for (int h = j; h < end; ++h) out[h - j] = loweredCost(values[h - j], offset(i, h));
+        return out;
+      }
+    };
+
+    template <class Cost, class Visit>
+    void matrixRow(const OffsetCost<Cost>& cost, int cols, int i, const Visit& visit) {
+      matrixRow(cost.original, cols, i, [&](int j, double value) { visit(j, loweredCost(value, cost.offset(i, j))); });
+    }
+
+    // The scan of the given costs, which keeps its pruning: an offset of the
+    // columns moves g, an offset of a row moves its limit.
+    template <class Cost>
+    struct MatrixScan<OffsetCost<Cost>> {
+      static constexpr bool pruning = MatrixScan<Cost>::pruning;
+      const OffsetCost<Cost>& cost;
+      std::vector<double> moved;  // g plus the offsets of the columns, rounded up
+      MatrixScan<Cost> inner;
+      double slack;  // more than the rounding of a lowered cost
+      static std::vector<double> move(const OffsetCost<Cost>& c, int count, const double* g) {
+        std::vector<double> sum;
+        if (!c.column) return sum;
+        sum.resize(count);
+        for (int j = 0; j < count; ++j) sum[j] = directedSum(g ? g[j] : 0., c.column[j], true);
+        return sum;
+      }
+      MatrixScan(const OffsetCost<Cost>& c, int count, const double* g)
+          : cost(c), moved(move(c, count, g)), inner(c.original, count, moved.empty() ? g : moved.data()),
+            slack(4 * std::numeric_limits<double>::epsilon() * c.maxCost()) {}
+      template <class Limit, class Visit>
+      void row(int i, const Limit& limit, const Visit& visit) const {
+        // A column that the inner scan skips has c - g - offsets > limit + slack,
+        // and its lowered cost is within the slack of c - offset.
+        const auto wider = [&] {
+          const long double value = (long double)limit() + (cost.row ? cost.row[i] : 0.);
+          return value + slack + 4 * std::numeric_limits<double>::epsilon() * std::abs(value);
+        };
+        inner.row(i, wider, [&](int j, double price) { visit(j, loweredCost(price, cost.offset(i, j))); });
+      }
+    };
+
+    // Prices the real arcs of costs with offsets by the pricer of the given
+    // costs: an offset moves the potential of its row or of its column.
+    inline Pricer offsetPricer(Pricer real, int rows, int cols, const double* row, const double* column) {
+      double most = 0;
+      for (int k = 0; k < (row ? rows : cols); ++k) most = std::max(most, std::abs((row ? row : column)[k]));
+      return [=](const PricingInput& in, std::vector<Candidate>& out) {
+        PricingInput moved = in;
+        std::vector<double> u, v0, v1;
+        if (row) {
+          u.resize(rows);
+          for (int i = 0; i < rows; ++i) u[i] = in.u[i] - row[i];
+          moved.u = u.data();
+        } else {
+          v0.resize(cols);
+          v1.resize(cols);
+          for (int j = 0; j < cols; ++j) {
+            v0[j] = in.v0[j] + column[j];
+            v1[j] = in.v1[j] + column[j];
+          }
+          moved.v0 = v0.data();
+          moved.v1 = v1.data();
+        }
+        moved.max_abs = in.max_abs + most;
+        real(moved, out);
+      };
+    }
 
     inline double matrixRoundUp(long double value) {
       double rounded = (double)value;
@@ -1484,8 +1585,12 @@ namespace deblais {
 
         std::size_t kept = 0;
         Sum shipped;
+        std::vector<double>* left = priced && strategy ? strategy->left : nullptr;
+        if (left) left->assign((std::size_t)rows + cols, 0.);
         for (std::size_t k = 0; k < plan.size(); ++k) {
           if (plan.source[k] == rows && plan.target[k] == cols) found = plan.mass[k];
+          else if (left && plan.source[k] == rows) (*left)[rows + plan.target[k]] += plan.mass[k];
+          else if (left && plan.target[k] == cols) (*left)[plan.source[k]] += plan.mass[k];
           if (plan.source[k] == rows || plan.target[k] == cols) continue;
           shipped.add(plan.mass[k]);
           plan.source[kept] = plan.source[k];
@@ -1568,21 +1673,171 @@ namespace deblais {
     }
 
     template <class Cost>
+    Plan partialMatrixSums(int rows, int cols, const Cost& cost, const double* a, const double* b,
+                           const MatrixOptions& options, const PartialStrategy* strategy) {
+      if constexpr (narrow_matrix_sums) {
+        try { return partialMatrixPlan(rows, cols, cost, a, b, options, MatrixSum{}, strategy); }
+        catch (const MatrixExponentRange&) {
+          return partialMatrixPlan(rows, cols, cost, a, b, options, DyadicMatrixSum{}, strategy);
+        }
+      } else return partialMatrixPlan(rows, cols, cost, a, b, options, MatrixSum{}, strategy);
+    }
+
+    // The total variation with a penalty per side,
+    //
+    //   min <C,P> + low |P1 - a|_1 + high |P^T1 - b|_1,   low < high,   C >= 0,
+    //
+    // written for dearer targets: the other case is its transpose. No
+    // target receives more than its mass: taking a unit back saves
+    // C + high - low >= 0. A source ships more than its mass when that
+    // pays: a unit that target j lacks costs high, or d_j + low once
+    // created on its nearest source, at the cost d_j = min_i C_ij. Created
+    // mass has no capacity, so it needs no arc of its own: target j lacks
+    // a unit at the price min(high, d_j + low) = low + delta_j, with
+    // delta_j = min(d_j, high - low). This is the problem of the single
+    // penalty low on the costs C_ij - delta_j >= 0, up to the constant
+    // sum_j delta_j b_j. Its plan is completed by what each target with
+    // d_j < high - low still lacks, from its nearest source. Its potentials
+    // (f, g + delta) are those of the given costs: f_i + g_j + delta_j <= C_ij,
+    // |f| <= low, |g + delta| <= high. An infinite high fixes the targets.
+    struct SidedPenalty {
+      bool columns = true;  // the targets pay more: the offsets are theirs
+      double low = 0, gap = 0;  // the smaller penalty, and what the larger one adds: it may be infinite
+      std::vector<double> nearest;  // least cost of each point of the dearer side
+      std::vector<int> who;         // the point that gives it
+      std::vector<double> offset;   // min(nearest, gap)
+    };
+
+    inline bool sidedPenalties(const std::optional<double>& sources, const std::optional<double>& targets) {
+      return sources && targets && !(*sources == *targets);
+    }
+
+    inline SidedPenalty sidedPenalty(double sources, double targets) {
+      if (!(sources >= 0 && targets >= 0) || !std::isfinite(2 * std::min(sources, targets)))
+        throw std::invalid_argument("deblais: the unbalanced penalties must be nonnegative, and one of them finite");
+      SidedPenalty sided;
+      sided.columns = sources < targets;
+      sided.low = std::min(sources, targets);
+      sided.gap = std::max(sources, targets) - sided.low;
+      return sided;
+    }
+
+    // The offsets, from the nearest costs. masses: those of the dearer side, null when uniform.
+    inline void sidedOffsets(SidedPenalty& sided, const double* masses) {
+      const std::size_t count = sided.nearest.size();
+      sided.offset.resize(count);
+      for (std::size_t k = 0; k < count; ++k) {
+        if (sided.nearest[k] < 0) throw std::invalid_argument("deblais: unbalanced transport needs nonnegative costs");
+        double value = std::min(sided.nearest[k], sided.gap);
+        if (!std::isfinite(value)) {
+          // No route reaches this point, whose side is fixed.
+          if (!masses || masses[k] != 0)
+            throw std::invalid_argument("deblais: a side with an infinite penalty needs a route to each of its masses");
+          value = 0;
+        }
+        sided.offset[k] = value;
+      }
+    }
+
+    // Completes the plan of the lowered costs: the created mass, the cost
+    // and the potentials of the given costs. left: see PartialStrategy.
+    inline void completeSided(Plan& plan, const SidedPenalty& sided, const std::vector<double>& left, int rows, int cols) {
+      const int count = sided.columns ? cols : rows;
+      const std::size_t first = sided.columns ? rows : 0;
+      std::vector<long double> held(count, 0.L);
+      const auto& side = sided.columns ? plan.target : plan.source;
+      for (std::size_t k = 0; k < plan.size(); ++k) held[side[k]] += plan.mass[k];
+      long double constant = 0, created = 0;
+      for (int k = 0; k < count; ++k) {
+        const double rest = left.empty() ? 0 : left[first + k];
+        constant += (held[k] + rest) * sided.offset[k];
+        if (!(rest > 0) || !(sided.nearest[k] < sided.gap)) continue;
+        plan.source.push_back(sided.columns ? sided.who[k] : k);
+        plan.target.push_back(sided.columns ? k : sided.who[k]);
+        plan.mass.push_back(rest);
+        created += rest;
+      }
+      plan.cost = (double)(plan.cost + constant);
+      if (!std::isfinite(plan.cost)) throw std::overflow_error("deblais: matrix objective exceeds the numeric range");
+      if (plan.transported_mass) plan.transported_mass = (double)(*plan.transported_mass + created);
+      // A created unit may follow an arc of the plan.
+      std::vector<std::size_t> order(plan.size());
+      std::iota(order.begin(), order.end(), (std::size_t)0);
+      std::sort(order.begin(), order.end(), [&](std::size_t x, std::size_t y) {
+        return plan.source[x] != plan.source[y] ? plan.source[x] < plan.source[y] : plan.target[x] < plan.target[y];
+      });
+      auto sources = plan.source, targets = plan.target;
+      auto masses = plan.mass;
+      std::size_t kept = 0;
+      for (const std::size_t k : order) {
+        if (kept && plan.source[kept - 1] == sources[k] && plan.target[kept - 1] == targets[k]) {
+          plan.mass[kept - 1] += masses[k];
+          continue;
+        }
+        plan.source[kept] = sources[k];
+        plan.target[kept] = targets[k];
+        plan.mass[kept++] = masses[k];
+      }
+      plan.source.resize(kept);
+      plan.target.resize(kept);
+      plan.mass.resize(kept);
+      auto& dearer = sided.columns ? plan.potential_target : plan.potential_source;
+      for (std::size_t k = 0; k < dearer.size() && k < (std::size_t)count; ++k)
+        dearer[k] = directedSum(dearer[k], sided.offset[k], false);
+    }
+
+    template <class Cost>
+    Plan sidedMatrixPlan(int rows, int cols, const Cost& cost, const double* a, const double* b,
+                         const MatrixOptions& options, const PartialStrategy* strategy) {
+      SidedPenalty sided = sidedPenalty(*options.unbalanced, *options.unbalanced_target);
+      const double inf = std::numeric_limits<double>::infinity();
+      sided.nearest.assign(sided.columns ? cols : rows, inf);
+      sided.who.assign(sided.nearest.size(), 0);
+      if (sided.columns) {
+        for (int i = 0; i < rows; ++i)
+          matrixRow(cost, cols, i, [&](int j, double value) {
+            if (value < sided.nearest[j]) { sided.nearest[j] = value; sided.who[j] = i; }
+          });
+      } else {
+        DEBLAIS_OMP(parallel for schedule(dynamic, 64) num_threads(passThreads(rows)))
+        for (int i = 0; i < rows; ++i)
+          matrixRow(cost, cols, i, [&](int j, double value) {
+            if (value < sided.nearest[i]) { sided.nearest[i] = value; sided.who[i] = j; }
+          });
+      }
+      sidedOffsets(sided, sided.columns ? b : a);
+      MatrixOptions single = options;
+      single.unbalanced = sided.low;
+      single.unbalanced_target.reset();
+      std::vector<double> left;
+      PartialStrategy completed;
+      if (strategy) completed = *strategy;
+      completed.left = &left;
+      const double* row = sided.columns ? nullptr : sided.offset.data();
+      const double* column = sided.columns ? sided.offset.data() : nullptr;
+      if (completed.pricer) completed.pricer = offsetPricer(completed.pricer, rows, cols, row, column);
+      const OffsetCost<Cost> lowered{cost, row, column};
+      Plan plan = partialMatrixSums(rows, cols, lowered, a, b, single, &completed);
+      completeSided(plan, sided, left, rows, cols);
+      return plan;
+    }
+
+    template <class Cost>
     Plan matrixPlan(int rows, int cols, const Cost& cost, const Pricer& pricer, const double* a, const double* b,
                     const MatrixOptions& options, Clock::time_point start, const PartialStrategy* strategy = nullptr) {
       const ThreadScope scope(options.threads);
+      if (options.unbalanced_target && !options.unbalanced)
+        throw std::invalid_argument("deblais: unbalanced_target needs unbalanced, the penalty of the sources");
       if (options.transported_mass || options.unbalanced) {
         if (options.mass_tolerance < 0 || !std::isfinite(options.mass_tolerance))
           throw std::invalid_argument("deblais: mass_tolerance must be finite and nonnegative");
         if (!(options.mass_sum_epsilon >= 0 && options.mass_sum_epsilon < 1))
           throw std::invalid_argument("deblais: mass_sum_epsilon must be finite and in [0, 1)");
-        Plan partial;
-        if constexpr (narrow_matrix_sums) {
-          try { partial = partialMatrixPlan(rows, cols, cost, a, b, options, MatrixSum{}, strategy); }
-          catch (const MatrixExponentRange&) {
-            partial = partialMatrixPlan(rows, cols, cost, a, b, options, DyadicMatrixSum{}, strategy);
-          }
-        } else partial = partialMatrixPlan(rows, cols, cost, a, b, options, MatrixSum{}, strategy);
+        if (options.unbalanced_target && options.transported_mass)
+          throw std::invalid_argument("deblais: unbalanced transport takes no transported mass");
+        Plan partial = sidedPenalties(options.unbalanced, options.unbalanced_target) ?
+            sidedMatrixPlan(rows, cols, cost, a, b, options, strategy) :
+            partialMatrixSums(rows, cols, cost, a, b, options, strategy);
         if (!options.potentials) {
           partial.potential_source.clear();
           partial.potential_target.clear();
