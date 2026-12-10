@@ -303,8 +303,8 @@ The coarse levels and the cells solve unbalanced problems with the same
 penalty: the penalties of the atoms add up over the cells, so each cell
 chooses its own amount. The last solve, on all the points, certifies the
 plan. `method="auto"` follows the rules of partial transport, as
-`recipe(dim, n, m, unbalanced=True)` reports: the simplex up to 4000 points,
-the decomposition above. The cost matrix is never stored, and atoms without
+`recipe(dim, n, m, unbalanced=True)` reports: the multiscale start on a line
+and below 4000 points, the decomposition above. The cost matrix is never stored, and atoms without
 mass are left out of the solve. The auctions do not apply.
 
 | Points (2D, unit masses) | Balanced | Partial, 80 % | Unbalanced, \(\lambda = 0.002\) | Unbalanced, \(\lambda = 0.05\) |
@@ -484,8 +484,8 @@ that a point ships and \(a_i\) the mass it has. The weight \(\lambda\) is
 still `unbalanced`, one number or [a pair](#one-penalty-per-side).
 
 ```python
-r, a = deblais.penalty_symbols()               # SymPy symbols
-hellinger = 2 * (sympy.sqrt(r) - sympy.sqrt(a)) ** 2
+r, a = deblais.penalty_symbols()               # Symox symbols
+hellinger = 2 * (symox.sqrt(r) - symox.sqrt(a)) ** 2
 
 plan = deblais.solve(x, y, masses_x, masses_y, unbalanced=0.1, penalty=hellinger)
 plan.status  # "optimal"
@@ -501,21 +501,35 @@ The divergence is given in one of three forms:
 - a Python function `f(r, a)` with `penalty_grad`, both compiled by Numba.
 
 A pair `penalty=(D_sources, D_targets)` gives each side its divergence. For
-every \(a > 0\), \(D\) must be convex and differentiable in \(r > 0\),
-with a derivative that increases strictly and becomes positive. A kink or a
-linear piece (the total variation, a function of Huber) is not of this
-kind. A wall is allowed, a mass past which \(D\) has no value and before
-which its slope goes to infinity, as in the
-[entropy of a range](palette-range.md): no marginal passes it. The least
+every \(a > 0\), \(D\) must be convex in \(r\), with a slope
+`penalty_grad` that does not decrease and becomes positive. It need not be
+smooth, nor hold every mass:
+
+- it may have linear pieces, as a function of Huber does past a mass: the
+  masses of a piece share one price, and the plan chooses among them;
+- it may have corners, as the total variation \(|r - a|\) does: give at
+  the corner any slope between those of its two sides;
+- it may have a ceiling, a mass past which \(D\) has no value, reached
+  with a finite slope or with one that goes to infinity, as in the
+  [entropy of a range](palette-range.md): no marginal passes it. The
+  ceiling may be under the mass \(a\) of the point;
+- it may have a floor, a mass above zero under which \(D\) has no value:
+  every point of that side then receives at least that much. Return an
+  infinite value (`HUGE_VAL`) outside the range.
+
+When the ranges of the two sides hold no total mass in common, a floor of
+one side above the ceilings of the other, there is no plan, and `solve`
+says so with an error before computing anything. The least
 of \(D\) need not be at \(r = a\): the
 [queue of a counter](queue-anarchy.md) is least when the counter is empty.
 It may grow like a line, as the
 [expected cost of a shelf](newsvendor-map.md) does: its slope then has a
 limit, which no marginal reaches. A formula that overflows, as
 \(\log(1 + e^{r})\) does far from zero, has no value there: write it in
-a form that has one wherever a marginal may go.
-A divergence that has no value near \(r = 0\), or at \(r = a\), is
-refused with an error. The compilation needs Linux and a C++17 compiler, as
+a form that has one wherever a marginal may go. A value that is not a
+number where a marginal goes is refused with an error.
+
+The compilation needs Linux and a C++17 compiler, as
 [compiled costs](symbolic-costs.md) do, and the result is cached on disk.
 
 ### The law of a divergence

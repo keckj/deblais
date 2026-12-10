@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from deblais import _jit
 
-sympy = pytest.importorskip("sympy")
+symox = pytest.importorskip("symox", minversion="0.1.2")
 
 
 def power(k):
@@ -46,7 +46,7 @@ CXX = {
 
 
 def expression(name):
-    return DIVERGENCES[name][0](sympy, *deblais.penalty_symbols("sympy"))
+    return DIVERGENCES[name][0](symox, *deblais.penalty_symbols())
 
 
 def problem(seed, n, m, dim=2, moved=0.):
@@ -65,7 +65,7 @@ def same(plan, expected):
 def test_law_read_from_the_expression(name):
     """The law of a symbolic penalty is the one written by hand, and nothing where there is none."""
     masses = np.array([.4, 1.7, 3.])
-    law = _jit._symbolic_law(expression(name), sympy)
+    law = _jit._symbolic_law(expression(name))
     by_hand = DIVERGENCES[name][1]
     if by_hand is None:
         assert law is None
@@ -177,39 +177,39 @@ def test_law_rejected():
 
 def test_law_of_a_high_power_is_not_searched():
     """A power divergence close to Kullback-Leibler: its law has a degree far beyond the solver, and is not expanded."""
-    r, a = deblais.penalty_symbols("sympy")
-    q = sympy.Symbol("q", positive=True)
+    r, a = deblais.penalty_symbols()
+    q = symox.Symbol("q", positive=True)
     power = a * ((r / a) ** q - q * (r / a - 1) - 1) / (q * (q - 1))
-    rates, degrees, _ = _jit._symbolic_law(power.subs(q, sympy.Rational(11, 10)), sympy)
+    rates, degrees, _ = _jit._symbolic_law(power.subs(q, symox.Rational(11, 10)))
     assert (rates, degrees) == ([0.0], [10])
-    for close in (sympy.Rational(12, 11), sympy.Rational(1000001, 1000000)):
-        assert _jit._symbolic_law(power.subs(q, close), sympy) is None
+    for close in (symox.Rational(12, 11), symox.Rational(1000001, 1000000)):
+        assert _jit._symbolic_law(power.subs(q, close)) is None
 
 
 def test_law_search_leaves_an_exponential_of_the_marginal():
     """The inverse of such a slope has a logarithm of the price: no law, and no search that may not end."""
-    r, a = deblais.penalty_symbols("sympy")
-    sigma = .35 * sympy.sqrt(a / 300)
-    penalty = .55 * sigma * sympy.log(1 + sympy.exp((r - a) / sigma)) - .5 * (r - a)
+    r, a = deblais.penalty_symbols()
+    sigma = .35 * symox.sqrt(a / 300)
+    penalty = .55 * sigma * symox.log(1 + symox.exp((r - a) / sigma)) - .5 * (r - a)
     start = time.perf_counter()
-    assert _jit._symbolic_law(penalty, sympy) is None
+    assert _jit._symbolic_law(penalty) is None
     assert time.perf_counter() - start < 5
 
 
 @pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="no alarm on this system")
 def test_law_search_gives_up(monkeypatch):
     """A search that lasts ends as a penalty without a law, and leaves the alarm of the process as it was."""
-    def endless(penalty, backend):
+    def endless(penalty):
         while True:
             time.sleep(.01)
 
-    r, a = deblais.penalty_symbols("sympy")
+    r, a = deblais.penalty_symbols()
     monkeypatch.setattr(_jit, "_law_of_terms", endless)
     monkeypatch.setattr(_jit, "_LAW_SECONDS", .2)
     monkeypatch.setattr(_jit, "_LAWS", {})
     before = signal.getsignal(signal.SIGALRM)
     start = time.perf_counter()
-    assert _jit._symbolic_law(a * (r / a - 1) ** 2, sympy) is None
+    assert _jit._symbolic_law(a * (r / a - 1) ** 2) is None
     assert time.perf_counter() - start < 3
     assert signal.getsignal(signal.SIGALRM) == before
     assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
@@ -220,15 +220,38 @@ def test_law_search_is_remembered(monkeypatch):
     searches = []
     search = _jit._law_of_terms
 
-    def counted(penalty, backend):
+    def counted(penalty):
         searches.append(penalty)
-        return search(penalty, backend)
+        return search(penalty)
 
-    r, a = deblais.penalty_symbols("sympy")
+    r, a = deblais.penalty_symbols()
     monkeypatch.setattr(_jit, "_law_of_terms", counted)
     monkeypatch.setattr(_jit, "_LAWS", {})
-    for penalty, has in ((a * (r / a - 1) ** 2, True), (sympy.sqrt(a ** 2 + (r - a) ** 2) + (r - a) / 2, False)):
-        first = _jit._symbolic_law(penalty, sympy)
-        again = _jit._symbolic_law(sympy.sympify(str(penalty), locals={"r": r, "a": a}), sympy)
+    for penalty, has in ((a * (r / a - 1) ** 2, True), (symox.sqrt(a ** 2 + (r - a) ** 2) + (r - a) / 2, False)):
+        first = _jit._symbolic_law(penalty)
+        again = _jit._symbolic_law(symox.sympify(str(penalty), locals={"r": r, "a": a}))
         assert (first is not None) == has and again is first
     assert len(searches) == 2
+
+
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="no alarm on this system")
+def test_time_limit_keeps_the_alarm_of_the_caller():
+    """An alarm set before the block rings when it would have: after the block, or in it, which then ends."""
+    rung = []
+    before = signal.signal(signal.SIGALRM, lambda *_: rung.append(time.monotonic()))
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 5.0)
+        with _jit._time_limit(1.0):
+            time.sleep(.3)
+        assert 3.5 < signal.getitimer(signal.ITIMER_REAL)[0] < 4.75
+        signal.setitimer(signal.ITIMER_REAL, .2)
+        start = time.monotonic()
+        with pytest.raises(TimeoutError):
+            with _jit._time_limit(5.0):
+                time.sleep(2)
+        time.sleep(.1)
+        assert len(rung) == 1 and time.monotonic() - start < 1
+        assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)

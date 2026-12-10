@@ -12,7 +12,7 @@ quantile regression, rounded by the spread:
 
     D(s | a) = (h + p) / 2 * (sqrt(sigma^2 + (s - a)^2) + (s - a)) - p * (s - a)
 
-This is the penalty of the shops, given to deblais as a SymPy expression, while the warehouses are
+This is the penalty of the shops, given to deblais as a symox expression, while the warehouses are
 a fixed side. It is no entropy: it is least above the mean, grows like a line on both sides, and
 lets a shop go without any delivery. The exact plan has a law that the figure shows: the chance
 that a shop runs out is the price of a unit at its door, over h + p.
@@ -65,11 +65,11 @@ def spread(b: np.ndarray) -> np.ndarray:
 
 def penalty(shops: int):
     """The expected cost of a shop, in the symbols of deblais: r delivered, a its mean demand."""
-    import sympy
+    import symox
 
-    r, a = deblais.penalty_symbols("sympy")
-    sigma = SPREAD * sympy.sqrt(a * sympy.Float(1 / shops))
-    return (H + P) / 2 * (sympy.sqrt(sigma**2 + (r - a) ** 2) + (r - a)) - P * (r - a)
+    r, a = deblais.penalty_symbols()
+    sigma = SPREAD * symox.sqrt(a * symox.Float(1 / shops))
+    return (H + P) / 2 * (symox.sqrt(sigma**2 + (r - a) ** 2) + (r - a)) - P * (r - a)
 
 
 def read(plan, x, y, b):

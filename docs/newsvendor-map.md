@@ -25,13 +25,20 @@ warehouse, and what one shop receives another does not.
 
 The demand of the shop \(j\) has the mean \(b_j\) and the spread
 \(\sigma_j\), which grows like \(\sqrt{b_j}\): a large shop is surer of
-its sales, in proportion, than a small one. When the demand follows the
-law of Student with two degrees of freedom, the expected cost has a
-closed form,
+its sales, in proportion, than a small one. When the demand is
+\(d = b + (\sigma / \sqrt 2)\, T_2\), where \(T_2\) follows the law of
+Student with two degrees of freedom, the expected cost has a closed
+form,
 
 \[
 D(s \mid b) = \frac{h + p}{2} \left( \sqrt{\sigma^2 + (s - b)^2} + (s - b) \right) - p\, (s - b) .
 \]
+
+Such a demand has the mean \(b\) and no variance: \(\sigma\) is a
+spread, not a standard deviation. It is also negative with a small
+chance, \(\tfrac12 (1 - b / \sqrt{b^2 + \sigma^2})\), about 1.5% for a
+shop of mean size here. Cutting the demand at zero would change the
+cost by a constant, and neither the plan nor the chances below.
 
 With \(\sigma = 0\) it is the pinball loss of
 [Koenker and Bassett (1978)](https://doi.org/10.2307/1913643), whose
@@ -46,8 +53,9 @@ are fixed:
 \qquad P \mathbf 1 = a, \quad s = P^\top \mathbf 1 .
 \]
 
-The penalty is no entropy. It is least above the mean of the shop, at the
-level of the newsvendor, and not at the mean. It grows like a line on
+The penalty is no entropy. It is least at the level of the newsvendor,
+and not at the mean of the shop: above it here, where a sale missed
+costs more than a unit left over. It grows like a line on
 both sides, with the slopes \(-p\) and \(h\). It has a finite slope at
 \(s = 0\), so that a shop too far for what it would sell receives
 nothing. It is written as it is:
@@ -55,8 +63,8 @@ nothing. It is written as it is:
 ```python
 h, p = 0.1, 1.0
 s, b = deblais.penalty_symbols()
-sigma = 0.25 * sympy.sqrt(b / shops)
-cost = (h + p) / 2 * (sympy.sqrt(sigma**2 + (s - b) ** 2) + (s - b)) - p * (s - b)
+sigma = 0.25 * symox.sqrt(b / shops)
+cost = (h + p) / 2 * (symox.sqrt(sigma**2 + (s - b) ** 2) + (s - b)) - p * (s - b)
 
 plan = deblais.solve(warehouses, shops_xy, stock, b, unbalanced=(math.inf, 1.0),
                      penalty=cost, p=1, potentials=True)
@@ -73,7 +81,7 @@ plan = deblais.solve(warehouses, shops_xy, stock, b, unbalanced=(math.inf, 1.0),
 | B has lost half | 0.1063 | 0.0162 | 0.0986 | 0.2212 | 39% |
 
 The last column is the chance that a shop runs out, on average over the
-shops. The loss of B is not only the trouble of the shops that B serves.
+shops, each weighed by its mean demand. The loss of B is not only the trouble of the shops that B serves.
 Those of A run out with a chance of 52%, against 56% for those of B
 itself, and even E, at the other end of the country, goes from 15% to
 22%: the regions move, each warehouse gives up its far shops to keep
@@ -104,7 +112,9 @@ warehouses ship it all, and a unit more is a unit to place. As B loses
 its stock the worths rise, and not together (bottom left): at 50% a unit
 is worth 0.46 at B, 0.35 at A, 0.29 at D, and only 0.11 at C and 0.04 at
 E, which are far. This is what a truck from one warehouse to another may
-cost before it stops paying: at most 0.42 from E to B.
+cost, for each unit it carries, before it stops paying: at most 0.42
+from E to B. It holds for the first units: the worths move with the
+stocks.
 
 A shop receives nothing when the worth and the way exceed what its first
 unit saves. None is left out while B keeps 40% of its stock, and 233 of
@@ -112,9 +122,11 @@ the 20 000 are when B is empty.
 
 ## An exact plan
 
-The plans are exact, with their dual certificates under their own
-penalty: on both maps the potentials are feasible and tight to
-\(10^{-16}\). The penalty has no
+The plans are those of the problem as it is written, with no
+regularization, to the tolerances of their dual certificates: on both
+maps the potentials are feasible and tight to \(10^{-16}\), and the
+loads follow the slope of the penalty to the \(4 \cdot 10^{-11}\) of
+the lines above. The penalty has no
 [law of terms](unbalanced-transport.md#the-law-of-a-divergence), and each
 plan is reached through a sequence of quadratic problems. The slope of
 the penalty has a limit, \(h\), that no load reaches: a shop that takes
@@ -123,11 +135,23 @@ asks for grows without bound. The solve bounds it from the stock that
 exists. The 23 solves take between 0.2 and 1.3 seconds each on four
 threads.
 
-The same model with a logistic demand has the penalty
-\(\sigma \log(1 + e^{(s - b) / \sigma})\), whose exponential overflows
-far above the mean. Past that load the formula has no value, and the
-solve reads a ceiling there: write such a penalty in a form that has a
-value wherever a load may go.
+The same model with a logistic demand of scale \(\sigma\) has the
+penalty
+
+\[
+D(s \mid b) = (h + p)\, \sigma \log\left(1 + e^{z / \sigma}\right) - p\, z,
+\qquad z = s - b ,
+\]
+
+whose exponential overflows far above the mean. Past that load the
+formula has no value, and the solve reads a ceiling there that the model
+does not have: the overflow is a failure of the formula, not a capacity
+of the shop. Write such a penalty in a form that has a value wherever a
+load may go, here
+
+\[
+D(s \mid b) = h\, z^+ + p\, (-z)^+ + (h + p)\, \sigma \log\left(1 + e^{-|z| / \sigma}\right) .
+\]
 
 ```bash
 python examples/newsvendor_map.py
@@ -145,3 +169,21 @@ python examples/newsvendor_map.py --shops 100000 --lost 0.8
   pp. 33-50, 1978.
   [doi:10.2307/1913643](https://doi.org/10.2307/1913643). The pinball
   loss, whose minimum is a quantile.
+- A. C. Williams. *A stochastic transportation problem.* Operations
+  Research 11(5), pp. 759-770, 1963.
+  [doi:10.1287/opre.11.5.759](https://doi.org/10.1287/opre.11.5.759).
+  Several supply points and shops of random demand, with the expected
+  costs of the units left over and of the sales missed: the convex
+  program of this page.
+- K. Holmberg. *Efficient decomposition and linearization methods for
+  the stochastic transportation problem.* Computational Optimization and
+  Applications 4(4), pp. 293-316, 1995.
+  [doi:10.1007/BF01300860](https://doi.org/10.1007/BF01300860). Methods
+  for that program.
+- N.-P. Chung, J. Han, B. Li, Z. Li. *Unbalanced optimal total variation
+  transport: a theoretical approach to spatial resource allocation
+  problems.* Advances in Neural Information Processing Systems 38,
+  pp. 57517-57549, 2025.
+  [doi:10.52202/085713-1723](https://doi.org/10.52202/085713-1723). The
+  unbalanced transport read as an allocation of resources, with the two
+  costs of the newsvendor as a penalty in two lines.

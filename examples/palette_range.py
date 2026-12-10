@@ -30,7 +30,7 @@ or total variation: the plan is exact all the same, with its dual certificate.
     python examples/palette_range.py                          # sample images of scikit-image
     python examples/palette_range.py photo.jpg palette.jpg --most 4 --penalty 0.01
 
-Needs NumPy, SymPy, Matplotlib, a C++17 compiler for the penalty, and Pillow (your own images)
+Needs NumPy, symox, Matplotlib, a C++17 compiler for the penalty, and Pillow (your own images)
 or scikit-image (the sample images Rocket and Coffee, in the public domain or under CC0).
 """
 
@@ -68,11 +68,11 @@ def color_cloud(image, bins):
 
 def range_entropy(most):
     """The penalty of a color used s where its share is b, with a wall at most * b."""
-    import sympy
+    import symox
 
     s, b = deblais.penalty_symbols()
     u = s / b
-    return b * (u * sympy.log(u) + (most - u) * sympy.log((most - u) / (most - 1)))
+    return b * (u * symox.log(u) + (most - u) * symox.log((most - u) / (most - 1)))
 
 
 def main():

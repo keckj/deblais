@@ -41,7 +41,7 @@ expression, and the sources are fixed by an infinite weight.
 ```python
 s, b = deblais.penalty_symbols()
 u = s / b
-entropy = b * (u * sympy.log(u) + (3 - u) * sympy.log((3 - u) / 2))   # at most 3 times its share
+entropy = b * (u * symox.log(u) + (3 - u) * symox.log((3 - u) / 2))   # at most 3 times its share
 
 plan = deblais.solve(x, y, a, b,                     # the colors of the two images and their shares
                      unbalanced=(math.inf, 0.02),    # the photograph is fixed, the palette pays
@@ -102,8 +102,9 @@ reached through a
 [sequence of quadratic problems](unbalanced-transport.md#the-law-of-a-divergence).
 
 A range that starts above zero, the least use of
-Ferradans et al., is not of this kind: the penalty must be a number for
-every \(s > 0\) below its wall, and the solve says so otherwise.
+Ferradans et al., is a penalty of the same kind with a second wall: every
+color of the palette then receives at least that share, whatever the way
+to it (see the [floor of a penalty](unbalanced-transport.md#a-penalty-of-your-own)).
 
 ```bash
 python examples/palette_range.py
