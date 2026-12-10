@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <limits>
 #include <optional>
+#include <vector>
 
 namespace deblais {
 
@@ -141,6 +142,36 @@ namespace deblais {
     const void* context = nullptr;
   };
 
+  /**
+   * @brief The marginal that a divergence leaves on its points at a price, when it is a sum of
+   *        polynomials times exponentials.
+   *
+   * With @f$D'@f$ the derivative of the divergence in @f$r@f$, the marginal of a point of mass
+   * @f$a@f$ at the price @f$q@f$ solves @f$D'(r \mid a) + q = 0@f$ (@f$q@f$ is the potential over
+   * the weight of the side). A law writes it
+   * @f[ r = \sum_j P_j(q)\, e^{\mu_j q}, @f]
+   * with rates @f$\mu_j@f$ that are those of the side and polynomials @f$P_j@f$ whose
+   * coefficients are those of the point, as long as it is positive, and nothing beyond.
+   * @f$r\log(r/a) - r + a@f$ gives @f$a e^{-q}@f$ (one term of rate -1 and degree 0, of
+   * coefficient @f$a@f$), @f$(r - a)^2/2@f$ gives @f$a - q@f$ (one term of rate 0 and degree 1,
+   * of coefficients @f$a@f$ and -1).
+   *
+   * A law does not replace the function of the divergence, which still gives the cost and the
+   * last word on the plan: it lets one simplex follow the true marginals, where the function
+   * alone is followed through a sequence of quadratic problems. A law that is not the one of
+   * the function costs time, not the plan.
+   */
+  struct PenaltyLaw {
+    /** @brief The rates @f$\mu_j@f$, 8 terms at most. Empty: no law. */
+    std::vector<double> rates;
+    /** @brief The degrees of the polynomials, one per term; 11 coefficients at most for the two
+     * sides together, the terms of the same exponential counted once at their highest degree. */
+    std::vector<int> degrees;
+    /** @brief The coefficients of the polynomials: for each point, term after term, the lowest
+     * degree first. */
+    std::vector<double> coefficients;
+  };
+
   /** @brief Outcome of a solve. */
   enum class Status {
     /**
@@ -244,6 +275,14 @@ namespace deblais {
     /** @brief The divergence of the targets under Penalty::custom, when it is not the one of the sources. */
     PenaltyFunction penalty_function_target;
 
+    /** @brief Experimental, may change in a later version. The law of the divergence of the
+     * sources under Penalty::custom, if it has one. Used when each side has its law, or is fixed. */
+    PenaltyLaw penalty_law;
+
+    /** @brief The law of the divergence of the targets (its own coefficients, even when the
+     * function is the one of the sources). */
+    PenaltyLaw penalty_law_target;
+
     /**
      * @name Tuning
      * Left at their default, these fields are set by the automatic mode.
@@ -309,6 +348,9 @@ namespace deblais {
     /** @brief Local problems solved by the domain decomposition; under Penalty::custom, the
      * quadratic problems solved (the pivots are those of all of them). */
     std::size_t local_problems = 0;
+    /** @brief True when the plan comes from the simplex on the laws of the divergences
+     * (Options::penalty_law): Stats::local_problems is then one. */
+    bool penalty_law = false;
     /** @brief Bids of the auctions (assignment problems). */
     std::size_t auction_bids = 0;
     /** @brief Threads used. */

@@ -15,6 +15,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -91,10 +92,18 @@ HESS
         out[2] = curvature(r, a);"""
 
 # Without a second derivative: the slope, differenced over a hundred-thousandth of r (at zero,
-# over a millionth of a, on its right). It sets the speed of the solve, not its result.
+# over a millionth of a, on its right). It sets the speed of the solve, not its result. A slope
+# that such a step moves by less than its own rounding (a line, at a mass far under that of its
+# point) is read over a wider one, a millionth of a at most, on the right of r past zero.
 _PENALTY_DIFFERENCE = """        if (r > 0) {
-            const double h = 1e-5 * r;
-            out[2] = (slope(r + h, a) - slope(r - h, a)) / (2 * h);
+            double h = 1e-5 * r, from = r - h, up = slope(r + h, a), down = slope(from, a);
+            while (!(std::abs(up - down) > 1e-10 * (std::abs(up) + std::abs(down))) && h < 1e-6 * a) {
+                h = std::min(100 * h, 1e-6 * a);
+                from = r > h ? r - h : r;
+                up = slope(r + h, a);
+                down = r > h ? slope(from, a) : out[1];
+            }
+            out[2] = (up - down) / (r + h - from);
         } else {
             const double h = 1e-6 * a;
             out[2] = (slope(h, a) - out[1]) / h;
@@ -233,7 +242,14 @@ class _NumbaKernel:
                 out[1] = g(r, a)
                 if r > 0:
                     step = 1e-5 * r
-                    out[2] = (g(r + step, a) - g(r - step, a)) / (2 * step)
+                    low = r - step
+                    up, down = g(r + step, a), g(low, a)
+                    while not abs(up - down) > 1e-10 * (abs(up) + abs(down)) and step < 1e-6 * a:
+                        step = min(100 * step, 1e-6 * a)
+                        low = r - step if r > step else r
+                        up = g(r + step, a)
+                        down = g(low, a) if r > step else out[1]
+                    out[2] = (up - down) / (r + step - low)
                 else:
                     step = 1e-6 * a
                     out[2] = (g(step, a) - out[1]) / step
@@ -242,6 +258,197 @@ class _NumbaKernel:
         except numba.core.errors.NumbaError as error:
             raise ValueError(f"deblais: Numba could not compile the penalty\n{error}") from error
         self.address = self._function.address
+
+
+@contextmanager
+def _time_limit(seconds):
+    """Ends the block with a TimeoutError after `seconds`.
+
+    An alarm does it, which only the main thread of a POSIX system can set: elsewhere the block
+    takes the time that it takes.
+    """
+    def expire(signum, frame):
+        raise TimeoutError
+
+    try:
+        before = signal.signal(signal.SIGALRM, expire)
+    except (AttributeError, ValueError):  # no alarm on this system, or not the main thread
+        yield
+        return
+    pending = signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, signal.SIG_DFL if before is None else before)
+        if pending[0] > 0:  # an alarm that was already set goes on
+            signal.setitimer(signal.ITIMER_REAL, *pending)
+
+
+_LAW_SECONDS = 10.0  # the search of a law of terms gives up after this long: a second is its usual time
+_LAWS = {}  # the laws already searched, by backend and expression: the search costs more than many a solve
+_LAWS_KEPT = 64
+
+
+def _symbolic_law(penalty, backend):
+    """The law of terms of a symbolic penalty, or None when it has none that could be shown.
+
+    The marginal that the penalty asks for at the price q solves D'(r | a) + q = 0, up to the
+    price where it lets go of all the mass. When that marginal is a sum of polynomials of q times
+    exponentials of q whose rates are numbers, the solver follows it exactly instead of
+    approaching the penalty by quadratic ones. Returns
+    (rates, degrees, coefficients), the coefficients being functions of the masses, one for
+    each term and degree, lowest degree first.
+    """
+    key = (getattr(backend, "__name__", None), penalty)
+    try:
+        return _LAWS[key]
+    except (KeyError, TypeError):  # not searched yet, or an expression that has no hash
+        pass
+    try:
+        with _time_limit(_LAW_SECONDS):
+            law = _law_of_terms(penalty, backend)
+    except TimeoutError:  # too long a search this time, on a machine that may be busy: not remembered
+        return None
+    except Exception:  # no closed form, an unsupported function, a backend without solve or Poly
+        law = None
+    try:
+        if len(_LAWS) >= _LAWS_KEPT:
+            _LAWS.pop(next(iter(_LAWS)))
+        _LAWS[key] = law
+    except TypeError:
+        pass
+    return law
+
+
+def _law_of_terms(penalty, backend):
+    """The search of _symbolic_law, which bounds its time and takes any failure for a penalty without a law."""
+    marginal, mass = sorted(penalty.free_symbols, key=str)[::-1] if len(penalty.free_symbols) == 2 else (None, None)
+    if marginal is None or (str(marginal), str(mass)) != ("r", "a"):
+        return None
+    price = backend.Symbol("q", real=True)
+    slope = backend.diff(penalty, marginal)
+    # A root of the marginal beyond the degrees of the solver: no law, and no long search for one.
+    for power in slope.atoms(backend.Pow):
+        if power.base.has(marginal) and power.exp.is_Rational and max(abs(power.exp.p), power.exp.q) > 10:
+            return None
+    # An exponential of the marginal: the inverse has a logarithm of the price, which no term is.
+    # The search of that inverse may also never end.
+    if any(function.has(marginal) for function in slope.atoms(backend.exp)):
+        return None
+    found = backend.solve(slope + price, marginal)
+    if len(found) != 1 or found[0].has(marginal):
+        return None
+    # A power of the price that the solver has no term for is seen before it is expanded:
+    # (1 + q / n)^n has n + 1 terms, however large n.
+    for power in found[0].atoms(backend.Pow):
+        if power.base.has(price) and not (power.exp.is_Integer and 0 < power.exp <= 10):
+            return None
+    held = backend.expand(found[0])
+    blocks = {}
+    for term in backend.Add.make_args(held):
+        exponent, factor = backend.S.Zero, backend.S.One
+        for part in backend.Mul.make_args(term):
+            if part.func == backend.exp:
+                exponent += part.args[0]
+            else:
+                factor *= part
+        rate = backend.simplify(backend.diff(exponent, price))
+        shift = backend.simplify(exponent - rate * price)
+        if rate.free_symbols or shift.has(price) or not rate.is_real:
+            return None
+        rate = float(rate)
+        blocks[rate] = blocks.get(rate, 0) + factor * backend.exp(shift)
+    rates, degrees, coefficients = [], [], []
+    for rate, block in sorted(blocks.items()):
+        poly = backend.Poly(block, price, domain="EX")
+        if poly.is_zero:
+            continue
+        row = [poly.nth(k) for k in range(poly.degree() + 1)]
+        if any(c.has(price) for c in row):
+            return None
+        rates.append(rate)
+        degrees.append(len(row) - 1)
+        coefficients.extend(row)
+    if not rates or len(rates) > 8 or max(degrees) > 10:
+        return None
+    # The inverse is checked where it is used: at masses and prices where it is positive,
+    # the slope of the penalty at the marginal found must be minus the price.
+    # Its domain ends at the wall: the price from which the penalty lets go of all the mass.
+    checked = 0
+    end = -backend.limit(slope, marginal, 0, "+")
+    for given in (0.3, 1.0, 2.5):
+        wall = float(end.subs(mass, given))
+        for at in (-1.5, -0.2, 0.05, 0.4, 3.0):
+            if at >= wall:
+                continue
+            value = complex(held.subs({mass: given, price: at}).evalf())
+            if abs(value.imag) > 1e-12 or not value.real > 1e-9:
+                continue
+            back = complex(slope.subs({mass: given, marginal: value.real}).evalf())
+            if abs(back + at) > 1e-9 * (1 + abs(at)):
+                return None
+            checked += 1
+    if checked < 3:
+        return None
+    return rates, degrees, [backend.lambdify(mass, c, "numpy") for c in coefficients]
+
+
+def _law_values(law, masses):
+    """The law of one side for the binding: (rates, degrees, coefficients of each point)."""
+    if law is None:
+        return None
+    rates, degrees, coefficients = law
+    masses = np.asarray(masses, dtype=np.float64)
+    held = masses > 0
+    safe = np.where(held, masses, 1.0)
+    with np.errstate(all="ignore"):
+        columns = [np.where(held, np.broadcast_to(np.asarray(c(safe) if callable(c) else c, dtype=np.float64), masses.shape), 0.0)
+                   for c in coefficients]
+    values = np.ascontiguousarray(np.stack(columns, axis=1))
+    if values.shape != (masses.size, sum(degrees) + len(degrees)) or not np.isfinite(values).all():
+        return None
+    return [float(rate) for rate in rates], [int(degree) for degree in degrees], values
+
+
+def _given_law(law):
+    """A law of terms given by hand: {rate: coefficients by degree}, each a number, an array or a function of the masses."""
+    if not isinstance(law, dict) or not law:
+        raise ValueError("deblais: a penalty law is a dictionary {rate: coefficients by degree, lowest first}")
+    rates, degrees, coefficients = [], [], []
+    for rate, row in law.items():
+        row = list(row) if isinstance(row, (tuple, list)) else [row]
+        if not row or len(row) > 11:
+            raise ValueError("deblais: each term of a penalty law takes 1 to 11 coefficients, degrees 0 to 10")
+        rates.append(float(rate))
+        degrees.append(len(row) - 1)
+        coefficients.extend(row)
+    if len(rates) > 8 or not np.isfinite(rates).all():
+        raise ValueError("deblais: a penalty law takes 8 terms at most, of finite rates")
+    return rates, degrees, coefficients
+
+
+def _penalty_laws(penalty, given) -> tuple:
+    """The laws of terms of the penalties of the sources and of the targets, None for a side without one.
+
+    given: None to read them from symbolic penalties, False for none, or the laws themselves,
+    one for both sides or a pair.
+    """
+    def pair(value):
+        return tuple(value) if isinstance(value, (tuple, list)) and len(value) == 2 else (value, value)
+
+    if given is False:
+        return None, None
+    if given is not None:
+        return tuple(None if law is None or law is False else _given_law(law) for law in pair(given))
+    laws = []
+    for side in pair(penalty):
+        if laws and side is pair(penalty)[0]:
+            laws.append(laws[0])
+            continue
+        backend = _expression_backend(side)[1]
+        laws.append(None if backend is None else _symbolic_law(side, backend))
+    return tuple(laws)
 
 
 def _penalty_kernels(penalty, grad, hess) -> tuple:

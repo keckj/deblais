@@ -436,3 +436,217 @@ def test_custom_penalty_gradients():
     plain = deblais.solve(torch.tensor(x0), torch.tensor(y0), torch.tensor(a0), torch.tensor(b0),
                           unbalanced=torch.tensor(.7, dtype=torch.float64), **form)
     assert torch.is_tensor(plain.cost) and plain.cost.item() == pytest.approx(plan.cost.item(), rel=1e-12)
+
+
+def _range_entropy(least, most):
+    """The entropy of a marginal held between least and most times its mass, with a wall at each end."""
+    sympy = pytest.importorskip("sympy")
+    r, a = deblais.penalty_symbols("sympy")
+    u = r / a
+    return a * ((u - least) * sympy.log((u - least) / (1 - least)) + (most - u) * sympy.log((most - u) / (most - 1)))
+
+
+@pytest.mark.parametrize("weight", (.5, .05, 5e-3, 5e-4, 5e-6))
+def test_custom_penalty_with_a_wall(weight):
+    """No marginal passes the wall, the cost is a number on it, and the plan tends to a partial transport."""
+    most = 3.
+    x, y, a, b = problem(41, 150, 120, 2, moved=.4)
+    plan = deblais.solve(x, y, a, b, unbalanced=(np.inf, weight), penalty=_range_entropy(0, most))
+    assert plan.status == "optimal"
+    C = ((x[:, None] - y[None]) ** 2).sum(-1)
+    tight = 1e-9 * C.max()
+    assert np.all(plan.f[:, None] + plan.g[None] <= C + tight)
+    r = np.bincount(plan.source, weights=plan.mass, minlength=len(a))
+    u = np.bincount(plan.target, weights=plan.mass, minlength=len(b)) / b
+    assert r == pytest.approx(a, rel=1e-9)
+    assert np.all(u <= most * (1 + 1e-12))
+    # The marginal that each potential asks for, a law of Fermi-Dirac.
+    with np.errstate(over="ignore"):
+        want = most / (1 + (most - 1) * np.exp(plan.g / weight))
+    assert u == pytest.approx(want, rel=1e-6, abs=1e-8)
+    inside = np.minimum(u, most)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        value = np.where(inside > 0, inside * np.log(inside), 0) + np.where(
+            inside < most, (most - inside) * np.log((most - inside) / (most - 1)), 0)
+    shipping = (plan.mass * C[plan.source, plan.target]).sum()
+    assert np.isfinite(plan.cost)
+    assert plan.cost == pytest.approx(shipping + weight * (b * value).sum(), rel=1e-8)
+    # Between the transport into the range and the same with the most that the penalty can cost.
+    capacity = deblais.solve(x, y, a, most * b, m=a.sum())
+    assert capacity.cost * (1 - 1e-9) <= plan.cost <= capacity.cost + weight * most * np.log(most) * b.sum() * (1 + 1e-9)
+
+
+@pytest.mark.parametrize("weight", (.05, 5e-4, 5e-6))
+def test_custom_penalty_with_a_wall_on_the_sources(weight):
+    """The sides exchanged: the same cost, the fixed marginals on the targets and the wall on the sources."""
+    most = 3.
+    x, y, a, b = problem(41, 150, 120, 2, moved=.4)
+    entropy = _range_entropy(0, most)
+    plan = deblais.solve(y, x, b, a, unbalanced=(weight, np.inf), penalty=entropy)
+    mirror = deblais.solve(x, y, a, b, unbalanced=(np.inf, weight), penalty=entropy)
+    assert plan.status == mirror.status == "optimal"
+    assert plan.cost == pytest.approx(mirror.cost, rel=1e-9)
+    assert np.bincount(plan.target, weights=plan.mass, minlength=len(a)) == pytest.approx(a, rel=1e-9)
+    assert np.all(np.bincount(plan.source, weights=plan.mass, minlength=len(b)) <= most * b * (1 + 1e-12))
+
+
+def test_custom_penalty_without_a_value_at_zero():
+    """A range that starts above zero has no value on the marginals that receive nothing: an error says so."""
+    x, y, a, b = problem(43, 150, 120, 2, moved=.4)
+    with pytest.raises(ValueError, match="not a number"):
+        deblais.solve(x, y, a, b, unbalanced=(np.inf, .05), penalty=_range_entropy(.5, 3.))
+
+
+def _queues(times):
+    """The queue of a counter that serves at the rate of times its mass, and the wait there summed over its customers."""
+    sympy = pytest.importorskip("sympy")
+    r, a = deblais.penalty_symbols("sympy")
+    return {"queue": r / (times * a - r), "wait": -sympy.log(1 - r / (times * a))}
+
+
+@pytest.mark.parametrize("weight", (1e-2, 1e-5, 1e-8))
+@pytest.mark.parametrize("name", ("queue", "wait"))
+def test_custom_penalty_with_a_pole(name, weight):
+    """A pole past which the formula still has values, as the queue of a counter does at its rate of service.
+
+    Far past the pole such a formula is flat, and close to it concave: neither is a mass that the marginal may take.
+    These penalties are the least on an empty target, not at its mass.
+    """
+    times = 1.25
+    x, y, a, b = problem(47, 150, 120, 2, moved=.4)
+    rate = times * b
+    assert a.sum() < rate.sum()
+    plan = deblais.solve(x, y, a, b, unbalanced=(np.inf, weight), penalty=_queues(times)[name])
+    assert plan.status == "optimal"
+    load = np.bincount(plan.target, weights=plan.mass, minlength=len(b))
+    assert np.bincount(plan.source, weights=plan.mass, minlength=len(a)) == pytest.approx(a, rel=1e-9)
+    assert np.all(load < rate)
+    # No source gains by another target, at the price that one more unit of mass has there.
+    price = weight * (rate / (rate - load) ** 2 if name == "queue" else 1 / (rate - load))
+    paid = ((x[:, None] - y[None]) ** 2).sum(-1) + price[None]
+    regret = paid[plan.source, plan.target] - paid.min(1)[plan.source]
+    assert regret.max() <= 1e-7 * (1 + paid.min(1).max())
+
+
+@pytest.mark.parametrize("name", ("queue", "wait"))
+def test_custom_penalty_with_a_pole_under_the_mass(name):
+    """A penalty must have a value at the mass of each point: a pole under it is an error that says so."""
+    x, y, a, b = problem(47, 150, 120, 2, moved=.4)
+    with pytest.raises(ValueError, match="at the mass of each point"):
+        deblais.solve(x, y, a, b, unbalanced=(np.inf, .01), penalty=_queues(.9)[name])
+
+
+SHELF = (.1, 1., .25)  # a unit left over, a sale missed, the spread of the demand of a shop of unit mean
+
+
+def _shelf():
+    """What a shop expects to pay for r units when its demand is random: units left over, sales missed.
+
+    A pinball loss that the spread of the demand rounds. It grows like a line on both sides: its slope has a
+    limit, which no mass reaches.
+    """
+    sympy = pytest.importorskip("sympy")
+    left, missed, spread = SHELF
+    r, a = deblais.penalty_symbols("sympy")
+    return (left + missed) / 2 * (sympy.sqrt(spread ** 2 * a + (r - a) ** 2) + (r - a)) - missed * (r - a)
+
+
+@pytest.mark.parametrize("times", (.6, 1., 2.5, 6., 40.))
+def test_custom_penalty_that_grows_like_a_line(times):
+    """A fixed side that holds several times what the other asks for, against a penalty whose slope has a limit.
+
+    The targets that take the excess come to that limit to nine digits and more, where the mass that a price asks
+    for is no longer a number that means anything: the mass of the fixed side bounds it.
+    """
+    left, missed, spread = SHELF
+    x, y, a, b = problem(53, 5, 400, 2)
+    a = times * b.sum() * a / a.sum()
+    plan = deblais.solve(x, y, a, b, unbalanced=(np.inf, 1.), penalty=_shelf(), p=1, potentials=True)
+    assert plan.status == "optimal"
+    load = np.bincount(plan.target, weights=plan.mass, minlength=len(b))
+    assert np.bincount(plan.source, weights=plan.mass, minlength=len(a)) == pytest.approx(a, rel=1e-9)
+    assert np.isfinite(plan.cost) and load.max() <= a.sum()
+    # The potentials are feasible, tight where mass moves, and the slope of each penalty is minus its potential.
+    way = np.linalg.norm(x[:, None] - y[None], axis=-1)
+    slack = way - plan.f[:, None] - plan.g[None]
+    assert slack.min() >= -1e-12
+    assert np.abs(slack[plan.source, plan.target]).max() <= 1e-12
+    z = (load - b) / (spread * np.sqrt(b))
+    slope = (left + missed) / 2 * (1 + z / np.sqrt(1 + z * z)) - missed
+    assert np.abs(slope + plan.g)[load > 0].max() <= 1e-9
+    assert np.all((slope + plan.g)[load == 0] >= -1e-9)
+    assert np.all(-plan.g < left)
+
+
+@pytest.mark.parametrize("weight", (1e3, 1e6))
+@pytest.mark.parametrize("times", (1., 2.5, 40.))
+def test_custom_penalty_with_a_side_held_by_a_heavy_weight(weight, times):
+    """No side is fixed, and one is all but: what it holds is bounded by what the empty plan pays.
+
+    Without that bound the first prices ask the targets for more than any number holds, and the solve stops
+    there with an infinite cost.
+    """
+    left, missed, spread = SHELF
+    x, y, a, b = problem(53, 5, 400, 2)
+    a = times * b.sum() * a / a.sum()
+    plan = deblais.solve(x, y, a, b, unbalanced=(weight, 1.), penalty=_shelf(), p=1, potentials=True)
+    assert plan.status == "optimal" and np.isfinite(plan.cost)
+    way = np.linalg.norm(x[:, None] - y[None], axis=-1)
+    slack = way - plan.f[:, None] - plan.g[None]
+    assert slack.min() >= -1e-12
+    assert np.abs(slack[plan.source, plan.target]).max() <= 1e-12
+
+    def slope(held, masses):
+        z = (held - masses) / (spread * np.sqrt(masses))
+        return (left + missed) / 2 * (1 + z / np.sqrt(1 + z * z)) - missed
+
+    sent = np.bincount(plan.source, weights=plan.mass, minlength=len(a))
+    load = np.bincount(plan.target, weights=plan.mass, minlength=len(b))
+    assert np.all(sent > 0)
+    assert np.abs(weight * slope(sent, a) + plan.f).max() <= 1e-9 * weight
+    assert np.abs(slope(load, b) + plan.g)[load > 0].max() <= 1e-9
+    assert np.all((slope(load, b) + plan.g)[load == 0] >= -1e-9)
+    # No more than the plan that ships nothing: the bound on the masses rests on it.
+    nothing = weight * (left + missed) / 2 * (np.sqrt(spread ** 2 * a + a * a) - a) + missed * weight * a
+    nothing = nothing.sum() + ((left + missed) / 2 * (np.sqrt(spread ** 2 * b + b * b) - b) + missed * b).sum()
+    assert plan.cost <= nothing
+
+
+HUBER = ("[](double r, double a) { double z = (r - a) / a; return a * (std::abs(z) <= 1 ? z * z / 2 : std::abs(z) - .5); }",
+         "[](double r, double a) { double z = (r - a) / a; return z < -1 ? -1. : z > 1 ? 1. : z; }",
+         "[](double r, double a) { double z = (r - a) / a; return std::abs(z) <= 1 ? 1 / a : 0.; }")
+
+
+@pytest.mark.parametrize("hess", (True, False))
+@pytest.mark.parametrize("penalty, times, ends", (((np.inf, 1.), .3, True), ((np.inf, .2), .3, True), ((1., 1.), 2.5, True),
+                                                  ((np.inf, 1.), 2.5, False), ((np.inf, .2), 1.8, False)))
+def test_custom_penalty_with_a_line_is_optimal_or_says_it_is_not(penalty, times, ends, hess):
+    """A penalty that is a line past twice the mass of its point: there a price allows many masses.
+
+    Where no point is on the line the plan is the optimal one. Where some are, the masses are no longer a
+    function of the prices: the plan is called optimal only if it is, and stalled otherwise.
+    """
+    value, grad, curvature = HUBER
+    x, y, a, b = problem(53, 5, 400, 2)
+    a = times * b.sum() * a / a.sum()
+    plan = deblais.solve(x, y, a, b, unbalanced=penalty, penalty=value, penalty_grad=grad, p=1, potentials=True,
+                         **(dict(penalty_hess=curvature) if hess else {}))
+    assert plan.status in ("optimal", "stalled")
+    if ends:
+        assert plan.status == "optimal"
+    if plan.status != "optimal":
+        return
+    way = np.linalg.norm(x[:, None] - y[None], axis=-1)
+    slack = way - plan.f[:, None] - plan.g[None]
+    assert slack.min() >= -1e-11
+    assert np.abs(slack[plan.source, plan.target]).max() <= 1e-11
+    for held, masses, potential, weight in ((np.bincount(plan.source, weights=plan.mass, minlength=len(a)), a, plan.f, penalty[0]),
+                                            (np.bincount(plan.target, weights=plan.mass, minlength=len(b)), b, plan.g, penalty[1])):
+        if weight == np.inf:
+            assert held == pytest.approx(masses, rel=1e-9)
+            continue
+        z = (held - masses) / masses
+        inside = np.abs(z) < 1 - 1e-9
+        assert np.abs(weight * z + potential)[inside & (held > 0)].max(initial=0) <= 1e-9
+        assert np.all((weight * z + potential)[held == 0] >= -1e-9)
+        assert np.abs(potential + weight)[z > 1 + 1e-9].max(initial=0) <= 1e-9  # on the line: the slope of the line

@@ -141,6 +141,19 @@ namespace {
             unbalanced_target};
   }
 
+  /// The law of terms of the penalty of one side: None, or (rates, degrees, coefficients per point).
+  deblais::PenaltyLaw penaltyLaw(const py::object& given) {
+    deblais::PenaltyLaw law;
+    if (given.is_none()) return law;
+    const auto parts = given.cast<
+        std::tuple<std::vector<double>, std::vector<int>, py::array_t<double, py::array::c_style | py::array::forcecast>>>();
+    law.rates = std::get<0>(parts);
+    law.degrees = std::get<1>(parts);
+    const auto& values = std::get<2>(parts);
+    law.coefficients.assign(values.data(), values.data() + values.size());
+    return law;
+  }
+
   deblais::Options options(const std::string& method_, const deblais::MatrixOptions& common, int sweeps,
                            int cell, bool auction, bool reverse_bids, int pool, int helpers, int min_size,
                            const std::string& orientation_, double p, bool race_auction,
@@ -212,6 +225,7 @@ namespace {
     stats["passes"] = plan.stats.passes;
     stats["levels"] = plan.stats.levels;
     stats["local_problems"] = plan.stats.local_problems;
+    stats["penalty_law"] = plan.stats.penalty_law;
     stats["auction_bids"] = plan.stats.auction_bids;
     stats["auction_won"] = plan.stats.auction_won;
     stats["threads"] = plan.stats.threads;
@@ -399,6 +413,10 @@ PYBIND11_MODULE(_core, m) {
            py::arg("race_auction"), py::arg("penalty") = "TV", py::arg("penalties") = py::none(),
            py::arg("kernels") = py::none())
       .def_readonly("p", &deblais::Options::p)
+      .def("set_penalty_laws", [](deblais::Options& o, const py::object& sources, const py::object& targets) {
+        o.penalty_law = penaltyLaw(sources);
+        o.penalty_law_target = penaltyLaw(targets);
+      })
       .def("check_dimension", [](const deblais::Options& o, int dim) {
         if (o.method == deblais::Method::line && dim != 1)
           throw py::value_error("deblais: Method::line needs points of dimension 1");

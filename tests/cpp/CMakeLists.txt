@@ -58,3 +58,8 @@ add_executable(deblais_custom_penalty test_custom_penalty.cpp)
 target_link_libraries(deblais_custom_penalty PRIVATE deblais::deblais)
 add_test(NAME deblais_custom_penalty COMMAND deblais_custom_penalty)
 set_tests_properties(deblais_custom_penalty PROPERTIES TIMEOUT 900)
+
+add_executable(deblais_penalty_law test_penalty_law.cpp)
+target_link_libraries(deblais_penalty_law PRIVATE deblais::deblais)
+add_test(NAME deblais_penalty_law COMMAND deblais_penalty_law)
+set_tests_properties(deblais_penalty_law PROPERTIES TIMEOUT 900)

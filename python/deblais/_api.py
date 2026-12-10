@@ -321,7 +321,7 @@ class Plan:
     :ivar shape: ``(n, m)``, the numbers \(n\) and \(m\) of source and target points.
     :ivar stats: counters of the solve (``seconds``, ``pivots``, ``passes``,
         ``levels``, ``local_problems``, ``auction_bids``, ``threads``,
-        ``integer_flows``, ``swapped``, ``max_violation``). The pricing residual
+        ``integer_flows``, ``swapped``, ``max_violation``, ``penalty_law``). The pricing residual
         ``max_violation`` uses unit-cost units. A final geometric price check
         bounds positive dual violations on all routes and absolute slack on
         occupied routes. An unresolved bound is infinite. Use ``status`` to
@@ -559,8 +559,12 @@ def _solver_settings(a, b, /, p=2, method="auto", threads=0, potentials=True, fl
     )
 
 
-def _solve_prepared(x, y, a, b, settings, transported_mass=None, unbalanced=None, unbalanced_type="TV"):
+def _solve_prepared(x, y, a, b, settings, transported_mass=None, unbalanced=None, unbalanced_type="TV", laws=None):
     px, py, ma, mb = _float_inputs(*_input_views(x, y, a, b, settings=settings))
+    if laws is not None and any(law is not None for law in laws):
+        from ._jit import _law_values
+
+        settings.set_penalty_laws(_law_values(laws[0], ma), _law_values(laws[1], mb))
     r = _core.solve(px, py, ma, mb, settings)
     return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb),
                  transported_mass=transported_mass, unbalanced=unbalanced, unbalanced_type=unbalanced_type)
@@ -570,7 +574,7 @@ def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str
           method: str = "auto", threads: int = 0, potentials: bool = True,
           flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
           reverse_bids: bool = False, pool: int = 0, helpers: int = -1, min_size: int = 0, orientation: str = "auto",
-          race_auction: bool = False, penalty=None, penalty_grad=None, penalty_hess=None) -> Plan:
+          race_auction: bool = False, penalty=None, penalty_grad=None, penalty_hess=None, penalty_law=None) -> Plan:
     r"""Exact optimal transport between two weighted point clouds, cost \(|x - y|^p\).
 
     Solves
@@ -675,6 +679,26 @@ def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str
     :param penalty_hess: optional second derivative in \(r\), in the form of
         ``penalty_grad``. It sets the speed of the solve, not its result:
         without it the derivative is differenced.
+    :param penalty_law: experimental. The law of ``penalty``: the marginal
+        \(r\) that it asks for at the price \(q\), solution of
+        \(D'(r \mid a) + q = 0\), when it is a sum of polynomials of
+        \(q\) times exponentials of \(q\) (\(a e^{-q}\) for the
+        Kullback-Leibler divergence, \(a - q\) for the quadratic one,
+        \(a (1 - q / k)^k\) for the power divergences). The simplex on
+        forests then follows the law itself, as it does for ``"KL"`` and
+        ``"L2"``, instead of solving tangent quadratic problems. By default
+        the law of a symbolic ``penalty`` is read from the expression, when it
+        has one, and the other forms have none. A dictionary gives it by
+        hand: ``{rate: coefficients}``, the coefficients by increasing degree
+        of \(q\), each a number, an array over the points, or a function of
+        the masses, for example ``{-1.0: [lambda a: a]}`` for
+        \(a e^{-q}\) and ``{0.0: [lambda a: a, -1.0]}`` for \(a - q\); at
+        most 8 rates and degree 10. A pair gives the sources and the targets
+        each their law, and both sides must have one (or be fixed).
+        ``False`` uses no law. A law speeds up the solve and never changes
+        the plan: the potentials it leads to are checked against
+        ``penalty``, and a law that is not the one of ``penalty`` is given
+        up (``stats["penalty_law"]`` tells whether the plan comes from it).
     :param p: exponent of the cost, positive. The default, 2, is the squared
         Euclidean cost of the Wasserstein-2 distance, on which the automatic
         mode was tuned. Any other exponent is solved exactly, but the
@@ -721,7 +745,9 @@ def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str
     :returns: the optimal `Plan`.
     :raises ValueError: on invalid shapes, masses or options.
     """
-    kernels = None
+    kernels = laws = None
+    if penalty is None and penalty_law is not None:
+        raise ValueError("deblais: penalty_law goes with penalty")
     if penalty is not None:
         if unbalanced is None:
             raise ValueError("deblais: a penalty function needs its weight, unbalanced")
@@ -730,16 +756,17 @@ def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str
         if any(_is_torch(v) and v.requires_grad for v in (a, b, *_penalty_sides(unbalanced))):
             raise ValueError("deblais: with a penalty function the cost is differentiated with respect to the points "
                              "only, not the masses or the weight of the penalty")
-        from ._jit import _penalty_kernels
+        from ._jit import _penalty_kernels, _penalty_laws
 
         kernels = _penalty_kernels(penalty, penalty_grad, penalty_hess)  # kept loaded until the solve returns
+        laws = _penalty_laws(penalty, penalty_law)
         unbalanced_type = "custom"
     elif penalty_grad is not None or penalty_hess is not None:
         raise ValueError("deblais: penalty_grad and penalty_hess go with penalty")
     settings = _solver_settings(a, b, p, method, threads, potentials, flows, mass_tolerance, sweeps, cell, auction,
                                 reverse_bids, pool, helpers, min_size, orientation, race_auction, m, unbalanced,
                                 unbalanced_type, kernels)
-    return _solve_prepared(x, y, a, b, settings, m, unbalanced, unbalanced_type)
+    return _solve_prepared(x, y, a, b, settings, m, unbalanced, unbalanced_type, laws)
 
 
 def _dia_cost_csr(cost):
