@@ -5,6 +5,25 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## 1.4.1 (2026-12-10)
+
+Version 1.4.1 fixes the automatic choice of the method for partial and
+unbalanced transport, which was slow on a line and on small clouds.
+
+### Fixed
+
+- **Partial and unbalanced transport on a line and under 4000 points.**
+  `method="auto"` took `"line"` in dimension 1 and `"simplex"` for small
+  clouds in the other dimensions. Both start such a plan from scratch, which
+  is slow when the mass has to travel. It now takes `"multiscale"` in
+  dimension 1 and under 4000 points, and `"decomposition"` above, as before.
+  A partial plan between 2000 points on a line, one cloud shifted by 0.3,
+  takes about 0.03 s in place of 12.6 s on 4 threads; between 2000 points
+  of the plane, about 0.09 s in place of 1.2 s. The plans and their costs are
+  the same, and balanced transport is unchanged. `"line"` and `"simplex"` can
+  still be asked for by name: they stay the fastest when the mass stays where
+  it is.
+
 ## 1.4.0 (2026-12-08)
 
 Version 1.4.0 adds unbalanced transport with total variation penalties: each
