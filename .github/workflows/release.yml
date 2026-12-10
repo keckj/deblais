@@ -33,7 +33,11 @@ jobs:
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != version $version"; exit 1; }
       - name: Check that CHANGELOG.md documents this version
         run: python3 tools/release_notes.py "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY"
-      - run: cmake -S . -B build && cmake --build build -j 4 && ctest --test-dir build --output-on-failure
+      # One test file needs 9 GB to compile and the others 5 GB each: the largest alone, then two
+      # at a time, for the 16 GB of the runner.
+      - run: >
+          cmake -S . -B build && cmake --build build --target deblais_tests &&
+          cmake --build build -j 2 && ctest --test-dir build --output-on-failure
 
   wheels:
     needs: check
