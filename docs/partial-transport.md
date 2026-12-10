@@ -205,8 +205,7 @@ respect to the positions hold the shipments fixed.
 ## Methods
 
 Every method of the balanced solver has a partial version, and all of them
-are exact. `method="auto"` chooses from the dimension and the sizes, as
-`recipe(dim, n, m, partial=True)` reports:
+are exact:
 
 - `"line"`, for points on a line and \(p \ge 1\), prices the arcs along the
   sorted points (the Monge property);
@@ -215,6 +214,15 @@ are exact. `method="auto"` chooses from the dimension and the sizes, as
 - `"decomposition"` also improves the start in spatial cells. The local
   problems are partial too: they can replace an atom that is used by one that
   is not.
+
+`method="auto"` chooses from the dimension and the sizes, as
+`recipe(dim, n, m, partial=True)` reports: `"multiscale"` on a line and
+below 4000 points, `"decomposition"` above. A partial plan has no closed
+form on the line, and `"line"` and `"simplex"` start without a plan: they
+are as fast as the others when the mass stays where it is, and take many
+more pivots when it has to travel. On two clouds of 2000 points of a line,
+one shifted by 0.3, with 90 % of the mass to move, `"line"` takes 12.7 s,
+`"simplex"` 4.6 s and `"multiscale"` 0.016 s, on 4 threads.
 
 The cost matrix is never stored. The distances are computed from the
 original coordinates. Their values must fit the

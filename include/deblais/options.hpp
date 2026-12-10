@@ -23,7 +23,13 @@ namespace deblais {
   enum class Method {
     /** @brief Chosen from the dimension and the sizes of the clouds, see recipe(). */
     automatic,
-    /** @brief Dimension 1: monotone rearrangement when balanced, Monge pricing for partial and unbalanced transport. */
+    /**
+     * @brief Dimension 1: monotone rearrangement when balanced, Monge pricing for partial and unbalanced transport.
+     *
+     * The partial and unbalanced plans start from scratch: fast when the mass
+     * stays where it is, slow when it has to travel. Method::automatic takes
+     * Method::multiscale for them.
+     */
     line,
     /** @brief Network simplex with column generation, started from scratch. */
     simplex,

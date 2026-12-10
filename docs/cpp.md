@@ -65,7 +65,8 @@ capacity sum. `mass_sum_epsilon` describes the precision of the supplied
 scalar total (binary64 by default); capacities themselves are unchanged.
 The native solvers evaluate physical distances on demand; unit costs must
 fit the matrix solver's numeric range. All methods support partial transport.
-`Method::line` uses Monge pricing on sorted 1D points for `p >= 1`.
+`Method::line` uses Monge pricing on sorted 1D points for `p >= 1`, from
+scratch: the automatic mode takes `Method::multiscale` on a line.
 `Method::multiscale` keeps reservoirs separate while clustering and refining
 real points; `Method::decomposition` also solves local partial problems that
 can replace used atoms with unused ones. A partial plan chooses its atoms, so

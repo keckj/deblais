@@ -75,8 +75,9 @@ def test_partial_decomposition_sweeps_and_automatic_selection():
     assert coarse.method == "multiscale" and coarse.stats["levels"] > 1 and coarse.stats["local_problems"] == 0
     assert swept.method == "decomposition" and swept.stats["local_problems"] > 0
     assert coarse.cost == pytest.approx(swept.cost, abs=1e-12)
-    assert deblais.recipe(1, 100, 100, partial=True)["method"] == "line"
-    assert deblais.recipe(2, 600, 400, partial=True)["method"] == "simplex"
+    assert deblais.recipe(1, 100, 100, partial=True)["method"] == "multiscale"
+    assert deblais.recipe(1, 10**6, 10**6, partial=True)["method"] == "multiscale"
+    assert deblais.recipe(2, 600, 400, partial=True)["method"] == "multiscale"
     assert deblais.recipe(2, 6000, 400, partial=True)["method"] == "decomposition"
 
 

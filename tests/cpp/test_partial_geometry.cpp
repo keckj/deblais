@@ -29,7 +29,7 @@ int main() {
     check(plan.status == deblais::Status::optimal && plan.cost == 1, "wrong physical partial optimum");
     check(plan.size() == 1 && plan.source[0] == 1 && plan.target[0] == 0 && plan.mass[0] == 1,
           "partial source selection or transposition");
-    check(plan.method == deblais::Method::line && plan.p == 2 && plan.transported_mass == 1,
+    check(plan.method == deblais::Method::multiscale && plan.p == 2 && plan.transported_mass == 1,
           "partial metadata");
     check(plan.stats.swapped == (orientation == deblais::Orientation::swapped), "orientation metadata");
     check(2*plan.potential_source[0] + plan.potential_source[1] + plan.potential_target[0] +
@@ -39,7 +39,10 @@ int main() {
     catch (const std::invalid_argument&) { rejected = true; }
     check(rejected, "balanced certificate accepted a partial plan");
   }
-  check(deblais::recipe(1, 2, 2, o).method == deblais::Method::line, "partial line recipe");
+  // No closed form for a partial plan: the multiscale start on the line, at every size.
+  check(deblais::recipe(1, 2, 2, o).method == deblais::Method::multiscale, "partial line recipe");
+  check(deblais::recipe(1, 1000000, 1000000, o).method == deblais::Method::multiscale, "partial large line recipe");
+  check(deblais::recipe(2, 3000, 3000, o).method == deblais::Method::multiscale, "partial small recipe");
   check(deblais::recipe(3, 100000, 100000, o).method == deblais::Method::decomposition, "partial large recipe");
   for (auto method : {deblais::Method::line, deblais::Method::multiscale, deblais::Method::decomposition}) {
     o.method = method;
@@ -200,12 +203,18 @@ int main() {
     deblais::Options tied;
     tied.threads = 1;
     tied.p = 1;
+    tied.method = deblais::Method::simplex;
     tied.transported_mass = std::min(cut_total, fill_total);
     const auto plan = deblais::solve<2>({points.data(), cut.size(), cut.data()}, {points.data(), fill.size(), fill.data()}, tied);
     check(plan.status == deblais::Status::optimal && plan.method == deblais::Method::simplex, "tied partial arcs");
     double dual = *plan.potential_mass * *plan.transported_mass;
     for (std::size_t i = 0; i < cut.size(); ++i) dual += cut[i] * plan.potential_source[i] + fill[i] * plan.potential_target[i];
     check(std::abs(dual - plan.cost) <= 1e-9 * plan.cost, "tied partial dual objective");
+    // The automatic method, which starts from coarser clouds, ends on the same cost.
+    tied.method = deblais::Method::automatic;
+    const auto chosen = deblais::solve<2>({points.data(), cut.size(), cut.data()}, {points.data(), fill.size(), fill.data()}, tied);
+    check(chosen.status == deblais::Status::optimal && chosen.method == deblais::Method::multiscale &&
+          std::abs(chosen.cost - plan.cost) <= 1e-9 * plan.cost, "tied partial arcs, automatic method");
   }
 
   {

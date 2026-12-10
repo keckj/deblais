@@ -190,8 +190,8 @@ The coarse levels and the cells solve unbalanced problems with the same
 penalty: the penalties of the atoms add up over the cells, so each cell
 chooses its own amount. The last solve, on all the points, certifies the
 plan. `method="auto"` follows the rules of partial transport, as
-`recipe(dim, n, m, unbalanced=True)` reports: the simplex up to 4000 points,
-the decomposition above. The cost matrix is never stored, and atoms without
+`recipe(dim, n, m, unbalanced=True)` reports: the multiscale start on a line
+and below 4000 points, the decomposition above. The cost matrix is never stored, and atoms without
 mass are left out of the solve. The auctions do not apply.
 
 | Points (2D, unit masses) | Balanced | Partial, 80 % | Unbalanced, \(\lambda = 0.002\) | Unbalanced, \(\lambda = 0.05\) |

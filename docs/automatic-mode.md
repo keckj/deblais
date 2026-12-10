@@ -11,9 +11,11 @@ Every method is exact: the choice only changes the running time.
 
 | Problem | Method | Parameters |
 | --- | --- | --- |
-| dimension 1 | `line` | closed form |
+| dimension 1, balanced | `line` | closed form |
 | fewer than 500 points on the larger side in dimension 2, 2000 above | `simplex` | from scratch |
 | more | `decomposition` | multiscale start, 2 sweeps per level, cells of 384 sources below 300 000 points, 512 above |
+| partial or unbalanced, dimension 1, or fewer than 4000 points on the larger side | `multiscale` | multiscale start, then the simplex |
+| partial or unbalanced, more | `decomposition` | as above |
 
 The coarsest level of the multiscale start, `min_size`, follows the size: the
 largest of 100, 300, 1000 and 3000 points that is at most a sixth of the

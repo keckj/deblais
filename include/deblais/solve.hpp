@@ -136,11 +136,16 @@ namespace deblais {
      */
     static constexpr double orientation_ratio = 0.8;
     /**
-     * @brief Points of the larger cloud below which a partial plan
-     *        (Options::transported_mass) uses the plain simplex.
+     * @brief Points of the larger cloud below which a partial or unbalanced
+     *        plan (Options::transported_mass, Options::unbalanced) uses the
+     *        multiscale start without the domain decomposition.
      *
-     * Measured in dimension 2 on 4 threads: the simplex is up to 3 times
-     * faster at 500 points, the decomposition 1.2 to 2 times at 16 000.
+     * Measured in dimension 2 and 3 on 4 threads: the multiscale start alone
+     * is up to 3 times faster at 500 points, the decomposition 1.2 to 3 times
+     * at 8000. A simplex without a start takes 10 to 30 times longer at 2000
+     * points when the mass has to travel, and never wins by more than a
+     * factor of 2. In dimension 1 the multiscale start alone wins at every
+     * size, 4 times at 100 000 points.
      */
     static constexpr std::size_t partial = 4000;
     /**
@@ -178,13 +183,20 @@ namespace deblais {
    * - dimension 1: closed form on the line, whatever the size, for
    *   @f$p \ge 1@f$ (below, the cost is not convex: the rule of dimension 2);
    * - fewer than AutoThresholds::decompositionFrom(dim) points in both clouds
-   *   (500 in dimension 2, 2000 above, AutoThresholds::partial for a
-   *   partial plan): plain simplex;
+   *   (500 in dimension 2, 2000 above): plain simplex;
    * - otherwise: multiscale start and domain decomposition, 2 sweeps per
    *   level, with a coarsest level of AutoThresholds::minSize() points
-   *   (from 100 to 3000, a sixth of the points at most), or of
-   *   AutoThresholds::partial_min_size points for a partial or unbalanced
-   *   plan.
+   *   (from 100 to 3000, a sixth of the points at most).
+   *
+   * A partial or unbalanced plan (Options::transported_mass,
+   * Options::unbalanced) has no closed form on the line, and its simplex
+   * has no plan to start from:
+   * - dimension 1, or fewer than AutoThresholds::partial points in both
+   *   clouds: multiscale start, then the simplex;
+   * - otherwise: multiscale start and domain decomposition, 2 sweeps per
+   *   level;
+   * - in both cases a coarsest level of AutoThresholds::partial_min_size
+   *   points.
    *
    * The rule was measured for the squared Euclidean cost (Options::p = 2).
    * For other exponents tune() is the better guide. Explicit choices made in
@@ -204,10 +216,12 @@ namespace deblais {
     Recipe r;
     r.method = options.method;
     if (r.method == Method::automatic) {
-      if (dim == 1 && options.p >= 1)
+      if (options.transported_mass || options.unbalanced)
+        // No plan to start from: the levels of the multiscale start find where the mass goes.
+        r.method = dim == 1 || std::max(n1, n2) < AutoThresholds::partial ? Method::multiscale : Method::decomposition;
+      else if (dim == 1 && options.p >= 1)
         r.method = Method::line;
-      else if (std::max(n1, n2) < std::max(AutoThresholds::decompositionFrom(dim == 1 ? 2 : dim),
-                                           options.transported_mass || options.unbalanced ? AutoThresholds::partial : 0))
+      else if (std::max(n1, n2) < AutoThresholds::decompositionFrom(dim == 1 ? 2 : dim))
         r.method = Method::simplex;
       else
         r.method = Method::decomposition;

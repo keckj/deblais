@@ -567,7 +567,8 @@ def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str
         options for a given shape of problem.
     :param method: ``"auto"`` chooses from the dimension and the sizes (see
         `recipe`): ``"line"`` (\(d = 1\), \(p \ge 1\); closed form for
-        balanced transport, Monge pricing for partial transport),
+        balanced transport, Monge pricing from scratch for partial and
+        unbalanced transport, which ``"auto"`` does not take),
         ``"simplex"``, ``"multiscale"`` or ``"decomposition"``. All of them
         are exact.
     :param threads: number of threads, 0 for the OpenMP default.
@@ -1004,9 +1005,8 @@ def recipe(dim: int, n: int, m: int, p: float = 2, *, partial: bool = False, unb
     `tune` measures on the clouds, for any cost. The exponent ``p`` only
     matters on the line, where the closed form needs \(p \ge 1\).
 
-    :param partial: predict a fixed-mass partial solve. The same rules
-        apply with the partial version of each method, except that the plain
-        simplex serves up to 4000 points.
+    :param partial: predict a fixed-mass partial solve: the multiscale
+        start on a line and below 4000 points, the decomposition above.
     :param unbalanced: predict an unbalanced solve, with the rules of a
         partial solve.
 
