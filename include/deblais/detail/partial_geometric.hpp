@@ -276,7 +276,7 @@ namespace deblais::detail {
       const auto visitSuper = [&](int s) {
         if (super_lb[s] > limit()) return;
         const int g0 = s * Cost::SUPER, g1 = std::min(G, g0 + Cost::SUPER);
-        double group_lb[Cost::SUPER];
+        double group_lb[Cost::SUPER] = {};  // all of it, for a compiler that cannot see that g stays in the group
         int first_group = g0;
         double closest = inf;
         for (int g = g0; g < g1; ++g) {
@@ -396,7 +396,12 @@ namespace deblais::detail {
           return matrixSign(sum);
         };
         if (slack(value) >= 0) return;
-        double lower = (double)(((long double)price - other[j]) - h);
+        // From the exact difference: rounded term by term, a price far below the two potentials
+        // leaves a value whose error is many times its own spacing, and as many steps down.
+        MatrixSum exact(price);
+        exact.add(-other[j]);
+        exact.add(-h);
+        double lower = (double)exact.value();
         if (!std::isfinite(lower)) throw std::overflow_error("deblais: partial potential exceeds the numeric range");
         while (slack(lower) < 0) lower = std::nextafter(lower, -inf);
         value = lower;

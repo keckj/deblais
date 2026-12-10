@@ -639,6 +639,7 @@ struct ForestOf {
   void push(int v) {
     const Node& x = nd[v];
     const double k = zeroOf(v, x);
+    if (k != k) throw Unstable{};  // see build
     if (v < n1) {
       if (k == -INF || k < bot[x.id]) return;
       auto& h = down[x.id];
@@ -669,6 +670,9 @@ struct ForestOf {
       const Node& x = nd[v];
       if (x.parent < 0) continue;
       const double key = zeroOf(v, x);
+      // Sums that are not numbers (exponentials at both ends of the range) give a zero that is
+      // none: it has no place in a heap, and as the bound of a window it never lets a search end.
+      if (key != key) throw Unstable{};
       if (v < n1) { if (key != -INF) d.push_back({key, v, x.ver}); }
       else if (key != INF) u.push_back({key, v, x.ver});
     }
@@ -1824,7 +1828,7 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
     // in two more passes at most.
     const double rounding = tol / 64;
     if (worst <= rounding || (worst <= tol && ++extra > 2)) { done = true; break; }
-    if (passes > max_passes) break;
+    if (passes >= max_passes) break;
     // The bar follows the mean violation of the rows, not the worst one: a few far outliers
     // (small trees left at odd levels by the repair) would otherwise cost one pass per notch.
     const double lift = 1.0;

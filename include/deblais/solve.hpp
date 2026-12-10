@@ -947,6 +947,11 @@ namespace deblais {
       };
       if (physicalZero(raw)) return false;
       double best = score(raw);
+      // A plan that the simplex has certified is not left for one that is cheaper within the
+      // rounding of the two costs only: the other has no certificate, and above the size of
+      // the full check it would stay without one.
+      const bool certified = plan.status == Status::optimal;
+      const double given = best;
       Raw replacement;
       bool zero = false;
       const auto accept = [&](Raw& candidate) {
@@ -1060,6 +1065,7 @@ namespace deblais {
         }
       }
       if (replacement.flow.empty()) return false;
+      if (certified && !zero && std::isfinite(given) && best >= given - 1e-12 * given) return false;
       raw = std::move(replacement);
       rangePotentials<D>(X, Y, p, raw);
       plan.status = Status::stalled;

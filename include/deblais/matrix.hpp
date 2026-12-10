@@ -1624,6 +1624,10 @@ namespace deblais {
           scale.addScaled(marginals.capacity(n + cols), -penalty);
         } else {
           gap.addScaled(marginals.partial_amount, -*plan.potential_mass);
+          // The potential of the mass can be far above the mean cost, when the last unit has a
+          // dear way and the others cheap ones: the source and target potentials then cancel it
+          // in the dual, and their roundoff has the scale of that potential on the whole mass.
+          scale.addScaled(marginals.partial_amount, std::abs(*plan.potential_mass));
         }
         // Capacity potentials are at most 0, penalized ones at most the penalty.
         const double ceiling = penalty, mass_potential = priced ? 0 : *plan.potential_mass;
