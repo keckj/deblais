@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "options.hpp"
@@ -54,8 +55,8 @@ namespace deblais {
    * `mass[k]` from the source point `source[k]` to the target point
    * `target[k]`. The arcs are sorted by source, then by target.
    *
-   * The potentials @f$f@f$ (sources) and @f$g@f$ (targets) solve the dual
-   * problem:
+   * For balanced transport the potentials @f$f@f$ (sources) and @f$g@f$
+   * (targets) solve the dual problem:
    * @f[
    *   f_i + g_j \le C_{ij} \ \text{for every allowed pair,} \qquad
    *   \text{cost} = \sum_i a_i f_i + \sum_j b_j g_j ,
@@ -91,6 +92,17 @@ namespace deblais {
     std::vector<double> potential_source;
     /** @brief Kantorovich potential @f$g@f$ of every target point. Empty when Options::potentials is false. */
     std::vector<double> potential_target;
+
+    /** @brief Transported mass for a partial or unbalanced problem; unset for balanced transport.
+     * Partial requests at a capacity total are snapped within summation roundoff.
+     * An unbalanced plan chooses this amount, and its cost includes the penalties:
+     * cost = <C,P> + unbalanced * (sum(a) + sum(b) - 2 * transported_mass). Its
+     * potentials satisfy f_i + g_j <= C_ij, |f_i| <= unbalanced, |g_j| <= unbalanced. */
+    std::optional<double> transported_mass;
+    /** @brief Partial dual multiplier h: f <= 0, g <= 0, f_i + g_j + h <= C_ij.
+     * The dual objective is a.f + b.g + transported_mass * h. Unset without potentials,
+     * and for an unbalanced plan. */
+    std::optional<double> potential_mass;
 
     /** @brief Counters and timings of the solve. */
     Stats stats;

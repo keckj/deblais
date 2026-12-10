@@ -153,6 +153,9 @@ namespace deblais::detail {
 #ifndef DEBLAIS_CPU_SUPER_BLOCK
 #define DEBLAIS_CPU_SUPER_BLOCK 32  // blocks per group of the two-level bound (<= 64)
 #endif
+#ifndef DEBLAIS_CPU_TOP_BLOCK
+#define DEBLAIS_CPU_TOP_BLOCK 32  // groups per set of the third level of the bound (<= 64)
+#endif
 
   /// Same for the squared Euclidean cost, with a float32 filter: a block of
   /// columns is first priced in single precision (twice as many arcs per SIMD
@@ -166,7 +169,9 @@ namespace deblais::detail {
   /// and nothing can enter when this bound is above the threshold. This only
   /// pays when consecutive targets are close to each other (Hilbert order).
   /// The same bound is first applied to groups of DEBLAIS_CPU_SUPER_BLOCK blocks,
-  /// so that a row only looks at the blocks of the groups it cannot discard.
+  /// so that a row only looks at the blocks of the groups it cannot discard,
+  /// and before that to sets of DEBLAIS_CPU_TOP_BLOCK groups: a row of a large
+  /// problem would otherwise spend its time on the bounds of the groups.
   ///
   /// For the other powers of the distance, h(dist(x_i, B)^2) bounds the cost
   /// the same way (h is increasing) and the float32 filter is left out: its
@@ -231,6 +236,23 @@ namespace deblais::detail {
           shi[d][g] = *std::max_element(bhi[d].begin() + b0, bhi[d].begin() + b1);
         }
       }
+      // and for the sets of TB consecutive groups
+      enum { TB = DEBLAIS_CPU_TOP_BLOCK };
+      const int nt = (ns + TB - 1) / TB;
+      std::vector<double> tlo[D], thi[D], tv0(nt), tv1(nt);
+      for (int d = 0; d < D; ++d) {
+        tlo[d].resize(nt);
+        thi[d].resize(nt);
+      }
+      for (int t = 0; t < nt; ++t) {
+        const int g0 = t * TB, g1 = std::min<int>(ns, g0 + TB);
+        tv0[t] = *std::max_element(sv0.begin() + g0, sv0.begin() + g1);
+        tv1[t] = *std::max_element(sv1.begin() + g0, sv1.begin() + g1);
+        for (int d = 0; d < D; ++d) {
+          tlo[d][t] = *std::min_element(slo[d].begin() + g0, slo[d].begin() + g1);
+          thi[d][t] = *std::max_element(shi[d].begin() + g0, shi[d].begin() + g1);
+        }
+      }
 #ifdef DEBLAIS_PRICER_STATS
       long long st_bound = 0, st_float = 0, st_exact = 0;
 #endif
@@ -254,9 +276,9 @@ DEBLAIS_OMP(parallel num_threads(passThreads(n1)))
 #endif
       {
         double cb[PRICE_BLOCK], rb[PRICE_BLOCK];
-        std::vector<double> slbv(prune ? ns : 0);
-        double *slb = slbv.data();
-        double lb[SB];
+        std::vector<double> tlbv(prune ? nt : 0);
+        double *tlb = tlbv.data();
+        double slb[TB], lb[SB];
         DEBLAIS_OMP(for schedule(dynamic, 16))
         for (int i = 0; i < n1; ++i) {
           if (stopRequested(in.stop)) continue;
@@ -272,21 +294,27 @@ DEBLAIS_OMP(parallel num_threads(passThreads(n1)))
             lo[d] = blo[d].data();
             hi[d] = bhi[d].data();
           }
+          const double *sv = in.ku[i] ? sv1.data() : sv0.data();
+          const double *glo[D], *ghi[D];
+          for (int d = 0; d < D; ++d) {
+            glo[d] = slo[d].data();
+            ghi[d] = shi[d].data();
+          }
           if (prune) {
-            // lower bound of the reduced costs of every group of blocks, minus
+            // lower bound of the reduced costs of every set of groups, minus
             // a few ulps (the bound and the arcs are not rounded the same way)
-            const double *sv = in.ku[i] ? sv1.data() : sv0.data();
-            const double *glo[D], *ghi[D];
+            const double *tv = in.ku[i] ? tv1.data() : tv0.data();
+            const double *wlo[D], *whi[D];
             for (int d = 0; d < D; ++d) {
-              glo[d] = slo[d].data();
-              ghi[d] = shi[d].data();
+              wlo[d] = tlo[d].data();
+              whi[d] = thi[d].data();
             }
             DEBLAIS_OMP(simd)
-            for (int g = 0; g < ns; ++g) {
+            for (int t = 0; t < nt; ++t) {
               const double sq = radialValue<D>(cost.h, [&](int d) {
-                return std::max(0.0, std::max(glo[d][g] - xd[d], xd[d] - ghi[d][g]));
+                return std::max(0.0, std::max(wlo[d][t] - xd[d], xd[d] - whi[d][t]));
               });
-              slb[g] = ((sq + ui) - sv[g]) - 1e-15 * (sq + aui + std::abs(sv[g]));
+              tlb[t] = ((sq + ui) - tv[t]) - 1e-15 * (sq + aui + std::abs(tv[t]));
             }
           }
           float xf[D];
@@ -299,63 +327,82 @@ DEBLAIS_OMP(parallel num_threads(passThreads(n1)))
           const float margin_row = margin_coord + c21 * std::abs(uf);
           TopK top(K, -in.tol);
           float thr_f = floatUp(top.thr);
-          for (int g = 0; g < ns; ++g) {
-            const int b0 = g * SB, b1 = std::min<int>(nb, b0 + SB);
+          for (int set = 0; set < nt; ++set) {
+            const int g0 = set * TB, g1 = std::min<int>(ns, g0 + TB);
             if (prune) {
-              if (slb[g] >= top.thr) {
+              if (tlb[set] >= top.thr) {
 #ifdef DEBLAIS_PRICER_STATS
-                st_bound += b1 - b0;
+                st_bound += std::min<int>(nb, g1 * SB) - g0 * SB;
 #endif
                 continue;
               }
-              // the same bound for the blocks of the group
+              // the same bound for the groups of the set
               DEBLAIS_OMP(simd)
-              for (int b = b0; b < b1; ++b) {
+              for (int g = g0; g < g1; ++g) {
                 const double sq = radialValue<D>(cost.h, [&](int d) {
-                  return std::max(0.0, std::max(lo[d][b] - xd[d], xd[d] - hi[d][b]));
+                  return std::max(0.0, std::max(glo[d][g] - xd[d], xd[d] - ghi[d][g]));
                 });
-                lb[b - b0] = ((sq + ui) - bv[b]) - 1e-15 * (sq + aui + std::abs(bv[b]));
+                slb[g - g0] = ((sq + ui) - sv[g]) - 1e-15 * (sq + aui + std::abs(sv[g]));
               }
             }
-            for (int b = b0; b < b1; ++b) {
-              const int j0 = b * FB;
-              if (prune && lb[b - b0] >= top.thr) {
+            for (int g = g0; g < g1; ++g) {
+              const int b0 = g * SB, b1 = std::min<int>(nb, b0 + SB);
+              if (prune) {
+                if (slb[g - g0] >= top.thr) {
 #ifdef DEBLAIS_PRICER_STATS
-                ++st_bound;
+                  st_bound += b1 - b0;
 #endif
-                continue;
-              }
-              const int j1 = std::min<int>(n2, j0 + FB);
-              // An overflowing float intermediate can hide a negative
-              // double reduced cost. Keep box pruning and price in double.
-              if (!H::squared || !float_range || aui > float_limit) {
-                priceBlock(cost, i, j0, j1, ui, v, cb, rb, top);
-                continue;
-              }
-              // min over the block of rc_float - 2^-21 |v_j|
-              float mf = std::numeric_limits<float>::infinity();
-              DEBLAIS_OMP(simd reduction(min : mf))
-              for (int j = j0; j < j1; ++j) {
-                float s = 0;
-                for (int d = 0; d < D; ++d) {
-                  const float t = xf[d] - yf[d][j];
-                  s += t * t;
+                  continue;
                 }
-                const float vj = vf[j];
-                const float q = ((s + uf) - vj) - c21 * std::abs(vj);
-                mf = q < mf ? q : mf;
+                // the same bound for the blocks of the group
+                DEBLAIS_OMP(simd)
+                for (int b = b0; b < b1; ++b) {
+                  const double sq = radialValue<D>(cost.h, [&](int d) {
+                    return std::max(0.0, std::max(lo[d][b] - xd[d], xd[d] - hi[d][b]));
+                  });
+                  lb[b - b0] = ((sq + ui) - bv[b]) - 1e-15 * (sq + aui + std::abs(bv[b]));
+                }
               }
-              if (mf - margin_row < thr_f) {
-                priceBlock(cost, i, j0, j1, ui, v, cb, rb, top);
-                thr_f = floatUp(top.thr);
+              for (int b = b0; b < b1; ++b) {
+                const int j0 = b * FB;
+                if (prune && lb[b - b0] >= top.thr) {
 #ifdef DEBLAIS_PRICER_STATS
-                ++st_exact;
+                  ++st_bound;
+#endif
+                  continue;
+                }
+                const int j1 = std::min<int>(n2, j0 + FB);
+                // An overflowing float intermediate can hide a negative
+                // double reduced cost. Keep box pruning and price in double.
+                if (!H::squared || !float_range || aui > float_limit) {
+                  priceBlock(cost, i, j0, j1, ui, v, cb, rb, top);
+                  continue;
+                }
+                // min over the block of rc_float - 2^-21 |v_j|
+                float mf = std::numeric_limits<float>::infinity();
+                DEBLAIS_OMP(simd reduction(min : mf))
+                for (int j = j0; j < j1; ++j) {
+                  float s = 0;
+                  for (int d = 0; d < D; ++d) {
+                    const float t = xf[d] - yf[d][j];
+                    s += t * t;
+                  }
+                  const float vj = vf[j];
+                  const float q = ((s + uf) - vj) - c21 * std::abs(vj);
+                  mf = q < mf ? q : mf;
+                }
+                if (mf - margin_row < thr_f) {
+                  priceBlock(cost, i, j0, j1, ui, v, cb, rb, top);
+                  thr_f = floatUp(top.thr);
+#ifdef DEBLAIS_PRICER_STATS
+                  ++st_exact;
+#endif
+                }
+#ifdef DEBLAIS_PRICER_STATS
+                else
+                  ++st_float;
 #endif
               }
-#ifdef DEBLAIS_PRICER_STATS
-              else
-                ++st_float;
-#endif
             }
           }
           count[i] = top.cnt;

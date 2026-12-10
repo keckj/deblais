@@ -17,7 +17,9 @@ Every method is exact: the choice only changes the running time.
 
 The coarsest level of the multiscale start, `min_size`, follows the size: the
 largest of 100, 300, 1000 and 3000 points that is at most a sixth of the
-larger cloud. Small problems get a few levels instead of a single one.
+larger cloud. Small problems get a few levels instead of a single one. A
+partial or unbalanced plan takes 100 points: its coarsest level starts
+without a plan, and between clouds apart a larger one costs many pivots.
 
 Two more decisions are taken from the masses, whatever the method:
 

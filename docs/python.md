@@ -18,6 +18,35 @@ such as the cost exponent, mass tolerance and thread count also take real scalar
 
 ::: deblais.solve
 
+For fixed-mass [partial transport](partial-transport.md), use
+`solve(x, y, a, b, m=amount)`. The marginals are capacities, without
+normalization. For example, `m=b.sum()` fills every target when
+`b.sum() <= a.sum()`, leaving surplus source mass unused. The same option
+works with `solve_grid`, `wasserstein2` and `tune`;
+`recipe(..., partial=True)` predicts the partial method.
+
+For [unbalanced transport](unbalanced-transport.md) with a total variation
+penalty, use `solve(x, y, a, b, unbalanced=penalty)`. The masses are not
+normalized, and the plan chooses its amount: a unit moves while it costs
+less than twice the penalty. The same option works with `solve_grid`,
+`solve_matrix`, `solve_jit`, `wasserstein2` and `tune`;
+`recipe(..., unbalanced=True)` predicts the method.
+
+All methods support partial transport without a dense cost matrix or a JIT
+compiler. Automatic selection keeps the usual dimension and size thresholds:
+the 1D path uses sorted Monge pricing for convex costs; multiscale solves
+cluster the real points while keeping reservoirs separate; decomposition
+optimizes source capacities and target shares in spatial cells, including
+unused capacity. A partial plan chooses its atoms, so the auctions do not
+apply to it: `auction`, `reverse_bids` and `race_auction` have no effect.
+Global feasibility and dual checks certify the resulting plan. Physical
+distances use the original coordinates throughout: the clouds are not
+independently centered. Atoms without capacity are left out of the solve,
+and their potentials completed afterwards.
+Unit prices follow the [matrix solver's numeric range](dense-costs.md#numeric-range-of-unit-costs).
+PyTorch supports position, capacity and transported-mass gradients; higher
+position derivatives hold the shipments fixed.
+
 ::: deblais.symbols
 
 ::: deblais.solve_jit
@@ -25,7 +54,7 @@ such as the cost exponent, mass tolerance and thread count also take real scalar
 The JIT kernel receives the original coordinates as float64. Both the custom
 and default JIT costs use double-precision pricing over the full support.
 W₂ centering, float32 filtering and bounding-box pruning belong to the
-geometric `solve` path. The JIT path uses the network simplex arc pool and
+balanced geometric `solve` path. The JIT path uses the network simplex arc pool and
 parallel row pricing. [Generate and cache a cost with SymPy or Symox](symbolic-costs.md)
 
 ::: deblais.solve_matrix

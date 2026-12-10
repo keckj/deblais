@@ -48,11 +48,11 @@ namespace deblais {
 
     template <class Fill>
     Plan solveCostRows(int rows, int cols, const Fill& fill, const double* a, const double* b,
-                       const MatrixOptions& options) {
+                       const MatrixOptions& options, const PartialStrategy* strategy = nullptr) {
       const auto start = Clock::now();
       checkMatrixShape(rows, cols);
       const ImplicitCost<Fill> cost{rows, cols, fill};
-      return matrixPlan(rows, cols, cost, makeCpuPricer(cost), a, b, options, start);
+      return matrixPlan(rows, cols, cost, makeCpuPricer(cost), a, b, options, start, strategy);
     }
   }  // namespace detail
 

@@ -204,6 +204,12 @@ namespace deblais::detail {
 
       void build(const double *x, int n1, const double *y, int n2, const std::vector<PlanArc> &arcs, std::vector<int> &oi,
                  std::vector<int> &oj) {
+        buildWithCost(n1, n2, arcs, oi, oj, [&](int i, int j) { return sqDist<D>(cost_h, x, i, y, j); });
+      }
+
+      template <class Price>
+      void buildWithCost(int n1, int n2, const std::vector<PlanArc>& arcs, std::vector<int>& oi,
+                         std::vector<int>& oj, Price price) {
         const int n = n1 + n2;
         parent.assign(n, -1);
         pflow.assign(n, 0);
@@ -265,13 +271,13 @@ namespace deblais::detail {
             pb.resize(k);
           }
           // More flow on (i, j): the arcs of even rank on both paths lose it, the odd ones gain it
-          double rc = sqDist<D>(cost_h, x, i, y, j - n1), dn_even = 1e300, dn_odd = 1e300;
+          double rc = price(i, j - n1), dn_even = std::numeric_limits<double>::infinity(), dn_odd = dn_even;
           int w_even = -1, w_odd = -1, side_even = 0, side_odd = 0;
           for (int s = 0; s < 2; ++s) {
             const std::vector<int> &p = s ? pb : pa;
             for (size_t k = 0; k < p.size(); ++k) {
               const int u = p[k], q = parent[u];
-              const double c = u < n1 ? sqDist<D>(cost_h, x, u, y, q - n1) : sqDist<D>(cost_h, x, q, y, u - n1), fl = pflow[u];
+              const double c = u < n1 ? price(u, q - n1) : price(q, u - n1), fl = pflow[u];
               if (k & 1) {
                 rc += c;
                 if (fl < dn_odd) dn_odd = fl, w_odd = u, side_odd = s;
@@ -328,6 +334,64 @@ namespace deblais::detail {
           oi.push_back(u < n1 ? u : p);
           oj.push_back((u < n1 ? p : u) - n1);
           if (--nchild[p] == 0 && parent[p] >= 0) queue.push_back(p);
+        }
+      }
+
+      // After buildWithCost: hang the trees of the forest on one another by
+      // arcs without flow, then give the leaf elimination order again. Such
+      // an arc must have its source as the child, so that the greedy flows
+      // of the simplex keep it: a tree takes at most one, from any of its
+      // nodes, and is rerooted there. The arcs without flow towards a
+      // target come before the ones that fill it.
+      void tie(int n1, const std::vector<PlanArc>& ties, std::vector<int>& oi, std::vector<int>& oj) {
+        const int n = (int)parent.size();
+        std::vector<int> tree(n);
+        for (int u = 0; u < n; ++u) tree[u] = find(u);
+        std::vector<char> hung(n, 0);
+        bool any = false;
+        for (const auto& arc : ties) {
+          const int s = arc.i, t = n1 + arc.j;
+          if (hung[tree[s]]) continue;
+          const int rs = find(s), rt = find(t);
+          if (rs == rt) continue;
+          evert(s);
+          parent[s] = t;
+          pflow[s] = 0;
+          hung[tree[s]] = 1;
+          uf[rt] += uf[rs];
+          uf[rs] = rt;
+          any = true;
+        }
+        if (!any) return;
+        std::vector<int> first(n + 1, 0), child(n), next(n);
+        for (int u = 0; u < n; ++u)
+          if (parent[u] >= 0) ++first[parent[u] + 1];
+        for (int u = 0; u < n; ++u) first[u + 1] += first[u];
+        std::vector<int> fill(first.begin(), first.end() - 1);
+        for (int pass = 0; pass != 2; ++pass)
+          for (int u = 0; u < n; ++u)
+            if (parent[u] >= 0 && (pflow[u] > 0) == (pass == 1)) child[fill[parent[u]]++] = u;
+        oi.clear();
+        oj.clear();
+        std::vector<int> stack;
+        for (int r = 0; r < n; ++r) {
+          if (parent[r] >= 0 || first[r] == first[r + 1]) continue;
+          stack.push_back(r);
+          next[r] = first[r];
+          while (!stack.empty()) {
+            const int u = stack.back();
+            if (next[u] != first[u + 1]) {
+              const int w = child[next[u]++];
+              next[w] = first[w];
+              stack.push_back(w);
+              continue;
+            }
+            stack.pop_back();
+            const int q = parent[u];
+            if (q < 0) continue;
+            oi.push_back(u < n1 ? u : q);
+            oj.push_back((u < n1 ? q : u) - n1);
+          }
         }
       }
     };

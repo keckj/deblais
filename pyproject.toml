@@ -26,8 +26,8 @@ dependencies = ["numpy"]
 
 [project.optional-dependencies]
 torch = ["torch"]
-# scipy is the reference solver the tests compare against.
-test = ["pytest", "scipy"]
+# scipy and POT are the reference solvers the tests compare against.
+test = ["pytest", "scipy", "pot"]
 docs = ["mkdocs-material", "mkdocstrings[python]", "mkdocs-glightbox", "pymdown-extensions<12", "ruff"]
 
 [project.urls]

@@ -619,7 +619,9 @@ def test_openmp_runtime_is_shared_with_torch():
     if not info["enabled"] or info["runtime"] is None:
         pytest.skip("no OpenMP runtime")
     maps = open("/proc/self/maps").read()
-    runtimes = {line.split()[-1] for line in maps.splitlines() if "libgomp" in line.split("/")[-1]}
+    # A renamed copy (libgomp-<hash>.so.1) is private to the package that ships it, POT for instance.
+    runtimes = {line.split()[-1] for line in maps.splitlines() if "libgomp" in line.split("/")[-1]
+                and not line.split("/")[-1].startswith("libgomp-")}
     assert len(runtimes) == 1, runtimes
 
 

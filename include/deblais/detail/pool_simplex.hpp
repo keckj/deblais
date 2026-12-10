@@ -77,6 +77,13 @@ namespace deblais::detail {
     const std::atomic<bool>* stop = nullptr;
     bool keep_greedy_residuals = false;  ///< preserve small deficits for a restricted matrix support
     bool check_objective_scale = false;  ///< tighten final pricing for nonnegative geometric costs
+    /// Scale the pricing tolerance by the potentials instead of the largest
+    /// cost. An arc that can enter costs at most twice the largest potential,
+    /// so this is the scale of the rounding of its reduced cost: with a
+    /// largest cost far above the potentials (partial transport, whose
+    /// potentials stay below the price of the mass), the default tolerance
+    /// hides arcs that the exact certificate then refuses.
+    bool potential_tolerance = false;
     /// With check_objective_scale: a lower bound, per unit of shipped mass, of
     /// the cost that the caller's problem adds to the internal one on every
     /// feasible plan (clouds centered separately, see centeringOffset()).
@@ -216,7 +223,7 @@ namespace deblais::detail {
           GArc g = {_cost_fn.cost(_init_i[a], _init_j[a]), _init_i[a], _init_j[a]};
           arcs[a] = g;
         }
-        greedyTree(arcs);
+        greedyTree(arcs, opt.keep_greedy_residuals);
       }
       _pool_cap = opt.pool_cap;
       _pool_j.assign((size_t)_n1 * _pool_cap, 0);
@@ -603,7 +610,8 @@ namespace deblais::detail {
         in.ku = _pk.data();
         in.v0 = _v0.data();
         in.v1 = _v1.data();
-        _tol = std::min(final_tolerance, 16 * eps * (_max_cost + max_lo));
+        const double cost_scale = opt.potential_tolerance ? std::min(_max_cost, 2 * max_lo) : _max_cost;
+        _tol = std::min(final_tolerance, 16 * eps * (cost_scale + max_lo));
         // From the second pass on, the arcs that are close to violation are
         // asked too (reduced cost below slack times the mean violation of
         // the arcs that entered since the previous pass): they let the pool
@@ -675,6 +683,12 @@ namespace deblais::detail {
         }
         DEBLAIS_TICK(7)
         const bool reenter = opt.reenter_leaving;
+        // With potential_tolerance, the tolerance of a pass comes from the
+        // potentials at its start: zero for a first pass from artificial
+        // arcs. Two arcs that tie exactly (aligned points and distances)
+        // would then replace each other forever on the rounding of one
+        // shift. An arc enters only below the rounding of its own terms.
+        const bool own_rounding = opt.potential_tolerance;
         // ---- sequential simplex on the pool
         size_t pass_pivots = 0;
         int idle = 0;  // rows scanned since the last pivot
@@ -778,6 +792,9 @@ namespace deblais::detail {
               const int cnt = h.cnt;
               const TreeNode &ei = _nd[i];
               const double lo_i = ei.val + _blazy[ei.blk[0]];
+              // The rounding of a potential comes from its two parts, which
+              // can be much larger than their sum after many shifts.
+              const double round_i = std::abs(ei.val) + std::abs(_blazy[ei.blk[0]]);
               const int k_i = ei.k + _bklazy[ei.blk[0]];
               double row_min = MAX;
               const uint64_t tm = h.tmask;
@@ -786,9 +803,16 @@ namespace deblais::detail {
                 const double c = k < ROW_INLINE ? h.c[k] : _pool_c[base + k];
                 const int t = _n1 + j;
                 const TreeNode &et = _nd[t];
-                const double rc = (c + (lo_i - (et.val + _blazy[et.blk[0]]))) + (k_i - (et.k + _bklazy[et.blk[0]])) * _big;
+                const double lo_t = et.val + _blazy[et.blk[0]];
+                const double rc = (c + (lo_i - lo_t)) + (k_i - (et.k + _bklazy[et.blk[0]])) * _big;
                 if (rc < row_min && (dyn ? !((tm >> k) & 1) : (ei.parent != t && et.parent != i))) {
                   if (rc < best) {
+                    if (own_rounding &&
+                        rc >= -8 * eps * (std::abs(c) + round_i + std::abs(et.val) + std::abs(_blazy[et.blk[0]]))) {
+                      // The next full pass prices this arc again, from rebuilt potentials.
+                      row_min = std::min(row_min, 0.);
+                      continue;
+                    }
                     if (_stats.tightened_pricing && !improvingCycle(i, t, c)) {
                       // Revisit this row after a basis change. A different
                       // eligible arc in the same row can still enter now.
@@ -935,6 +959,13 @@ namespace deblais::detail {
     /// Dual values (valid after run(): the potentials are rebuilt before the last pass)
     double potentialSource(int i) const { return lo(i) + (kk(i) - _kmin) * _big; }
     double potentialTarget(int j) const { return lo(_n1 + j) + (kk(_n1 + j) - _kmin) * _big; }
+    // The same potential in two parts: adding the artificial cost of
+    // its level rounds away the low part, exact within a level.
+    double potentialTargetLow(int j) const { return lo(_n1 + j); }
+    int potentialTargetLevel(int j) const { return kk(_n1 + j); }
+    double potentialSourceLow(int i) const { return lo(i); }
+    int potentialSourceLevel(int i) const { return kk(i); }
+    double artificialCost() const { return _big; }
 
     // After pricing, a real arc entering the expensive artificial side
     // would improve the basis. A net shortage there proves infeasibility

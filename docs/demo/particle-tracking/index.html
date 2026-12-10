@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#020308">
+  <meta name="description" content="Tracking particles that appear and vanish with exact unbalanced optimal transport: move the price of a link and compare the links of deblais with the closest pairs first, against the truth of the simulation.">
+  <title>Tracking particles · deblais</title>
+  <script>if(/[?&]embed\b/.test(location.search)){document.documentElement.classList.add('embed');document.head.appendChild(Object.assign(document.createElement('base'),{target:'_blank'}));}</script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="../../" aria-label="deblais documentation">deblais<span aria-hidden="true">∴</span></a>
+    <span class="edition">TRACKING <i>/</i> <span id="count">2 000</span> PARTICLES <i>/</i> UNBALANCED TRANSPORT</span>
+    <button class="quiet" id="about" aria-haspopup="dialog">About <span aria-hidden="true">↗</span></button>
+  </header>
+  <main>
+    <section class="stage">
+      <canvas id="field" tabindex="0" aria-label="The detections of the particles and their links. Drag to pan, scroll or pinch to zoom."></canvas>
+      <div id="loading" role="status"><span class="loader"></span><span id="loadtext">Loading the detections…</span></div>
+      <ul class="legend" aria-label="Legend">
+        <li><svg width="26" height="8" aria-hidden="true"><defs><linearGradient id="age" gradientUnits="userSpaceOnUse" x1="1" x2="25"><stop offset="0" stop-color="#3a4668"/><stop offset="1" stop-color="#d6e0f4"/></linearGradient></defs><path d="M1 4H25" stroke="url(#age)" stroke-width="2"/></svg>link, first to last frame</li>
+        <li data-for="errors"><svg width="26" height="8" aria-hidden="true"><path d="M1 4H25" stroke="#ee4f7c" stroke-width="2"/></svg>wrong link</li>
+        <li data-for="errors"><svg width="26" height="8" aria-hidden="true"><path d="M1 4H25" stroke="#d18f24" stroke-width="2" stroke-dasharray="4 3"/></svg>missed link</li>
+        <li data-for="alone"><svg width="26" height="10" aria-hidden="true"><path d="M9 1l8 8M17 1l-8 8" stroke="#aeb6c6" stroke-width="1.4"/></svg>left alone: vanishes</li>
+        <li data-for="alone"><svg width="26" height="10" aria-hidden="true"><circle cx="13" cy="5" r="4" fill="none" stroke="#f2f0f7" stroke-width="1.4"/></svg>left alone: appears</li>
+      </ul>
+      <div class="toggles" role="group" aria-label="Display">
+        <button id="tracks" aria-pressed="true" class="on">Tracks</button>
+        <button id="errors" aria-pressed="true" class="on">Errors</button>
+        <button id="alone" aria-pressed="false">Births and deaths</button>
+      </div>
+      <button id="reset" class="quiet" hidden>Reset the view</button>
+    </section>
+    <aside class="panel">
+      <div class="intro">
+        <p class="eyebrow"><span class="dot"></span>LINKED BY DEBLAIS</p>
+        <h1>Which dot<br><em>is which particle?</em></h1>
+        <p class="subtitle">Particles turn in two vortices. Between two frames some leave the field, new ones come in, and the detector misses 4 % of them. Each rule links the detections of a frame to those of the next.</p>
+      </div>
+      <table class="score">
+        <caption>OF <span id="possible">-</span> TRUE LINKS IN <span id="pairs">-</span> PAIRS OF FRAMES</caption>
+        <thead>
+          <tr>
+            <td></td>
+            <th scope="col"><button id="rule0" class="on" aria-pressed="true"><i class="chip transport"></i>Transport</button></th>
+            <th scope="col"><button id="rule1" aria-pressed="false"><i class="chip closest"></i>Closest first</button></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">LINKS</th><td id="made0">-</td><td id="made1">-</td></tr>
+          <tr><th scope="row"><i class="key wrong"></i>WRONG</th><td id="wrong0">-</td><td id="wrong1">-</td></tr>
+          <tr><th scope="row"><i class="key missed"></i>MISSED</th><td id="missed0">-</td><td id="missed1">-</td></tr>
+        </tbody>
+      </table>
+      <figure class="chart">
+        <figcaption><span>WRONG + MISSED LINKS</span><span id="readout"></span></figcaption>
+        <div id="chart" role="img" aria-label="Wrong and missed links of both rules against the largest displacement of a link. The table above gives the values at the chosen displacement."></div>
+      </figure>
+      <div class="reach">
+        <input id="reach" type="range" min="0" max="32" step="1" value="16" aria-label="Largest displacement of a link" disabled>
+        <div class="line"><label for="reach">LARGEST DISPLACEMENT OF A LINK</label><b id="reach-value">-</b></div>
+        <small id="reach-note">&nbsp;</small>
+      </div>
+      <div class="time">
+        <button id="play" class="play" disabled><span id="play-icon" aria-hidden="true">▶</span><span id="play-label">Play</span></button>
+        <input id="time" type="range" min="0" max="1100" value="1100" aria-label="Frame" disabled>
+        <span id="frame">-</span>
+      </div>
+    </aside>
+  </main>
+  <footer><span id="solve">deblais</span><span class="hint">DRAG TO PAN · SCROLL TO ZOOM · SPACE TO PLAY</span></footer>
+  <dialog id="details">
+    <button id="close" class="quiet" aria-label="Close">Close ×</button>
+    <p class="eyebrow">BEHIND THE TRACKS</p>
+    <h2>A price<br><em>for every link.</em></h2>
+    <p>A detection is a point without a name. Linking two frames is an assignment in which a detection may stay alone: its particle left the field of view, or the detector missed it in the other frame. The number of links is not known in advance.</p>
+    <p>Unbalanced transport with unit masses gives the links a price. A detection left alone pays half of the square of the largest displacement d, so a link is made while its squared displacement is below d², and deblais finds the links of least total squared displacement, exactly:</p>
+    <p class="math">min Σ |x<sub>i</sub> − y<sub>j</sub>|² over the links + d² / 2 for each detection left alone.</p>
+    <p>The usual rule takes <strong>the closest pairs first</strong>, each shorter than d. It settles one link at a time, and a link taken early can force two wrong ones later. The transport settles all of them together.</p>
+    <p>The viewer knows the truth of the simulation. A <strong>wrong</strong> link joins two different particles. A <strong>missed</strong> link is a particle seen in both frames that was not linked with itself. With a short d the fast particles are missed, with a long d particles that should stay alone are linked: the transport makes the fewest errors when d is close to the longest true displacement.</p>
+    <p id="solve-note"></p>
+    <div class="credits">
+      <p>Reproduce: <a href="https://github.com/keckj/deblais/blob/main/examples/particle_tracking.py" rel="noopener">examples/particle_tracking.py</a> · <a href="tracks.json">measurements ↗</a></p>
+    </div>
+  </dialog>
+  <script type="module" src="viewer.js"></script>
+</body>
+</html>

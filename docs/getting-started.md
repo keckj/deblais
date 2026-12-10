@@ -58,6 +58,18 @@ b = rng.random(60_000)
 plan = deblais.solve(x, y[:60_000], a / a.sum(), b / b.sum())
 ```
 
+For unequal totals, specify how much mass to transport, keeping the original
+weights as capacities:
+
+```python
+plan = deblais.solve(x, y[:60_000], a, b, m=min(a.sum(), b.sum()))
+```
+
+This fills the smaller marginal and leaves surplus mass on the other side.
+Any smaller nonnegative `m` is also allowed: the solver then chooses the
+mass that is cheapest to move. The page [Partial transport](partial-transport.md)
+describes the rules on `m`, the potentials and the gradients.
+
 The plan is sparse: at most \(n + m - 1\) arcs for \(n\) sources and \(m\)
 targets. A few views of it:
 

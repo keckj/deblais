@@ -76,20 +76,42 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Getting started: getting-started.md
-  - Concepts: concepts.md
-  - Automatic mode: automatic-mode.md
+  - User guide:
+      - Concepts: concepts.md
+      - Automatic mode: automatic-mode.md
+      - Partial transport: partial-transport.md
+      - Unbalanced transport: unbalanced-transport.md
+      - deblais and remblais: remblais.md
+  - Custom costs:
+      - Dense costs: dense-costs.md
+      - Sparse costs: sparse-costs.md
+      - Symbolic costs: symbolic-costs.md
   - Examples:
       - Overview: examples.md
-      - Symbolic costs with SymPy and Symox: symbolic-costs.md
-      - Sparse routes with SciPy: sparse-costs.md
-      - Dense costs with PyTorch on GPU: dense-costs.md
-  - 'Example: Paris to London': paris-london.md
-  - 'Example: from the Earth to a galaxy': earth-galaxy.md
-  - 'Example: a light show': drone-show.md
-  - deblais and remblais: remblais.md
-  - Performance: performance.md
-  - 'Benchmark: DOTmark': dotmark.md
-  - C++ API reference: cpp.md
-  - Python API reference: python.md
-  - References: references.md
-  - Bibliography by problem: bibliography.md
+      - Optimal transport:
+          - Morphing two words: morphing.md
+          - Color transfer: color-transfer.md
+          - Stippling: stippling.md
+          - A generative network: generative.md
+      - Partial optimal transport:
+          - Registration with clutter: registration.md
+          - Rebalancing bike stations: bike-rebalancing.md
+          - Free boundaries: free-boundaries.md
+      - Unbalanced optimal transport:
+          - Cut and fill: cut-and-fill.md
+          - Tracking particles: particle-tracking.md
+          - Dispatching rides: ride-dispatch.md
+  - Interactive demos:
+      - Paris to London: paris-london.md
+      - From the Earth to a galaxy: earth-galaxy.md
+      - A light show: drone-show.md
+      - Particles in two vortices: two-vortices.md
+  - Performance:
+      - Point clouds: performance.md
+      - DOTmark images: dotmark.md
+  - API reference:
+      - Python: python.md
+      - C++: cpp.md
+  - Literature:
+      - References: references.md
+      - Bibliography by problem: bibliography.md

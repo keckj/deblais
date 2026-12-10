@@ -126,6 +126,8 @@ namespace deblais {
   template <int D>
   Certificate detail::measureCertificate(const Cloud& source, const Cloud& target, const Plan& plan, bool all_pairs,
                                          double* price_residual) {
+    if (plan.transported_mass)
+      throw std::invalid_argument("deblais: certify() currently supports balanced geometric plans only");
     const std::size_t n1 = source.size, n2 = target.size;
     if (!(plan.p > 0) || !std::isfinite(plan.p))
       throw std::invalid_argument("deblais: certify() requires a geometric cost exponent");

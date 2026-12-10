@@ -44,6 +44,14 @@ For an annotated reading guide, see the [bibliography by problem](bibliography.m
   D. Schuhmacher, C. Gottschlich. *DOTmark - A Benchmark for Discrete Optimal
   Transport.* IEEE Access 5, pp. 271-282, 2017.
   [doi:10.1109/ACCESS.2016.2639065](https://doi.org/10.1109/ACCESS.2016.2639065)
+- **Partial transport**, the subject of the [Partial transport](partial-transport.md)
+  page. L. A. Caffarelli, R. J. McCann. *Free boundaries in optimal transport
+  and Monge-Ampère obstacle problems.* Annals of Mathematics 171(2),
+  pp. 673-730, 2010. A. Figalli. *The optimal partial transport problem.*
+  Archive for Rational Mechanics and Analysis 195(2), pp. 533-560, 2010.
+- **POT**, the library that the tests and the measurements compare with.
+  R. Flamary et al. *POT: Python Optimal Transport.* Journal of Machine
+  Learning Research 22(78), pp. 1-8, 2021. <https://pythonot.github.io>
 - **Entropic transport**, the subject of the twin project
   [remblais](https://github.com/keckj/remblais): see its
   [references](https://keckj.github.io/remblais/references/).

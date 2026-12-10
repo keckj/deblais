@@ -3,6 +3,10 @@ name: release
 # Publishes deblais to PyPI when a version tag (vX.Y.Z) is pushed: wheels for
 # x86-64 Linux (cibuildwheel) and a source distribution.
 #
+# Only the public repository publishes: in any other repository, such as a
+# private copy that receives the same tags, the first job is skipped and every
+# other job with it.
+#
 # Provenance:
 # - PyPI Trusted Publishing (OIDC, no API token): PyPI stores a PEP 740
 #   attestation for each file, tying it to this workflow, this repository and
@@ -19,6 +23,7 @@ permissions:
 
 jobs:
   check:
+    if: github.repository == 'keckj/deblais'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

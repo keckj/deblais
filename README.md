@@ -33,7 +33,10 @@ divergences):
   against GridOT, MatryoshkaIIO, HALO, HOT and BSP-OT:
   <https://keckj.github.io/deblais/dotmark/>
 - More examples (morphing, color transfer, stippling, a generative network
-  trained with the exact distance): <https://keckj.github.io/deblais/examples/>
+  trained with the exact distance, registration with clutter, bike
+  stations and free boundaries with partial transport, cut and fill,
+  particle tracking and ride dispatch with unbalanced transport):
+  <https://keckj.github.io/deblais/examples/>
 
 ```python
 import deblais
@@ -65,6 +68,15 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   [Performance guide](https://keckj.github.io/deblais/performance/)
 - **Large problems.** The geometric solver uses linear memory. An explicit
   float64 cost matrix for a million points per side takes 8 TB.
+- **Partial transport.** `m=...` moves a prescribed amount of mass and
+  leaves the rest in place: unequal totals, outliers, a cut larger than the
+  fill. The plan is exact as well, and its dual gives the price of the last
+  unit of mass
+  ([Partial transport](https://keckj.github.io/deblais/partial-transport/)).
+- **Unbalanced transport.** `unbalanced=...` gives a price instead of an
+  amount: mass that stays pays a total variation penalty, and the plan
+  chooses how much to move. Exact as well, in one solve
+  ([Unbalanced transport](https://keckj.github.io/deblais/unbalanced-transport/)).
 - **Automatic.** `method="auto"` picks the algorithm from the dimension, the
   sizes and the masses. `deblais.tune` times a few solves of your clouds and
   returns the fastest options; run it once for an exponent other than 2
@@ -88,7 +100,7 @@ C++, with CMake:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v1.2.3)
+FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v1.4.0)
 FetchContent_MakeAvailable(deblais)
 target_link_libraries(my_program PRIVATE deblais::deblais)
 ```
@@ -346,7 +358,7 @@ two solvers for the two ways of computing discrete-discrete optimal transport.
 | Interface | C++17 headers, NumPy, PyTorch | PyTorch, drop-in replacement of GeomLoss |
 
 Use deblais for an exact plan, assignment or reference value. Use remblais
-for a smooth entropic loss or for unbalanced transport. The page [deblais and remblais](https://keckj.github.io/deblais/remblais/) compares them in
+for a smooth entropic loss or for unbalanced transport with a Kullback-Leibler penalty. The page [deblais and remblais](https://keckj.github.io/deblais/remblais/) compares them in
 detail and shows how to use them together.
 
 ## About the name
@@ -388,5 +400,9 @@ contains no third-party code; the algorithms it implements are credited in
 - network_simplex by Nicolas Bonneel, the implementation deblais started
   from as a baseline: <https://github.com/nbonneel/network_simplex>
 - LEMON, the graph library behind it: <https://lemon.cs.elte.hu>
+- POT, Python Optimal Transport: the reference Python library of the field,
+  with exact, entropic, partial and unbalanced solvers. deblais is measured
+  against its exact solver and tested against its exact and partial plans:
+  <https://pythonot.github.io>
 - kernox, fused GPU and CPU reductions, the engine of remblais:
   <https://github.com/keckj/kernox>

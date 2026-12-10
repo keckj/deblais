@@ -5,6 +5,142 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## 1.4.0 (2026-12-08)
+
+Version 1.4.0 adds unbalanced transport with total variation penalties: each
+side may keep mass at a price, and the solver chooses the amount that moves.
+The plans are exact, as for balanced and partial transport.
+
+### Added
+
+- **Unbalanced transport with total variation penalties.** Pass the penalty
+  to `deblais.solve(x, y, a, b, unbalanced=penalty)`, `solve_grid`,
+  `solve_matrix`, `solve_jit`, `wasserstein2` and `tune` in Python, or set
+  `Options::unbalanced` and `MatrixOptions::unbalanced` in C++. The plan
+  minimizes the transport cost plus the penalty times the mass that each
+  side keeps: a unit moves while it costs less than twice the penalty, and
+  the solver chooses the amount. The plans are exact and certified, and
+  `plan.cost` is differentiable with respect to the positions, the masses
+  and the penalty. One solve replaces the bisection on the amount of a
+  partial plan. The costs must be nonnegative. The methods of partial
+  transport apply, multiscale start and domain decomposition included: the
+  coarse levels and the cells solve problems with the same penalty, so a
+  large geometric problem is solved as fast as a partial one. See the
+  page [Unbalanced transport](https://keckj.github.io/deblais/unbalanced-transport/).
+
+### Examples and documentation
+
+- The cut and fill and particle tracking examples now use unbalanced
+  transport, one solve instead of a bisection. A third one dispatches
+  drivers to ride requests, and earns 10 % more than the nearest driver
+  first.
+- Two new examples use partial transport: rebalancing bike stations
+  overnight, with the number of bikes a crew can move, and the free
+  boundaries of Caffarelli and McCann, which part of two shapes moves as
+  the amount grows. A film grows the amount by steps of 1 % until the
+  second shape is full.
+- A fourth interactive demo,
+  [particles in two vortices](https://keckj.github.io/deblais/two-vortices/):
+  48 frames of 2 000 particles, linked by unbalanced transport and by the
+  closest pairs first for 33 largest displacements, with the wrong and the
+  missed links against the truth of the simulation.
+
+### Fixed
+
+- A partial simplex could exchange two arcs of equal reduced cost forever
+  when the potentials had been shifted many times: the test that an arc
+  only enters below the rounding of its own terms now counts both parts of
+  each potential. This happened with aligned points at `p = 1` and a large
+  unbalanced penalty.
+
+### Performance
+
+- **Partial and unbalanced plans between clouds apart.** The potentials of
+  the targets then follow the displacement, and the box bounds of the scans
+  that certify a plan said little: for `p = 2` they now follow the slope of
+  the potentials, as the centring of the clouds does for a balanced plan.
+  The coarsest level of the multiscale start has 100 points for these
+  plans, since it starts without a plan and takes many pivots across a gap.
+  Two clouds of 100 000 points, apart by more than their width, take 8 to
+  13 seconds with 8 threads instead of 15 to 30.
+
+## 1.3.0 (2026-12-08)
+
+Version 1.3.0 adds partial transport: a prescribed amount of mass moves, and
+the solver chooses which. The masses of the two sides become capacities,
+whose totals need not agree. The plans are exact, as for balanced transport.
+
+### Added
+
+- **Partial transport between point clouds and grids.** Pass the amount to
+  `deblais.solve(x, y, a, b, m=amount)`, `solve_grid`, `wasserstein2` and
+  `tune` in Python, or set `Options::transported_mass` in C++. A source
+  ships at most its mass, a target receives at most its mass, and the plan
+  carries the amount at the least cost. Every method has a partial version,
+  and automatic selection covers them: Monge pricing on the line, the
+  network simplex, a multiscale start that knows the mass left in place, and
+  a decomposition whose local problems are partial too.
+  `recipe(dim, n, m, partial=True)` reports the choice. Auctions and auction
+  races do not apply to partial plans. The cost matrix is never stored.
+- **Partial transport with matrix and custom costs.** `solve_matrix` and
+  `solve_jit` take the same `m=amount`, and the C++ matrix and callable
+  solves take `MatrixOptions::transported_mass`. With sparse costs, the
+  solve raises an error when the stored routes cannot carry the amount.
+- **The price of mass.** A partial plan returns `transported_mass`, the
+  amount that was used, and `potential_mass`, the multiplier of the amount:
+  the cost of the last unit of mass, and the derivative of the optimal cost
+  with respect to the amount. No shipment of the plan costs more per unit.
+  The potentials of the two sides are the derivatives with respect to the
+  capacities. A bisection on the multiplier solves the problem where a
+  price per unit is known instead of an amount.
+- **Certificates.** A partial plan is returned as `optimal` after its
+  capacities, its shipped amount and the dual inequalities of every pair
+  were checked with exact sums, and as `stalled` otherwise.
+- **Amounts and capacities.** An amount within the rounding of a
+  floating-point sum of the smaller total, such as `m=b.sum()`, uses that
+  exact total, and no capacity is changed. `flows="integer"` needs integer
+  capacities and an integer amount. Atoms without capacity are left out of
+  the solve, and their potentials are completed afterwards.
+- **Gradients with PyTorch.** The cost of a partial plan is differentiable
+  with respect to the positions, the capacities, the amount and a dense
+  cost matrix.
+- **Position gradients for custom costs.** Symbolic SymPy and Symox JIT
+  costs are differentiable with respect to the positions in PyTorch, and
+  C++ costs take a `cost_grad` callback. The derivatives are evaluated on
+  the occupied arcs of the plan only, support higher derivatives with
+  respect to the coordinates, and keep the native forward cost. Balanced
+  and partial solves both support them.
+
+### Examples and documentation
+
+- A page presents [partial transport](https://keckj.github.io/deblais/partial-transport/):
+  the problem, the amount, the potentials and the price of mass, the
+  methods and the limits.
+- Three examples use it: [cut and fill](https://keckj.github.io/deblais/cut-and-fill/)
+  on a building site with a spoil heap and a borrow pit,
+  [rigid registration](https://keckj.github.io/deblais/registration/) of a
+  shape with a scan that holds a part of it among clutter, and the
+  [tracking of particles](https://keckj.github.io/deblais/particle-tracking/)
+  that appear and vanish.
+- Every example has its own page, and the
+  [overview](https://keckj.github.io/deblais/examples/) sorts them into
+  optimal transport and partial optimal transport. The menu of the site is
+  grouped into a user guide, custom costs, examples, interactive demos,
+  performance, the API reference and the literature.
+- The tests compare small partial and balanced problems with
+  [POT](https://pythonot.github.io), which joins the `test` extra.
+
+### Performance
+
+- The pruned pricing on the CPU has a third level of bounds: a row first
+  rules out sets of 32 groups of targets, then the groups, then the blocks.
+  Large point clouds solve faster and return the same plans, in balanced
+  and in partial transport.
+- The exact sums of the certificates are faster where `long double` is the
+  80-bit x87 format: the rounding tail of a product comes from a Dekker
+  split instead of the software `fma` of the C library. The sums are
+  identical bit for bit.
+
 ## 1.2.3 (2026-12-04)
 
 - Fix two data races of the parallel code. During the parallel bidding of

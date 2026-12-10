@@ -1,148 +1,119 @@
 # Examples
 
-## Transport with custom costs
+The examples come in three families. In optimal transport all of the mass of
+the sources goes to the targets. In partial optimal transport a prescribed
+amount moves, and the solver chooses which. In unbalanced optimal transport
+the mass that stays pays a price, and the solver chooses how much moves.
 
-| Example | What you can check |
-|---|---|
-| [Symbolic costs with SymPy and Symox](symbolic-costs.md) | Generate an anisotropic squared cost and a weighted quartic, then check the optimal assignment or objective. |
-| [Sparse routes with SciPy](sparse-costs.md) | Ship two units along a free route and forbid the reverse pair. |
-| [Dense costs with PyTorch on GPU](dense-costs.md) | Precompute squared distances in 10,000 dimensions on CUDA and reuse the matrix with new masses. |
+Four problems run in the browser, as interactive demos:
+[Paris to London](paris-london.md),
+[from the Earth to a galaxy](earth-galaxy.md),
+[a light show](drone-show.md) and
+[particles in two vortices](two-vortices.md).
 
-## Geometric transport
+## Optimal transport
 
-Four illustrated scripts in the
-[`examples/`](https://github.com/keckj/deblais/tree/main/examples) folder of
-the repository. Each one solves exact transports between two discrete
-measures, weighted point clouds, and draws a figure. They need NumPy,
-Matplotlib and Pillow; the sample pictures come from scikit-image, the
-generative network from PyTorch. The times were measured on a laptop with 8
-cores.
+All of the mass moves: assignments of points and transport between weighted
+clouds.
 
-## Morphing two words
+<div class="grid cards three" markdown>
 
-[`morph.py`](https://github.com/keckj/deblais/blob/main/examples/morph.py)
-fills the letters of "deblais" and of "remblais" with 100 000 grains of sand
-each, all of the same mass, and solves the assignment between the two sets of
-grains: which grain of the first word goes to which grain of the second, so
-that the sum of the squared distances is minimal. Each grain then moves in a
-straight line to its partner, at constant speed:
+-   [![Five steps of the morphing of deblais into remblais](examples/thumbnails/morph.jpg){ .no-zoom }](morphing.md)
 
-\[
-x_i(t) = (1 - t)\, x_i + t\, y_{\sigma(i)}, \qquad 0 \le t \le 1 .
-\]
+    **[Morphing two words](morphing.md)**
 
-This is the displacement interpolation of McCann, the shortest path between
-the two words in the Wasserstein space. The color of a grain is its height in
-the first word.
+    100 000 grains of sand travel in straight lines from one word to the
+    other: the displacement interpolation of McCann.
 
-![Five steps of the morphing of deblais into remblais](examples/morph.png)
+-   [![A rocket launch recolored with the colors of a cup of coffee](examples/thumbnails/color-transfer.jpg){ .no-zoom }](color-transfer.md)
 
-<video controls loop muted playsinline style="width: 100%; border-radius: 4px; background: black">
-  <source src="../examples/morph.mp4" type="video/mp4">
-</video>
+    **[Color transfer](color-transfer.md)**
 
-The assignment of \(10^5\) grains, among \(10^{10}\) possible pairs, takes 12
-seconds. Letters are a hard case for the auction that deblais uses on
-assignment problems: between two letters there is no grain, and the prices
-can climb for a long time before a grain crosses the gap. deblais detects
-these price wars and hands the problem back to the simplex (see
-[Concepts](concepts.md)).
+    A photograph takes the colors of another one, each color moving as
+    little as possible.
 
-```bash
-python examples/morph.py                         # the figure
-python examples/morph.py --n 300000 --video morph.mp4
-```
+-   [![Stippling of the cameraman picture](examples/thumbnails/stippling.jpg){ .no-zoom }](stippling.md)
 
-## Color transfer
+    **[Stippling](stippling.md)**
 
-[`color_transfer.py`](https://github.com/keckj/deblais/blob/main/examples/color_transfer.py)
-gives a photograph the colors of another one. The colors of a picture are a
-cloud of points in the RGB cube, one per pixel, grouped by cells of the cube:
-a point per occupied cell, at the mean color of its pixels and weighted by
-their number. The transport between the colors of the photograph (11 045
-cells) and those of the palette (8 935 cells) is solved exactly; each cell then
-moves to the barycenter of the colors it is sent to (`plan.map()`), and its
-pixels move with it. The recolored photograph has the color distribution of
-the palette, obtained by moving every color as little as possible.
+    20 000 dots of ink draw a picture, each dot carrying the same amount of
+    ink.
 
-![A rocket launch recolored with the colors of a cup of coffee](examples/color-transfer.png)
+</div>
 
-Three seconds, transport included.
+A fourth script trains [a generative network](generative.md) with the exact
+squared Wasserstein-2 distance as its loss.
 
-```bash
-python examples/color_transfer.py                        # rocket and coffee, from scikit-image
-python examples/color_transfer.py photo.jpg palette.jpg --out recolored.png
-```
+## Partial optimal transport
 
-## Stippling
+A part of the data has no counterpart, and the amount that moves is known:
+the hidden part of a shape, the bikes a crew can move in one night. The page
+on [partial transport](partial-transport.md) gives the problem and its
+options.
 
-[`stippling.py`](https://github.com/keckj/deblais/blob/main/examples/stippling.py)
-draws a picture with 20 000 dots of ink. The picture is a discrete measure:
-one point per pixel (261 479 of them), of mass its darkness. The dots all
-have the same mass. An iteration solves the transport between the dots and
-the pixels, then moves every dot to the barycenter of the ink it receives.
-After a few iterations each dot carries the same amount of ink: the dots are
-dense where the picture is dark, sparse where it is light, without clumps and
-without a visible grid.
+<div class="grid cards three" markdown>
 
-![Stippling of the cameraman picture, from random dots to the drawing after 12 transports](examples/stippling.png)
+-   [![A letter R placed on a rotated scan of a part of it, among clutter](examples/thumbnails/registration.jpg){ .no-zoom }](registration.md)
 
-Twelve transports of 20 000 dots against 261 479 pixels take 52 seconds.
+    **[Registration with clutter](registration.md)**
 
-```bash
-python examples/stippling.py                     # scikit-image's "camera"
-python examples/stippling.py photo.jpg --n 30000
-```
+    A shape is aligned with a scan that holds only a part of it, among
+    points that belong to nothing.
 
-## A generative network
+-   [![Bikes moved overnight from the full stations of a city centre to the empty ones of its outskirts](examples/thumbnails/bike-rebalancing.jpg){ .no-zoom }](bike-rebalancing.md)
 
-[`generative.py`](https://github.com/keckj/deblais/blob/main/examples/generative.py)
-trains a small PyTorch network to turn Gaussian noise into eight blobs on a
-circle. The loss of a step is the exact squared Wasserstein-2
-distance between a batch of 4 096 generated points and a batch of 4 096 data
-points, computed by `deblais.wasserstein2`. Its gradient with respect to the
-generated points is given by the envelope theorem,
+    **[Rebalancing bike stations](bike-rebalancing.md)**
 
-\[
-\nabla_{x_i} W_2^2 = 2\, a_i \,\bigl(x_i - y_{\sigma(i)}\bigr) ,
-\]
+    A crew moves 500 bikes overnight: which stations to serve, and what
+    one more bike would cost.
 
-with \(\sigma\) the optimal assignment of the batch: every generated point is
-pulled toward the data point it is matched with, and the gradient flows back
-into the weights of the network. No entropic regularization, so no blur.
+-   [![The parts of an ellipse and a crescent that a partial transport moves, for growing amounts](examples/thumbnails/free-boundaries.jpg){ .no-zoom }](free-boundaries.md)
 
-![The generated points after 0, 200, 1000 and 6000 steps, the data, and the loss](examples/generative.png)
+    **[Free boundaries](free-boundaries.md)**
 
-The network first spreads the noise on a ring, then gathers the ring into
-eight blobs. A network is a continuous map: from the Gaussian noise, a
-connected cloud, it reaches eight separate blobs only by stretching thin
-filaments between them, which stay visible after training. The 6 000 steps,
-6 000 exact transports between 4 096 points, take 35 minutes on the laptop:
-the blobs are a hard case for the solver (see
-[Performance](performance.md#clustered-clouds)). The loss does not go to zero: two batches
-of 4 096 points drawn from the same distribution are at a distance of their
-own, the sampling noise of \(W_2^2\). A structure thinner than that noise, a
-tight spiral for instance, is not seen by the gradient.
+    Which part of each shape moves, as the amount grows: the active regions
+    of Caffarelli and McCann.
 
-```bash
-python examples/generative.py
-python examples/generative.py --data word --word OT --batch 8192 --steps 5000
-```
+</div>
 
-## Paris to London
+## Unbalanced optimal transport
 
-The largest example has its own page: [ten million grains of sand moved from
-the streets of Paris to the streets of London](paris-london.md), with an
-interactive viewer.
+A part of the data has no counterpart, and its price is known: the earth
+that is not worth its haul, the particles that appear or vanish. The page
+on [unbalanced transport](unbalanced-transport.md) gives the problem and
+its options.
 
-## From the Earth to a galaxy
+<div class="grid cards three" markdown>
 
-[One million night lights of the Earth flow, in 3D, into a spiral
-galaxy](earth-galaxy.md): an exact assignment of \(10^6\) points in three
-dimensions, with an interactive viewer.
+-   [![A site with its cuts and fills, and the haul of least price](examples/thumbnails/earthworks.jpg){ .no-zoom }](cut-and-fill.md)
 
-## Light show
+    **[Cut and fill](cut-and-fill.md)**
 
-[Ten thousand drones draw seven figures over a lake](drone-show.md): each
-change of figure is an optimal assignment, and the optimality alone keeps any
-two drones at least half the spacing of a figure apart.
+    How much earth to move on a building site, and how far: the problem of
+    Monge, with a spoil heap and a borrow pit.
+
+-   [![The tracks of particles in two vortices, with the last births and deaths](examples/thumbnails/particle-tracking.jpg){ .no-zoom }](particle-tracking.md)
+
+    **[Tracking particles that appear and vanish](particle-tracking.md)**
+
+    The detections of two frames are linked at a price per link, and the
+    particles without a counterpart stay alone.
+
+-   [![Drivers sent to the ride requests of a city at rush hour](examples/thumbnails/ride-dispatch.jpg){ .no-zoom }](ride-dispatch.md)
+
+    **[Dispatching rides](ride-dispatch.md)**
+
+    Which requests to serve and with which drivers, when a long pickup
+    costs more than the ride earns.
+
+</div>
+
+!!! note "Running the scripts"
+
+    The scripts are in the
+    [`examples/`](https://github.com/keckj/deblais/tree/main/examples) folder of
+    the repository. Each one solves exact transports between two discrete
+    measures, weighted point clouds or grids, and draws a figure. They need
+    NumPy, Matplotlib and Pillow; the sample pictures come from scikit-image,
+    the generative network from PyTorch, the greedy tracker from SciPy. The
+    times were measured on a laptop with 8 cores.
