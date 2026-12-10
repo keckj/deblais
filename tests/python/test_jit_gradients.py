@@ -7,11 +7,11 @@ torch = pytest.importorskip("torch")
 DEVICES = ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA"))]
 
 
-@pytest.mark.parametrize("backend", ["sympy", "symox"])
+@pytest.mark.parametrize("backend", [None, "symox"])  # left out, or as older code spells it
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("partial", [False, True])
 def test_symbolic_coordinate_gradient_and_hessian(backend, device, partial):
-    symbolic = pytest.importorskip(backend)
+    symbolic = pytest.importorskip("symox", minversion="0.1.2")
     u, v = deblais.symbols(2, backend)
     expression = 3*(u[0]-v[0])**2 + (u[1]-v[1])**4 + u[0]*v[1] + symbolic.exp(u[1]/10 + v[0]/5)
     x = torch.tensor([[.2, .3], [5., 7.], [2., 1.]], dtype=torch.float64, device=device, requires_grad=True)
@@ -39,9 +39,9 @@ def test_symbolic_coordinate_gradient_and_hessian(backend, device, partial):
         torch.testing.assert_close(value, reference)
 
 
-@pytest.mark.parametrize("backend", ["sympy", "symox"])
+@pytest.mark.parametrize("backend", [None, "symox"])  # left out, or as older code spells it
 def test_symbolic_numerical_gradcheck(backend):
-    pytest.importorskip(backend)
+    pytest.importorskip("symox", minversion="0.1.2")
     u, v = deblais.symbols(2, backend)
     expression = (u[0] - 2*v[1])**4 + u[1]*v[0] + v[0]**2
     x = torch.tensor([[.2, .8]], dtype=torch.float64, requires_grad=True)
@@ -51,9 +51,9 @@ def test_symbolic_numerical_gradcheck(backend):
     assert torch.autograd.gradgradcheck(solve, (x, y))
 
 
-@pytest.mark.parametrize("backend", ["sympy", "symox"])
+@pytest.mark.parametrize("backend", [None, "symox"])  # left out, or as older code spells it
 def test_piecewise_inactive_branches_are_not_evaluated(backend):
-    symbolic = pytest.importorskip(backend)
+    symbolic = pytest.importorskip("symox", minversion="0.1.2")
     u, v = deblais.symbols(1, backend)
     expression = symbolic.Piecewise((symbolic.sqrt(-u[0]), u[0] < 0), (symbolic.sqrt(u[0]), True)) + v[0]**2
     x = torch.tensor([[-4.], [9.]], dtype=torch.float64, requires_grad=True)
@@ -66,9 +66,9 @@ def test_piecewise_inactive_branches_are_not_evaluated(backend):
     torch.testing.assert_close(h, torch.tensor([[-1/64], [-1/216]], dtype=x.dtype))
 
 
-@pytest.mark.parametrize("backend", ["sympy", "symox"])
+@pytest.mark.parametrize("backend", [None, "symox"])  # left out, or as older code spells it
 def test_constant_and_linear_costs_have_zero_hessians(backend):
-    symbolic = pytest.importorskip(backend)
+    symbolic = pytest.importorskip("symox", minversion="0.1.2")
     u, v = deblais.symbols(1, backend)
     for expression in (symbolic.Integer(7), 2*u[0] + v[0], symbolic.floor(u[0]) + v[0]):
         x = torch.tensor([[.3]], dtype=torch.float64, requires_grad=True)
@@ -80,7 +80,7 @@ def test_constant_and_linear_costs_have_zero_hessians(backend):
 
 
 def test_modulo_and_minmax_gradients():
-    sp = pytest.importorskip("sympy")
+    sp = pytest.importorskip("symox", minversion="0.1.2")
     u, v = deblais.symbols(1)
     expression = sp.Mod(u[0]-v[0], 3+v[0]/5) + sp.Max(0, u[0]-v[0]) + sp.Min(1, u[0]+v[0]) + sp.Abs(u[0])
     x = torch.tensor([[-1.3], [1.7]], dtype=torch.float64, requires_grad=True)
@@ -119,7 +119,7 @@ def test_cpp_cost_with_explicit_derivatives(device):
 
 
 def test_custom_gradients_with_masses_zero_transport_and_one_tensor_side():
-    pytest.importorskip("sympy")
+    pytest.importorskip("symox", minversion="0.1.2")
     u, v = deblais.symbols(1)
     expression = (u[0]-v[0])**2
     for amount in (0., .5):
@@ -138,7 +138,7 @@ def test_custom_gradients_with_masses_zero_transport_and_one_tensor_side():
 
 
 def test_symbolic_shared_and_overflowing_arc_gradients():
-    pytest.importorskip("sympy")
+    pytest.importorskip("symox", minversion="0.1.2")
     u, v = deblais.symbols(1)
     x = torch.tensor([[0.]], dtype=torch.float64, requires_grad=True)
     y = torch.tensor([[1e200], [-1e200], [1.]], dtype=x.dtype)
@@ -149,7 +149,7 @@ def test_symbolic_shared_and_overflowing_arc_gradients():
 
 
 def test_nonfinite_outer_derivative_propagates():
-    pytest.importorskip("sympy")
+    pytest.importorskip("symox", minversion="0.1.2")
     u, _ = deblais.symbols(1)
     x = torch.tensor([[1.]], requires_grad=True)
     p = deblais.solve_jit(x, [[0.]], cost=u[0])
@@ -167,7 +167,7 @@ def test_explicit_derivative_validation(bad):
 
 
 def test_gradients_survive_native_cache_purge(tmp_path, monkeypatch):
-    sp = pytest.importorskip("sympy")
+    sp = pytest.importorskip("symox", minversion="0.1.2")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     u, v = deblais.symbols(1)
     x = torch.tensor([[.4]], dtype=torch.float64, requires_grad=True)

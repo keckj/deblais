@@ -218,7 +218,7 @@ def test_sided_wrappers_grid_and_implicit_masses():
 
 
 def test_sided_jit():
-    pytest.importorskip("sympy")
+    pytest.importorskip("symox", minversion="0.1.2")
     rng = np.random.default_rng(9970)
     x, y = rng.random((9, 2)), rng.random((7, 2))
     a, b = rng.random(9), rng.random(7)

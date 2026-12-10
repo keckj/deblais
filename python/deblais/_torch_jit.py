@@ -14,7 +14,7 @@ from ._torch_reduce import _RoundedValue, _round_fraction
 
 @functools.lru_cache(maxsize=64)
 def symbolic_cost(expression):
-    """Translate the scalar SymPy/Symox expression graph to tensor operations.
+    """Translate the scalar Symox expression graph to tensor operations.
 
     Piecewise branches receive only their selected coordinates. Evaluating
     both branches with torch.where would differentiate invalid expressions
@@ -52,7 +52,7 @@ def symbolic_cost(expression):
             value = float(expr)
             evaluate = lambda x, y, cache: x.new_tensor(value)
         elif name == "Piecewise":
-            # SymPy stores ExprCondPair nodes; Symox exposes a flat sequence.
+            # Some versions of Symox store ExprCondPair nodes, as SymPy does; others expose a flat sequence.
             pairs = args if getattr(getattr(args[0], "func", None), "__name__", "") == "ExprCondPair" else zip(args[::2], args[1::2])
             branches = [(compile_node(value), compile_node(condition)) for value, condition in pairs]
 

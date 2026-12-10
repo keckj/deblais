@@ -188,15 +188,15 @@ def test_unbalanced_wrappers_grid_jit_and_implicit_masses():
     plan = deblais.solve_matrix(cost, unbalanced=.2)
     check_plan(plan, cost, np.full(4, .25), np.full(6, 1 / 6), .2, reference(cost, np.full(4, .25), np.full(6, 1 / 6), .2))
     assert deblais.recipe(2, 10**6, 10**6, unbalanced=True)["method"] == "decomposition"
-    assert deblais.recipe(2, 1000, 1000, unbalanced=True)["method"] == "simplex"
-    assert deblais.recipe(1, 10**6, 10**6, unbalanced=True)["method"] == "line"
+    assert deblais.recipe(2, 1000, 1000, unbalanced=True)["method"] == "multiscale"
+    assert deblais.recipe(1, 10**6, 10**6, unbalanced=True)["method"] == "multiscale"
     tuned = deblais.tune(x, y, a.ravel(), b.ravel(), unbalanced=.5, max_seconds=1)
     assert tuned["options"]["unbalanced"] == .5 and "m" not in tuned["options"]
     assert tuned["plan"].cost == pytest.approx(reference(((x[:, None] - y)**2).sum(-1), a.ravel(), b.ravel(), .5), rel=1e-9)
 
 
 def test_unbalanced_jit():
-    pytest.importorskip("sympy")
+    pytest.importorskip("symox", minversion="0.1.2")
     rng = np.random.default_rng(9600)
     x, y = rng.random((9, 2)), rng.random((7, 2))
     a, b = rng.random(9), rng.random(7)

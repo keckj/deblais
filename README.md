@@ -125,10 +125,10 @@ of coordinates per point.
 | Squared Euclidean distance (default) | 1–8 | `deblais.solve(x, y)` |
 | Euclidean distance, or another power of it | 1–8 | `deblais.solve(x, y, p=1)` for Euclidean distance. Set `p` to the desired power. |
 | Squared Euclidean distance, e.g. in 32D | Any positive dimension | `deblais.solve_jit(x, y)` |
-| A custom formula, e.g. Manhattan distance in 2D or 32D | Any positive dimension | `deblais.solve_jit(x, y, cost=expr)` with a [SymPy](https://www.sympy.org/) or [Symox](https://github.com/keckj/symox) scalar expression or a C++17 lambda string. |
+| A custom formula, e.g. Manhattan distance in 2D or 32D | Any positive dimension | `deblais.solve_jit(x, y, cost=expr)` with a [Symox](https://github.com/keckj/symox) scalar expression or a C++17 lambda string. |
 | Precomputed prices, dense or sparse | No coordinates needed | `deblais.solve_matrix(C)` with a finite price per allowed route. |
 
-For example, to use **Manhattan distance** with the optional SymPy backend:
+For example, to use **Manhattan distance** with the optional Symox package:
 
 ```python
 u, v = deblais.symbols(x.shape[1])
@@ -163,14 +163,14 @@ Two images, empty pixels included:
 plan = deblais.solve_grid(image_a, image_b)  # same total mass, any shapes
 ```
 
-### Custom costs with SymPy
+### Custom costs from a formula
 
-This example uses deblais 1.2.1 or later, [SymPy](https://www.sympy.org/)
-and a C++17 compiler on Linux. Install the Python packages with
-`python -m pip install "deblais>=1.2.1" sympy`.
+This example uses [Symox](https://github.com/keckj/symox), a symbolic library
+with the API of SymPy, and a C++17 compiler on Linux. Install the Python
+packages with `python -m pip install deblais symox`.
 
 Charge four times as much for a horizontal move as for a vertical one.
-The coordinate vectors are NumPy arrays of SymPy symbols. A weighted dot
+The coordinate vectors are NumPy arrays of Symox symbols. A weighted dot
 product gives the unit cost. Pass it directly to the solver.
 
 ```python
@@ -186,12 +186,9 @@ plan = deblais.solve_jit(x, y, cost=cost)
 print(plan.cost)  # 1.0
 ```
 
-Use `deblais.symbols(2, backend="symox")` for [Symox](https://github.com/keckj/symox). Install only the symbolic
-backend you choose.
-
 With half the mass at each source, both points move vertically and the total
 cost is one. Later calls reuse the compiled kernel for the same dimension
-and formula. [SymPy and Symox examples, compilation and cache](https://keckj.github.io/deblais/symbolic-costs/)
+and formula. [More examples, compilation and cache](https://keckj.github.io/deblais/symbolic-costs/)
 
 ### Sparse transport on allowed routes
 

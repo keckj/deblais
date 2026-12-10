@@ -90,7 +90,7 @@ For point arrays of shape `(n, d)` and `(m, d)`, the point dimension is
 |---|---|---|
 | `solve(x, y, p=...)` or `solve_grid(a, b, p=...)` | Euclidean distance raised to `p`. The default is squared distance. | 1 through `deblais.max_dim` inclusive (8 in the wheels). For grids, count the grid axes. |
 | `solve_jit(x, y)` | Squared Euclidean distance. | Any positive `d`, including dimensions above `deblais.max_dim`. |
-| `solve_jit(x, y, cost=expr)` | A [SymPy](https://www.sympy.org/) or [Symox](https://github.com/keckj/symox) scalar expression or a trusted C++17 lambda returning a finite unit cost. | Any positive `d`, including dimensions within the precompiled range. |
+| `solve_jit(x, y, cost=expr)` | A [Symox](https://github.com/keckj/symox) scalar expression or a trusted C++17 lambda returning a finite unit cost. | Any positive `d`, including dimensions within the precompiled range. |
 | `solve_matrix(C, a, b)` | Dense array or tensor of finite costs, or a SciPy sparse matrix listing the allowed routes and their prices. | No point coordinates are required. The matrix shape is `(n, m)`. |
 
 For example, `solve(x, y, p=1)` gives Euclidean distance in 2D. To charge
@@ -98,7 +98,7 @@ Manhattan distance (the sum of absolute coordinate differences), or to
 compute ordinary Euclidean distance in 32D, pass the desired formula to the JIT:
 
 ```python
-u, v = deblais.symbols(x.shape[1])  # optional SymPy backend
+u, v = deblais.symbols(x.shape[1])  # needs the optional Symox package
 manhattan = deblais.solve_jit(x, y, cost=abs(u - v).sum())
 euclidean = deblais.solve_jit(x, y, cost=((u - v)**2).sum()**0.5)
 ```
@@ -110,7 +110,7 @@ CMake option `DEBLAIS_PYTHON_MAX_DIM`.
 
 Work through a complete example for the input you have:
 
-- [Generate a cost with SymPy or Symox](symbolic-costs.md), compile it for the dimension of your arrays and reuse or clear the compiled kernel.
+- [Generate a cost from a formula](symbolic-costs.md), compile it for the dimension of your arrays and reuse or clear the compiled kernel.
 - [Build dense costs with PyTorch on GPU](dense-costs.md) for points in 10,000 dimensions.
 - [Specify allowed routes with SciPy CSR](sparse-costs.md), including a route that costs zero.
 

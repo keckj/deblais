@@ -27,7 +27,7 @@ others read more than two on nearly one cell in ten.
     python examples/growth_ceiling.py
     python examples/growth_ceiling.py --cells 100000 --penalty 0.05
 
-Needs NumPy, SymPy and Matplotlib, and a C++17 compiler for the penalties.
+Needs NumPy, symox and Matplotlib, and a C++17 compiler for the penalties.
 """
 
 import argparse
@@ -40,9 +40,9 @@ import deblais
 
 def penalties():
     """Each law of the descendants: its rate function, as an expression and in numbers, and its color."""
-    import sympy as sp
+    import symox as sp
 
-    r, a = deblais.penalty_symbols("sympy")
+    r, a = deblais.penalty_symbols()
     s = r / a
     with np.errstate(all="ignore"):
         return [

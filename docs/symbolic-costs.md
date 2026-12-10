@@ -1,19 +1,29 @@
-# JIT costs with SymPy and Symox
+# JIT costs from a formula
 
 Use `solve_jit` when you have a formula for the cost of moving one unit from
 one point to another. `u, v = deblais.symbols(d)` returns two NumPy
-object arrays of shape `(d,)` holding [SymPy](https://www.sympy.org/) symbols. Use indexing, vector
+object arrays of shape `(d,)` holding [Symox](https://github.com/keckj/symox) symbols. Use indexing, vector
 arithmetic and reductions to build one scalar cost and pass it directly as
-`cost=`. The solver infers the backend from the expression. To use [Symox](https://github.com/keckj/symox),
-create the vectors with `deblais.symbols(d, backend="symox")`.
+`cost=`. Functions such as `sqrt`, `log` or `Max` come from `import symox`,
+which has the API of [SymPy](https://www.sympy.org/).
 
-Both examples use [deblais 1.2.1 or later](getting-started.md#installation)
-on Linux and a C++17 compiler (`$CXX`, default `c++`). Install your chosen
-backend with `python -m pip install sympy` or `python -m pip install symox`.
-Calling `symbols` with a missing backend raises `ImportError`. The built-in
-squared JIT cost and C++ lambda strings work independently of these packages.
+Both examples need Linux, a C++17 compiler (`$CXX`, default `c++`) and
+Symox 0.1.2 or later: `python -m pip install symox`. Calling `symbols`
+without it raises `ImportError`. The built-in squared JIT cost and C++ lambda
+strings work without it.
 
-## SymPy · different prices for horizontal and vertical motion
+!!! note "SymPy expressions"
+    Up to deblais 1.5.0 the symbols were those of SymPy unless
+    `backend="symox"` was given. deblais now reads Symox expressions only,
+    and an expression of SymPy raises an error that says so. Code written
+    for SymPy changes in one line, `import symox` in place of
+    `import sympy`; `backend="symox"` is still accepted.
+
+The formula is compiled as you would have written it by hand: with `-O3`, a
+power such as `**2`, `**(3/2)` or `**(-1/2)` as products and square roots
+in place of `std::pow`, and a modulo that follows the sign of its divisor.
+
+## Different prices for horizontal and vertical motion
 
 Consider the two diagonals of a unit square. Each source supplies half the
 total mass. A horizontal move costs four per unit and a vertical move costs
@@ -22,12 +32,12 @@ total cost of one. Squaring the coordinate differences gives a vector of two pri
 product with `[4, 1]` turns it into the scalar price for a route.
 
 ```python
---8<-- "examples/jit_sympy.py"
+--8<-- "examples/jit_anisotropic.py"
 ```
 
-[Download the SymPy example](../examples/jit_sympy.py)
+[Download this example](../examples/jit_anisotropic.py)
 
-## Symox · a weighted quartic in any dimension
+## A weighted quartic in any dimension
 
 For coordinate difference \(\delta_d=x_d-y_d\), charge
 \((d+1)(\delta_d^2+\delta_d^4/4)\), with axes numbered from zero. The Symox arrays represent the 12 axes. The dot product with
@@ -36,10 +46,10 @@ The example checks the result against the same formula evaluated independently
 with NumPy and passed to the dense matrix solver.
 
 ```python
---8<-- "examples/jit_symox.py"
+--8<-- "examples/jit_quartic.py"
 ```
 
-[Download the Symox example](../examples/jit_symox.py)
+[Download this example](../examples/jit_quartic.py)
 
 ## Position gradients with PyTorch
 
@@ -51,7 +61,7 @@ of its sparse plan, without constructing a dense cost matrix.
 ```python
 import torch
 
-u, v = deblais.symbols(2)  # backend="symox" works too
+u, v = deblais.symbols(2)
 cost = 4*(u[0]-v[0])**2 + (u[1]-v[1])**4
 x = torch.tensor([[0., 0.], [2., 1.]], requires_grad=True)
 y = torch.tensor([[1., 0.], [3., 2.]], requires_grad=True)

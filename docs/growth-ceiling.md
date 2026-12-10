@@ -38,7 +38,7 @@ is written as an expression, and solved exactly.
 ```python
 r, a = deblais.penalty_symbols()
 s = r / a
-ceiling = a * (s * sympy.log(s) + (2 - s) * sympy.log(2 - s))
+ceiling = a * (s * symox.log(s) + (2 - s) * symox.log(2 - s))
 
 plan = deblais.solve(x, y, np.ones(len(x)), np.ones(len(y)),  # one unit per cell
                      unbalanced=(0.1, np.inf),                # the sources pay, the targets are fixed

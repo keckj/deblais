@@ -19,6 +19,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
+import types
 import weakref
 
 import numpy as np
@@ -36,12 +38,26 @@ _SQUARED = """[](const double* x, const double* y) {
     return sum;
 }"""
 
+_HELPERS = """// What the printer of symbolic expressions calls: a power by products, the modulo of the divisor's sign.
+static inline double deblais_power(double x, int n) noexcept {
+    double result = 1;
+    for (unsigned k = n < 0 ? 0u - static_cast<unsigned>(n) : static_cast<unsigned>(n); k; k >>= 1, x *= x)
+        if (k & 1) result *= x;
+    return n < 0 ? 1 / result : result;
+}
+static inline double deblais_floor_mod(double a, double b) noexcept {
+    const double r = std::fmod(a, b);
+    if (r == 0) return std::copysign(0.0, b);
+    return std::signbit(r) == std::signbit(b) ? r : r + b;
+}
+"""
+
 _TEMPLATE = """#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
 static constexpr int D = DIMENSION;
-extern "C" void deblais_cost_row(const double* x, const double* y, int count, double* out) noexcept {
+HELPERSextern "C" void deblais_cost_row(const double* x, const double* y, int count, double* out) noexcept {
     const auto cost = (
 #line 1 "deblais_user_cost"
 LAMBDA
@@ -62,6 +78,7 @@ _PENALTY_TEMPLATE = """#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
+HELPERS
 extern "C" void deblais_penalty(double r, double a, double* out) noexcept {
     const double nan = std::numeric_limits<double>::quiet_NaN();
     try {
@@ -94,8 +111,11 @@ HESS
 # Without a second derivative: the slope, differenced over a hundred-thousandth of r (at zero,
 # over a millionth of a, on its right). It sets the speed of the solve, not its result. A slope
 # that such a step moves by less than its own rounding (a line, at a mass far under that of its
-# point) is read over a wider one, a millionth of a at most, on the right of r past zero.
-_PENALTY_DIFFERENCE = """        if (r > 0) {
+# point) is read over a wider one, a millionth of a at most, on the right of r past zero. A mass
+# so small that the step is no number any more is read as zero is. A step that holds a corner of
+# the slope, or the end of a line, would mix the two pieces of the divergence: the bend is read
+# on the piece of r, as a second derivative would give it.
+_PENALTY_DIFFERENCE = """        if (1e-5 * r > 0) {
             double h = 1e-5 * r, from = r - h, up = slope(r + h, a), down = slope(from, a);
             while (!(std::abs(up - down) > 1e-10 * (std::abs(up) + std::abs(down))) && h < 1e-6 * a) {
                 h = std::min(100 * h, 1e-6 * a);
@@ -104,32 +124,74 @@ _PENALTY_DIFFERENCE = """        if (r > 0) {
                 down = r > h ? slope(from, a) : out[1];
             }
             out[2] = (up - down) / (r + h - from);
+            if (r > 2 * h) {
+                // A corner of the slope, or an end of a line, inside the step: the difference
+                // mixes two pieces. Each half of the step is compared with the step beyond it,
+                // and the half that agrees with its neighbour is on the piece of r.
+                const double before = (down - slope(r - 2 * h, a)) / h, left = (out[1] - down) / h;
+                const double right = (up - out[1]) / h, after = (slope(r + 2 * h, a) - up) / h;
+                const double apart[2] = {std::abs(left - before), std::abs(right - after)};
+                const double small = 1e-3 * std::abs(out[2]);
+                if (apart[0] + apart[1] < HUGE_VAL && !(apart[0] <= small && apart[1] <= small)) {
+                    const double near = apart[0] <= apart[1] ? left : right;
+                    // Neither half agrees: the corner is at r itself.
+                    out[2] = std::min(apart[0], apart[1]) <= std::abs(near) / 2 ? near : std::max(before, after);
+                }
+            }
         } else {
-            const double h = 1e-6 * a;
-            out[2] = (slope(h, a) - out[1]) / h;
+            const double h = std::max(1e-6 * a, 2.3e-308);  // a step that is a number, whatever the mass
+            out[2] = (slope(r + h, a) - out[1]) / h;
         }"""
 
+_TEMPLATE = _TEMPLATE.replace("HELPERS", _HELPERS)
+_PENALTY_TEMPLATE = _PENALTY_TEMPLATE.replace("HELPERS\n", _HELPERS)
 
-def _backend(name: str, what: str):
-    if name not in ("sympy", "symox"):
-        raise ValueError("deblais: backend must be 'sympy' or 'symox'")
+
+_SYMOX = (0, 1, 2)  # the oldest symox that prints, solves and expands what is asked of it here
+_NO_SYMPY = ("deblais: SymPy is not read any more. Expressions are built with symox, which has the API of SymPy: "
+             "deblais.symbols and deblais.penalty_symbols give its symbols, and 'import symox' its functions")
+
+
+def _checked(symox):
+    """symox, once its version is known to be one that deblais can use."""
+    if getattr(symox, "_deblais_checked", False):
+        return symox
+    found = tuple(int(part) for part in re.findall(r"[0-9]+", getattr(symox, "__version__", "0"))[:3])
+    if found < _SYMOX:
+        raise ImportError("deblais: symbolic expressions need symox {} or newer, and this one is {}. Update it with: "
+                          "python -m pip install -U symox".format(".".join(map(str, _SYMOX)), symox.__version__))
     try:
-        return importlib.import_module(name)
+        symox._deblais_checked = True
+    except AttributeError:
+        pass
+    return symox
+
+
+def _backend(name, what: str):
+    """symox, the library of the symbolic expressions; `name` is what a caller asked for, None for nothing."""
+    if name == "sympy":
+        raise ValueError(_NO_SYMPY)
+    if name not in (None, "symox"):
+        raise ValueError("deblais: backend, when given, must be 'symox'")
+    try:
+        return _checked(importlib.import_module("symox"))
     except ModuleNotFoundError as error:
-        if error.name != name:
+        if error.name != "symox":
             raise
-        raise ImportError(f"deblais.{what} needs {name!r} for this backend. "
-                          f"Install it with: python -m pip install {name}") from error
+        raise ImportError(f"deblais.{what} needs 'symox', which builds the symbolic expressions of deblais. "
+                          "Install it with: python -m pip install symox") from error
 
 
-def symbols(dim: int, backend: str = "sympy") -> tuple[np.ndarray, np.ndarray]:
+def symbols(dim: int, backend: str | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Return source and target coordinate vectors for a symbolic JIT cost.
 
     Each vector is a NumPy object array of shape ``(dim,)`` containing real
-    symbols from the selected backend (``"sympy"`` or ``"symox"``). Install
-    the selected package to use this function. Pass a scalar expression of
-    these symbols directly to `solve_jit`, for example
-    ``cost=((u - v)**2).sum()`` after ``u, v = deblais.symbols(2)``.
+    symbols of `symox <https://pypi.org/project/symox/>`_, a symbolic
+    library with the API of SymPy: install it to use this function. Pass a
+    scalar expression of these symbols directly to `solve_jit`, for example
+    ``cost=((u - v)**2).sum()`` after ``u, v = deblais.symbols(2)``; the
+    functions come from ``import symox``. ``backend`` is kept for older
+    code: it takes ``"symox"`` only.
     """
     dim = _option_scalar(dim)
     if isinstance(dim, (bool, np.bool_)) or not 1 <= operator.index(dim) <= np.iinfo(np.intc).max:
@@ -142,59 +204,173 @@ def symbols(dim: int, backend: str = "sympy") -> tuple[np.ndarray, np.ndarray]:
     return coordinates("x"), coordinates("y")
 
 
-def penalty_symbols(backend: str = "sympy") -> tuple:
+def penalty_symbols(backend: str | None = None) -> tuple:
     """Return the symbols ``(r, a)`` of a symbolic penalty of unbalanced transport.
 
     ``r`` is the marginal of the plan at a point and ``a`` the mass given
-    there, both positive, from the selected backend (``"sympy"`` or
-    ``"symox"``). Pass an expression of them as ``penalty`` to `solve`, for
-    example ``penalty=(sympy.sqrt(r) - sympy.sqrt(a))**2`` after
-    ``r, a = deblais.penalty_symbols()``.
+    there, both positive symbols of `symox <https://pypi.org/project/symox/>`_.
+    Pass an expression of them as ``penalty`` to `solve`, for example
+    ``penalty=(symox.sqrt(r) - symox.sqrt(a))**2`` after
+    ``r, a = deblais.penalty_symbols()``. ``backend`` is kept for older
+    code: it takes ``"symox"`` only.
     """
     symbolic = _backend(backend, "penalty_symbols")
     return symbolic.Symbol("r", positive=True), symbolic.Symbol("a", positive=True)
 
 
 def _expression_backend(expression):
-    """The loaded symbolic backend an expression belongs to, with its name, or (None, None)."""
-    # An expression's backend is already loaded. Leave the other backend optional.
-    for name in ("sympy", "symox"):
-        backend = sys.modules.get(name)
-        if backend is not None and isinstance(expression, backend.Expr):
-            return name, backend
-    return None, None
+    """symox when the object is one of its expressions, None when it is no symbolic expression."""
+    # An expression's library is already loaded.
+    symbolic = sys.modules.get("symox")
+    if symbolic is not None and isinstance(expression, symbolic.Expr):
+        return _checked(symbolic)
+    if type(expression).__module__.partition(".")[0] == "sympy":
+        raise ValueError(_NO_SYMPY)
+    return None
 
 
-def _penalty_lambda(expression, backend) -> str:
+@functools.lru_cache(maxsize=1)
+def _printer():
+    """The C++ printer of symox, with the powers and the modulo that the kernels want.
+
+    A power whose exponent is a small integer, or a half or a quarter of one, is products of the
+    base or of its square roots: std::pow costs ten times as much. A third of an integer goes by
+    the cube root when the base is known to be positive, where both agree. The modulo follows the sign
+    of the divisor, as the expression does, where std::fmod follows the dividend.
+    """
+    from symox.printing.cxx import CXX17CodePrinter
+
+    class Printer(CXX17CodePrinter):
+        def _print_Pow(self, expr):
+            base, power = expr.base, expr.exp
+            if power.is_Rational and power.q in (1, 2, 3, 4) and 0 < abs(power.p) <= 16 and (power.p, power.q) != (1, 1) \
+                    and (power.q != 3 or base.is_positive):
+                root = self._print(base)
+                root = {1: "({})", 2: "std::sqrt({})", 3: "std::cbrt({})", 4: "std::sqrt(std::sqrt({}))"}[power.q].format(root)
+                return root if power.p == 1 else f"deblais_power({root}, {power.p})"
+            return super()._print_Pow(expr)
+
+        def _print_Mod(self, expr):
+            return "deblais_floor_mod({}, {})".format(*map(self._print, expr.args))
+
+    return Printer
+
+
+def _statements(expression) -> str:
+    """The C++ statements that leave the value of a symbolic expression in `result`."""
+    # Assignment mode places declarations for named constants before the assignment.
+    body = "double result;\n" + _printer()().doprint(expression, assign_to="result") + "\nreturn result;"
+    # The printer can mix integer literals and doubles in Min/Max.
+    return body.replace("std::min(", "std::min<double>(").replace("std::max(", "std::max<double>(")
+
+
+def _penalty_lambda(expression) -> str:
     """A C++ lambda of (r, a) that evaluates a symbolic expression of the penalty symbols."""
-    code = backend.cxxcode(expression, assign_to="result", standard="c++17")
-    body = "double result;\n" + code + "\nreturn result;"
-    body = body.replace("std::min(", "std::min<double>(").replace("std::max(", "std::max<double>(")
-    return "[](double r, double a) {\n(void)r; (void)a;\n" + body + "\n}"
+    return "[](double r, double a) {\n(void)r; (void)a;\n" + _statements(expression) + "\n}"
+
+
+_SIMPLIFY_SECONDS = 2.0  # a derivative that takes longer to simplify is printed as it is
+
+
+def _same_values(one, other, marginal, mass) -> bool:
+    """Whether two expressions of the penalty symbols agree where a penalty is read."""
+    def value(expression, at):
+        try:
+            found = complex(expression.subs(at).evalf())
+        except Exception:
+            return None
+        return found if found == found and abs(found) < float("inf") else None
+
+    seen = 0
+    for given in (0.3, 1.0, 2.5):
+        for part in (0.02, 0.4, 1.0, 1.7, 6.0):
+            at = {marginal: given * part, mass: given}
+            x, y = value(one, at), value(other, at)
+            if x is None and y is None:
+                continue
+            if x is None or y is None or abs(x - y) > 1e-11 * (1 + abs(x)):
+                return False
+            seen += 1
+    return seen >= 8
+
+
+def _simpler(expression, backend, marginal, mass):
+    """A derivative of a penalty in fewer operations, when symox finds one that has its values.
+
+    The derivative of an expression comes out as the rules of differentiation leave it: that of
+    Jensen-Shannon's slope has seven divisions, for a / (r (a + r)). The simpler form is checked at
+    fifteen points before it is taken, and an expression in pieces is left as it is.
+    """
+    if any(expression.has(getattr(backend, name)) for name in
+           ("Piecewise", "Abs", "sign", "Min", "Max", "Heaviside", "floor", "ceiling", "Mod") if hasattr(backend, name)):
+        return expression
+    try:
+        with _time_limit(_SIMPLIFY_SECONDS):
+            found = backend.simplify(expression)
+            if backend.count_ops(found) < backend.count_ops(expression) and _same_values(expression, found, marginal, mass):
+                return found
+    except Exception:  # too long, or a function that the simplifier does not know
+        pass
+    return expression
+
+
+_SOURCES = {}  # the C++ of the symbolic penalties already printed, by expression
+_SOURCES_KEPT = 64
+
+
+def _kept(cache: dict, kept: int, key, make):
+    """make(), remembered under a key: the oldest of `kept` goes; a key without a hash is not remembered."""
+    try:
+        return cache[key]
+    except KeyError:
+        value = make()
+        while len(cache) >= kept:
+            cache.pop(next(iter(cache)), None)
+        cache[key] = value
+        return value
+    except TypeError:
+        return make()
+
+
+def _symbolic_penalty(penalty, backend) -> tuple:
+    """The C++ lambdas of a symbolic penalty, of its derivative in r and of its second one."""
+    if getattr(penalty, "is_scalar", True) is False or penalty.is_real is False:
+        raise ValueError("deblais: the symbolic penalty must be a real scalar")
+    marginal = mass = None
+    for symbol in penalty.free_symbols:
+        if not symbol.is_Symbol or str(symbol) not in ("r", "a"):
+            raise ValueError(f"deblais: unexpected penalty symbol {symbol!s}. "
+                             "Use deblais.penalty_symbols() and substitute any other parameters.")
+        if str(symbol) == "r":
+            marginal = symbol
+        else:
+            mass = symbol
+    if marginal is None:
+        raise ValueError("deblais: the penalty must depend on the marginal r of deblais.penalty_symbols()")
+    if mass is None:
+        mass = backend.Symbol("a", positive=True)
+    derived = backend.diff(penalty, marginal)
+    slope = _simpler(derived, backend, marginal, mass)
+    curvature = backend.diff(derived, marginal)
+    forms = [_simpler(curvature, backend, marginal, mass)]
+    if slope is not derived:  # the derivative of the simpler slope may be simpler still
+        other = backend.diff(slope, marginal)
+        if _same_values(curvature, other, marginal, mass):
+            forms.append(_simpler(other, backend, marginal, mass))
+    return tuple(_penalty_lambda(e) for e in (penalty, slope, min(forms, key=backend.count_ops)))
 
 
 def _penalty_sources(penalty, grad, hess) -> tuple:
     """The C++ lambdas of a penalty, of its derivative in r and of its second one (or None)."""
-    name, backend = _expression_backend(penalty)
+    backend = _expression_backend(penalty)
     if backend is not None:
         if grad is not None or hess is not None:
             raise ValueError("deblais: a symbolic penalty is differentiated symbolically: "
                              "leave penalty_grad and penalty_hess out")
-        if getattr(penalty, "is_scalar", True) is False or penalty.is_real is False:
-            raise ValueError("deblais: the symbolic penalty must be a real scalar")
-        marginal = None
-        for symbol in penalty.free_symbols:
-            if not symbol.is_Symbol or str(symbol) not in ("r", "a"):
-                raise ValueError(f"deblais: unexpected penalty symbol {symbol!s}. "
-                                 "Use deblais.penalty_symbols() and substitute any other parameters.")
-            if str(symbol) == "r":
-                marginal = symbol
-        if marginal is None:
-            raise ValueError("deblais: the penalty must depend on the marginal r of deblais.penalty_symbols()")
-        slope = backend.diff(penalty, marginal)
-        return tuple(_penalty_lambda(e, backend) for e in (penalty, slope, backend.diff(slope, marginal)))
+        # Derived, simplified and printed once: it costs as much as a small solve.
+        return _kept(_SOURCES, _SOURCES_KEPT, penalty, lambda: _symbolic_penalty(penalty, backend))
     if not isinstance(penalty, str):
-        raise ValueError("deblais: penalty must be a SymPy or Symox expression of deblais.penalty_symbols(), "
+        raise ValueError("deblais: penalty must be a symox expression of deblais.penalty_symbols(), "
                          "a C++ lambda string, or a Python function compiled by Numba")
     if not isinstance(grad, str):
         raise ValueError("deblais: a C++ penalty needs penalty_grad, the C++ lambda of its derivative in r")
@@ -206,8 +382,39 @@ def _penalty_sources(penalty, grad, hess) -> tuple:
     return penalty, grad, hess
 
 
+_NUMBA = {}  # the kernels of the Python penalties already compiled, by function and by what it reads outside
+_NUMBA_KEPT = 64
+
+
+def _function_key(function):
+    """What a Python function computes from, for the memory of the compiled kernels.
+
+    Numba reads the variables outside a function when it compiles it. So a kernel is kept for a
+    function and for the values it reads from its closure and its module: a parameter that
+    changed makes another kernel, as a compilation at each solve did. A function compiled by its
+    author (numba.njit) is kept as Numba keeps it, with what it read when it was compiled. Raises
+    TypeError for what has no hash: that penalty is compiled at each solve.
+    """
+    if not isinstance(function, types.FunctionType):
+        hash(function)
+        return function
+    read = (*(cell.cell_contents for cell in function.__closure__ or ()), *(function.__defaults__ or ()),
+            *(function.__globals__.get(name, None) for name in function.__code__.co_names))
+    hash(read)
+    return function, read
+
+
 class _NumbaKernel:
     """A penalty made of Python functions, compiled by Numba to the C function of a kernel."""
+
+    @classmethod
+    def of(cls, value, grad, hess):
+        """The kernel of these functions, compiled once."""
+        try:
+            key = tuple(None if function is None else _function_key(function) for function in (value, grad, hess))
+        except (TypeError, ValueError):  # an array read from outside, say, or a cell not filled yet
+            return cls(value, grad, hess)
+        return _kept(_NUMBA, _NUMBA_KEPT, key, lambda: cls(value, grad, hess))
 
     def __init__(self, value, grad, hess):
         try:
@@ -237,10 +444,12 @@ class _NumbaKernel:
                 out[1] = g(r, a)
                 out[2] = h(r, a)
         else:
+            unbounded = float("inf")
+
             def kernel(r, a, out):
                 out[0] = f(r, a)
                 out[1] = g(r, a)
-                if r > 0:
+                if 1e-5 * r > 0:
                     step = 1e-5 * r
                     low = r - step
                     up, down = g(r + step, a), g(low, a)
@@ -250,9 +459,17 @@ class _NumbaKernel:
                         up = g(r + step, a)
                         down = g(low, a) if r > step else out[1]
                     out[2] = (up - down) / (r + step - low)
+                    if r > 2 * step:  # a corner or the end of a line inside the step: the bend of the piece of r
+                        before, left = (down - g(r - 2 * step, a)) / step, (out[1] - down) / step
+                        right, after = (up - out[1]) / step, (g(r + 2 * step, a) - up) / step
+                        apart_left, apart_right = abs(left - before), abs(right - after)
+                        small = 1e-3 * abs(out[2])
+                        if apart_left + apart_right < unbounded and not (apart_left <= small and apart_right <= small):
+                            near = left if apart_left <= apart_right else right
+                            out[2] = near if min(apart_left, apart_right) <= abs(near) / 2 else max(before, after)
                 else:
-                    step = 1e-6 * a
-                    out[2] = (g(step, a) - out[1]) / step
+                    step = max(1e-6 * a, 2.3e-308)  # a step that is a number, whatever the mass
+                    out[2] = (g(r + step, a) - out[1]) / step
         try:
             self._function = numba.cfunc(signature, nopython=True, error_model="numpy")(kernel)
         except numba.core.errors.NumbaError as error:
@@ -275,22 +492,27 @@ def _time_limit(seconds):
     except (AttributeError, ValueError):  # no alarm on this system, or not the main thread
         yield
         return
+    # An alarm that was already set goes on: the block ends no later than it would have rung, and
+    # it rings then, less the time spent here.
+    started = time.monotonic()
     pending = signal.setitimer(signal.ITIMER_REAL, seconds)
+    if 0 < pending[0] < seconds:
+        signal.setitimer(signal.ITIMER_REAL, pending[0])
     try:
         yield
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, signal.SIG_DFL if before is None else before)
-        if pending[0] > 0:  # an alarm that was already set goes on
-            signal.setitimer(signal.ITIMER_REAL, *pending)
+        if pending[0] > 0:
+            signal.setitimer(signal.ITIMER_REAL, max(pending[0] - (time.monotonic() - started), 1e-6), pending[1])
 
 
 _LAW_SECONDS = 10.0  # the search of a law of terms gives up after this long: a second is its usual time
-_LAWS = {}  # the laws already searched, by backend and expression: the search costs more than many a solve
+_LAWS = {}  # the laws already searched, by expression: the search costs more than many a solve
 _LAWS_KEPT = 64
 
 
-def _symbolic_law(penalty, backend):
+def _symbolic_law(penalty):
     """The law of terms of a symbolic penalty, or None when it has none that could be shown.
 
     The marginal that the penalty asks for at the price q solves D'(r | a) + q = 0, up to the
@@ -300,29 +522,29 @@ def _symbolic_law(penalty, backend):
     (rates, degrees, coefficients), the coefficients being functions of the masses, one for
     each term and degree, lowest degree first.
     """
-    key = (getattr(backend, "__name__", None), penalty)
     try:
-        return _LAWS[key]
+        return _LAWS[penalty]
     except (KeyError, TypeError):  # not searched yet, or an expression that has no hash
         pass
     try:
         with _time_limit(_LAW_SECONDS):
-            law = _law_of_terms(penalty, backend)
+            law = _law_of_terms(penalty)
     except TimeoutError:  # too long a search this time, on a machine that may be busy: not remembered
         return None
-    except Exception:  # no closed form, an unsupported function, a backend without solve or Poly
+    except Exception:  # no closed form, or a function that the solver does not know
         law = None
     try:
-        if len(_LAWS) >= _LAWS_KEPT:
-            _LAWS.pop(next(iter(_LAWS)))
-        _LAWS[key] = law
+        while len(_LAWS) >= _LAWS_KEPT:
+            _LAWS.pop(next(iter(_LAWS)), None)
+        _LAWS[penalty] = law
     except TypeError:
         pass
     return law
 
 
-def _law_of_terms(penalty, backend):
+def _law_of_terms(penalty):
     """The search of _symbolic_law, which bounds its time and takes any failure for a penalty without a law."""
+    backend = _expression_backend(penalty)
     marginal, mass = sorted(penalty.free_symbols, key=str)[::-1] if len(penalty.free_symbols) == 2 else (None, None)
     if marginal is None or (str(marginal), str(mass)) != ("r", "a"):
         return None
@@ -446,8 +668,7 @@ def _penalty_laws(penalty, given) -> tuple:
         if laws and side is pair(penalty)[0]:
             laws.append(laws[0])
             continue
-        backend = _expression_backend(side)[1]
-        laws.append(None if backend is None else _symbolic_law(side, backend))
+        laws.append(None if _expression_backend(side) is None else _symbolic_law(side))
     return tuple(laws)
 
 
@@ -469,8 +690,8 @@ def _penalty_kernels(penalty, grad, hess) -> tuple:
     for side in sides:
         if kernels and side[0] is sides[0][0] and side[1] is sides[0][1] and side[2] is sides[0][2]:
             kernels.append(kernels[0])
-        elif callable(side[0]) and _expression_backend(side[0])[1] is None:
-            kernels.append(_NumbaKernel(*side))
+        elif _expression_backend(side[0]) is None and callable(side[0]):
+            kernels.append(_NumbaKernel.of(*side))
         else:
             value, slope, curvature = _penalty_sources(*side)
             # One pass over the template: the sources of the user are not searched for its marks.
@@ -487,9 +708,8 @@ def _penalty_kernels(penalty, grad, hess) -> tuple:
 
 
 def _symbolic_source(cost, dim: int) -> str:
-    name, backend = _expression_backend(cost)
-    if backend is None:
-        raise ValueError("deblais: cost must be a scalar SymPy or Symox expression or a C++ lambda string")
+    if _expression_backend(cost) is None:
+        raise ValueError("deblais: cost must be a scalar symox expression or a C++ lambda string")
 
     if getattr(cost, "is_scalar", True) is False or cost.is_real is False:
         raise ValueError("deblais: the symbolic cost must be a real scalar")
@@ -498,32 +718,7 @@ def _symbolic_source(cost, dim: int) -> str:
         if not symbol.is_Symbol or coord is None or int(coord[1]) >= dim:
             raise ValueError(f"deblais: unexpected cost symbol {symbol!s} for dimension {dim}. "
                              "Use deblais.symbols(dim) and substitute any other parameters.")
-
-    # SymPy's Mod follows the divisor's sign, including for nonintegral coordinates.
-    # Its C++ printer otherwise emits fmod or the integer-only % operator.
-    prelude = ""
-    if name == "sympy" and cost.has(backend.Mod):
-        from sympy.printing.cxx import CXX17CodePrinter
-
-        class ModPrinter(CXX17CodePrinter):
-            def _print_Mod(self, expr):
-                a, b = map(self._print, expr.args)
-                return f"deblais_floor_mod({a}, {b})"
-
-        code = ModPrinter().doprint(cost, assign_to="result")
-        prelude = """const auto deblais_floor_mod = [](double a, double b) {
-    const double r = std::fmod(a, b);
-    if (r == 0) return std::copysign(0.0, b);
-    return std::signbit(r) == std::signbit(b) ? r : r + b;
-};
-"""
-    else:
-        code = backend.cxxcode(cost, assign_to="result", standard="c++17")
-    # Assignment mode places declarations for named constants before the assignment.
-    body = prelude + "double result;\n" + code + "\nreturn result;"
-    # Both printers can mix integer literals and double coordinates in Min/Max.
-    body = body.replace("std::min(", "std::min<double>(").replace("std::max(", "std::max<double>(")
-    return "[](const double* x, const double* y) {\n" + body + "\n}"
+    return "[](const double* x, const double* y) {\n" + _statements(cost) + "\n}"
 
 
 def _cache_dir() -> Path:
@@ -557,6 +752,8 @@ def clear_jit_cache() -> int:
     cache = _cache_dir()
     with _locked_cache(cache, exclusive=True):
         _load.cache_clear()
+        _NUMBA.clear()
+        _SOURCES.clear()
         removed = 0
         for path in cache.iterdir():
             if re.fullmatch(r"[0-9a-f]{64}(?:\.lock|(?:\.[0-9]+)?\.so)", path.name) and not path.is_dir():
@@ -610,7 +807,9 @@ def _load(dim: int, source: str, compiler, cache: Path, symbol: str = "deblais_c
     command, modified_ns, cwd, includes = compiler
     cost = symbol == "deblais_cost_row"
     code = _TEMPLATE.replace("DIMENSION", str(dim)).replace("LAMBDA", source) if cost else source
-    flags = ["-std=c++17", "-O3", "-shared", "-fPIC"]
+    # No errno from the functions of <cmath>: nobody reads it, and a square root is then one
+    # instruction, which a row of costs can take four at a time. The values are the same.
+    flags = ["-std=c++17", "-O3", "-fno-math-errno", "-shared", "-fPIC"]
     identity = [code, command, flags, modified_ns, platform.machine(), sys.platform]
     if cwd is not None or includes:
         identity.extend((cwd, includes))

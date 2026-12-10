@@ -196,8 +196,8 @@ def test_torch_jit():
     torch.testing.assert_close(a.grad, q.f)
 
 
-def test_sympy_modulo_sign_and_symbolic_divisors():
-    sp = pytest.importorskip("sympy")
+def test_modulo_sign_and_symbolic_divisors():
+    sp = pytest.importorskip("symox", minversion="0.1.2")
     u, v = deblais.symbols(1)
     x, y = u[0], v[0]
     plan = deblais.solve_jit([0., 1.], [1., 2.], cost=sp.Mod(x - y, 3)**2)
@@ -211,10 +211,10 @@ def test_sympy_modulo_sign_and_symbolic_divisors():
         assert deblais.solve_jit([a], [b], cost=nested).cost == expected
 
 
-@pytest.mark.parametrize("backend", ["sympy", "symox"])
+@pytest.mark.parametrize("backend", [None, "symox"])  # left out, or as older code spells it
 def test_symbolic_coordinate_cost(backend):
-    symbolic = pytest.importorskip(backend)
-    u, v = deblais.symbols(2) if backend == "sympy" else deblais.symbols(2, backend=backend)
+    symbolic = pytest.importorskip("symox", minversion="0.1.2")
+    u, v = deblais.symbols(2) if backend is None else deblais.symbols(2, backend=backend)
     assert u.shape == v.shape == (2,) and u.dtype == v.dtype == object
     cost = np.array([4, 1]) @ (u - v)**2 + symbolic.Max(0, u[0] - v[0])
     x = np.array([[0., 0.], [1., 1.]])
@@ -222,7 +222,7 @@ def test_symbolic_coordinate_cost(backend):
     plan = deblais.solve_jit(x, y, cost=cost)
     np.testing.assert_array_equal(plan.assignment(), [0, 1])
     assert plan.cost == pytest.approx(1.0) and plan.p is None
-    # Both printers declare named constants inside the generated function.
+    # The printer declares named constants inside the generated function.
     shifted = deblais.solve_jit(x, y, cost=cost + symbolic.EulerGamma)
     assert shifted.cost == pytest.approx(1.0 + np.euler_gamma)
 
@@ -237,15 +237,15 @@ def test_symbolic_coordinate_cost(backend):
 def test_missing_symbolic_backends(tmp_path):
     script = """
 import sys
-sys.modules.update(sympy=None, symox=None)
+sys.modules.update(symox=None)
 import deblais
-for name in ('sympy', 'symox'):
+for make in (lambda: deblais.symbols(2), lambda: deblais.symbols(2, backend='symox'), deblais.penalty_symbols):
     try:
-        deblais.symbols(2, backend=name)
+        make()
     except ImportError as error:
-        assert 'pip install ' + name in str(error), error
+        assert 'pip install symox' in str(error), error
     else:
-        raise AssertionError(name)
+        raise AssertionError(make)
 assert deblais.solve_jit([0.], [2.]).cost == 4
 assert deblais.solve_jit([0.], [2.], cost='[](auto x, auto y) { return y[0]; }').cost == 2
 """

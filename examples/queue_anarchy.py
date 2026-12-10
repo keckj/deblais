@@ -32,7 +32,7 @@ The price of anarchy of a large city is read on that one plan.
     python examples/queue_anarchy.py
     python examples/queue_anarchy.py --inhabitants 100000 --weight 0.01
 
-Needs NumPy, SymPy and Matplotlib, and a C++17 compiler for the penalties.
+Needs NumPy, symox and Matplotlib, and a C++17 compiler for the penalties.
 """
 
 import argparse
@@ -63,9 +63,9 @@ def city(inhabitants, seed=0):
 
 def penalties():
     """The penalty of the optimum and that of the equilibrium, on the load r of a counter built for a."""
-    import sympy as sp
+    import symox as sp
 
-    r, a = deblais.penalty_symbols("sympy")
+    r, a = deblais.penalty_symbols()
     rate = SPARE * a
     return {"optimum": r / (rate - r), "equilibrium": -sp.log(1 - r / rate)}
 

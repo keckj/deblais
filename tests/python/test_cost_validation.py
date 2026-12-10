@@ -39,7 +39,7 @@ def test_invalid_jit_cost_before_copy(no_work):
     for invalid in ("   ", 2.):
         with pytest.raises(ValueError, match="cost"):
             deblais.solve_jit([0.], [1.], cost=invalid)
-    pytest.importorskip("sympy")
+    pytest.importorskip("symox", minversion="0.1.2")
     u, _ = deblais.symbols(2)
     with pytest.raises(ValueError, match="symbol"):
         deblais.solve_jit([0.], [1.], cost=u[1])

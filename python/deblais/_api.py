@@ -655,20 +655,24 @@ def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str
         ``unbalanced`` (one weight or a pair, ``math.inf`` fixing a side). It
         is given in one of three forms:
 
-        - an expression of ``r, a = deblais.penalty_symbols()``, SymPy or
-          Symox, differentiated symbolically and compiled to native code;
+        - a Symox expression of ``r, a = deblais.penalty_symbols()``,
+          differentiated symbolically and compiled to native code;
         - a C++17 lambda string ``"[](double r, double a) { return ...; }"``,
           with ``penalty_grad`` its derivative in \(r\) in the same form;
         - a Python function ``f(r, a)`` of two floats, with ``penalty_grad``
           its derivative in \(r\), both compiled by Numba.
 
         A pair gives the sources and the targets each their divergence. For
-        every \(a > 0\), \(D\) must be convex and differentiable in \(r > 0\),
-        with a derivative that increases strictly and becomes positive. The
-        plan is exact: it is the fixed point of quadratic problems tangent to
-        \(D\), each solved by the simplex on forests of ``"L2"``. Penalties
-        with a kink or a linear piece (the total variation, a Huber
-        function) are not of this kind. Points without mass are left out.
+        every \(a > 0\), \(D\) must be convex in \(r\), with a derivative
+        that does not decrease and becomes positive. The plan is exact: it
+        is the fixed point of quadratic problems tangent to \(D\), each
+        solved by the simplex on forests of ``"L2"``. \(D\) may have linear
+        pieces (a Huber function) and corners (the total variation: give
+        there a slope between those of the two sides), and a range of
+        masses that starts above zero or ends at a ceiling, with an
+        infinite value outside. Two sides whose ranges hold no total mass
+        in common have no plan: a ``ValueError`` says so. Points without
+        mass are left out.
         ``cost`` includes the penalty and the potentials are the dual
         solution; PyTorch differentiates the cost with respect to the points
         only. Compilation follows `solve_jit`: Linux, a C++17 compiler
@@ -706,7 +710,8 @@ def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str
         options for a given shape of problem.
     :param method: ``"auto"`` chooses from the dimension and the sizes (see
         `recipe`): ``"line"`` (\(d = 1\), \(p \ge 1\); closed form for
-        balanced transport, Monge pricing for partial transport),
+        balanced transport, Monge pricing from scratch for partial and
+        unbalanced transport, which ``"auto"`` does not take),
         ``"simplex"``, ``"multiscale"`` or ``"decomposition"``. All of them
         are exact.
     :param threads: number of threads, 0 for the OpenMP default.
@@ -1218,9 +1223,8 @@ def recipe(dim: int, n: int, m: int, p: float = 2, *, partial: bool = False, unb
     `tune` measures on the clouds, for any cost. The exponent ``p`` only
     matters on the line, where the closed form needs \(p \ge 1\).
 
-    :param partial: predict a fixed-mass partial solve. The same rules
-        apply with the partial version of each method, except that the plain
-        simplex serves up to 4000 points.
+    :param partial: predict a fixed-mass partial solve: the multiscale
+        start on a line and below 4000 points, the decomposition above.
     :param unbalanced: predict an unbalanced solve, with the rules of a
         partial solve.
 

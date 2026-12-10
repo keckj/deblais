@@ -30,7 +30,7 @@ simplex; the others are reached through a sequence of quadratic problems.
     python examples/penalty_zoo.py --points 100000 --penalty 0.02
     python examples/penalty_zoo.py --no-law        # quadratic problems for every divergence
 
-Needs NumPy, SymPy and Matplotlib, and a C++17 compiler for the penalties.
+Needs NumPy, symox and Matplotlib, and a C++17 compiler for the penalties.
 """
 
 import argparse
@@ -43,9 +43,9 @@ import deblais
 
 def zoo():
     """Each divergence: its expression (None: built in), its law, and the color of its curve."""
-    import sympy as sp
+    import symox as sp
 
-    r, a = deblais.penalty_symbols("sympy")
+    r, a = deblais.penalty_symbols()
     s = r / a
     cube = a * (sp.Rational(9, 4) * s ** sp.Rational(4, 3) - 3 * s + sp.Rational(3, 4))
     with np.errstate(all="ignore"):

@@ -51,7 +51,7 @@ faster:
 s, b = deblais.penalty_symbols()
 rate = 1.25 * b
 queue = s / (rate - s)                    # the optimum: the customers that the counter holds
-wait = -sympy.log(1 - s / rate)           # the equilibrium: the integral of the time at the counter
+wait = -symox.log(1 - s / rate)           # the equilibrium: the integral of the time at the counter
 
 best = deblais.solve(x, y, a, b, unbalanced=(math.inf, weight), penalty=queue, p=1)
 selfish = deblais.solve(x, y, a, b, unbalanced=(math.inf, weight), penalty=wait, p=1)

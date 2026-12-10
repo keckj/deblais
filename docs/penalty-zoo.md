@@ -47,8 +47,8 @@ price.
 ```python
 r, a = deblais.penalty_symbols()
 s = r / a
-hellinger = 2 * a * (sympy.sqrt(s) - 1) ** 2
-burg = a * (s - 1 - sympy.log(s))
+hellinger = 2 * a * (symox.sqrt(s) - 1) ** 2
+burg = a * (s - 1 - symox.log(s))
 
 plan = deblais.solve(x, y, masses, masses, unbalanced=0.03, penalty=burg)
 kept = np.bincount(plan.source, plan.mass, len(x)) / masses   # the fraction that each point keeps
