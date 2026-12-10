@@ -112,8 +112,7 @@ int main() {
         for (const auto* plan : {&line, &plane}) {
           check(plan->status == deblais::Status::optimal && plan->cost == expected &&
                 plan->transported_mass == amount && !plan->potential_mass, "unbalanced point clouds");
-          const auto chosen = method != deblais::Method::automatic ? method :
-                              plan == &line ? deblais::Method::line : deblais::Method::simplex;
+          const auto chosen = method != deblais::Method::automatic ? method : deblais::Method::multiscale;
           check(plan->method == chosen, "unbalanced method");
           check(plan->size() == (std::size_t)amount, "unbalanced shipments");
           for (std::size_t k = 0; k < plan->size(); ++k)

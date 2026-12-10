@@ -118,7 +118,7 @@ def test_unbalanced_geometry_against_lp(dim, p, method):
         plan = deblais.solve(x, y, a, b, p=p, method=method, unbalanced=penalty)
         check_plan(plan, cost, a, b, penalty, expected)
         assert plan.p == p
-        auto = "line" if dim == 1 and p >= 1 else "simplex"
+        auto = "multiscale"
         assert plan.method == (auto if method == "auto" else method)
         swapped = deblais.solve(y, x, b, a, p=p, method=method, unbalanced=penalty, orientation="swapped")
         assert swapped.cost == pytest.approx(plan.cost, rel=1e-11, abs=1e-300)

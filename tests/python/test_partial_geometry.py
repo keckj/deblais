@@ -21,7 +21,7 @@ def test_partial_geometry_against_lp(dim, p, orientation, fraction):
     plan = deblais.solve(x, y, a, b, m=amount, p=p, orientation=orientation, threads=2)
     assert ref.success and plan.status == "optimal"
     assert plan.cost == pytest.approx(ref.fun, rel=1e-11, abs=1e-12)
-    assert plan.method == ("line" if dim == 1 and p >= 1 else "simplex")
+    assert plan.method == "multiscale"
     assert plan.p == p and plan.transported_mass == amount
     assert plan.stats["swapped"] == (orientation == "swapped")
     matrix = plan.dense()
@@ -134,9 +134,9 @@ def test_partial_geometry_wrappers_and_empty_gradient():
         result.cost.backward()
         assert x.grad.item() == 0
     result = deblais.tune([0., 2.], [1., 3.], m=.5, threads=1, max_seconds=1e-6)
-    assert result["options"]["m"] == .5 and result["options"]["method"] == "line"
+    assert result["options"]["m"] == .5 and result["options"]["method"] == "multiscale"
     assert deblais.solve([0., 2.], [1., 3.], **result["options"]).cost == result["plan"].cost
-    assert deblais.recipe(1, 2, 2, partial=True)["method"] == "line"
+    assert deblais.recipe(1, 2, 2, partial=True)["method"] == "multiscale"
     assert deblais.recipe(3, 100000, 100000, partial=True)["method"] == "decomposition"
 
 

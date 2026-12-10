@@ -160,7 +160,7 @@ def test_sided_geometry_against_lp(dim, p, method):
         plan = deblais.solve(x, y, a, b, p=p, method=method, unbalanced=(sources, targets))
         check_plan(plan, cost, a, b, sources, targets, expected)
         assert plan.p == p
-        auto = "line" if dim == 1 and p >= 1 else "simplex"
+        auto = "multiscale"
         assert plan.method == (auto if method == "auto" else method)
         swapped = deblais.solve(y, x, b, a, p=p, method=method, unbalanced=(targets, sources), orientation="swapped")
         check_plan(swapped, cost.T, b, a, targets, sources, expected)
