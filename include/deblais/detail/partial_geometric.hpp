@@ -276,7 +276,7 @@ namespace deblais::detail {
       const auto visitSuper = [&](int s) {
         if (super_lb[s] > limit()) return;
         const int g0 = s * Cost::SUPER, g1 = std::min(G, g0 + Cost::SUPER);
-        double group_lb[Cost::SUPER];
+        double group_lb[Cost::SUPER] = {};
         int first_group = g0;
         double closest = inf;
         for (int g = g0; g < g1; ++g) {
