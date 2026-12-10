@@ -106,6 +106,12 @@ nav:
               - Growth of a population: population-growth.md
           - Quadratic:
               - Prices between farms and towns: grain-markets.md
+          - A penalty of your own:
+              - A zoo of penalties: penalty-zoo.md
+              - Growth with a ceiling: growth-ceiling.md
+              - A palette within a range: palette-range.md
+              - Queues and the price of anarchy: queue-anarchy.md
+              - Stocks under random demand: newsvendor-map.md
   - Interactive demos:
       - Paris to London: paris-london.md
       - From the Earth to a galaxy: earth-galaxy.md

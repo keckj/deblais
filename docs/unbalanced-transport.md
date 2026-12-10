@@ -471,6 +471,105 @@ options.unbalanced_target = std::numeric_limits<double>::infinity();  // here, f
 deblais::Plan plan = deblais::solve<2>(source, target, options);
 ```
 
+## A penalty of your own
+
+!!! warning "Experimental"
+
+    This part of the interface may change in a later version.
+
+`penalty=` takes a divergence \(D(r \mid a)\) of your own in place of
+the three of `unbalanced_type`: the plan pays
+\(\lambda \sum_i D(r_i \mid a_i)\) on each side, where \(r_i\) is the mass
+that a point ships and \(a_i\) the mass it has. The weight \(\lambda\) is
+still `unbalanced`, one number or [a pair](#one-penalty-per-side).
+
+```python
+r, a = deblais.penalty_symbols()               # SymPy symbols
+hellinger = 2 * (sympy.sqrt(r) - sympy.sqrt(a)) ** 2
+
+plan = deblais.solve(x, y, masses_x, masses_y, unbalanced=0.1, penalty=hellinger)
+plan.status  # "optimal"
+```
+
+The divergence is given in one of three forms:
+
+- an expression of `deblais.penalty_symbols()`, as above: it is
+  differentiated symbolically and compiled to native code;
+- a C++17 lambda in a string,
+  `"[](double r, double a) { return ...; }"`, with its derivative in
+  \(r\) as `penalty_grad`;
+- a Python function `f(r, a)` with `penalty_grad`, both compiled by Numba.
+
+A pair `penalty=(D_sources, D_targets)` gives each side its divergence. For
+every \(a > 0\), \(D\) must be convex and differentiable in \(r > 0\),
+with a derivative that increases strictly and becomes positive. A kink or a
+linear piece (the total variation, a function of Huber) is not of this
+kind. A wall is allowed, a mass past which \(D\) has no value and before
+which its slope goes to infinity, as in the
+[entropy of a range](palette-range.md): no marginal passes it. The least
+of \(D\) need not be at \(r = a\): the
+[queue of a counter](queue-anarchy.md) is least when the counter is empty.
+It may grow like a line, as the
+[expected cost of a shelf](newsvendor-map.md) does: its slope then has a
+limit, which no marginal reaches. A formula that overflows, as
+\(\log(1 + e^{r})\) does far from zero, has no value there: write it in
+a form that has one wherever a marginal may go.
+A divergence that has no value near \(r = 0\), or at \(r = a\), is
+refused with an error. The compilation needs Linux and a C++17 compiler, as
+[compiled costs](symbolic-costs.md) do, and the result is cached on disk.
+
+### The law of a divergence
+
+At the optimum a point of potential \(f\) ships the mass that its
+divergence asks for at the price \(q = f / \lambda\): the solution of
+\(D'(r \mid a) + q = 0\), and nothing beyond the price where this solution
+reaches zero. This is the law of the divergence, and it decides how the
+plan is found.
+
+| Divergence | \(D(r \mid a)\) | Law \(r(q)\) | Reaches zero |
+| --- | --- | --- | --- |
+| Kullback-Leibler | \(r \log(r/a) - r + a\) | \(a\, e^{-q}\) | never |
+| Quadratic | \((r - a)^2 / 2\) | \(a - q\) | at \(q = a\) |
+| Pearson | \((r - a)^2 / (2a)\) | \(a\, (1 - q)\) | at \(q = 1\) |
+| Power, \(k = 1, 2, \dots\) | \(a\, \frac{k^2}{k+1} (r/a)^{(k+1)/k} - k r + \frac{a k}{k+1}\) | \(a\, (1 - q/k)^k\) | at \(q = k\) |
+| Hellinger | \(2\, (\sqrt r - \sqrt a)^2\) | \(a / (1 + q/2)^2\) | never |
+| Burg | \(r - a - a \log(r/a)\) | \(a / (1 + q)\) | never |
+
+A law that is a sum of polynomials of \(q\) times exponentials of \(q\),
+as the first four, is followed exactly by the simplex on forests of
+[`"KL"` and `"L2"`](#how-it-is-solved): one solve, as for these two. The law
+of a symbolic penalty is read from its expression when it has this form.
+Any other divergence, as the last two, is reached through a sequence of
+quadratic problems tangent to it, each solved by the same simplex: four to
+six of them on the [examples](#examples) of this page.
+
+In both cases the plan is exact and certified by the function \(D\)
+itself: the potentials are checked against every pair, and the mass of
+every point against its divergence. A law only tells where to look.
+`plan.stats["penalty_law"]` tells whether the plan came from it, and
+`plan.stats["local_problems"]` counts the quadratic problems otherwise.
+
+`penalty_law=` gives the law by hand for a penalty written in C++ or in
+Python, as `{rate: coefficients}` with the coefficients by increasing
+degree of \(q\), each a number, an array over the points or a function of
+the masses:
+
+```python
+kl = "[](double r, double a) { return r > 0 ? r * std::log(r / a) - r + a : a; }"
+slope = "[](double r, double a) { return std::log(r / a); }"
+plan = deblais.solve(x, y, masses_x, masses_y, unbalanced=0.1, penalty=kl, penalty_grad=slope,
+                     penalty_law={-1.0: [lambda a: a]})       # a exp(-q)
+```
+
+A law has 8 rates at most and degree 10 at most. A wrong law costs time and
+never the plan: what it leads to is refused by the function, and the
+quadratic problems take over. `penalty_law=False` uses none.
+
+In C++ the divergence is `Options::penalty_function` under
+`Penalty::custom`, a function that writes \(D\), \(D'\) and \(D''\), and
+its law is `Options::penalty_law`; `penalty_function_target` and
+`penalty_law_target` are those of the targets when they differ.
+
 ## In C++
 
 ```cpp
@@ -508,6 +607,8 @@ its slack variables, with no bound on what an atom ships.
   clouds and grids, not for a cost matrix or a compiled cost, and with
   real flows. For entropic transport with a Kullback-Leibler penalty, see
   [remblais](remblais.md).
+- A [penalty of your own](#a-penalty-of-your-own) is solved by `solve`
+  between point clouds, with real flows, and is experimental.
 - The costs are nonnegative.
 - With sparse costs, only the stored routes can ship. Mass without a
   stored route stays and pays the penalty: no input is infeasible.
@@ -532,6 +633,22 @@ With the quadratic penalty, `unbalanced_type="L2"`:
 
 - [Prices between farms and towns](grain-markets.md): the prices where
   every market clears when the grain pays its freight.
+
+With a [penalty of your own](#a-penalty-of-your-own), `penalty=`:
+
+- [A zoo of penalties](penalty-zoo.md): what eight divergences keep of the
+  same two shapes, and the law that each of them follows.
+- [Growth with a ceiling](growth-ceiling.md): cells that divide once at
+  most, and a penalty that no price lifts above two descendants.
+- [A palette within a range](palette-range.md): color transfer between
+  images of different proportions, with a penalty on one side whose limit
+  is a partial transport.
+- [Queues and the price of anarchy](queue-anarchy.md): a city and its
+  counters, with waiting lines as penalties, at the optimum and at the
+  equilibrium of Wardrop.
+- [Stocks under random demand](newsvendor-map.md): warehouses and the
+  newsvendor in every shop, with an expected cost as penalty, and what a
+  unit is worth at each warehouse.
 
 When the amount is known rather than a price, the examples of
 [partial transport](partial-transport.md#examples) apply.

@@ -25,6 +25,11 @@ THUMBNAILS = {
     "earthworks": ("row", [(0.35, 0.123, 0.66, 0.842)]),  # the haul of least price
     "registration": ("row", [(0.673, 0.152, 0.985, 0.746)]),  # the pose found with partial transport
     "particle-tracking": ("row", [(0.08, 0.222, 0.462, 0.778)]),  # the tracks
+    "penalty-zoo": ("row", [(0.527, 0.073, 0.99, 0.847)]),  # six of the eight divergences
+    "growth-ceiling": ("row", [(0.333, 0.101, 0.619, 0.854)]),  # the cells read above one division
+    "palette-range": ("row", [(0.498, 0.04, 0.726, 0.42)]),  # the photograph under the range
+    "queue-anarchy": ("row", [(0.714, 0.034, 0.974, 0.448)]),  # the map of the optimum
+    "newsvendor-map": ("row", [(0.392, 0.066, 0.64, 0.466)]),  # the shops after the loss
 }
 
 

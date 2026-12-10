@@ -90,6 +90,7 @@ options.
 | [Total variation](#total-variation) | a price per unit: a unit moves or stays | `"TV"`, the default |
 | [Kullback-Leibler](#kullback-leibler) | a growth: each mass is multiplied by a factor | `"KL"` |
 | [Quadratic](#quadratic) | a supply or a demand curve: each mass moves with its price | `"L2"` |
+| [Of your own](#a-penalty-of-your-own) | any convex divergence with a slope, as an expression or a function (experimental) | `penalty=` |
 
 ### Total variation
 
@@ -151,6 +152,54 @@ or a demand curve.
 
     The prices where every market clears when the grain pays its
     freight, and the farms too far from any town to grow anything.
+
+</div>
+
+### A penalty of your own
+
+Any convex divergence with a slope, given as an expression or as a function
+through [`penalty=`](unbalanced-transport.md#a-penalty-of-your-own). This
+part of the interface is experimental.
+
+<div class="grid cards three" markdown>
+
+-   [![The fraction of its mass that each point of two shapes keeps under six divergences](examples/thumbnails/penalty-zoo.jpg){ .no-zoom }](penalty-zoo.md)
+
+    **[A zoo of penalties](penalty-zoo.md)**
+
+    Eight divergences on the same two shapes, from Pearson to Burg: the
+    tail of each law decides which points are let go, and how much the
+    others keep.
+
+-   [![The cells of a population that a Kullback-Leibler penalty reads as dividing more than once](examples/thumbnails/growth-ceiling.jpg){ .no-zoom }](growth-ceiling.md)
+
+    **[Growth with a ceiling](growth-ceiling.md)**
+
+    Cells that divide once at most, and a penalty with an infinite slope
+    at two descendants: no cell is read above what it can do.
+
+-   [![A rocket at night recolored with the shadows of a cup of coffee, each used three times at most](examples/thumbnails/palette-range.jpg){ .no-zoom }](palette-range.md)
+
+    **[A palette within a range](palette-range.md)**
+
+    Color transfer between images of different proportions: a penalty on
+    one side only, with a wall, whose limit is a partial transport.
+
+-   [![A city whose inhabitants are colored by the counter that the optimum sends them to](examples/thumbnails/queue-anarchy.jpg){ .no-zoom }](queue-anarchy.md)
+
+    **[Queues and the price of anarchy](queue-anarchy.md)**
+
+    A city and its counters: the penalty is a waiting line, least on an
+    empty counter. The optimum, the equilibrium, and what selfishness
+    costs.
+
+-   [![A country whose shops are colored by the chance that they run out of stock after a warehouse lost half of its own](examples/thumbnails/newsvendor-map.jpg){ .no-zoom }](newsvendor-map.md)
+
+    **[Stocks under random demand](newsvendor-map.md)**
+
+    Five warehouses and the newsvendor in every shop: the penalty is an
+    expected cost that grows like a line. What a unit is worth at each
+    warehouse when one of them loses its stock.
 
 </div>
 
