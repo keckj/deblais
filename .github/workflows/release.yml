@@ -26,7 +26,7 @@ jobs:
     if: github.repository == 'keckj/deblais'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Check that the tag matches the library version
         run: |
           version=$(sed -n 's/#define DEBLAIS_VERSION_STRING "\(.*\)"/\1/p' include/deblais/version.hpp)
@@ -43,11 +43,12 @@ jobs:
     needs: check
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Absolute links in the README for PyPI
         run: python3 tools/pypi_readme.py "$GITHUB_REF_NAME"
-      - uses: pypa/cibuildwheel@v2.23.3
-      - uses: actions/upload-artifact@v4
+      # The command and not the action of cibuildwheel, which sets up a Python on its own
+      - run: pipx run cibuildwheel==2.23.3 --output-dir wheelhouse
+      - uses: actions/upload-artifact@v6
         with:
           name: wheels
           path: wheelhouse/*.whl
@@ -56,8 +57,8 @@ jobs:
     needs: check
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Absolute links in the README for PyPI
@@ -67,7 +68,7 @@ jobs:
       - run: twine check --strict dist/*
       - name: The source distribution builds and passes the tests
         run: pip install "$(ls dist/*.tar.gz)[test]" && pytest -q
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: sdist
           path: dist/*.tar.gz
@@ -80,14 +81,14 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: dist/
           merge-multiple: true
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v3
         with:
           subject-path: dist/*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: dist
           path: dist/
@@ -101,7 +102,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: dist
           path: dist/
@@ -113,8 +114,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
         with:
           name: dist
           path: dist/

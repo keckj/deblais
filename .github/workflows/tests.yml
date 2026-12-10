@@ -23,7 +23,7 @@ jobs:
         compiler: [g++-13, g++-14]
         openmp: ["ON", "OFF"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: >
           cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
           -DDEBLAIS_OPENMP=${{ matrix.openmp }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
@@ -45,7 +45,7 @@ jobs:
     name: Transport and certificate precision (Apple Silicon)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # On Apple Silicon, long double has the same exponent range as double.
       - run: cmake -S . -B build -DDEBLAIS_OPENMP=OFF -DDEBLAIS_BUILD_EXAMPLES=OFF
       - run: cmake --build build --target deblais_certificate_precision deblais_geometric_edges deblais_matrix_precision
@@ -62,8 +62,8 @@ jobs:
           - {python: "3.13", torch: true}
           - {python: "3.12", torch: false}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - if: matrix.torch
