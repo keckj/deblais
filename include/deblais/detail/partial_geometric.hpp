@@ -396,7 +396,12 @@ namespace deblais::detail {
           return matrixSign(sum);
         };
         if (slack(value) >= 0) return;
-        double lower = (double)(((long double)price - other[j]) - h);
+        // From the exact difference: rounded term by term, a price far below the two potentials
+        // leaves a value whose error is many times its own spacing, and as many steps down.
+        MatrixSum exact(price);
+        exact.add(-other[j]);
+        exact.add(-h);
+        double lower = (double)exact.value();
         if (!std::isfinite(lower)) throw std::overflow_error("deblais: partial potential exceeds the numeric range");
         while (slack(lower) < 0) lower = std::nextafter(lower, -inf);
         value = lower;

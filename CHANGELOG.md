@@ -5,6 +5,33 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## 1.4.2 (2026-12-10)
+
+Version 1.4.2 fixes three defects found by a differential fuzz of the
+solver: 41,621 random problems, every method on each. No plan had a wrong
+cost; one problem never returned and two optimal plans were returned as
+`stalled`.
+
+### Fixed
+
+- **A partial plan that never returned.** With `method="simplex"`, points
+  without mass and tiny costs, the potentials of these points were lowered
+  one unit in the last place at a time from a bound rounded term by term,
+  for up to 1e14 steps. They now start from the exact difference: the
+  problem that did not end, 1237 by 1975 points on a line, takes 0.04 s.
+- **Optimal partial plans returned as `stalled`.** The dual test of a
+  partial plan measured its gap against the objective alone. When the
+  potential of the mass is far above the mean cost of a unit, the source
+  and target potentials cancel it in the dual and their roundoff exceeded
+  the tolerance. The potential of the mass now enters the scale of the
+  test. The plans and their costs are unchanged.
+- **Optimal balanced plans returned as `stalled` on aligned points.** For
+  an exponent other than 2, aligned points in dimension 2 or 3 and more
+  than a million pairs, a certified plan was replaced by the plan of the
+  projection on a line, cheaper within rounding only and without a
+  certificate. A certified plan is now left only for one cheaper by more
+  than 1e-12 of its cost.
+
 ## 1.4.1 (2026-12-10)
 
 Version 1.4.1 fixes the automatic choice of the method for partial and

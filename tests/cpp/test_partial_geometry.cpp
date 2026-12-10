@@ -300,4 +300,39 @@ int main() {
     check(plan.status == deblais::Status::optimal && plan.cost == 0, "partial warm-start optimum");
     check(plan.stats.pivots <= 4 && plan.stats.passes <= 3, "partial warm start was discarded");
   }
+  // The potential of the mass (0.12) is far above the mean cost of a unit (1.8e-4): the source and
+  // target potentials cancel it in the dual, and their roundoff has its scale. The dual test must
+  // measure its gap against that scale, not against the objective alone. Found by fuzzing.
+  {
+    const double first[] = {0.8020827694724953, 0.03678447127139621, 0.3449782540953173, 0.42045011731385296,
+                            0.5070370728539875, 0.8153671298631255,  0.39227555951570564, 0.47179037246946726,
+                            0.05472807877661127};
+    const double second[] = {
+        1.5833907956709963, 1.0964130270230301, 1.3443001327024349, 1.5560338622808239, 0.7626081023031992,
+        0.8931675520855935, 1.4968552030890936, 1.332022341336606,  1.0828471696266204, 1.118150438377818,
+        1.2608086918460706, 0.8138585712112298, 0.797006625326778,  1.429498883148069,  1.0496328845425402,
+        0.6545372475026683, 1.3378529406710276, 1.4474298664579184, 1.1639146414216066, 0.6930261717159498,
+        1.2796541829127546, 1.0115189760486012, 0.9657694524480573, 1.602555319968924,  0.9234915912864317,
+        1.323283572589953,  1.016260261785447,  1.4108316112925192, 0.7845130411117699, 0.8007088082693014,
+        1.0818311782886598, 1.3587319283949757, 1.5644626084398734, 1.1711519380576698, 0.6159138431539322,
+        0.9463469054710634, 0.8749671340883582, 0.6633662939389136, 1.0247037492509457, 0.8907187325688817,
+        1.579085928048215,  1.242835408922382,  1.2145516834049341, 1.3154909214243862};
+    const double have[] = {4, 6, 6, 1, 7, 1, 5, 3, 1};
+    const double want[] = {9, 5, 1, 6, 6, 5, 9, 5, 6, 4, 3, 7, 3, 9, 3, 4, 9, 7, 4, 5, 9, 6,
+                           9, 9, 7, 5, 3, 9, 8, 9, 8, 7, 3, 9, 7, 9, 2, 5, 9, 3, 3, 9, 3, 4};
+    std::vector<double> from, to;  // both clouds on the line of slope 2
+    for (double v : first) from.insert(from.end(), {v, 2*v});
+    for (double v : second) to.insert(to.end(), {v, 2*v});
+    deblais::Options q;
+    q.p = 1.5;
+    q.threads = 4;
+    q.transported_mass = 5;
+    q.reverse_bids = true;
+    for (auto method : {deblais::Method::automatic, deblais::Method::simplex, deblais::Method::multiscale}) {
+      q.method = method;
+      const auto plan = deblais::solve<2>({from.data(), 9, have}, {to.data(), 44, want}, q);
+      check(plan.status == deblais::Status::optimal, "optimal partial plan of tiny mean cost refused");
+      check(std::abs(plan.cost - 0.000877076502674377) <= 1e-15, "partial plan of tiny mean cost");
+    }
+  }
 }
