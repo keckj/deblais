@@ -95,13 +95,15 @@ Every solve of `deblais.unbalanced` takes its penalty the same way:
 | --- | --- |
 | `unbalanced.solve(x, y, a, b, penalty)`, `unbalanced.tune` | \(\lvert x - y \rvert^p\) between two point clouds |
 | `unbalanced.solve_grid(a, b, penalty)` | the same between two grids of masses |
-| `unbalanced.solve_matrix(C, a, b, penalty)` | a dense or sparse matrix of nonnegative prices |
-| `unbalanced.solve(x, y, a, b, penalty, cost=...)` | a [compiled formula](symbolic-costs.md) with nonnegative values |
+| `unbalanced.solve_matrix(C, a, b, penalty)` | a dense matrix of nonnegative prices, or a sparse one under the total variation |
+| `unbalanced.solve(x, y, a, b, deblais.TV(weight), cost=...)` | a [compiled formula](symbolic-costs.md) with nonnegative values, under the total variation alone |
 | `Options::unbalanced`, `MatrixOptions::unbalanced` | the [C++ interface](cpp.md) |
 
 `deblais.TV` is the penalty of this section. `deblais.KL` and `deblais.L2`,
 the [Kullback-Leibler and quadratic penalties](#kullback-leibler-and-quadratic-penalties),
-go in its place, as does a [divergence of your own](#a-penalty-of-your-own).
+go in its place, as does a [divergence of your own](#a-penalty-of-your-own),
+on every line but that of the formula: with a cost of your own they take its
+values as a dense matrix, through `unbalanced.solve_matrix`.
 The functions of `deblais` itself, `deblais.solve` and the others, solve
 balanced and [partial](partial-transport.md) transport and take no penalty.
 
