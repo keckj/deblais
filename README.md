@@ -7,7 +7,6 @@
 
 <p align="center">
   <a href="https://github.com/keckj/deblais/actions/workflows/tests.yml"><img alt="tests" src="https://github.com/keckj/deblais/actions/workflows/tests.yml/badge.svg"></a>
-  <a href="https://github.com/keckj/deblais/actions/workflows/tests.yml"><img alt="warnings: -Wall -Wextra -Wpedantic -Wshadow -Wconversion as errors" src="https://img.shields.io/badge/warnings-Wall%20Wextra%20Wpedantic%20Wshadow%20Wconversion%20as%20errors-success"></a>
   <a href="https://github.com/keckj/deblais/blob/main/tools/format.sh"><img alt="code style: clang-format, black" src="https://img.shields.io/badge/code%20style-clang--format%20%7C%20black-000000"></a>
   <a href="https://keckj.github.io/deblais/"><img alt="docs" src="https://github.com/keckj/deblais/actions/workflows/docs.yml/badge.svg"></a>
   <a href="https://pypi.org/project/deblais/"><img alt="PyPI" src="https://img.shields.io/pypi/v/deblais"></a>
