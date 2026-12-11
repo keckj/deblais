@@ -218,6 +218,7 @@ struct PenaltyLaw {
    * @param scale  @f$\kappa > 0@f$.
    * @param masses The masses @f$a@f$ of the points of the side.
    * @param count  Their number.
+   * @return The law, with one row of coefficients for each point of the side.
    */
   static PenaltyLaw inverse_power(int power, double scale, const double* masses, std::size_t count) {
     // Fitted with the weights that sum to one (the law is the marginal at the price zero).
