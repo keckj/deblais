@@ -54,6 +54,10 @@ provider = "scikit_build_core.metadata.regex"
 input = "include/deblais/version.hpp"
 regex = '#define DEBLAIS_VERSION_STRING "(?P<value>[^"]+)"'
 
+[tool.black]
+line-length = 120
+target-version = ["py310"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]
 

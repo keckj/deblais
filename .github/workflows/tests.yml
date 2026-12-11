@@ -14,6 +14,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  format:
+    name: Formatting (clang-format, black)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install clang-format==14.0.6 black==25.1.0
+      - run: tools/format.sh --check
+
   cpp:
     name: C++ (${{ matrix.compiler }}, OpenMP ${{ matrix.openmp }})
     runs-on: ubuntu-24.04
@@ -27,9 +38,9 @@ jobs:
       - run: >
           cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
           -DDEBLAIS_OPENMP=${{ matrix.openmp }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
-      # One test file needs 9 GB to compile and the others 5 GB each: the largest alone, then two
-      # at a time, for the 16 GB of the runner.
-      - run: cmake --build build --target deblais_tests
+          -DDEBLAIS_TEST_SUITES=ON
+      # The three suites of tests one after the other: a compiler takes up to 12 GB on one of them.
+      - run: cmake --build build --target deblais_suite_core deblais_suite_partial deblais_suite_penalties
       - run: cmake --build build -j 2
       - run: ctest --test-dir build --output-on-failure
       - name: Installed package (find_package)
@@ -69,7 +80,7 @@ jobs:
       - if: matrix.torch
         run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install ".[test]"
-      - name: Exercise both optional symbolic backends
+      - name: Exercise the optional symbolic expressions
         if: matrix.python == '3.12'
-        run: pip install sympy symox
+        run: pip install symox
       - run: pytest -q

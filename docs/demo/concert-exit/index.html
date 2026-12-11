@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#020308">
+  <meta name="description" content="A crowd leaves a concert for seventeen stops with fewer seats than people. Unbalanced optimal transport with deblais decides who rides where and who walks home, under three penalties: total variation, Kullback-Leibler and quadratic.">
+  <title>Leaving the concert · deblais</title>
+  <script>if(/[?&]embed\b/.test(location.search)){document.documentElement.classList.add('embed');document.head.appendChild(Object.assign(document.createElement('base'),{target:'_blank'}));}</script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="../../" aria-label="deblais documentation">deblais<span aria-hidden="true">∴</span></a>
+    <span class="edition">LEAVING THE CONCERT <i>/</i> <span id="count">14,000</span> PEOPLE <i>/</i> UNBALANCED TRANSPORT</span>
+    <button class="quiet" id="about" aria-haspopup="dialog">About <span aria-hidden="true">↗</span></button>
+  </header>
+  <main>
+    <section class="panel" aria-label="The plan and its controls">
+      <div class="intro">
+        <p class="eyebrow"><span class="dot"></span>ROUTED BY DEBLAIS</p>
+        <h1>Not everyone<br><em>gets a seat.</em></h1>
+        <p class="subtitle">The lights come on over <span id="s-people">14,000</span> people. Seventeen stops hold <span id="s-seats">12,000</span> seats. Nobody has to ride, and no stop has to fill: the penalty decides who walks home.</p>
+      </div>
+      <div class="controls">
+        <fieldset class="penalties">
+          <legend>PENALTY</legend>
+          <label><input type="radio" name="penalty" value="TV" checked><span>TV<small>total variation</small></span></label>
+          <label><input type="radio" name="penalty" value="KL"><span>KL<small>Kullback-Leibler</small></span></label>
+          <label><input type="radio" name="penalty" value="L2"><span>L2<small>quadratic</small></span></label>
+        </fieldset>
+        <div class="weight">
+          <label for="weight">WEIGHT <b id="weight-value">0.25</b> <span id="weight-note"></span></label>
+          <input id="weight" type="range" min="0" max="7" step="1" value="3" aria-describedby="sentence" disabled>
+          <div class="ticks" id="ticks" aria-hidden="true"></div>
+        </div>
+      </div>
+      <p class="sentence" id="sentence" aria-live="polite"></p>
+      <dl class="numbers" aria-live="polite">
+        <div><dt>RIDE</dt><dd id="n-ride">0</dd></div>
+        <div><dt>WALK HOME</dt><dd id="n-walk">0</dd></div>
+        <div><dt>EMPTY SEATS</dt><dd id="n-empty">0</dd></div>
+        <div class="hot"><dt>OVER CAPACITY</dt><dd id="n-over">0</dd></div>
+      </dl>
+      <div class="split" aria-hidden="true"><span id="split"></span></div>
+      <ul class="legend">
+        <li><i class="k person"></i>A person, in the colour of the stop they walk to</li>
+        <li><i class="k home"></i>A person who walks home</li>
+        <li><i class="k ring"></i>Ring: the seats of a stop. Disc: its riders, as areas</li>
+        <li><i class="k spill"></i>Riders beyond the seats</li>
+      </ul>
+    </section>
+    <section class="stage" id="stage" aria-label="Map of the arena and the stops">
+      <canvas id="base" aria-hidden="true"></canvas>
+      <canvas id="crowd" aria-hidden="true"></canvas>
+      <canvas id="over" role="img" aria-label="The crowd in the arena, every person coloured by the stop they walk to, and the stops around it as rings that fill up."></canvas>
+      <div id="tip" hidden></div>
+      <div id="loading" role="status"><span class="loader"></span><span id="loadtext">Opening the doors…</span></div>
+      <div class="console" aria-label="Animation controls">
+        <button id="play" class="play" disabled><span id="play-icon" aria-hidden="true">▶</span><span id="play-label">Play</span></button>
+        <input id="progress" type="range" min="0" max="1000" value="0" aria-label="Distance walked" disabled>
+        <span class="readout"><b id="arrived">0</b> ARRIVED <i>·</i> <b id="walked">0 m</b></span>
+      </div>
+    </section>
+    <div class="stops" id="stops" role="group" aria-label="Riders and seats of every stop"></div>
+  </main>
+  <footer><span id="readout">deblais</span><span class="hint">HOVER A STOP TO SEE ITS CROWD · SPACE TO PLAY</span></footer>
+  <dialog id="details">
+    <button id="close" class="quiet" aria-label="Close">Close ×</button>
+    <p class="eyebrow">BEHIND THE MAP</p>
+    <h2>Transport that may<br><em>leave mass behind.</em></h2>
+    <p>Two point clouds: <strong id="d-people">14,000</strong> people of mass 1 in the arena, and <strong id="d-stops">17</strong> stops whose mass is their number of seats, <strong id="d-seats">12,000</strong> in all. A plan P sends riders from people to stops. Unbalanced optimal transport does not force it to move everything: it pays the squared distance walked, in km², plus a penalty D on what each side keeps.</p>
+    <p class="math">min Σ P<sub>ij</sub> |x<sub>i</sub> − y<sub>j</sub>|² + Σ<sub>i</sub> D(r<sub>i</sub> | 1) + Σ<sub>j</sub> D(c<sub>j</sub> | seats<sub>j</sub>)</p>
+    <p>Here r<sub>i</sub> is the mass that leaves person i and c<sub>j</sub> the load of stop j. <strong>TV</strong>, weight × |r − a|, moves a unit only when its walk costs less than the two weights together, and never fills a side beyond its mass. <strong>KL</strong>, the Kullback-Leibler divergence, makes each side keep a share of its mass: r = a exp(−f / weight), with f the potential. <strong>L2</strong>, weight / 2 × (r − a)², deviates by a number, r = a − f / weight; it counts heads, so the stops take the weight of a person divided by the seats of the largest stop.</p>
+    <p>Every plan is exact: deblais solves the discrete problem between the two clouds to optimality, and the script checks each plan against these conditions. A fractional mass reads as a share of a group, or as the odds that one person rides. Under KL and L2 a person next to a stop that stays empty may count for a little more than one rider, at most <span id="d-beyond">0.5</span> % of the crowd here. The straight lines are the edges of the plan, not streets.</p>
+    <p id="solve-note"></p>
+    <div class="credits">
+      <p>Reproduce: <a href="https://github.com/keckj/deblais/blob/main/examples/concert_exit.py" rel="noopener">examples/concert_exit.py</a> · <a href="concert.json">stops, loads and timings ↗</a></p>
+    </div>
+  </dialog>
+  <script type="module" src="concert.js"></script>
+</body>
+</html>

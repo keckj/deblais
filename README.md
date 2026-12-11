@@ -5,6 +5,16 @@
   </picture>
 </h1>
 
+<p align="center">
+  <a href="https://github.com/keckj/deblais/actions/workflows/tests.yml"><img alt="tests" src="https://github.com/keckj/deblais/actions/workflows/tests.yml/badge.svg"></a>
+  <a href="https://github.com/keckj/deblais/actions/workflows/tests.yml"><img alt="warnings: -Wall -Wextra -Wpedantic -Wshadow -Wconversion as errors" src="https://img.shields.io/badge/warnings-Wall%20Wextra%20Wpedantic%20Wshadow%20Wconversion%20as%20errors-success"></a>
+  <a href="https://github.com/keckj/deblais/blob/main/tools/format.sh"><img alt="code style: clang-format, black" src="https://img.shields.io/badge/code%20style-clang--format%20%7C%20black-000000"></a>
+  <a href="https://keckj.github.io/deblais/"><img alt="docs" src="https://github.com/keckj/deblais/actions/workflows/docs.yml/badge.svg"></a>
+  <a href="https://pypi.org/project/deblais/"><img alt="PyPI" src="https://img.shields.io/pypi/v/deblais"></a>
+  <img alt="C++17, header-only" src="https://img.shields.io/badge/C%2B%2B17-header--only-blue">
+  <img alt="license: MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue">
+</p>
+
 deblais solves **exact optimal transport** for point clouds, symbolic cost
 functions, and dense or sparse cost matrices. It returns a sparse transport
 plan, the total cost of the mass shipped, and the source and target dual
@@ -29,6 +39,9 @@ divergences):
 - Getting started: <https://keckj.github.io/deblais/getting-started/>
 - Example, ten million grains from the streets of Paris to the streets of
   London, in your browser: <https://keckj.github.io/deblais/demo/paris-london/>
+- Example, unbalanced: 14 000 people leave a concert for 12 000 seats, and
+  the penalty decides who walks home:
+  <https://keckj.github.io/deblais/demo/concert-exit/>
 - Benchmark on DOTmark, the 2 250 image pairs of the reference benchmark,
   against GridOT, MatryoshkaIIO, HALO, HOT and BSP-OT:
   <https://keckj.github.io/deblais/dotmark/>
@@ -45,6 +58,9 @@ plan = deblais.solve(x, y)            # x: (n, d), y: (m, d), NumPy or PyTorch
 plan.status, plan.cost                # solver status and squared W2 cost
 plan.source, plan.target, plan.mass   # sparse optimal plan
 plan.f, plan.g                        # dual potentials
+
+plan = deblais.solve(x, y, a, b, mass=0.5)                    # partial: a prescribed mass moves
+plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.1))  # unbalanced: the marginals pay to differ
 ```
 
 ```cpp
@@ -68,18 +84,24 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   [Performance guide](https://keckj.github.io/deblais/performance/)
 - **Large problems.** The geometric solver uses linear memory. An explicit
   float64 cost matrix for a million points per side takes 8 TB.
-- **Partial transport.** `m=...` moves a prescribed amount of mass and
+- **Partial transport.** `mass=...` moves a prescribed amount of mass and
   leaves the rest in place: unequal totals, outliers, a cut larger than the
   fill. The plan is exact as well, and its dual gives the price of the last
   unit of mass
   ([Partial transport](https://keckj.github.io/deblais/partial-transport/)).
-- **Unbalanced transport.** `unbalanced=...` gives a price instead of an
-  amount: mass that stays pays a total variation penalty, and the plan
-  chooses how much to move. Exact as well, in one solve
+- **Unbalanced transport.** `deblais.unbalanced.solve` takes a price instead
+  of an amount: mass that stays pays a penalty, and the plan chooses how
+  much to move. Three penalties, `deblais.TV` (total variation),
+  `deblais.KL` (Kullback-Leibler) and `deblais.L2` (quadratic), and a
+  divergence of your own, `deblais.Divergence`, all exact and certified,
+  between point clouds, between grids and on a cost matrix, with one penalty
+  for both sides or one for each, and `deblais.Fixed()` for a side that keeps
+  its masses
   ([Unbalanced transport](https://keckj.github.io/deblais/unbalanced-transport/)).
-- **Automatic.** `method="auto"` picks the algorithm from the dimension, the
-  sizes and the masses. `deblais.tune` times a few solves of your clouds and
-  returns the fastest options; run it once for an exponent other than 2
+- **Automatic.** The solver picks the algorithm from the dimension, the
+  sizes and the masses. What tunes it without changing the problem is one
+  object, `deblais.Options`. `deblais.tune` times a few solves of your clouds
+  and returns the fastest options; run it once for an exponent other than 2
   ([Automatic mode](https://keckj.github.io/deblais/automatic-mode/)).
 - **Images and volumes.** `deblais.solve_grid` takes grids of masses, including empty cells. The campaign completed all 4,500 solves. Both core counts returned validated optimal plans on 2,250 of 2,250 pairs. At 512 × 512 the median across 450 matched pairs is 15.4 s on one core and 3.3 s on sixteen. [DOTmark timings](https://keckj.github.io/deblais/dotmark/)
 - **C++, NumPy and PyTorch.** Header-only C++17 with no dependency (CMake
@@ -100,7 +122,7 @@ C++, with CMake:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v1.4.2)
+FetchContent_Declare(deblais GIT_REPOSITORY https://github.com/keckj/deblais.git GIT_TAG v2.0.0)
 FetchContent_MakeAvailable(deblais)
 target_link_libraries(my_program PRIVATE deblais::deblais)
 ```
@@ -114,28 +136,28 @@ build from source, are in [Getting started](https://keckj.github.io/deblais/gett
 ### Supported costs and dimensions in Python
 
 **The precompiled Python package handles Euclidean distance raised to any
-finite power `p > 0` in dimensions 1 through 8.** For higher dimensions or
-a custom cost, call `solve_jit`. Both point clouds must have the same number
-of coordinates per point.
+finite power `p > 0` in dimensions 1 through 8.** Above, the squared
+distance is compiled on first use, and a custom cost is a formula given as
+`cost=`. Both point clouds must have the same number of coordinates per
+point.
 
 | Cost you want | Point dimension | Python call |
 |---|---|---|
 | Squared Euclidean distance (default) | 1–8 | `deblais.solve(x, y)` |
 | Euclidean distance, or another power of it | 1–8 | `deblais.solve(x, y, p=1)` for Euclidean distance. Set `p` to the desired power. |
-| Squared Euclidean distance, e.g. in 32D | Any positive dimension | `deblais.solve_jit(x, y)` |
-| A custom formula, e.g. Manhattan distance in 2D or 32D | Any positive dimension | `deblais.solve_jit(x, y, cost=expr)` with a [SymPy](https://www.sympy.org/) or [Symox](https://github.com/keckj/symox) scalar expression or a C++17 lambda string. |
+| Squared Euclidean distance, e.g. in 32D | Any positive dimension | `deblais.solve(x, y)`, compiled on first use |
+| A custom formula, e.g. Manhattan distance in 2D or 32D | Any positive dimension | `deblais.solve(x, y, cost=expr)` with a [Symox](https://github.com/keckj/symox) scalar expression or a C++17 lambda string. |
 | Precomputed prices, dense or sparse | No coordinates needed | `deblais.solve_matrix(C)` with a finite price per allowed route. |
 
-For example, to use **Manhattan distance** with the optional SymPy backend:
+For example, to use **Manhattan distance** with the optional Symox package:
 
 ```python
 u, v = deblais.symbols(x.shape[1])
-plan = deblais.solve_jit(x, y, cost=abs(u - v).sum())
+plan = deblais.solve(x, y, cost=abs(u - v).sum())
 ```
 
 Check `deblais.max_dim` for the precompiled limit of your installation.
-The first PyPI release with the JIT and matrix interfaces is deblais 1.2.1.
-The JIT requires Linux and a C++17 compiler and caches each kernel on first use.
+A compiled cost requires Linux and a C++17 compiler, and each kernel is cached on first use.
 [Installation and examples](https://keckj.github.io/deblais/getting-started/#choosing-a-cost)
 
 ### Python
@@ -161,14 +183,42 @@ Two images, empty pixels included:
 plan = deblais.solve_grid(image_a, image_b)  # same total mass, any shapes
 ```
 
-### Custom costs with SymPy
+### Partial and unbalanced transport
 
-This example uses deblais 1.2.1 or later, [SymPy](https://www.sympy.org/)
-and a C++17 compiler on Linux. Install the Python packages with
-`python -m pip install "deblais>=1.2.1" sympy`.
+The three problems share the clouds and the masses, and differ by one
+argument. Balanced transport moves everything and needs equal totals.
+Partial transport moves a prescribed mass. Unbalanced transport is given a
+penalty, an object that holds its weight, and chooses the amount itself.
+
+```python
+import numpy as np
+import deblais
+
+x = np.array([0., 1., 2., 10.])   # the fourth source is far from every target
+y = np.array([0.1, 1.3, 2.6])
+a, b = np.ones(4), np.ones(3)
+
+plan = deblais.solve(x, y, a, b, mass=3.0)                    # partial: three units move, the outlier stays
+plan = deblais.unbalanced.solve(x, y, a, b, deblais.TV(0.1))  # a unit moves when it costs less than 0.2
+plan.transported_mass                                         # 2.0
+plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.1))  # every pair ships a part of its mass
+plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.1), deblais.Fixed())  # the targets keep their masses
+```
+
+`solve_grid` and `solve_matrix` exist in both modules with the same
+arguments. Threads, method and flows go in `options=deblais.Options(...)`,
+which `deblais.tune` returns filled in. Code written for version 1 raises
+an error that gives the new spelling:
+[coming from version 1](https://keckj.github.io/deblais/python/#coming-from-version-1).
+
+### Custom costs from a formula
+
+This example uses [Symox](https://github.com/keckj/symox), a symbolic library
+with the API of SymPy, and a C++17 compiler on Linux. Install the Python
+packages with `python -m pip install deblais symox`.
 
 Charge four times as much for a horizontal move as for a vertical one.
-The coordinate vectors are NumPy arrays of SymPy symbols. A weighted dot
+The coordinate vectors are NumPy arrays of Symox symbols. A weighted dot
 product gives the unit cost. Pass it directly to the solver.
 
 ```python
@@ -180,16 +230,13 @@ y = np.array([[0., 1.], [1., 0.]])
 
 u, v = deblais.symbols(2)
 cost = np.array([4, 1]) @ (u - v)**2
-plan = deblais.solve_jit(x, y, cost=cost)
+plan = deblais.solve(x, y, cost=cost)
 print(plan.cost)  # 1.0
 ```
 
-Use `deblais.symbols(2, backend="symox")` for [Symox](https://github.com/keckj/symox). Install only the symbolic
-backend you choose.
-
 With half the mass at each source, both points move vertically and the total
 cost is one. Later calls reuse the compiled kernel for the same dimension
-and formula. [SymPy and Symox examples, compilation and cache](https://keckj.github.io/deblais/symbolic-costs/)
+and formula. [More examples, compilation and cache](https://keckj.github.io/deblais/symbolic-costs/)
 
 ### Sparse transport on allowed routes
 
@@ -357,8 +404,9 @@ two solvers for the two ways of computing discrete-discrete optimal transport.
 | Runs on | single CPU | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, CPUs |
 | Interface | C++17 headers, NumPy, PyTorch | PyTorch, drop-in replacement of GeomLoss |
 
-Use deblais for an exact plan, assignment or reference value. Use remblais
-for a smooth entropic loss or for unbalanced transport with a Kullback-Leibler penalty. The page [deblais and remblais](https://keckj.github.io/deblais/remblais/) compares them in
+Use deblais for an exact plan, assignment or reference value, balanced,
+partial or unbalanced. Use remblais for a smooth entropic loss, balanced or
+unbalanced, on a GPU. The page [deblais and remblais](https://keckj.github.io/deblais/remblais/) compares them in
 detail and shows how to use them together.
 
 ## About the name

@@ -57,8 +57,10 @@ def main() -> None:
     start = time.perf_counter()
     plan = deblais.solve(x, y)  # uniform masses: an assignment
     sigma = plan.assignment()
-    print(f"{n:,} grains per word, {plan.method}, {time.perf_counter() - start:.2f} s, "
-          f"rms displacement {np.sqrt(plan.cost):.4f} (word height 1)")
+    print(
+        f"{n:,} grains per word, {plan.method}, {time.perf_counter() - start:.2f} s, "
+        f"rms displacement {np.sqrt(plan.cost):.4f} (word height 1)"
+    )
 
     import matplotlib
 
@@ -98,8 +100,24 @@ def main() -> None:
             ax.clear()
             draw(ax, s * s * (3 - 2 * s))  # ease in and out
             fig.savefig(frames / f"{k:04d}.png", dpi=160, facecolor="black")
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", "30", "-i", str(frames / "%04d.png"),
-                        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p", args.video], check=True)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                "-framerate",
+                "30",
+                "-i",
+                str(frames / "%04d.png"),
+                "-vf",
+                "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                "-pix_fmt",
+                "yuv420p",
+                args.video,
+            ],
+            check=True,
+        )
         for f in frames.iterdir():
             f.unlink()
         frames.rmdir()

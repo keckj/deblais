@@ -78,8 +78,10 @@ def main() -> None:
     photo, palette = load(args.photo), load(args.palette)
     start = time.perf_counter()
     result, plan = transfer(photo, palette, args.bins)
-    print(f"{plan.shape[0]:,} colors to {plan.shape[1]:,} colors, {plan.method}, "
-          f"{time.perf_counter() - start:.2f} s, cost {plan.cost:.6f}")
+    print(
+        f"{plan.shape[0]:,} colors to {plan.shape[1]:,} colors, {plan.method}, "
+        f"{time.perf_counter() - start:.2f} s, cost {plan.cost:.6f}"
+    )
 
     import matplotlib.pyplot as plt
 

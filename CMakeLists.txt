@@ -15,6 +15,7 @@ else()
   set(_deblais_top OFF)
 endif()
 option(DEBLAIS_BUILD_TESTS "Build the C++ tests" ${_deblais_top})
+option(DEBLAIS_TEST_SUITES "Compile the C++ tests in three translation units (deblais_suite_<name>) instead of one per test" OFF)
 option(DEBLAIS_BUILD_EXAMPLES "Build the C++ examples" ${_deblais_top})
 option(DEBLAIS_BUILD_PYTHON "Build the Python extension module" OFF)
 option(DEBLAIS_OPENMP "Use OpenMP when it is available" ON)
@@ -59,6 +60,19 @@ function(deblais_tune target)
   endif()
 endfunction()
 
+# The warnings that the tests, the examples and the Python module build under; the continuous
+# integration turns them into errors (CMAKE_COMPILE_WARNING_AS_ERROR).
+function(deblais_warnings target)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wdouble-promotion
+      -Wcast-qual -Wcast-align -Wformat=2 -Wundef -Wimplicit-fallthrough -Wnon-virtual-dtor -Woverloaded-virtual
+      -Wextra-semi -Wunused -Wmissing-declarations -Wredundant-decls)
+  endif()
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(${target} PRIVATE -Wduplicated-cond -Wduplicated-branches -Wlogical-op -Wuseless-cast)
+  endif()
+endfunction()
+
 # ---- Tests and examples
 
 if(DEBLAIS_BUILD_TESTS)
@@ -78,6 +92,7 @@ if(DEBLAIS_BUILD_PYTHON)
   target_link_libraries(_core PRIVATE deblais::deblais)
   target_compile_definitions(_core PRIVATE DEBLAIS_MAX_DIM=${DEBLAIS_PYTHON_MAX_DIM})
   deblais_tune(_core)
+  deblais_warnings(_core)
   if(SKBUILD AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     install(TARGETS _core LIBRARY DESTINATION deblais)
   endif()

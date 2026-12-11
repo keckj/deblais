@@ -8,17 +8,17 @@
 #define DEBLAIS_VERSION_HPP
 
 /** @brief Major version. */
-#define DEBLAIS_VERSION_MAJOR 1
+#define DEBLAIS_VERSION_MAJOR 2
 /** @brief Minor version. */
-#define DEBLAIS_VERSION_MINOR 4
+#define DEBLAIS_VERSION_MINOR 0
 /** @brief Patch version. */
-#define DEBLAIS_VERSION_PATCH 2
+#define DEBLAIS_VERSION_PATCH 0
 /** @brief Version as a string, "major.minor.patch". */
-#define DEBLAIS_VERSION_STRING "1.4.2"
+#define DEBLAIS_VERSION_STRING "2.0.0"
 
 namespace deblais {
-  /** @brief Version of the library, "major.minor.patch". */
-  inline constexpr const char* version = DEBLAIS_VERSION_STRING;
+/** @brief Version of the library, "major.minor.patch". */
+inline constexpr const char* version = DEBLAIS_VERSION_STRING;
 }  // namespace deblais
 
 #endif

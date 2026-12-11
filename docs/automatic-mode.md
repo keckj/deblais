@@ -1,9 +1,9 @@
 # Automatic mode
 
-This page describes the geometric point-cloud and grid solvers. Matrix
-and JIT costs use the network simplex directly.
+This page describes the geometric point-cloud and grid solvers. Cost
+matrices and compiled costs use the network simplex directly.
 
-With `method="auto"` (`Method::automatic`, the default), deblais chooses the
+With the option `method="auto"` (`Method::automatic`, the default), deblais chooses the
 method and its parameters from the dimension and the sizes of the problem.
 Every method is exact: the choice only changes the running time.
 
@@ -53,7 +53,7 @@ To see the choice without solving:
 
 ```python
 deblais.recipe(3, 1_000_000, 1_000_000)
-# {'method': 'decomposition', 'sweeps': 2, 'cell': 512, 'min_size': 3000}
+# Options(method='decomposition', sweeps=2, cell=512, min_size=3000)
 ```
 
 ```cpp
@@ -119,24 +119,24 @@ For \(0 < p \le 2^{-12}\), positive distances can have nearly identical
 prices. The simplex subtracts their common constant when comparing routes
 and handles coincident points separately. It checks the resulting basis in
 the original cost units and increases precision on ambiguous cycles. This
-check can examine every source–target pair, including when the initial
+check can examine every source-target pair, including when the initial
 plan already has optimal cost. A resolved basis receives a full check of
-the physical dual prices, even when `potentials=False` omits them from the
-returned plan.
+the physical dual prices, even when the option `potentials=False` omits
+them from the returned plan.
 
 Very large exponents amplify rounding in distances close to one. For
 \(p > 1024\), the geometric solver recomputes the shipped costs from the
 original coordinates. If an unused route is so expensive that ordinary
 pricing loses the differences between affordable routes, the solver can
 retry using the prices on a feasible plan as its scale. This recovery can
-examine all source–target pairs and uses linear storage for their row and
+examine all source-target pairs and uses linear storage for their row and
 column minima. A small shipment can also have a finite total cost when its
 price per unit exceeds the range of a double. If the working simplex fails
 to recover the required flows or the resulting objective overflows, the
 solver can run a simplex pass that stores price exponents separately and
 computes the available flow on each cut exactly.
 For very large exponents, the solver checks the dual against the original prices on
-problems with at most one million source–target pairs when potentials are
+problems with at most one million source-target pairs when potentials are
 available. Check `plan.status` before using the objective as an optimum.
 
 The strategies of deblais still pay for other costs, but less, and the best
@@ -159,7 +159,7 @@ exponent, run `tune` once on a typical problem** and reuse its options:
 
 ```python
 t = deblais.tune(x, y, p=1)
-plan = deblais.solve(x2, y2, **t["options"])   # t["options"] contains p=1
+plan = deblais.solve(x2, y2, p=1, options=t.options)   # the exponent is not an option: repeat it
 ```
 
 ## Overriding
@@ -167,14 +167,14 @@ plan = deblais.solve(x2, y2, **t["options"])   # t["options"] contains p=1
 Any option you set is kept; the automatic mode fills in the others.
 
 ```python
-deblais.solve(x, y, method="simplex")              # force a method
-deblais.solve(x, y, sweeps=3, cell=1024)           # tune the decomposition
-deblais.solve(x, y, auction=False, flows="real")   # switch off the special cases
+deblais.solve(x, y, options=deblais.Options(method="simplex"))              # force a method
+deblais.solve(x, y, options=deblais.Options(sweeps=3, cell=1024))           # tune the decomposition
+deblais.solve(x, y, options=deblais.Options(auction=False, flows="real"))   # switch off the special cases
 ```
 
 ## Racing the auction and simplex starts
 
-On an assignment with unknown geometry, `race_auction=True` launches two
+On an assignment with unknown geometry, the option `race_auction=True` launches two
 domain decompositions. One uses auctions to construct its starting plan and
 the other uses the simplex. Both finish with the same exact simplex solver.
 The first branch to return an optimal plan stops the other.
@@ -185,7 +185,7 @@ branch can still try one auction on the full assignment. The bid limits apply
 to that trial. Set `reverse_bids=True` to allow reverse bids as well.
 
 ```python
-plan = deblais.solve(x, y, race_auction=True, threads=32)
+plan = deblais.solve(x, y, options=deblais.Options(race_auction=True, threads=32))
 plan.stats["auction_won"]  # True for the auction branch, False for the simplex-only branch
 ```
 
@@ -229,18 +229,23 @@ is kept.
 
 ```python
 t = deblais.tune(x, y)
-t["options"]    # for instance {'method': 'decomposition', 'threads': 16, 'sweeps': 2, 'cell': 512, 'min_size': 1000, 'auction': True}
-t["seconds"], t["seconds_automatic"]
-t["plan"]       # the plan of x and y, already solved
+t.options    # for instance Options(threads=16, method='decomposition', sweeps=2, cell=512, min_size=1000)
+t.seconds, t.seconds_automatic
+t.trials     # every configuration tried, with its time
+t.plan       # the plan of x and y, already solved
 
 for x, y in batches:   # many problems of the same size and shape
-    loss = deblais.wasserstein2(x, y, **t["options"])
+    loss = deblais.wasserstein2(x, y, options=t.options)
 ```
 
 ```cpp
 const deblais::Tuning t = deblais::tune<2>(source, target);
 const deblais::Plan plan = deblais::solve<2>(other_source, other_target, t.options);
 ```
+
+`tune` returns a `deblais.Tuning`; `options=` takes its `options`, or the
+`Tuning` itself. `deblais.unbalanced.tune` does the same for an unbalanced
+problem, with the penalty after the masses.
 
 Every configuration is an exact solve, timed one to seven times, and a
 search tries 10 to 25 of them: `tune` pays off when many problems of the same size and shape follow, as in

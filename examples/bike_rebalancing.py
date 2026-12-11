@@ -41,7 +41,7 @@ def network(stations: int, rng: np.random.Generator):
     # Commuters ride in to the centre in the morning and do not all ride back: the centre fills up,
     # the outskirts empty, with some noise.
     r = np.hypot(*x.T)
-    balance = rng.poisson(6 * np.exp(-r**2 / 3)) - rng.poisson(1.2 + 0.8 * (r / 4) ** 2)
+    balance = rng.poisson(6 * np.exp(-(r**2) / 3)) - rng.poisson(1.2 + 0.8 * (r / 4) ** 2)
     return x, balance
 
 
@@ -59,27 +59,37 @@ def main() -> None:
     full, empty = balance > 0, balance < 0
     a, b = balance[full].astype(float), -balance[empty].astype(float)
     y_full, y_empty = x[full], x[empty]
-    print(f"{args.stations} stations: {int(a.sum())} bikes too many at {full.sum()} stations, "
-          f"{int(b.sum())} missing at {empty.sum()}")
+    print(
+        f"{args.stations} stations: {int(a.sum())} bikes too many at {full.sum()} stations, "
+        f"{int(b.sum())} missing at {empty.sum()}"
+    )
 
-    def move(m: float, **options):  # p=1: the work is bikes times kilometres
-        return deblais.solve(y_full, y_empty, a, b, m=m, p=1, threads=args.threads, **options)
+    options = deblais.Options(threads=args.threads)
+
+    def move(bikes: float, options=options):  # p=1: the work is bikes times kilometres
+        return deblais.solve(y_full, y_empty, a, b, mass=bikes, p=1, options=options)
 
     start = time.perf_counter()
-    plan = move(args.bikes, flows="integer")
+    plan = move(args.bikes, options.replace(flows="integer"))
     seconds = time.perf_counter() - start
     most = min(a.sum(), b.sum())
     amounts = np.linspace(0.05, 1, 20) * most
-    sweep = [move(m) for m in amounts]
+    sweep = [move(bikes) for bikes in amounts]
     total = time.perf_counter() - start
 
     served = np.bincount(plan.target, plan.mass, minlength=len(b))
     taken = np.bincount(plan.source, plan.mass, minlength=len(a))
-    print(f"tonight: {int(plan.transported_mass)} bikes, {plan.cost:,.0f} bike.km, {plan.cost / args.bikes:.2f} km "
-          f"on average, the last bike over {plan.potential_mass:.2f} km, {np.count_nonzero(plan.mass)} trips")
-    print(f"  {np.count_nonzero(taken)} stations emptied of some bikes, {np.count_nonzero(served == b)} served in full, "
-          f"{np.count_nonzero((served > 0) & (served < b))} in part, {np.count_nonzero(served == 0)} not at all")
-    print(f"moving all {most:.0f} bikes: {sweep[-1].cost:,.0f} bike.km, the last one over {sweep[-1].potential_mass:.2f} km")
+    print(
+        f"tonight: {int(plan.transported_mass)} bikes, {plan.cost:,.0f} bike.km, {plan.cost / args.bikes:.2f} km "
+        f"on average, the last bike over {plan.potential_mass:.2f} km, {np.count_nonzero(plan.mass)} trips"
+    )
+    print(
+        f"  {np.count_nonzero(taken)} stations emptied of some bikes, {np.count_nonzero(served == b)} served in full, "
+        f"{np.count_nonzero((served > 0) & (served < b))} in part, {np.count_nonzero(served == 0)} not at all"
+    )
+    print(
+        f"moving all {most:.0f} bikes: {sweep[-1].cost:,.0f} bike.km, the last one over {sweep[-1].potential_mass:.2f} km"
+    )
     print(f"one solve in {seconds:.2f} s, {1 + len(amounts)} solves in {total:.1f} s")
 
     import matplotlib.pyplot as plt
@@ -89,13 +99,25 @@ def main() -> None:
     # The moves of tonight, and the stations left as they are.
     left = b - served
     ax.scatter(*y_full.T, s=3 * a, color="#c0392b", alpha=0.35, linewidths=0, label="too many bikes")
-    ax.scatter(*y_empty[left > 0].T, s=3 * left[left > 0], facecolors="none", edgecolors="#2980b9", linewidths=0.8,
-               label="still missing bikes")
+    ax.scatter(
+        *y_empty[left > 0].T,
+        s=3 * left[left > 0],
+        facecolors="none",
+        edgecolors="#2980b9",
+        linewidths=0.8,
+        label="still missing bikes",
+    )
     ax.scatter(*y_empty[served > 0].T, s=3 * served[served > 0], color="#2980b9", linewidths=0, label="served tonight")
     for i, j, w in zip(plan.source, plan.target, plan.mass):
         ax.plot(*np.column_stack([y_full[i], y_empty[j]]), color="0.15", linewidth=0.25 + 0.12 * w, alpha=0.7)
-    ax.set(xlim=(-4.1, 4.1), ylim=(-4.1, 4.1), xticks=[], yticks=[], aspect="equal",
-           title=f"Tonight: {args.bikes} of the {int(b.sum())} missing bikes")
+    ax.set(
+        xlim=(-4.1, 4.1),
+        ylim=(-4.1, 4.1),
+        xticks=[],
+        yticks=[],
+        aspect="equal",
+        title=f"Tonight: {args.bikes} of the {int(b.sum())} missing bikes",
+    )
     ax.legend(loc="lower left", fontsize=8, framealpha=0.9, markerscale=0.8)
 
     # What a larger crew would bring: the work, and the distance of the last bike.

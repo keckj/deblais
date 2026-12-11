@@ -64,7 +64,7 @@ def _sum_at_endpoint(raw, indices, n, sign, nonzero, x, y, mass, p, upstream, di
         summed = result[indices]
         low = (raw.abs() < torch.finfo(raw.dtype).tiny) & nonzero & (upstream != 0)
         # A Hessian contraction has already multiplied and projected each arc.
-        threshold = 1e-8 if directions is None else .01
+        threshold = 1e-8 if directions is None else 0.01
         suspect = (~torch.isfinite(summed) | (raw.abs() * threshold > summed.abs()) | low).any(-1)
     if bool(suspect.any()):
         from ._torch_reduce import recover_rows
@@ -115,8 +115,8 @@ class _RadialGradient(torch.autograd.Function):
                 values = []
                 weight = upstream.item()
                 for i, m in enumerate(masses):
-                    pair = [v[i:i+1] if v is not None else None for v in vectors]
-                    values.append(_hessian_sum(xs[i:i+1], ys[i:i+1], pair, [m], ctx.p, weight))
+                    pair = [v[i : i + 1] if v is not None else None for v in vectors]
+                    values.append(_hessian_sum(xs[i : i + 1], ys[i : i + 1], pair, [m], ctx.p, weight))
                 values = torch.as_tensor(np.asarray(values), device=x.device)
             h = h.index_copy(0, torch.where(suspect)[0], _RoundedValue.apply(h[suspect], values))
             nonzero = nonzero | suspect[:, None]
@@ -133,7 +133,7 @@ class _RadialGradient(torch.autograd.Function):
 def _radial_hvp(x, y, direction, p, mantissa, exponent, upstream):
     delta = x - y
     halve = (~torch.isfinite(delta)).any(-1, keepdim=True)
-    d = torch.where(halve, x * .5 - y * .5, delta)
+    d = torch.where(halve, x * 0.5 - y * 0.5, delta)
     scale = d.detach().abs().amax(-1, keepdim=True)
     scaled = d / torch.where(scale > 0, scale, torch.ones_like(scale))
     norm = scaled.square().sum(-1, keepdim=True).sqrt()
@@ -153,12 +153,14 @@ def _radial_hvp(x, y, direction, p, mantissa, exponent, upstream):
         tiny = torch.finfo(d.dtype).tiny
         # Re-evaluate components that lose more than two decimal digits
         # in either the radial projection or its underlying dot product.
-        cancel = (direction.abs() + correction.abs()) * .01 > projection.abs()
-        lost = ((x != y) & (unit.abs() < tiny)) | (
-            (unit != 0) & (direction != 0) & (products.abs() < tiny)) | (
-            (unit != 0) & (dot != 0) & (correction.abs() < tiny))
+        cancel = (direction.abs() + correction.abs()) * 0.01 > projection.abs()
+        lost = (
+            ((x != y) & (unit.abs() < tiny))
+            | ((unit != 0) & (direction != 0) & (products.abs() < tiny))
+            | ((unit != 0) & (dot != 0) & (correction.abs() < tiny))
+        )
         suspect = (cancel | lost | ~torch.isfinite(h)).any(-1)
-        suspect |= dot.squeeze(-1).abs() < .01 * products.abs().sum(-1)
+        suspect |= dot.squeeze(-1).abs() < 0.01 * products.abs().sum(-1)
         suspect &= (direction != 0).any(-1)
     return h, (projection != 0) & (mantissa[:, None] != 0), suspect
 
@@ -169,7 +171,7 @@ class _PoweredVariation(torch.autograd.Function):
         if p == 1 and x.shape[1] == 1:
             mantissa = torch.as_tensor(mass, device=x.device, dtype=x.dtype)
             exponent = None
-        elif p == 2 and np.max(mass, initial=0.) <= np.finfo(float).max / 2:
+        elif p == 2 and np.max(mass, initial=0.0) <= np.finfo(float).max / 2:
             # Twice a binary weight is exact throughout this range, including
             # subnormals. Only exceptional displacements need binary rescaling.
             mantissa = 2 * torch.as_tensor(mass, device=x.device, dtype=x.dtype)
@@ -210,10 +212,11 @@ class _PoweredVariation(torch.autograd.Function):
             # Halve only overflowing components: halving a different axis
             # can erase a subnormal displacement before its VJP is scaled.
             halve = ~torch.isfinite(delta)
-            diff = torch.where(halve, ax * .5 - ay * .5, delta)
+            diff = torch.where(halve, ax * 0.5 - ay * 0.5, delta)
             scaled_exponent = exponent[:, None] + halve.to(exponent.dtype)
-            gradient = _BinaryProduct.apply(diff.detach() if radial_graph else diff, mantissa[:, None],
-                                            scaled_exponent, upstream)
+            gradient = _BinaryProduct.apply(
+                diff.detach() if radial_graph else diff, mantissa[:, None], scaled_exponent, upstream
+            )
 
         def accumulate(indices, n, sign):
             if indices is None:
@@ -273,8 +276,12 @@ def geometric_variation(x, y, source, target, result, p, raw_masses):
     def occupied(values, indices, raw, marginal):
         # A feasible uniform marginal touches every point. If it has exactly
         # one arc per point there is no need to count the incidences.
-        uniform_once = (marginal is None and result.get("transported_mass") is None
-                        and len(raw) == len(values) and result["status"] == "optimal")
+        uniform_once = (
+            marginal is None
+            and result.get("transported_mass") is None
+            and len(raw) == len(values)
+            and result["status"] == "optimal"
+        )
         if values.requires_grad and not uniform_once and (len(raw) > len(values) or (np.bincount(raw) > 1).any()):
             return values, indices
         # A one-to-one gather needs no per-row reduction or accuracy check.

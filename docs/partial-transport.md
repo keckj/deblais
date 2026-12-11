@@ -23,7 +23,7 @@ dual certificate, without regularization.
 
 ## A first plan
 
-Pass `m` to `solve`. The fourth source is far from every target:
+Pass `mass` to `solve`. The fourth source is far from every target:
 
 ```python
 import numpy as np
@@ -33,7 +33,7 @@ x = np.array([0., 1., 2., 10.])
 y = np.array([0.1, 1.3, 2.6])
 a, b = np.ones(4), np.ones(3)
 
-plan = deblais.solve(x, y, a, b, m=3.)
+plan = deblais.solve(x, y, a, b, mass=3.)
 plan.dense()
 # [[1., 0., 0.],
 #  [0., 1., 0.],
@@ -44,45 +44,46 @@ plan.transported_mass  # 3.0
 ```
 
 The balanced problem does not exist here: the totals are 4 and 3. With
-`m=3.` the targets are filled and one unit of source mass stays. A smaller
+`mass=3.` the targets are filled and one unit of source mass stays. A smaller
 amount keeps only the cheapest shipments:
 
 ```python
-deblais.solve(x, y, a, b, m=2.).cost   # 0.1 = 0.01 + 0.09
-deblais.solve(x, y, a, b, m=1.5).dense()
+deblais.solve(x, y, a, b, mass=2.).cost   # 0.1 = 0.01 + 0.09
+deblais.solve(x, y, a, b, mass=1.5).dense()
 # [[1. , 0. , 0. ],
 #  [0. , 0.5, 0. ],
 #  [0. , 0. , 0. ],
 #  [0. , 0. , 0. ]]
 ```
 
-The same option selects partial transport everywhere:
+The same keyword selects partial transport everywhere:
 
 | Call | Costs |
 | --- | --- |
-| `solve(x, y, a, b, m=...)`, `wasserstein2`, `tune` | \(\lvert x - y \rvert^p\) between two point clouds |
-| `solve_grid(a, b, m=...)` | the same between two grids of masses |
-| `solve_matrix(C, a, b, m=...)` | a dense or sparse matrix of prices: [dense costs](dense-costs.md#partial-transport), [sparse costs](sparse-costs.md) |
-| `solve_jit(cost, x, y, a, b, m=...)` | a compiled formula: [symbolic costs](symbolic-costs.md) |
+| `solve(x, y, a, b, mass=...)`, `wasserstein2`, `tune` | \(\lvert x - y \rvert^p\) between two point clouds |
+| `solve_grid(a, b, mass=...)` | the same between two grids of masses |
+| `solve_matrix(C, a, b, mass=...)` | a dense or sparse matrix of prices: [dense costs](dense-costs.md#partial-transport), [sparse costs](sparse-costs.md) |
+| `solve(x, y, a, b, mass=..., cost=...)` | a compiled formula: [symbolic costs](symbolic-costs.md) |
 | `Options::transported_mass`, `MatrixOptions::transported_mass` | the [C++ interface](cpp.md) |
 
-Without `m`, every call solves the balanced problem.
+Without `mass`, every call solves the balanced problem.
 
 ## The transported amount
 
 The amount must be finite and satisfy \(0 \le m \le \min(\sum_i a_i, \sum_j b_j)\).
 
 - Omitted capacities are uniform probabilities, of total one on each side.
-- `m=0` returns an empty plan, also when a side has no capacity at all.
-- `mass_tolerance` belongs to the balanced problem. It does not relax the
-  capacities.
+- `mass=0` returns an empty plan, also when a side has no capacity at all.
+- The option `mass_tolerance` belongs to the balanced problem. It does not
+  relax the capacities.
 - An amount within the rounding of a floating-point sum of the smaller total
-  uses that exact total. `m=b.sum()` then fills every target, whether the
+  uses that exact total. `mass=b.sum()` then fills every target, whether the
   sum was rounded up or down. The capacities themselves are never changed.
-  The precision of a NumPy or PyTorch scalar `m` is taken into account.
+  The precision of a NumPy or PyTorch scalar `mass` is taken into account.
 - `plan.transported_mass` holds the amount that was used, as a float64.
-- `flows="integer"` needs integer capacities and an integer amount.
-  `flows="auto"` uses integer flows for such inputs and real flows otherwise.
+- `deblais.Options(flows="integer")` needs integer capacities and an integer
+  amount. The default, `flows="auto"`, uses integer flows for such inputs and
+  real flows otherwise.
 
 ## Which mass moved
 
@@ -130,14 +131,14 @@ it minimizes \(\sum_{ij} P_{ij} (C_{ij} - h)\) under the capacities alone.
 
 ```python
 for amount in (1., 2., 3.):
-    plan = deblais.solve(x, y, a, b, m=amount)
+    plan = deblais.solve(x, y, a, b, mass=amount)
     print(amount, plan.potential_mass, plan.f, plan.g)
 # 1.0 0.01 [0. 0. 0. 0.] [0. 0. 0.]
 # 2.0 0.09 [0. 0. 0. 0.] [-0.08 0. 0.]
 # 3.0 0.36 [0. 0. 0. 0.] [-0.35 -0.27 0.]
 ```
 
-With `m=3.` the first target is full, and its shipment costs 0.01 while the
+With `mass=3.` the first target is full, and its shipment costs 0.01 while the
 last unit costs 0.36: its potential holds the difference.
 
 An atom without capacity ships nothing and is left out of the solve: a
@@ -146,7 +147,7 @@ costs what its other atoms cost. Its potential is completed afterwards with
 the largest feasible value, the rate at which the cost would decrease if
 capacity appeared there.
 
-With `potentials=False` the three fields are `None`.
+With `options=deblais.Options(potentials=False)` the three fields are `None`.
 
 ## A price instead of an amount
 
@@ -154,8 +155,8 @@ Often the amount is not known, but a price is: a unit is worth shipping
 while it costs less than some value, the largest displacement of a particle
 between two frames or the distance past which a haul stops paying.
 [Unbalanced transport](unbalanced-transport.md) solves this problem
-directly: `solve(x, y, a, b, unbalanced=price / 2)` returns the plan and its
-amount in one solve.
+directly: `deblais.unbalanced.solve(x, y, a, b, deblais.TV(price / 2))`
+returns the plan and its amount in one solve.
 
 The partial solver reaches the same plan by a bisection, which also shows
 how the two problems are related. Since \(h\) grows with \(m\), it
@@ -166,9 +167,9 @@ def at_price(price, steps=40):
     lo, hi = 0., min(a.sum(), b.sum())
     for _ in range(steps):
         mid = 0.5 * (lo + hi)
-        h = deblais.solve(x, y, a, b, m=mid).potential_mass
+        h = deblais.solve(x, y, a, b, mass=mid).potential_mass
         lo, hi = (mid, hi) if h <= price else (lo, mid)
-    return deblais.solve(x, y, a, b, m=lo)
+    return deblais.solve(x, y, a, b, mass=lo)
 ```
 
 The plan it returns minimizes \(\sum_{ij} P_{ij} (C_{ij} - \text{price})\)
@@ -191,14 +192,15 @@ y = torch.tensor([0.1, 1.3, 2.6])
 a = torch.ones(4, requires_grad=True)
 m = torch.tensor(2., requires_grad=True)
 
-plan = deblais.solve(x, y, a, torch.ones(3), m=m)
+plan = deblais.solve(x, y, a, torch.ones(3), mass=m)
 plan.cost.backward()
 x.grad  # [-0.2, -0.6, 0., 0.]: 2 (x - y) on the sources that ship
 a.grad  # plan.f
 m.grad  # plan.potential_mass
 ```
 
-The gradients of the masses need `potentials=True`, the default. Where the
+The gradients of the masses need the potentials, which the option
+`potentials` returns by default. Where the
 optimal cost has a corner, they are subgradients. Second derivatives with
 respect to the positions hold the shipments fixed.
 
@@ -215,8 +217,8 @@ are exact:
   problems are partial too: they can replace an atom that is used by one that
   is not.
 
-`method="auto"` chooses from the dimension and the sizes, as
-`recipe(dim, n, m, partial=True)` reports: `"multiscale"` on a line and
+The default, `deblais.Options(method="auto")`, chooses from the dimension and
+the sizes, as `recipe(dim, n, m, partial=True)` reports: `"multiscale"` on a line and
 below 4000 points, `"decomposition"` above. A partial plan has no closed
 form on the line, and `"line"` and `"simplex"` start without a plan: they
 are as fast as the others when the mass stays where it is, and take many
@@ -228,7 +230,8 @@ The cost matrix is never stored. The distances are computed from the
 original coordinates. Their values must fit the
 [numeric range of unit costs](dense-costs.md#numeric-range-of-unit-costs).
 A partial plan chooses its atoms, so the auctions of the balanced solver do
-not apply to it: `auction`, `reverse_bids` and `race_auction` have no effect.
+not apply to it: the options `auction`, `reverse_bids` and `race_auction`
+have no effect.
 
 ## Grids
 
@@ -237,7 +240,7 @@ not apply to it: `auction`, `reverse_bids` and `race_auction` have no effect.
 ```python
 rng = np.random.default_rng(0)
 a, b = rng.random((64, 64)), rng.random((48, 80))
-plan = deblais.solve_grid(a, b, m=0.5 * min(a.sum(), b.sum()))
+plan = deblais.solve_grid(a, b, mass=0.5 * min(a.sum(), b.sum()))
 used = np.bincount(plan.source, plan.mass, minlength=a.size).reshape(a.shape)
 ```
 
@@ -276,9 +279,11 @@ independent solvers: the linear programming solver of SciPy and
 ## Limits
 
 - The amount is prescribed. Transport that pays a penalty for the mass it
-  does not move is [unbalanced transport](unbalanced-transport.md), exact
-  for a total variation penalty. For an entropic loss with a
-  Kullback-Leibler penalty, see [remblais](remblais.md).
+  does not move is [unbalanced transport](unbalanced-transport.md),
+  `deblais.unbalanced.solve`, exact for the total variation, the
+  Kullback-Leibler divergence, the quadratic penalty and a divergence of
+  your own. For an entropic loss with a Kullback-Leibler penalty, see
+  [remblais](remblais.md).
 - With sparse costs, the stored routes may not carry the requested amount,
   even when both totals suffice. The solve then raises a `ValueError`.
 
@@ -299,8 +304,11 @@ When a price is known rather than the amount, the examples of
 - L. A. Caffarelli, R. J. McCann. *Free boundaries in optimal transport and
   Monge-Ampère obstacle problems.* Annals of Mathematics 171(2),
   pp. 673-730, 2010.
+  [doi:10.4007/annals.2010.171.673](https://doi.org/10.4007/annals.2010.171.673).
 - A. Figalli. *The optimal partial transport problem.* Archive for Rational
   Mechanics and Analysis 195(2), pp. 533-560, 2010.
+  [doi:10.1007/s00205-008-0212-7](https://doi.org/10.1007/s00205-008-0212-7).
 - L. Chapel, M. Z. Alaya, G. Gasso. *Partial optimal transport with
-  applications on positive-unlabeled learning.* NeurIPS 2020. The
-  formulation with dummy points that POT solves.
+  applications on positive-unlabeled learning.* NeurIPS 2020.
+  [arXiv:2002.08276](https://arxiv.org/abs/2002.08276). The formulation
+  with dummy points that POT solves.

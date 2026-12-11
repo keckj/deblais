@@ -36,8 +36,9 @@ void lineFlows() {
     const double b[] = {1, last};
     const auto p = deblais::solve<1>({x.data(), 2, a}, {y.data(), 2, b});
     check(p.size() == 3 && p.mass.back() == std::min(tiny, last), "lost terminal overlap");
-    check(p.source[1] == (last < tiny ? 1 : 0) && p.target[1] == (last < tiny ? 0 : 1)
-          && p.mass[1] == std::abs(tiny - last), "incorrect normalized cross shipment");
+    check(p.source[1] == (last < tiny ? 1 : 0) && p.target[1] == (last < tiny ? 0 : 1) &&
+              p.mass[1] == std::abs(tiny - last),
+          "incorrect normalized cross shipment");
   }
 
   const double R = x[1], target[] = {0, R + 1};
@@ -75,8 +76,8 @@ void normalizedLineCut() {
     o.orientation = orientation;
     const auto plan = deblais::solve<1>(X, Y, o);
     // The target total is 2 + 2^-52. The cross shipment is 2^-52 / total.
-    check(plan.size() == 3 && plan.source[1] == 0 && plan.target[1] == 1 &&
-          plan.mass[1] == std::nextafter(0x1p-53, 0.), "normalized line shipment rounding");
+    check(plan.size() == 3 && plan.source[1] == 0 && plan.target[1] == 1 && plan.mass[1] == std::nextafter(0x1p-53, 0.),
+          "normalized line shipment rounding");
     check(plan.cost == std::nextafter(128., 0.) && deblais::certify<1>(X, Y, plan).optimal(),
           "normalized line cut objective");
   }
@@ -92,7 +93,7 @@ void lineDualRounding(std::size_t n) {
   a.back() -= surplus;
   double expected = 0;
   for (std::size_t i = 0; i < n; ++i) {
-    x[i] = i + (i % 7) * 0.07;
+    x[i] = (double)i + (double)(i % 7) * 0.07;
     if (i > 0) {
       const double dx = x[i] - x[i - 1];
       expected += surplus * dx * dx;
@@ -151,7 +152,8 @@ void geometricCostRange() {
       check(p.cost == std::ldexp(1., sign * 500), "weighted geometric cost outside the unit price range");
       if (potentials) {
         const auto c = deblais::certify<D>(source, target, p);
-        check(c.primal == p.cost && (p.status == deblais::Status::stalled || c.optimal()), "unverified range-limited plan");
+        check(c.primal == p.cost && (p.status == deblais::Status::stalled || c.optimal()),
+              "unverified range-limited plan");
       }
       bool range_error = false;
       try {
@@ -359,8 +361,9 @@ void simplexPriceRange() {
         check(std::abs(single.cost / expected - 1) < 1e-13, "range-limited singleton price");
         check(single.status == deblais::Status::stalled, "unrepresentable singleton dual");
         const auto plan = deblais::solve<2>({x, 2, a}, {y, 2, b}, o);
-        check(plan.size() == 2 && plan.target[0] == 1 && plan.target[1] == 0 &&
-              plan.mass[0] == m && plan.mass[1] == 2 * m, "range-limited weighted assignment");
+        check(plan.size() == 2 && plan.target[0] == 1 && plan.target[1] == 0 && plan.mass[0] == m &&
+                  plan.mass[1] == 2 * m,
+              "range-limited weighted assignment");
         check(std::abs(plan.cost / (3 * expected) - 1) < 1e-13 && plan.status == deblais::Status::stalled,
               "range-limited geometric objective or status");
       }
@@ -397,7 +400,8 @@ void simplexPriceRange() {
     const deblais::Cloud X{x, 2}, Y{y, 2};
     const auto normal = deblais::solve<2>(X, Y, o);
     check(normal.cost == 2 * d * d && normal.status == deblais::Status::optimal &&
-          deblais::certify<2>(X, Y, normal).optimal(), "float overflow screened all routes");
+              deblais::certify<2>(X, Y, normal).optimal(),
+          "float overflow screened all routes");
 
     // The artificial price exceeds double, but the original dual fits.
     o.p = 1.5;
@@ -405,7 +409,8 @@ void simplexPriceRange() {
     const deblais::Cloud A{far, 1, m}, B{near, 1, m};
     const auto certified = deblais::solve<2>(A, B, o);
     check(certified.cost == 0x1p323 && certified.status == deblais::Status::optimal &&
-          deblais::certify<2>(A, B, certified).optimal(), "rescaled representable dual");
+              deblais::certify<2>(A, B, certified).optimal(),
+          "rescaled representable dual");
   }
 }
 
@@ -525,7 +530,7 @@ void costlyMarginalCut() {
       const auto scaled = deblais::solve<2>({points, 2, large_a}, {points, 2, large_b}, o);
       const double cross = std::ldexp(std::nextafter(0x1p-53, 0.), exponent);
       check(scaled.size() == 3 && scaled.mass[1] == cross &&
-            scaled.cost == std::ldexp(std::nextafter(128., 0.), exponent),
+                scaled.cost == std::ldexp(std::nextafter(128., 0.), exponent),
             "normalized forest lost a shipment when both mass scales changed");
     }
   }
@@ -559,16 +564,15 @@ void roundedCyclePrices() {
       o.method = deblais::Method::simplex;
       o.flows = deblais::Flows::real;
     }
-    for (auto orientation : {deblais::Orientation::automatic, deblais::Orientation::as_given,
-                             deblais::Orientation::swapped}) {
+    for (auto orientation :
+         {deblais::Orientation::automatic, deblais::Orientation::as_given, deblais::Orientation::swapped}) {
       o.orientation = orientation;
       const auto plan = deblais::solve<2>(X, Y, o);
       const auto c = deblais::certify<2>(X, Y, plan);
       check(c.local_marginal_error < 1e-14 && plan.cost == c.primal, "infeasible recovered geometric flows");
       for (double f : plan.mass) check(f > 0, "nonpositive recovered geometric shipment");
-      check(plan.cost >= optimum * (1 - 1e-12) &&
-            (plan.status == deblais::Status::stalled ||
-             (c.optimal() && std::abs(plan.cost - optimum) < 1e-12 * optimum)),
+      check(plan.cost >= optimum * (1 - 1e-12) && (plan.status == deblais::Status::stalled ||
+                                                   (c.optimal() && std::abs(plan.cost - optimum) < 1e-12 * optimum)),
             "unverified geometric pivot cycle");
     }
   }
@@ -585,12 +589,14 @@ void smallPowerAssignment() {
       o.p = p;
       const auto q = deblais::solve<2>(X, Y, o);
       const auto cert = deblais::certify<2>(X, Y, q);
-      check(q.status == deblais::Status::optimal && cert.optimal() && q.target[0] == 0 &&
-            q.target[1] == 1 && q.cost == 2, "small-power assignment lost its distance ordering");
+      check(
+          q.status == deblais::Status::optimal && cert.optimal() && q.target[0] == 0 && q.target[1] == 1 && q.cost == 2,
+          "small-power assignment lost its distance ordering");
       o.potentials = false;
       const auto plain = deblais::solve<2>(X, Y, o);
       check(plain.status == q.status && plain.target == q.target && plain.cost == q.cost &&
-            plain.potential_target.empty(), "small-power price check without returned potentials");
+                plain.potential_target.empty(),
+            "small-power price check without returned potentials");
       o.potentials = true;
     }
   }
@@ -613,14 +619,15 @@ void smallPowerAssignment() {
   o.p = 0x1p-52;
   const auto q = deblais::solve<2>(A, B, o);
   check(q.size() == 4 && q.source[0] == 0 && q.target[0] == 0 && q.source[1] == 1 && q.target[1] == 0 &&
-        q.source[2] == 1 && q.target[2] == 1 && q.source[3] == 2 && q.target[3] == 2 &&
-        std::all_of(q.mass.begin(), q.mass.end(), [](double m) { return m == 1; }) &&
-        deblais::certify<2>(A, B, q).optimal(), "coincident routes lost the remaining small-power costs");
+            q.source[2] == 1 && q.target[2] == 1 && q.source[3] == 2 && q.target[3] == 2 &&
+            std::all_of(q.mass.begin(), q.mass.end(), [](double m) { return m == 1; }) &&
+            deblais::certify<2>(A, B, q).optimal(),
+        "coincident routes lost the remaining small-power costs");
 }
 
 void relayShipments() {
   const double delta = 0x1p-52, x[] = {0, 0, 0, 2, 2, 2, 2, 4};
-  const double y[] = {0, 0, 2, 4, 2, 2, 0, 2}, a[] = {1, 1, 1, 1}, b[] = {1-delta, 1+delta, 1, 1};
+  const double y[] = {0, 0, 2, 4, 2, 2, 0, 2}, a[] = {1, 1, 1, 1}, b[] = {1 - delta, 1 + delta, 1, 1};
   const deblais::Cloud X{x, 4, a}, Y{y, 4, b};
   deblais::Options o;
   o.p = 1060;
@@ -633,7 +640,8 @@ void relayShipments() {
     check(plan.cost == 3 * 0x1p1008, "finite cost of a relayed cut");
     const auto cert = deblais::certify<2>(X, Y, plan);
     check(cert.primal == plan.cost && cert.local_marginal_error == 0 &&
-          (plan.status == deblais::Status::stalled || cert.optimal()), "relay marginals and certificate");
+              (plan.status == deblais::Status::stalled || cert.optimal()),
+          "relay marginals and certificate");
   }
   const double t = 0x1p-950, supply[] = {t, 1, t, t};
   const double ports[] = {2.5, 1.5, 0, 0, 2.5, .5, 1.5, -2.5};
@@ -694,9 +702,9 @@ void verticalAuction() {
   std::vector<double> x(2 * n), y(2 * n), xs(n), ys(n);
   double expected = 0;
   for (int i = 0; i < n; ++i) {
-    xs[i] = x[2 * i + 1] = gen() % 200;
-    y[2 * i] = gen() % 200;
-    ys[i] = y[2 * i + 1] = gen() % 200;
+    xs[i] = x[2 * i + 1] = (double)(gen() % 200);
+    y[2 * i] = (double)(gen() % 200);
+    ys[i] = y[2 * i + 1] = (double)(gen() % 200);
     expected += y[2 * i] * y[2 * i];
   }
   std::sort(xs.begin(), xs.end());
@@ -744,8 +752,7 @@ int main() {
   lineFlows();
   normalizedLineCut();
   lineDualRounding(512);
-  if constexpr (std::numeric_limits<long double>::digits == std::numeric_limits<double>::digits)
-    lineDualRounding(1024);
+  if constexpr (std::numeric_limits<long double>::digits == std::numeric_limits<double>::digits) lineDualRounding(1024);
   euclideanNorm();
   poweredNorm();
   geometricCostRange<1>();
@@ -764,4 +771,5 @@ int main() {
   relayShipments();
   terminalPricingResidual();
   verticalAuction();
+  return 0;
 }

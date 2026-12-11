@@ -6,8 +6,10 @@ deblais is two things in one repository:
   library (OpenMP is used when the compiler has it);
 - a **Python package** built on it, for NumPy arrays and PyTorch tensors.
 
-Both compute balanced optimal transport. You can supply point coordinates,
-a formula for the unit cost, or a matrix of route prices.
+Both compute optimal transport exactly: balanced, partial (a prescribed
+amount of mass) and unbalanced (a price on the mass created or destroyed).
+You can supply point coordinates, a formula for the unit cost, or a matrix
+of route prices.
 
 ## Python
 
@@ -19,7 +21,8 @@ pip install deblais
 
 The wheels cover x86-64 Linux and Python 3.10 to 3.13. On other platforms pip
 builds the package from its source distribution, which needs a C++17 compiler
-and CMake. The matrix and JIT interfaces require deblais 1.2.1 or later.
+and CMake. Cost matrices and compiled costs require deblais 1.2.1 or later;
+the calls of this page are those of deblais 2.
 To build a copy tuned for your machine from a source checkout:
 
 ```sh
@@ -62,13 +65,24 @@ For unequal totals, specify how much mass to transport, keeping the original
 weights as capacities:
 
 ```python
-plan = deblais.solve(x, y[:60_000], a, b, m=min(a.sum(), b.sum()))
+plan = deblais.solve(x, y[:60_000], a, b, mass=min(a.sum(), b.sum()))
 ```
 
 This fills the smaller marginal and leaves surplus mass on the other side.
-Any smaller nonnegative `m` is also allowed: the solver then chooses the
+Any smaller nonnegative `mass` is also allowed: the solver then chooses the
 mass that is cheapest to move. The page [Partial transport](partial-transport.md)
-describes the rules on `m`, the potentials and the gradients.
+describes the rules on `mass`, the potentials and the gradients.
+
+To give a price to the mass that does not move, in place of an amount, call
+`deblais.unbalanced.solve` with a penalty after the masses:
+
+```python
+plan = deblais.unbalanced.solve(x, y[:60_000], a, b, deblais.KL(0.1))
+```
+
+The penalties are `deblais.TV`, `deblais.KL`, `deblais.L2` and a
+`deblais.Divergence` of your own; they are described in
+[Unbalanced transport](unbalanced-transport.md).
 
 The plan is sparse: at most \(n + m - 1\) arcs for \(n\) sources and \(m\)
 targets. A few views of it:
@@ -89,28 +103,30 @@ For point arrays of shape `(n, d)` and `(m, d)`, the point dimension is
 | Python entry point | Unit cost | Supported point dimensions |
 |---|---|---|
 | `solve(x, y, p=...)` or `solve_grid(a, b, p=...)` | Euclidean distance raised to `p`. The default is squared distance. | 1 through `deblais.max_dim` inclusive (8 in the wheels). For grids, count the grid axes. |
-| `solve_jit(x, y)` | Squared Euclidean distance. | Any positive `d`, including dimensions above `deblais.max_dim`. |
-| `solve_jit(x, y, cost=expr)` | A [SymPy](https://www.sympy.org/) or [Symox](https://github.com/keckj/symox) scalar expression or a trusted C++17 lambda returning a finite unit cost. | Any positive `d`, including dimensions within the precompiled range. |
+| `solve(x, y)` above `deblais.max_dim` | Squared Euclidean distance, through a kernel compiled for the dimension. | Any `d` above `deblais.max_dim`. |
+| `solve(x, y, cost=expr)` | A [Symox](https://github.com/keckj/symox) scalar expression or a trusted C++17 lambda returning a finite unit cost. | Any positive `d`, including dimensions within the precompiled range. |
 | `solve_matrix(C, a, b)` | Dense array or tensor of finite costs, or a SciPy sparse matrix listing the allowed routes and their prices. | No point coordinates are required. The matrix shape is `(n, m)`. |
 
 For example, `solve(x, y, p=1)` gives Euclidean distance in 2D. To charge
 Manhattan distance (the sum of absolute coordinate differences), or to
-compute ordinary Euclidean distance in 32D, pass the desired formula to the JIT:
+compute ordinary Euclidean distance in 32D, pass the desired formula as `cost`:
 
 ```python
-u, v = deblais.symbols(x.shape[1])  # optional SymPy backend
-manhattan = deblais.solve_jit(x, y, cost=abs(u - v).sum())
-euclidean = deblais.solve_jit(x, y, cost=((u - v)**2).sum()**0.5)
+u, v = deblais.symbols(x.shape[1])  # needs the optional Symox package
+manhattan = deblais.solve(x, y, cost=abs(u - v).sum())
+euclidean = deblais.solve(x, y, cost=((u - v)**2).sum()**0.5)
 ```
 
-Both expressions work in either dimension. The JIT requires Linux and a
-C++17 compiler and caches the compiled kernel for each dimension and cost.
+Both expressions work in either dimension. A cost of your own, and the
+squared distance above `deblais.max_dim`, are compiled when first used: this
+requires Linux and a C++17 compiler, and the compiled kernel is cached for
+each dimension and cost.
 To change the precompiled range when building the Python module, set the
 CMake option `DEBLAIS_PYTHON_MAX_DIM`.
 
 Work through a complete example for the input you have:
 
-- [Generate a cost with SymPy or Symox](symbolic-costs.md), compile it for the dimension of your arrays and reuse or clear the compiled kernel.
+- [Generate a cost from a formula](symbolic-costs.md), compile it for the dimension of your arrays and reuse or clear the compiled kernel.
 - [Build dense costs with PyTorch on GPU](dense-costs.md) for points in 10,000 dimensions.
 - [Specify allowed routes with SciPy CSR](sparse-costs.md), including a route that costs zero.
 
@@ -187,9 +203,9 @@ matrix and CUDA labels, pass the marginals as CUDA tensors to
 
 ### Threads and the OpenMP runtime of PyTorch
 
-deblais is parallelized with OpenMP. `threads=` sets the number of threads of
-one solve; by default it is the OpenMP default (`OMP_NUM_THREADS`, or all the
-cores).
+deblais is parallelized with OpenMP. `options=deblais.Options(threads=...)`
+sets the number of threads of one solve; by default it is the OpenMP default
+(`OMP_NUM_THREADS`, or all the cores).
 
 A process should hold a single OpenMP runtime. PyTorch ships its own copy of
 the GNU runtime (`torch/lib/libgomp.so.1`), and deblais uses it: when PyTorch

@@ -33,10 +33,11 @@ jobs:
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != version $version"; exit 1; }
       - name: Check that CHANGELOG.md documents this version
         run: python3 tools/release_notes.py "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY"
-      # One test file needs 9 GB to compile and the others 5 GB each: the largest alone, then two
-      # at a time, for the 16 GB of the runner.
+      # The three suites of tests one after the other, where a compiler takes up to 12 GB, then the
+      # other programs two at a time, for the 16 GB of the runner.
       - run: >
-          cmake -S . -B build && cmake --build build --target deblais_tests &&
+          cmake -S . -B build -DDEBLAIS_TEST_SUITES=ON &&
+          cmake --build build --target deblais_suite_core deblais_suite_partial deblais_suite_penalties &&
           cmake --build build -j 2 && ctest --test-dir build --output-on-failure
 
   wheels:

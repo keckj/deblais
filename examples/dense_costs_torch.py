@@ -1,4 +1,5 @@
 """Build squared distances in 10,000 dimensions on CUDA and solve on the CPU."""
+
 import deblais
 import torch
 

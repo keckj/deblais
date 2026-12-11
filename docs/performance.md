@@ -154,7 +154,7 @@ printed precision.
 | 10 000 000 | 2 | 500.61 s | 85.35 s | 5.87 × |
 | 10 000 000 | 3 | 519.25 s | 133.38 s | 3.89 × |
 
-Times at one million are medians over seeds 1–3, with speedups computed
+Times at one million are medians over seeds 1-3, with speedups computed
 from the unrounded medians. At ten million the benchmark used seed 1.
 The [per-seed timings, pivots and costs](data/integer-perturbation.csv) also
 show how the gain changes with dimension. In 4D at one million, median
@@ -251,7 +251,7 @@ runtime grew as \(n^{2.04}\) for assignment and \(n^{1.97}\) for random real
 masses. Each fit uses median timings over three seeds on 16 CPU cores with
 the simplex method forced. [Benchmark and timings](https://github.com/keckj/deblais/tree/main/reports/d10000-simplex)
 
-The [size sweep](#in-short) uses the same coordinate generator across dimensions 1–4. Within each dimension and seed, the three families share the same coordinates.
+The [size sweep](#in-short) uses the same coordinate generator across dimensions 1-4. Within each dimension and seed, the three families share the same coordinates.
 
 ## The line
 
@@ -375,5 +375,5 @@ The matrix occupied 800 MB. [CPU benchmark and measurements](https://github.com/
 
 The [CUDA example](dense-costs.md) builds the same kind of matrix on a GPU.
 [Sparse input](sparse-costs.md) stores one price and column index per allowed
-route, plus row offsets. A [JIT kernel](symbolic-costs.md) computes costs
+route, plus row offsets. A [compiled kernel](symbolic-costs.md) computes costs
 in blocks and visits all pairs at least once.

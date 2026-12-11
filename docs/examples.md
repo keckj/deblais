@@ -10,6 +10,8 @@ Four problems run in the browser, as interactive demos:
 [from the Earth to a galaxy](earth-galaxy.md),
 [a light show](drone-show.md) and
 [particles in two vortices](two-vortices.md).
+An unbalanced one runs there too: [leaving the concert](concert-exit.md), a
+crowd of 14,000 and seats for six people in seven.
 
 ## Optimal transport
 
@@ -78,10 +80,24 @@ options.
 
 ## Unbalanced optimal transport
 
-A part of the data has no counterpart, and its price is known: the earth
-that is not worth its haul, the particles that appear or vanish. The page
-on [unbalanced transport](unbalanced-transport.md) gives the problem and
-its options.
+A part of the data has no counterpart, and what it pays for staying is
+known. This price can be counted in
+[three ways](unbalanced-transport.md#three-penalties), and each penalty has
+its examples below. The page on
+[unbalanced transport](unbalanced-transport.md) gives the problem and its
+options.
+
+| Penalty | What it models | Object |
+| --- | --- | --- |
+| [Total variation](#total-variation) | a price per unit: a unit moves or stays | `deblais.TV(weight)` |
+| [Kullback-Leibler](#kullback-leibler) | a growth: each mass is multiplied by a factor | `deblais.KL(weight)` |
+| [Quadratic](#quadratic) | a supply or a demand curve: each mass moves with its price | `deblais.L2(weight)` |
+| [Of your own](#a-penalty-of-your-own) | any convex divergence with a slope, as an expression or a function (experimental) | `deblais.Divergence(function, weight)` |
+
+### Total variation
+
+Each unit that stays pays the same price: the earth that is not worth its
+haul, the particles that appear or vanish. This is `deblais.TV(weight)`.
 
 <div class="grid cards three" markdown>
 
@@ -105,6 +121,86 @@ its options.
 
     Which requests to serve and with which drivers, when a long pickup
     costs more than the ride earns.
+
+</div>
+
+### Kullback-Leibler
+
+Each mass is multiplied by a factor and never vanishes, as a population
+that grows or dies out.
+
+<div class="grid cards three" markdown>
+
+-   [![The growth of each cell of a population, read on the plan between two snapshots](examples/thumbnails/growth.jpg){ .no-zoom }](population-growth.md)
+
+    **[Growth of a population](population-growth.md)**
+
+    How many descendants each cell left between two snapshots, with no
+    other data than the two clouds.
+
+</div>
+
+### Quadratic
+
+Each mass moves in proportion to its price and can reach zero, as a supply
+or a demand curve.
+
+<div class="grid cards three" markdown>
+
+-   [![The price of a grain at each farm and in each town of a country](examples/thumbnails/markets.jpg){ .no-zoom }](grain-markets.md)
+
+    **[Prices between farms and towns](grain-markets.md)**
+
+    The prices where every market clears when the grain pays its
+    freight, and the farms too far from any town to grow anything.
+
+</div>
+
+### A penalty of your own
+
+Any convex divergence with a slope, given as an expression or as a function
+in a [`deblais.Divergence`](unbalanced-transport.md#a-penalty-of-your-own). This
+part of the interface is experimental.
+
+<div class="grid cards three" markdown>
+
+-   [![The fraction of its mass that each point of two shapes keeps under six divergences](examples/thumbnails/penalty-zoo.jpg){ .no-zoom }](penalty-zoo.md)
+
+    **[A zoo of penalties](penalty-zoo.md)**
+
+    Eight divergences on the same two shapes, from Pearson to Burg: the
+    tail of each law decides which points are let go, and how much the
+    others keep.
+
+-   [![The cells of a population that a Kullback-Leibler penalty reads as dividing more than once](examples/thumbnails/growth-ceiling.jpg){ .no-zoom }](growth-ceiling.md)
+
+    **[Growth with a ceiling](growth-ceiling.md)**
+
+    Cells that divide once at most, and a penalty with an infinite slope
+    at two descendants: no cell is read above what it can do.
+
+-   [![A rocket at night recolored with the shadows of a cup of coffee, each used three times at most](examples/thumbnails/palette-range.jpg){ .no-zoom }](palette-range.md)
+
+    **[A palette within a range](palette-range.md)**
+
+    Color transfer between images of different proportions: a penalty on
+    one side only, with a wall, whose limit is a partial transport.
+
+-   [![A city whose inhabitants are colored by the counter that the optimum sends them to](examples/thumbnails/queue-anarchy.jpg){ .no-zoom }](queue-anarchy.md)
+
+    **[Queues and the price of anarchy](queue-anarchy.md)**
+
+    A city and its counters: the penalty is a waiting line, least on an
+    empty counter. The optimum, the equilibrium, and what selfishness
+    costs.
+
+-   [![A country whose shops are colored by the chance that they run out of stock after a warehouse lost half of its own](examples/thumbnails/newsvendor-map.jpg){ .no-zoom }](newsvendor-map.md)
+
+    **[Stocks under random demand](newsvendor-map.md)**
+
+    Five warehouses and the newsvendor in every shop: the penalty is an
+    expected cost that grows like a line. What a unit is worth at each
+    warehouse when one of them loses its stock.
 
 </div>
 

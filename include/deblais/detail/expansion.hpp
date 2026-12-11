@@ -10,156 +10,156 @@
 
 namespace deblais::detail {
 
-  // A nonoverlapping expansion, ordered by magnitude. FastTwoSum retains
-  // the rounding tail of every addition and fma that of every product.
-  // Exact for finite operations within the exponent range of T.
-  template <class T>
-  class Expansion {
-    T leading_ = 0;
-    std::vector<T> tails_;  // no allocation for a single representable value
+// A nonoverlapping expansion, ordered by magnitude. FastTwoSum retains
+// the rounding tail of every addition and fma that of every product.
+// Exact for finite operations within the exponent range of T.
+template <class T>
+class Expansion {
+  T leading_ = 0;
+  std::vector<T> tails_;  // no allocation for a single representable value
 
-    static T merge(T& x, T y) {
-      if (std::abs(x) < std::abs(y)) std::swap(x, y);
-      const T hi = x + y, lo = y - (hi - x);
-      x = hi;
-      return lo;
-    }
+  static T merge(T& x, T y) {
+    if (std::abs(x) < std::abs(y)) std::swap(x, y);
+    const T hi = x + y, lo = y - (hi - x);
+    x = hi;
+    return lo;
+  }
 
-    static constexpr T powerOfTwo(int exponent) {
-      T value = 1;
-      for (int k = 0; k < exponent; ++k) value *= 2;
-      return value;
-    }
+  static constexpr T powerOfTwo(int exponent) {
+    T value = 1;
+    for (int k = 0; k < exponent; ++k) value *= 2;
+    return value;
+  }
 
-    // The rounding tail of the product hi = fl(a b). The fma of an x87
-    // long double is a slow software routine: split the two factors
-    // instead (Dekker), away from the exponents where a half overflows or
-    // a partial product underflows. Both give the same exact tail.
-    static T productTail(T a, T b, T hi) {
-      if constexpr (std::numeric_limits<T>::radix == 2 && std::numeric_limits<T>::digits == 64) {
-        constexpr T large = powerOfTwo(std::numeric_limits<T>::max_exponent / 2 - 192), small = 1 / large;
-        const T x = std::abs(a), y = std::abs(b);
-        if (x > small && x < large && y > small && y < large) {
-          constexpr T splitter = powerOfTwo(32) + 1;
-          T c = splitter * a;
-          const T ah = c - (c - a), al = a - ah;
-          c = splitter * b;
-          const T bh = c - (c - b), bl = b - bh;
-          return (((ah * bh - hi) + ah * bl) + al * bh) + al * bl;
-        }
+  // The rounding tail of the product hi = fl(a b). The fma of an x87
+  // long double is a slow software routine: split the two factors
+  // instead (Dekker), away from the exponents where a half overflows or
+  // a partial product underflows. Both give the same exact tail.
+  static T productTail(T a, T b, T hi) {
+    if constexpr (std::numeric_limits<T>::radix == 2 && std::numeric_limits<T>::digits == 64) {
+      constexpr T large = powerOfTwo(std::numeric_limits<T>::max_exponent / 2 - 192), small = 1 / large;
+      const T x = std::abs(a), y = std::abs(b);
+      if (x > small && x < large && y > small && y < large) {
+        constexpr T splitter = powerOfTwo(32) + 1;
+        T c = splitter * a;
+        const T ah = c - (c - a), al = a - ah;
+        c = splitter * b;
+        const T bh = c - (c - b), bl = b - bh;
+        return (((ah * bh - hi) + ah * bl) + al * bh) + al * bl;
       }
-      return std::fma(a, b, -hi);
     }
+    return std::fma(a, b, -hi);
+  }
 
-   public:
-    explicit Expansion(T initial = 0) : leading_(initial) {}
+ public:
+  explicit Expansion(T initial = 0) : leading_(initial) {}
 
-    void clear() {
-      leading_ = 0;
+  void clear() {
+    leading_ = 0;
+    tails_.clear();
+  }
+
+  void add(T x) {
+    if (x == 0) return;
+    if (!std::isfinite(x) || !std::isfinite(leading_)) {
+      leading_ += x;
       tails_.clear();
+      return;
     }
-
-    void add(T x) {
-      if (x == 0) return;
-      if (!std::isfinite(x) || !std::isfinite(leading_)) {
-        leading_ += x;
-        tails_.clear();
-        return;
-      }
-      std::size_t kept = 0;
-      for (T y : tails_) {
-        const T lo = merge(x, y);
-        if (lo != 0) tails_[kept++] = lo;
-      }
-      tails_.resize(kept);
-      const T lo = merge(x, leading_);
-      if (lo != 0 && std::isfinite(x)) tails_.push_back(lo);
-      leading_ = x;
+    std::size_t kept = 0;
+    for (T y : tails_) {
+      const T lo = merge(x, y);
+      if (lo != 0) tails_[kept++] = lo;
     }
+    tails_.resize(kept);
+    const T lo = merge(x, leading_);
+    if (lo != 0 && std::isfinite(x)) tails_.push_back(lo);
+    leading_ = x;
+  }
 
-    void product(T a, T b) {
-      if (a == 0 || b == 0) return;
-      const T hi = a * b;
-      add(hi);
-      if (std::isfinite(hi)) add(productTail(a, b, hi));
-    }
+  void product(T a, T b) {
+    if (a == 0 || b == 0) return;
+    const T hi = a * b;
+    add(hi);
+    if (std::isfinite(hi)) add(productTail(a, b, hi));
+  }
 
-    void addScaled(const Expansion& other, T scale) {
-      if (scale == 1 || scale == -1) {
-        for (T x : other.tails_) add(scale * x);
-        add(scale * other.leading_);
-      } else {
-        for (T x : other.tails_) product(x, scale);
-        product(other.leading_, scale);
-      }
-    }
-
-    void addProduct(const Expansion& a, const Expansion& b) {
-      for (T x : b.tails_) addScaled(a, x);
-      addScaled(a, b.leading_);
-    }
-
-    template <class Visitor>
-    void forEachTerm(Visitor visit) const {
-      for (T term : tails_) visit(term);
-      visit(leading_);
-    }
-
-    template <class Predicate>
-    bool anyTerm(Predicate test) const {
-      return test(leading_) || std::any_of(tails_.begin(), tails_.end(), test);
-    }
-
-    T value() const {
-      T result = 0;
-      for (T x : tails_) result += x;
-      return result + leading_;
-    }
-  };
-
-  // Round the quotient of two expansions to binary64, for a positive
-  // denominator. At an exact midpoint, an additional strictly positive
-  // infinitesimal tail on the signed numerator selects the upper neighbor.
-  inline double roundedQuotient(const Expansion<long double>& numerator, const Expansion<long double>& denominator,
-                                bool positive_tail = false) {
-    const long double quotient = numerator.value() / denominator.value();
-    if (!std::isfinite(quotient)) return (double)quotient;
-    const long double limit = std::numeric_limits<double>::max();
-    double rounded = (double)std::clamp(quotient, -limit, limit);
-    for (;;) {
-      Expansion<long double> residual = numerator;
-      residual.addScaled(denominator, -rounded);
-      const long double r = residual.value();
-      if (r == 0) return positive_tail && rounded == 0 ? 0. : rounded;
-      const double direction = std::copysign(std::numeric_limits<double>::infinity(), r);
-      const double other = std::nextafter(rounded, direction);
-      const long double step = std::isfinite(other) ? std::abs((long double)other - rounded)
-                               : std::abs((long double)rounded - std::nextafter(rounded, 0.));
-      Expansion<long double> midpoint;
-      midpoint.addScaled(residual, r > 0 ? 2 : -2);
-      midpoint.addScaled(denominator, -step);
-      const long double side = midpoint.value();
-      if (side < 0) return rounded;
-      if (side == 0) {
-        if (positive_tail) return r > 0 ? other : rounded;
-        return std::remainder((long double)rounded, 2 * step) == 0 ? rounded : other;
-      }
-      if (!std::isfinite(other)) return other;
-      rounded = other;
+  void addScaled(const Expansion& other, T scale) {
+    if (scale == 1 || scale == -1) {
+      for (T x : other.tails_) add(scale * x);
+      add(scale * other.leading_);
+    } else {
+      for (T x : other.tails_) product(x, scale);
+      product(other.leading_, scale);
     }
   }
 
-  // Split the coordinate difference as well as its square. The residual
-  // can determine a reduced cost when two large costs nearly cancel.
-  inline void addSquaredDifference(Expansion<long double>& sum, long double x, long double y, int sign = 1) {
-    const long double d = x - y, b = x - d;
-    const long double tail = (x - (d + b)) + (b - y);
-    sum.product(sign * d, d);
-    if (tail != 0) {
-      sum.product(sign * 2 * d, tail);
-      sum.product(sign * tail, tail);
-    }
+  void addProduct(const Expansion& a, const Expansion& b) {
+    for (T x : b.tails_) addScaled(a, x);
+    addScaled(a, b.leading_);
   }
+
+  template <class Visitor>
+  void forEachTerm(Visitor visit) const {
+    for (T term : tails_) visit(term);
+    visit(leading_);
+  }
+
+  template <class Predicate>
+  bool anyTerm(Predicate test) const {
+    return test(leading_) || std::any_of(tails_.begin(), tails_.end(), test);
+  }
+
+  T value() const {
+    T result = 0;
+    for (T x : tails_) result += x;
+    return result + leading_;
+  }
+};
+
+// Round the quotient of two expansions to binary64, for a positive
+// denominator. At an exact midpoint, an additional strictly positive
+// infinitesimal tail on the signed numerator selects the upper neighbor.
+inline double roundedQuotient(const Expansion<long double>& numerator, const Expansion<long double>& denominator,
+                              bool positive_tail = false) {
+  const long double quotient = numerator.value() / denominator.value();
+  if (!std::isfinite(quotient)) return (double)quotient;
+  const long double limit = std::numeric_limits<double>::max();
+  double rounded = (double)std::clamp(quotient, -limit, limit);
+  for (;;) {
+    Expansion<long double> residual = numerator;
+    residual.addScaled(denominator, -rounded);
+    const long double r = residual.value();
+    if (r == 0) return positive_tail && rounded == 0 ? 0. : rounded;
+    const double direction = r < 0 ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
+    const double other = std::nextafter(rounded, direction);
+    const long double step = std::isfinite(other) ? std::abs((long double)other - rounded)
+                                                  : std::abs((long double)rounded - std::nextafter(rounded, 0.));
+    Expansion<long double> midpoint;
+    midpoint.addScaled(residual, r > 0 ? 2 : -2);
+    midpoint.addScaled(denominator, -step);
+    const long double side = midpoint.value();
+    if (side < 0) return rounded;
+    if (side == 0) {
+      if (positive_tail) return r > 0 ? other : rounded;
+      return std::remainder((long double)rounded, 2 * step) == 0 ? rounded : other;
+    }
+    if (!std::isfinite(other)) return other;
+    rounded = other;
+  }
+}
+
+// Split the coordinate difference as well as its square. The residual
+// can determine a reduced cost when two large costs nearly cancel.
+inline void addSquaredDifference(Expansion<long double>& sum, long double x, long double y, int sign = 1) {
+  const long double d = x - y, b = x - d;
+  const long double tail = (x - (d + b)) + (b - y);
+  sum.product(sign * d, d);
+  if (tail != 0) {
+    sum.product(sign * 2 * d, tail);
+    sum.product(sign * tail, tail);
+  }
+}
 
 }  // namespace deblais::detail
 #endif

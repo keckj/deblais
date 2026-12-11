@@ -14,7 +14,7 @@ which bikes. A [partial transport](partial-transport.md) with the amount
 distance, the bikes times the kilometres (`p=1`), in whole bikes:
 
 ```python
-plan = deblais.solve(full, empty, surplus, shortage, m=500, p=1, flows="integer")
+plan = deblais.solve(full, empty, surplus, shortage, mass=500, p=1, options=deblais.Options(flows="integer"))
 plan.potential_mass  # the distance of the last bike, in km
 ```
 

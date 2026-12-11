@@ -58,7 +58,9 @@ def sweep(a: np.ndarray, b: np.ndarray, fractions: np.ndarray, threads: int, blo
     prices, costs, seconds, segments = [], [], [], []
     for k, fraction in enumerate(fractions):
         start = time.perf_counter()
-        plan = deblais.solve_grid(a, b, spacing=1 / size, m=fraction * most, threads=threads)
+        plan = deblais.solve_grid(
+            a, b, spacing=1 / size, mass=fraction * most, options=deblais.Options(threads=threads)
+        )
         seconds.append(time.perf_counter() - start)
         shipped = np.bincount(plan.source, plan.mass, minlength=a.size)
         received = np.bincount(plan.target, plan.mass, minlength=b.size)
@@ -69,8 +71,15 @@ def sweep(a: np.ndarray, b: np.ndarray, fractions: np.ndarray, threads: int, blo
             rows, cols = np.divmod(np.stack([plan.source, plan.target]), size)
             owner = np.unique(rows[0] // block * size + cols[0] // block, return_inverse=True)[1]
             total = np.bincount(owner, plan.mass)
-            segments.append(np.stack([np.bincount(owner, plan.mass * (v + 0.5) / size) / total
-                                      for v in (cols[0], rows[0], cols[1], rows[1])], axis=1).reshape(-1, 2, 2))
+            segments.append(
+                np.stack(
+                    [
+                        np.bincount(owner, plan.mass * (v + 0.5) / size) / total
+                        for v in (cols[0], rows[0], cols[1], rows[1])
+                    ],
+                    axis=1,
+                ).reshape(-1, 2, 2)
+            )
     return moves_a, moves_b, np.array(prices), np.array(costs), seconds, plan.method, segments
 
 
@@ -91,12 +100,14 @@ def draw(ax, bx, a, b, fractions, first, prices, costs, upto=None, moves=None, s
     still = np.zeros(a.shape + (4,))
     still[(a > 0) | (b > 0)] = (0.85, 0.85, 0.85, 1)  # the cells that do not move
     ax.imshow(still, extent=(0, 1, 1, 0))
-    image = ax.imshow(first if upto is None else np.where(moves, first, np.nan), cmap="viridis_r", vmin=0, vmax=1,
-                      extent=(0, 1, 1, 0))
+    image = ax.imshow(
+        first if upto is None else np.where(moves, first, np.nan), cmap="viridis_r", vmin=0, vmax=1, extent=(0, 1, 1, 0)
+    )
     if upto is None:
         for level in (0.25, 0.5, 0.75):  # the free boundaries of three amounts
-            ax.contour(centers, centers, np.nan_to_num(first, nan=2.0), levels=[level + 1e-9], colors="white",
-                       linewidths=0.8)
+            ax.contour(
+                centers, centers, np.nan_to_num(first, nan=2.0), levels=[level + 1e-9], colors="white", linewidths=0.8
+            )
         ax.set(title="Active regions, and the free boundaries at 25, 50 and 75 %")
     else:
         ax.add_collection(LineCollection(segments, colors="#2c3e50", linewidths=0.6, alpha=0.6))
@@ -105,14 +116,23 @@ def draw(ax, bx, a, b, fractions, first, prices, costs, upto=None, moves=None, s
 
     shown = slice(None) if upto is None else slice(upto + 1)
     marker = {"marker": "o", "markersize": 3} if upto is None else {}
-    bx.plot(fractions[shown], np.sqrt(prices[shown]), color="#2c3e50", **marker,
-            label="distance of the last unit, the square root of the multiplier")
+    bx.plot(
+        fractions[shown],
+        np.sqrt(prices[shown]),
+        color="#2c3e50",
+        **marker,
+        label="distance of the last unit, the square root of the multiplier",
+    )
     bx.plot(fractions[shown], np.sqrt(costs[shown]), color="#27ae60", label="root mean squared distance")
     if upto is not None:
         bx.plot(fractions[upto], np.sqrt(prices[upto]), "o", color="#2c3e50", markersize=5)
         bx.plot(fractions[upto], np.sqrt(costs[upto]), "o", color="#27ae60", markersize=5)
-    bx.set(xlabel="amount moved m, share of the crescent", ylabel="distance", ylim=(0, None),
-           title="The price of the last unit grows with m")
+    bx.set(
+        xlabel="amount moved m, share of the crescent",
+        ylabel="distance",
+        ylim=(0, None),
+        title="The price of the last unit grows with m",
+    )
     if upto is not None:  # the axes of the whole film
         bx.set(xlim=(0, 1.03), ylim=(0, 1.08 * np.sqrt(prices.max())))
     bx.legend(fontsize=8, loc="upper left")
@@ -135,8 +155,10 @@ def main() -> None:
     fractions = np.linspace(0.05, 0.95, args.steps)
     moves_a, moves_b, prices, costs, seconds, method, _ = sweep(a, b, fractions, args.threads)
     first = np.where(a > 0, first_amount(moves_a, fractions), first_amount(moves_b, fractions))
-    print(f"{len(fractions)} partial transports ({method}) in {sum(seconds):.1f} s, "
-          f"{min(seconds):.1f} to {max(seconds):.1f} s each")
+    print(
+        f"{len(fractions)} partial transports ({method}) in {sum(seconds):.1f} s, "
+        f"{min(seconds):.1f} to {max(seconds):.1f} s each"
+    )
     print(f"the last unit moved travels {np.sqrt(prices[0]):.3f} at 5 %, {np.sqrt(prices[-1]):.3f} at 95 %")
 
     import matplotlib.pyplot as plt
@@ -151,8 +173,9 @@ def main() -> None:
 
     if args.video:
         fractions = np.linspace(1 / args.frames, 1, args.frames)
-        moves_a, moves_b, prices, costs, seconds, _, segments = sweep(a, b, fractions, args.threads,
-                                                                      block=max(1, args.size // 24))
+        moves_a, moves_b, prices, costs, seconds, _, segments = sweep(
+            a, b, fractions, args.threads, block=max(1, args.size // 24)
+        )
         first = np.where(a > 0, first_amount(moves_a, fractions), first_amount(moves_b, fractions))
         print(f"film: {len(fractions)} partial transports in {sum(seconds):.1f} s")
         frames = Path(args.video).with_suffix(".frames")
@@ -164,8 +187,24 @@ def main() -> None:
             bx.clear()
             draw(ax, bx, a, b, fractions, first, prices, costs, j, moves_a[j] | moves_b[j], segments[j])
             fig.savefig(frames / f"{k:04d}.png", dpi=120, facecolor="white")
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(rate), "-i", str(frames / "%04d.png"),
-                        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p", args.video], check=True)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                "-framerate",
+                str(rate),
+                "-i",
+                str(frames / "%04d.png"),
+                "-vf",
+                "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                "-pix_fmt",
+                "yuv420p",
+                args.video,
+            ],
+            check=True,
+        )
         for f in frames.iterdir():
             f.unlink()
         frames.rmdir()

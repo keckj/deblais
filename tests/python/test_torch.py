@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import deblais
+from calls import solve_compiled
 
 torch = pytest.importorskip("torch")
 
@@ -35,38 +36,38 @@ def test_same_result_as_numpy():
 
 
 def test_bfloat16_inputs_and_assignment():
-    x = torch.tensor([0., 2.], dtype=torch.bfloat16, requires_grad=True)
-    y = torch.tensor([3., 1.], dtype=torch.bfloat16)
-    a = torch.tensor([.25, .75], dtype=torch.bfloat16)
+    x = torch.tensor([0.0, 2.0], dtype=torch.bfloat16, requires_grad=True)
+    y = torch.tensor([3.0, 1.0], dtype=torch.bfloat16)
+    a = torch.tensor([0.25, 0.75], dtype=torch.bfloat16)
     b = a.flip(0)
-    for solve in (deblais.solve, deblais.solve_jit):
+    for solve in (deblais.solve, solve_compiled):
         plan = solve(x, y, a, b)
         assert plan.cost.dtype == torch.bfloat16 and plan.cost.item() == 1
         torch.testing.assert_close(plan.assignment(), torch.tensor([1, 0]))
-        grad, = torch.autograd.grad(plan.cost, x)
+        (grad,) = torch.autograd.grad(plan.cost, x)
         torch.testing.assert_close(grad, -2 * a)
 
-    c = torch.tensor([[2., 1.], [1., 2.]], dtype=torch.bfloat16, requires_grad=True)
+    c = torch.tensor([[2.0, 1.0], [1.0, 2.0]], dtype=torch.bfloat16, requires_grad=True)
     plan = deblais.solve_matrix(c, a, b)
     assert plan.cost.dtype == torch.bfloat16 and plan.cost.item() == 1
-    grad, = torch.autograd.grad(plan.cost, c)
-    torch.testing.assert_close(grad, torch.tensor([[0, .25], [.75, 0]], dtype=c.dtype))
+    (grad,) = torch.autograd.grad(plan.cost, c)
+    torch.testing.assert_close(grad, torch.tensor([[0, 0.25], [0.75, 0]], dtype=c.dtype))
 
-    for supply, demand in (([1, 0], [.5, .5]), ([.5, .5], [1, 0])):
+    for supply, demand in (([1, 0], [0.5, 0.5]), ([0.5, 0.5], [1, 0])):
         with pytest.raises(ValueError, match="not an assignment"):
             deblais.solve(x.detach(), y, supply, demand).assignment()
 
 
 def test_dtype_follows_the_input():
     x, y, a, b = problem(dtype=torch.float32)
-    plan = deblais.solve(x, y, a, b, mass_tolerance=1e-4)
+    plan = deblais.solve(x, y, a, b, options=deblais.Options(mass_tolerance=1e-4))
     assert plan.cost.dtype == plan.mass.dtype == plan.g.dtype == plan.map().dtype == torch.float32
     assert plan.source.dtype == torch.int64
     mixed = deblais.solve(x.numpy(), y.double())  # a single tensor makes the outputs tensors
     assert isinstance(mixed.mass, torch.Tensor) and mixed.mass.dtype == torch.float64
 
 
-@pytest.mark.parametrize("solve", [deblais.solve, deblais.solve_jit])
+@pytest.mark.parametrize("solve", [deblais.solve, solve_compiled])
 def test_gradient_preserves_native_cost(solve):
     x = torch.tensor([1e8], dtype=torch.float32)
     y = torch.tensor([1e8 + 1], dtype=torch.float64, requires_grad=True)
@@ -76,7 +77,7 @@ def test_gradient_preserves_native_cost(solve):
     assert y.grad.item() == 2
 
     # Squaring 300 in float16 overflows, while the weighted objective is finite.
-    x = torch.tensor([300.], dtype=torch.float16, requires_grad=True)
+    x = torch.tensor([300.0], dtype=torch.float16, requires_grad=True)
     y = torch.zeros_like(x)
     plan = solve(x, y, [0.001], [0.001])
     assert plan.cost.item() == 90
@@ -94,22 +95,26 @@ def test_gradient_of_extreme_linear_cost(distance):
     assert x.grad.item() == -1
 
 
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
-    not torch.cuda.is_available(), reason="no CUDA device"))])
-@pytest.mark.parametrize("solver", [deblais.solve, deblais.solve_jit])
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device"))],
+)
+@pytest.mark.parametrize("solver", [deblais.solve, solve_compiled])
 @pytest.mark.parametrize("dim", [1, 2])
 @pytest.mark.parametrize("record_solve", [False, True])
 def test_default_map_differentiates_nonleaf_target_points(device, solver, dim, record_solve):
-    coordinates = torch.tensor([[0., 2., 4.], [1., 1., 1.]], device=device, dtype=torch.float64, requires_grad=True)
-    target = 2 * coordinates[:dim].T + .25
+    coordinates = torch.tensor(
+        [[0.0, 2.0, 4.0], [1.0, 1.0, 1.0]], device=device, dtype=torch.float64, requires_grad=True
+    )
+    target = 2 * coordinates[:dim].T + 0.25
     y = target[:, 0] if dim == 1 else target
     x = y.detach()[[0, 2]]
     with torch.set_grad_enabled(record_solve):
-        plan = solver(x, y, [1., 3.], [1., 1., 2.], threads=1)
+        plan = solver(x, y, [1.0, 3.0], [1.0, 1.0, 2.0], options=deblais.Options(threads=1))
     mapped = plan.map()
     torch.testing.assert_close(mapped, plan.map(target))
-    direction = target.new_tensor([[1., 2.], [3., 6.]])[:, :dim]
-    grad, = torch.autograd.grad(mapped, coordinates, grad_outputs=direction)
+    direction = target.new_tensor([[1.0, 2.0], [3.0, 6.0]])[:, :dim]
+    (grad,) = torch.autograd.grad(mapped, coordinates, grad_outputs=direction)
     # Row 0 moves to target 0; row 1 splits 1:2 between targets 1 and 2.
     expected = torch.zeros_like(coordinates)
     expected[:dim] = 2 * torch.stack((direction[0], direction[1] / 3, 2 * direction[1] / 3)).T
@@ -145,117 +150,137 @@ def test_gradient_of_other_costs(p):
     r = d.norm(dim=-1, keepdim=True)
     expected = (P[:, :, None] * p * r ** (p - 2) * d).sum(1)
     torch.testing.assert_close(x.grad, expected)
-    assert plan.cost.item() == pytest.approx(deblais.solve(x.detach().numpy(), y.numpy(), a.numpy(), b.numpy(), p=p).cost)
+    assert plan.cost.item() == pytest.approx(
+        deblais.solve(x.detach().numpy(), y.numpy(), a.numpy(), b.numpy(), p=p).cost
+    )
     # coinciding points: a zero gradient, not NaN
     z = torch.zeros(3, 2, dtype=torch.float64, requires_grad=True)
     deblais.solve(z, torch.zeros(3, 2, dtype=torch.float64), p=p).cost.backward()
     assert torch.isfinite(z.grad).all()
 
 
-@pytest.mark.parametrize("solve", [deblais.solve, deblais.solve_jit])
+@pytest.mark.parametrize("solve", [deblais.solve, solve_compiled])
 @pytest.mark.parametrize("source_tensor", [False, True])
 def test_mixed_tensor_gradients_and_numpy_views(solve, source_tensor):
-    t = torch.tensor([.1, 1.2], dtype=torch.float64, requires_grad=True)
-    swapped = np.array([0., 1.], dtype=np.dtype(np.float64).newbyteorder("S"))
+    t = torch.tensor([0.1, 1.2], dtype=torch.float64, requires_grad=True)
+    swapped = np.array([0.0, 1.0], dtype=np.dtype(np.float64).newbyteorder("S"))
     extended = np.array([1, 0], dtype=np.dtype(np.longdouble).newbyteorder("S"))[::-1]
     decimals = np.array([Decimal(1), Decimal(0)], dtype=object)[::-1]
-    for v in (np.array([1., 0.])[::-1], swapped, extended, decimals):
+    for v in (np.array([1.0, 0.0])[::-1], swapped, extended, decimals):
         x, y = (t, v) if source_tensor else (v, t)
         plan = solve(x, y)
-        assert plan.cost.item() == pytest.approx(.025)
-        grad, = torch.autograd.grad(plan.cost, t)
-        torch.testing.assert_close(grad, torch.tensor([.1, .2], dtype=t.dtype))
-        torch.testing.assert_close(plan.map(v), torch.tensor([0., 1.], dtype=t.dtype))
+        assert plan.cost.item() == pytest.approx(0.025)
+        (grad,) = torch.autograd.grad(plan.cost, t)
+        torch.testing.assert_close(grad, torch.tensor([0.1, 0.2], dtype=t.dtype))
+        torch.testing.assert_close(plan.map(v), torch.tensor([0.0, 1.0], dtype=t.dtype))
 
 
 def test_map_rejects_nonnumeric_object_values():
-    points = torch.tensor([0., 1.])
+    points = torch.tensor([0.0, 1.0])
     plan = deblais.solve(points, points)
     with pytest.raises(ValueError, match="real numeric"):
         plan.map(np.array([Decimal(0), object()], dtype=object))
 
 
 def test_map_in_half_precision_keeps_finite_coordinates_and_native_masses():
-    x = torch.tensor([1000.], dtype=torch.float16)
-    a = torch.tensor([100.], dtype=x.dtype)
+    x = torch.tensor([1000.0], dtype=torch.float16)
+    a = torch.tensor([100.0], dtype=x.dtype)
     torch.testing.assert_close(deblais.solve(x, x, a, a).map(), x[:, None])
 
     costs = torch.zeros(2, 2, dtype=torch.float16)
-    plan = deblais.solve_matrix(costs, [1e120, 0.], [2.5e119, 7.5e119])
-    labels = torch.tensor([1000., 2000.], dtype=torch.float64, requires_grad=True)
+    plan = deblais.solve_matrix(costs, [1e120, 0.0], [2.5e119, 7.5e119])
+    labels = torch.tensor([1000.0, 2000.0], dtype=torch.float64, requires_grad=True)
     mapped = plan.map(labels)
-    torch.testing.assert_close(mapped, labels.new_tensor([1750., float("nan")]), equal_nan=True)
-    gradient, = torch.autograd.grad(mapped[0], labels)
-    torch.testing.assert_close(gradient, labels.new_tensor([.25, .75]))
+    torch.testing.assert_close(mapped, labels.new_tensor([1750.0, float("nan")]), equal_nan=True)
+    (gradient,) = torch.autograd.grad(mapped[0], labels)
+    torch.testing.assert_close(gradient, labels.new_tensor([0.25, 0.75]))
 
 
 def test_weighted_squared_distance_with_unrepresentable_unit_cost():
     x = torch.tensor([1e200], dtype=torch.float64, requires_grad=True)
     y = torch.zeros_like(x, requires_grad=True)
     mass = [1e-200]
-    plan = deblais.solve(x, y, mass, mass, potentials=False)
+    plan = deblais.solve(x, y, mass, mass, options=deblais.Options(potentials=False))
     assert plan.cost.item() == pytest.approx(1e200)
     gx, gy = torch.autograd.grad(plan.cost, (x, y), create_graph=True)
     assert gx.item() == pytest.approx(2)
     assert gy.item() == pytest.approx(-2)
-    hxx, = torch.autograd.grad(gx, x)
-    assert hxx.item() == pytest.approx(2e-200, rel=1e-14, abs=0.)
+    (hxx,) = torch.autograd.grad(gx, x)
+    assert hxx.item() == pytest.approx(2e-200, rel=1e-14, abs=0.0)
 
 
-@pytest.mark.parametrize("p,position,target,weight,value,slope", [
-    (3, 1e120, 0., 1e-200, 1e160, 3e40),
-    (3, 1e-115, 0., 1e100, 1e-245, 3e-130),
-    (1, 1.6e308, -1.6e308, 1e-200, 3.2e108, 1e-200),
-    (2, 1.6e308, -1.6e308, 1e-320, float(np.longdouble(1e-320) * (2 * np.longdouble(1.6e308))**2),
-     float(4 * np.longdouble(1.6e308) * np.longdouble(1e-320))),
-])
+@pytest.mark.parametrize(
+    "p,position,target,weight,value,slope",
+    [
+        (3, 1e120, 0.0, 1e-200, 1e160, 3e40),
+        (3, 1e-115, 0.0, 1e100, 1e-245, 3e-130),
+        (1, 1.6e308, -1.6e308, 1e-200, 3.2e108, 1e-200),
+        (
+            2,
+            1.6e308,
+            -1.6e308,
+            1e-320,
+            float(np.longdouble(1e-320) * (2 * np.longdouble(1.6e308)) ** 2),
+            float(4 * np.longdouble(1.6e308) * np.longdouble(1e-320)),
+        ),
+    ],
+)
 def test_weighted_power_with_unrepresentable_unit_cost(p, position, target, weight, value, slope):
     x = torch.tensor([position], dtype=torch.float64, requires_grad=True)
     y = torch.tensor([target], dtype=x.dtype, requires_grad=True)
-    plan = deblais.solve(x, y, [weight], [weight], p=p, potentials=False)
+    plan = deblais.solve(x, y, [weight], [weight], p=p, options=deblais.Options(potentials=False))
     assert plan.cost.item() == pytest.approx(value, rel=1e-14, abs=0)
     gx, gy = torch.autograd.grad(plan.cost, (x, y))
     assert gx.item() == pytest.approx(slope, rel=1e-14, abs=0)
     assert gy.item() == pytest.approx(-slope, rel=1e-14, abs=0)
 
 
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
-    not torch.cuda.is_available(), reason="no CUDA device"))])
-@pytest.mark.parametrize("position,mass,p,expected", [
-    (2.**-800, 2.**500, 1.5, 1.5 * 2.**100),
-    (2.**800, 2.**-1000, 1.5, 1.5 * 2.**-600),
-    (2., 2.**-512, 1024., 2.**521),
-])
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device"))],
+)
+@pytest.mark.parametrize(
+    "position,mass,p,expected",
+    [
+        (2.0**-800, 2.0**500, 1.5, 1.5 * 2.0**100),
+        (2.0**800, 2.0**-1000, 1.5, 1.5 * 2.0**-600),
+        (2.0, 2.0**-512, 1024.0, 2.0**521),
+    ],
+)
 def test_weighted_gradient_when_squared_radius_or_price_exceeds_range(device, position, mass, p, expected):
-    x = torch.tensor([[position, 0.]], dtype=torch.float64, device=device, requires_grad=True)
+    x = torch.tensor([[position, 0.0]], dtype=torch.float64, device=device, requires_grad=True)
     y = torch.zeros_like(x, requires_grad=True)
-    plan = deblais.solve(x, y, [mass], [mass], p=p, potentials=False)
+    plan = deblais.solve(x, y, [mass], [mass], p=p, options=deblais.Options(potentials=False))
     gx, gy = torch.autograd.grad(plan.cost, (x, y))
-    torch.testing.assert_close(gx, x.new_tensor([[expected, 0.]]), rtol=2e-14, atol=0)
+    torch.testing.assert_close(gx, x.new_tensor([[expected, 0.0]]), rtol=2e-14, atol=0)
     torch.testing.assert_close(gy, -gx, rtol=2e-14, atol=0)
 
 
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
-    not torch.cuda.is_available(), reason="no CUDA device"))])
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device"))],
+)
 def test_weighted_vjp_preserves_subnormal_axis_next_to_an_overflowing_difference(device):
     x = torch.tensor([[1e308, 5e-324]], dtype=torch.float64, device=device, requires_grad=True)
-    y = x.new_tensor([[-1e308, 0.]])
-    plan = deblais.solve(x, y, [.8], [.8], p=1, potentials=False)
-    gx, = torch.autograd.grad(plan.cost, x, grad_outputs=x.new_tensor(1.7e308))
+    y = x.new_tensor([[-1e308, 0.0]])
+    plan = deblais.solve(x, y, [0.8], [0.8], p=1, options=deblais.Options(potentials=False))
+    (gx,) = torch.autograd.grad(plan.cost, x, grad_outputs=x.new_tensor(1.7e308))
     torch.testing.assert_close(gx, x.new_tensor([[1.36e308, 5e-324]]), rtol=2e-14, atol=0)
 
 
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
-    not torch.cuda.is_available(), reason="no CUDA device"))])
-@pytest.mark.parametrize("p,dim", [(1., 1), (.5, 2), (1., 2), (1.5, 2), (2., 2), (3., 2), (2.**20, 2)])
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device"))],
+)
+@pytest.mark.parametrize("p,dim", [(1.0, 1), (0.5, 2), (1.0, 2), (1.5, 2), (2.0, 2), (3.0, 2), (2.0**20, 2)])
 def test_gradient_of_geometric_vjp_with_respect_to_its_weight(device, p, dim):
     x = torch.zeros(1, dim, device=device, dtype=torch.float64)
-    x[0, 0] = 1.
+    x[0, 0] = 1.0
     x.requires_grad_()
-    cost = deblais.solve(x, torch.zeros_like(x), p=p, potentials=False).cost
-    for value in (0., -5e-324, 1e-300, -1., 1e290):
+    cost = deblais.solve(x, torch.zeros_like(x), p=p, options=deblais.Options(potentials=False)).cost
+    for value in (0.0, -5e-324, 1e-300, -1.0, 1e290):
         weight = x.new_tensor(value, requires_grad=True)
-        gradient, = torch.autograd.grad(cost, x, grad_outputs=weight, create_graph=True, retain_graph=True)
+        (gradient,) = torch.autograd.grad(cost, x, grad_outputs=weight, create_graph=True, retain_graph=True)
         dw, h = torch.autograd.grad(gradient[0, 0], (weight, x), retain_graph=True)
         assert dw.item() == pytest.approx(p, rel=2e-14)
         expected = torch.zeros_like(x)
@@ -263,78 +288,88 @@ def test_gradient_of_geometric_vjp_with_respect_to_its_weight(device, p, dim):
         torch.testing.assert_close(h, expected, rtol=2e-14, atol=5e-324)
 
 
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
-    not torch.cuda.is_available(), reason="no CUDA device"))])
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device"))],
+)
 def test_gradient_of_geometric_vjp_weight_keeps_a_cancelling_dot_product(device):
-    x = torch.tensor([[2.**700, 1., 2.**700]], device=device, dtype=torch.float64, requires_grad=True)
-    mass = [2.**-600]
-    cost = deblais.solve(x, torch.zeros_like(x), mass, mass, potentials=False).cost
+    x = torch.tensor([[2.0**700, 1.0, 2.0**700]], device=device, dtype=torch.float64, requires_grad=True)
+    mass = [2.0**-600]
+    cost = deblais.solve(x, torch.zeros_like(x), mass, mass, options=deblais.Options(potentials=False)).cost
     weight = x.new_tensor(1e-100, requires_grad=True)
-    gradient, = torch.autograd.grad(cost, x, grad_outputs=weight, create_graph=True)
-    direction = x.new_tensor([[2.**930, 2.**600, -2.**930]])
-    dw, = torch.autograd.grad(gradient, weight, grad_outputs=direction)
-    assert dw.item() == 2.
+    (gradient,) = torch.autograd.grad(cost, x, grad_outputs=weight, create_graph=True)
+    direction = x.new_tensor([[2.0**930, 2.0**600, -(2.0**930)]])
+    (dw,) = torch.autograd.grad(gradient, weight, grad_outputs=direction)
+    assert dw.item() == 2.0
 
 
-@pytest.mark.parametrize("p,coordinates,mass,expected", [
-    (1., [1e150, 1e-200], 1e130, [1e130, 1e-220]),
-    (.5, [1e150, 1e-200], 1e200, [5e124, 5e-226]),
-    (1.5, [1e150, 1e-200], 1e50, [1.5e125, 1.5e-225]),
-    (1., [1e-100, 1e-200], 1e-150, [1e-150, 1e-250]),
-    (2., [1., 1e-200], 1.5e-124, [3e-124, 5e-324]),
-])
+@pytest.mark.parametrize(
+    "p,coordinates,mass,expected",
+    [
+        (1.0, [1e150, 1e-200], 1e130, [1e130, 1e-220]),
+        (0.5, [1e150, 1e-200], 1e200, [5e124, 5e-226]),
+        (1.5, [1e150, 1e-200], 1e50, [1.5e125, 1.5e-225]),
+        (1.0, [1e-100, 1e-200], 1e-150, [1e-150, 1e-250]),
+        (2.0, [1.0, 1e-200], 1.5e-124, [3e-124, 5e-324]),
+    ],
+)
 def test_anisotropic_weighted_coordinate_gradients(p, coordinates, mass, expected):
     x = torch.tensor([coordinates], dtype=torch.float64, requires_grad=True)
     y = torch.zeros_like(x, requires_grad=True)
-    plan = deblais.solve(x, y, [mass], [mass], p=p, potentials=False)
+    plan = deblais.solve(x, y, [mass], [mass], p=p, options=deblais.Options(potentials=False))
     gx, gy = torch.autograd.grad(plan.cost, (x, y))
     torch.testing.assert_close(gx, x.new_tensor([expected]), rtol=2e-14, atol=0)
     torch.testing.assert_close(gy, -gx, rtol=2e-14, atol=0)
 
 
-@pytest.mark.parametrize("displacement", [1e-300, -1e-310, 2.])
+@pytest.mark.parametrize("displacement", [1e-300, -1e-310, 2.0])
 def test_absolute_line_has_zero_curvature(displacement):
     x = torch.tensor([displacement], dtype=torch.float64, requires_grad=True)
     y = torch.zeros_like(x, requires_grad=True)
-    plan = deblais.solve(x, y, p=1, potentials=False)
+    plan = deblais.solve(x, y, p=1, options=deblais.Options(potentials=False))
     gx, gy = torch.autograd.grad(plan.cost, (x, y), create_graph=True)
     assert gx.item() == np.sign(displacement)
     assert gy.item() == -gx.item()
     for grad in (gx, gy):
         hxx, hxy = torch.autograd.grad(grad, (x, y), retain_graph=True)
-        assert hxx.item() == hxy.item() == 0.
+        assert hxx.item() == hxy.item() == 0.0
 
 
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
-    not torch.cuda.is_available(), reason="no CUDA device"))])
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device"))],
+)
 def test_radial_hessian_near_axis(device):
     # For p=1 in 2D the Hessian is [[b²,-a*b],[-a*b,a²]] / r³.
-    a = .003
-    ordinary = (np.array([[a*a, -a], [-a, 1.]]) / (1 + a*a)**1.5).tolist()
-    for point, expected in (([1., a], ordinary), ([1., 1e-10], [[1e-20, -1e-10], [-1e-10, 1.]]),
-                            ([1e-300, 0.], [[0., 0.], [0., 1e300]]),
-                            ([1e-310, 0.], [[0., 0.], [0., float("inf")]])):
+    a = 0.003
+    ordinary = (np.array([[a * a, -a], [-a, 1.0]]) / (1 + a * a) ** 1.5).tolist()
+    for point, expected in (
+        ([1.0, a], ordinary),
+        ([1.0, 1e-10], [[1e-20, -1e-10], [-1e-10, 1.0]]),
+        ([1e-300, 0.0], [[0.0, 0.0], [0.0, 1e300]]),
+        ([1e-310, 0.0], [[0.0, 0.0], [0.0, float("inf")]]),
+    ):
         x = torch.tensor([point], dtype=torch.float64, device=device, requires_grad=True)
         y = torch.zeros_like(x, requires_grad=True)
-        plan = deblais.solve(x, y, p=1., potentials=False)
-        grad, = torch.autograd.grad(plan.cost, x, create_graph=True)
+        plan = deblais.solve(x, y, p=1.0, options=deblais.Options(potentials=False))
+        (grad,) = torch.autograd.grad(plan.cost, x, create_graph=True)
         for k, row in enumerate(expected):
             hx, hy = torch.autograd.grad(grad[0, k], (x, y), retain_graph=True)
             torch.testing.assert_close(hx, x.new_tensor([row]), rtol=3e-15, atol=0)
             torch.testing.assert_close(hy, -hx, rtol=3e-15, atol=0)
-        radial, = torch.autograd.grad((grad * x.detach()).sum(), x)
+        (radial,) = torch.autograd.grad((grad * x.detach()).sum(), x)
         torch.testing.assert_close(radial, torch.zeros_like(x), rtol=0, atol=0)
 
 
-@pytest.mark.parametrize("p", [np.nextafter(1., 2.), np.nextafter(1., 0.)])
+@pytest.mark.parametrize("p", [np.nextafter(1.0, 2.0), np.nextafter(1.0, 0.0)])
 def test_radial_hessian_of_a_power_near_one(p):
-    x = torch.tensor([[1., 1e-10]], dtype=torch.float64, requires_grad=True)
-    plan = deblais.solve(x, torch.zeros_like(x), p=p, potentials=False)
-    gx, = torch.autograd.grad(plan.cost, x, create_graph=True)
-    row, = torch.autograd.grad(gx[0, 0], x, retain_graph=True)
-    assert row[0, 0].item() == pytest.approx(p * ((p-1) + 1e-20), rel=3e-15, abs=0)
-    radial, = torch.autograd.grad((gx*x.detach()).sum(), x)
-    torch.testing.assert_close(radial, (p-1)*gx.detach(), rtol=3e-15, atol=0)
+    x = torch.tensor([[1.0, 1e-10]], dtype=torch.float64, requires_grad=True)
+    plan = deblais.solve(x, torch.zeros_like(x), p=p, options=deblais.Options(potentials=False))
+    (gx,) = torch.autograd.grad(plan.cost, x, create_graph=True)
+    (row,) = torch.autograd.grad(gx[0, 0], x, retain_graph=True)
+    assert row[0, 0].item() == pytest.approx(p * ((p - 1) + 1e-20), rel=3e-15, abs=0)
+    (radial,) = torch.autograd.grad((gx * x.detach()).sum(), x)
+    torch.testing.assert_close(radial, (p - 1) * gx.detach(), rtol=3e-15, atol=0)
 
 
 def test_radial_second_order_graph_is_lazy(monkeypatch):
@@ -344,69 +379,73 @@ def test_radial_second_order_graph_is_lazy(monkeypatch):
         pytest.fail("first-order gradients must not prepare a radial Hessian")
 
     monkeypatch.setattr(_torch_power._RadialGradient, "apply", unexpected)
-    x = torch.tensor([[1., 1e-10]], dtype=torch.float64, requires_grad=True)
-    cost = deblais.solve(x, torch.zeros_like(x), p=1., potentials=False).cost
-    grad, = torch.autograd.grad(cost, x)
+    x = torch.tensor([[1.0, 1e-10]], dtype=torch.float64, requires_grad=True)
+    cost = deblais.solve(x, torch.zeros_like(x), p=1.0, options=deblais.Options(potentials=False)).cost
+    (grad,) = torch.autograd.grad(cost, x)
     torch.testing.assert_close(grad, x.detach())
 
 
 def test_anisotropic_hessian_with_subnormal_displacement():
-    x = torch.tensor([[4., 1e-323]], dtype=torch.float64, requires_grad=True)
-    plan = deblais.solve(x, torch.zeros_like(x), [1e306], [1e306], p=1.5, potentials=False)
-    gx, = torch.autograd.grad(plan.cost, x, create_graph=True)
+    x = torch.tensor([[4.0, 1e-323]], dtype=torch.float64, requires_grad=True)
+    plan = deblais.solve(x, torch.zeros_like(x), [1e306], [1e306], p=1.5, options=deblais.Options(potentials=False))
+    (gx,) = torch.autograd.grad(plan.cost, x, create_graph=True)
     # m*p*r**(p-2) is 7.5e305. The subnormal component remains visible
     # after weighting, including in both symmetric cross derivatives.
     small_grad = 7.5e305 * 1e-323
     torch.testing.assert_close(gx, x.new_tensor([[3e306, small_grad]]), rtol=2e-14, atol=0)
-    hx, = torch.autograd.grad(gx[0, 0], x, retain_graph=True)
-    hy, = torch.autograd.grad(gx[0, 1], x)
-    cross = -.125 * small_grad
+    (hx,) = torch.autograd.grad(gx[0, 0], x, retain_graph=True)
+    (hy,) = torch.autograd.grad(gx[0, 1], x)
+    cross = -0.125 * small_grad
     torch.testing.assert_close(hx, x.new_tensor([[3.75e305, cross]]), rtol=2e-14, atol=0)
     torch.testing.assert_close(hy, x.new_tensor([[cross, 7.5e305]]), rtol=2e-14, atol=0)
 
 
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
-    not torch.cuda.is_available(), reason="no CUDA device"))])
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device"))],
+)
 def test_shared_coordinate_gradient_is_invariant_to_arc_order(device):
-    for method in (deblais.solve, deblais.solve_jit):
+    for method in (deblais.solve, solve_compiled):
         for flip in (False, True):
-            for positions in ([-1e16, -1., 1e16], [-1e16, 1e16, -1.]):
+            for positions in ([-1e16, -1.0, 1e16], [-1e16, 1e16, -1.0]):
                 point = torch.zeros(1, device=device, dtype=torch.float64, requires_grad=True)
                 cloud = torch.tensor(positions, device=device, dtype=point.dtype, requires_grad=True)
-                args = (cloud, point, [1.]*3, [3.]) if flip else (point, cloud, [3.], [1.]*3)
-                plan = method(*args, potentials=False)
-                grad, = torch.autograd.grad(plan.cost, point, create_graph=True)
-                assert grad.item() == 2.
+                args = (cloud, point, [1.0] * 3, [3.0]) if flip else (point, cloud, [3.0], [1.0] * 3)
+                plan = method(*args, options=deblais.Options(potentials=False))
+                (grad,) = torch.autograd.grad(plan.cost, point, create_graph=True)
+                assert grad.item() == 2.0
                 hpoint, hcloud = torch.autograd.grad(grad, (point, cloud))
-                assert hpoint.item() == 6.
-                torch.testing.assert_close(hcloud, torch.full_like(cloud, -2.))
+                assert hpoint.item() == 6.0
+                torch.testing.assert_close(hcloud, torch.full_like(cloud, -2.0))
 
 
-@pytest.mark.parametrize("p,expected", [(1.5, 1.5e-8), (2., 4.), (3., 12e16)])
+@pytest.mark.parametrize("p,expected", [(1.5, 1.5e-8), (2.0, 4.0), (3.0, 12e16)])
 def test_shared_gradient_keeps_subtraction_residual(p, expected):
-    x = torch.tensor([1.], dtype=torch.float64, requires_grad=True)
-    plan = deblais.solve(x, [-1e16, 1e16], [2.], [1., 1.], p=p, potentials=False)
-    gx, = torch.autograd.grad(plan.cost, x)
-    assert gx.item() == pytest.approx(expected, rel=1e-14, abs=0.)
+    x = torch.tensor([1.0], dtype=torch.float64, requires_grad=True)
+    plan = deblais.solve(x, [-1e16, 1e16], [2.0], [1.0, 1.0], p=p, options=deblais.Options(potentials=False))
+    (gx,) = torch.autograd.grad(plan.cost, x)
+    assert gx.item() == pytest.approx(expected, rel=1e-14, abs=0.0)
 
 
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
-    not torch.cuda.is_available(), reason="no CUDA device"))])
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device"))],
+)
 def test_shared_gradient_cancels_individually_overflowing_contributions(device):
     x = torch.zeros(1, dtype=torch.float64, device=device, requires_grad=True)
-    y = torch.tensor([-1., 1.], dtype=x.dtype, device=device, requires_grad=True)
-    plan = deblais.solve(x, y, [1e308], [5e307]*2, p=10., potentials=False)
-    assert torch.autograd.grad(plan.cost, x, retain_graph=True)[0].item() == 0.
+    y = torch.tensor([-1.0, 1.0], dtype=x.dtype, device=device, requires_grad=True)
+    plan = deblais.solve(x, y, [1e308], [5e307] * 2, p=10.0, options=deblais.Options(potentials=False))
+    assert torch.autograd.grad(plan.cost, x, retain_graph=True)[0].item() == 0.0
     gx, gy = torch.autograd.grad(1e-200 * plan.cost, (x, y))
-    assert gx.item() == 0.
+    assert gx.item() == 0.0
     torch.testing.assert_close(gy, y.new_tensor([-5e108, 5e108]), rtol=2e-14, atol=0)
 
 
 def test_shared_gradient_sums_individually_unrepresentable_subnormal_components():
     x = torch.zeros((1, 2), dtype=torch.float64, requires_grad=True)
-    y = [[-1., -1e-200], [-1., -1e-200]]
-    plan = deblais.solve(x, y, [1.6e-124], [8e-125]*2, potentials=False)
-    gx, = torch.autograd.grad(plan.cost, x)
+    y = [[-1.0, -1e-200], [-1.0, -1e-200]]
+    plan = deblais.solve(x, y, [1.6e-124], [8e-125] * 2, options=deblais.Options(potentials=False))
+    (gx,) = torch.autograd.grad(plan.cost, x)
     torch.testing.assert_close(gx, x.new_tensor([[3.2e-124, 5e-324]]), rtol=2e-14, atol=0)
 
 
@@ -418,20 +457,21 @@ def test_ordinary_shared_gradients_stay_on_device(monkeypatch):
 
     monkeypatch.setattr(_torch_reduce, "recover_rows", unexpected_recovery)
     x = torch.zeros(1, dtype=torch.float64, requires_grad=True)
-    y = torch.tensor([1., 2., 3.], dtype=x.dtype, requires_grad=True)
-    plan = deblais.solve(x, y, [3.], [1.]*3, p=3., potentials=False)
+    y = torch.tensor([1.0, 2.0, 3.0], dtype=x.dtype, requires_grad=True)
+    plan = deblais.solve(x, y, [3.0], [1.0] * 3, p=3.0, options=deblais.Options(potentials=False))
     gx, gy = torch.autograd.grad(plan.cost, (x, y), create_graph=True)
-    assert gx.item() == -42.
-    torch.testing.assert_close(gy, y.new_tensor([3., 12., 27.]))
-    assert torch.autograd.grad(gx, x)[0].item() == 36.
+    assert gx.item() == -42.0
+    torch.testing.assert_close(gy, y.new_tensor([3.0, 12.0, 27.0]))
+    assert torch.autograd.grad(gx, x)[0].item() == 36.0
 
 
 def test_partial_exceptional_powered_gradient(monkeypatch):
-    x = torch.tensor([0., 1e250], dtype=torch.float64, requires_grad=True)
-    y = torch.tensor([1., 2e250], dtype=x.dtype, requires_grad=True)
+    x = torch.tensor([0.0, 1e250], dtype=torch.float64, requires_grad=True)
+    y = torch.tensor([1.0, 2e250], dtype=x.dtype, requires_grad=True)
     mass = [1e-250, 1e-250]
     calls = []
     from deblais import _core
+
     original = _core.powered_arc_slopes
 
     def track(source, target, mass, p):
@@ -439,7 +479,7 @@ def test_partial_exceptional_powered_gradient(monkeypatch):
         return original(source, target, mass, p)
 
     monkeypatch.setattr(_core, "powered_arc_slopes", track)
-    plan = deblais.solve(x, y, mass, mass, p=1.5, potentials=False)
+    plan = deblais.solve(x, y, mass, mass, p=1.5, options=deblais.Options(potentials=False))
     assert plan.cost.item() == pytest.approx(1e125, rel=1e-14)
     gx, gy = torch.autograd.grad(plan.cost, (x, y))
     torch.testing.assert_close(gx, x.new_tensor([-1.5e-250, -1.5e-125]), rtol=1e-14, atol=0)
@@ -451,40 +491,39 @@ def test_partial_exceptional_powered_gradient(monkeypatch):
 def test_powered_derivative_at_sub_ulp_distance(positive_residual):
     p = float(2**68)
     d = 2 if positive_residual else 1
-    x = torch.tensor([[1., 2.**-34] if positive_residual else [1.]], dtype=torch.float64, requires_grad=True)
-    y = torch.tensor([[0., 0.] if positive_residual else [2.**-68]], dtype=x.dtype, requires_grad=True)
-    plan = deblais.solve(x, y, p=p, potentials=False)
-    expected = np.exp(.5 if positive_residual else -1.)
+    x = torch.tensor([[1.0, 2.0**-34] if positive_residual else [1.0]], dtype=torch.float64, requires_grad=True)
+    y = torch.tensor([[0.0, 0.0] if positive_residual else [2.0**-68]], dtype=x.dtype, requires_grad=True)
+    plan = deblais.solve(x, y, p=p, options=deblais.Options(potentials=False))
+    expected = np.exp(0.5 if positive_residual else -1.0)
     assert plan.cost.item() == pytest.approx(expected, rel=1e-14)
     gx, gy = torch.autograd.grad(plan.cost, (x, y), create_graph=True)
     direction = x.detach() - y.detach()
     torch.testing.assert_close(gx, p * expected * direction, rtol=2e-14, atol=0)
     torch.testing.assert_close(gy, -gx)
-    hxx, = torch.autograd.grad(gx[0, 0], x)
+    (hxx,) = torch.autograd.grad(gx[0, 0], x)
     assert hxx.shape == (1, d)
     assert hxx[0, 0].item() == pytest.approx(p * (p - 1) * expected, rel=2e-14)
 
 
 @pytest.mark.parametrize("orthogonal", [False, True])
 def test_powered_gradient_of_an_extreme_near_unit_radius(orthogonal):
-    p = 2.**1000 if orthogonal else 2.**500
-    x = torch.tensor([[1., 2.**-500] if orthogonal else [2.**-500, 0.]],
-                     dtype=torch.float64, requires_grad=True)
-    y = torch.zeros_like(x) if orthogonal else x.new_tensor([[1., 0.]])
+    p = 2.0**1000 if orthogonal else 2.0**500
+    x = torch.tensor([[1.0, 2.0**-500] if orthogonal else [2.0**-500, 0.0]], dtype=torch.float64, requires_grad=True)
+    y = torch.zeros_like(x) if orthogonal else x.new_tensor([[1.0, 0.0]])
     mass = [1 / p]
-    plan = deblais.solve(x, y, mass, mass, p=p, potentials=False)
-    gx, = torch.autograd.grad(plan.cost, x)
-    expected = np.exp(.5 if orthogonal else -1.) * (x.detach() - y)
+    plan = deblais.solve(x, y, mass, mass, p=p, options=deblais.Options(potentials=False))
+    (gx,) = torch.autograd.grad(plan.cost, x)
+    expected = np.exp(0.5 if orthogonal else -1.0) * (x.detach() - y)
     torch.testing.assert_close(gx, expected, rtol=2e-14, atol=0)
 
 
 def test_powered_hessian_on_a_zero_component():
     p = float(2**68)
-    x = torch.tensor([[1., 0.]], dtype=torch.float64, requires_grad=True)
-    plan = deblais.solve(x, torch.zeros_like(x), p=p, potentials=False)
-    gx, = torch.autograd.grad(plan.cost, x, create_graph=True)
-    hxy, = torch.autograd.grad(gx[0, 1], x)
-    torch.testing.assert_close(hxy, x.new_tensor([[0., p]]))
+    x = torch.tensor([[1.0, 0.0]], dtype=torch.float64, requires_grad=True)
+    plan = deblais.solve(x, torch.zeros_like(x), p=p, options=deblais.Options(potentials=False))
+    (gx,) = torch.autograd.grad(plan.cost, x, create_graph=True)
+    (hxy,) = torch.autograd.grad(gx[0, 1], x)
+    torch.testing.assert_close(hxy, x.new_tensor([[0.0, p]]))
 
 
 def test_high_power_of_a_unit_length_displacement():
@@ -492,7 +531,7 @@ def test_high_power_of_a_unit_length_displacement():
     y = torch.full_like(x, 0.5)
     plan = deblais.solve(x, y, p=1024)
     assert plan.cost.item() == 1
-    grad, = torch.autograd.grad(plan.cost, x)
+    (grad,) = torch.autograd.grad(plan.cost, x)
     torch.testing.assert_close(grad, torch.full_like(x, -512))
 
 
@@ -507,7 +546,7 @@ def test_gradient_of_the_masses():
     # Scaling both balanced marginals scales the objective by the same factor.
     torch.testing.assert_close(ga @ a + gb @ b, plan.cost)
     with pytest.raises(ValueError, match="potentials"):
-        deblais.solve(x[:, :1], y[:, :1], a, b, potentials=False)
+        deblais.solve(x[:, :1], y[:, :1], a, b, options=deblais.Options(potentials=False))
 
 
 @pytest.mark.parametrize("method", ["solve", "solve_jit", "solve_matrix"])
@@ -518,8 +557,11 @@ def test_rescaled_mass_gradients(method, implicit):
 
     def cost(a, b):
         if method == "solve_matrix":
-            return deblais.solve_matrix([[0., 1.], [1., 0.]], a, b, mass_tolerance=.3).cost
-        return getattr(deblais, method)([0., 1.], [0., 1.], a, b, mass_tolerance=.3).cost
+            return deblais.solve_matrix(
+                [[0.0, 1.0], [1.0, 0.0]], a, b, options=deblais.Options(mass_tolerance=0.3)
+            ).cost
+        solve = deblais.solve if method == "solve" else solve_compiled
+        return solve([0.0, 1.0], [0.0, 1.0], a, b, options=deblais.Options(mass_tolerance=0.3)).cost
 
     value = cost(a, b)
     value.backward()
@@ -528,7 +570,7 @@ def test_rescaled_mass_gradients(method, implicit):
         if m is None:
             continue
         # Redistribute mass at fixed total, then vary the total.
-        for direction in (torch.tensor([1., -1.], dtype=m.dtype), m.detach()):
+        for direction in (torch.tensor([1.0, -1.0], dtype=m.dtype), m.detach()):
             plus, minus = m.detach() + h * direction, m.detach() - h * direction
             high, low = (cost(plus, b), cost(minus, b)) if m is a else (cost(a, plus), cost(a, minus))
             finite_difference = (high.detach() - low.detach()).item() / (2 * h)
@@ -540,28 +582,34 @@ def test_rescaled_mass_gradients(method, implicit):
 @pytest.mark.parametrize("method", ["dense", "csr", "jit"])
 def test_normalized_signed_mass_gradients_are_permutation_invariant(method):
     for order in ([0, 1, 2], [0, 2, 1]):
-        prices = np.array([-1e16, -1., 1e16])[order]
+        prices = np.array([-1e16, -1.0, 1e16])[order]
         a = torch.tensor([3.75], dtype=torch.float64, requires_grad=True)
         b = torch.ones(3, dtype=a.dtype, requires_grad=True)
         if method == "jit":
-            plan = deblais.solve_jit([0.], prices, a, b, cost="[](auto x, auto y){ return y[0]; }",
-                                     mass_tolerance=.3)
+            plan = deblais.solve(
+                [0.0],
+                prices,
+                a,
+                b,
+                cost="[](auto x, auto y){ return y[0]; }",
+                options=deblais.Options(mass_tolerance=0.3),
+            )
         else:
             cost = prices[None, :]
             if method == "csr":
                 cost = pytest.importorskip("scipy.sparse").csr_matrix(cost)
-            plan = deblais.solve_matrix(cost, a, b, mass_tolerance=.3)
+            plan = deblais.solve_matrix(cost, a, b, options=deblais.Options(mass_tolerance=0.3))
         ga, gb = torch.autograd.grad(plan.cost, (a, b))
         assert plan.cost.item() == -1.25
-        assert ga.item() == pytest.approx(-1/3, rel=1e-14)
-        expected = b.new_tensor([-1.25e16, -5/6, 1.25e16])[order]
+        assert ga.item() == pytest.approx(-1 / 3, rel=1e-14)
+        expected = b.new_tensor([-1.25e16, -5 / 6, 1.25e16])[order]
         torch.testing.assert_close(gb, expected, rtol=2e-15, atol=0)
 
 
 def test_normalized_mass_gradient_keeps_weight_times_price():
     a = torch.tensor([1.25e200], dtype=torch.float64, requires_grad=True)
     b = torch.tensor([1e-200, 1e200], dtype=a.dtype, requires_grad=True)
-    plan = deblais.solve_matrix([[1e200, 0.]], a, b, mass_tolerance=.3)
+    plan = deblais.solve_matrix([[1e200, 0.0]], a, b, options=deblais.Options(mass_tolerance=0.3))
     ga, gb = torch.autograd.grad(plan.cost, (a, b))
     assert ga.item() == pytest.approx(1e-200, rel=2e-15, abs=0)
     torch.testing.assert_close(gb, b.new_tensor([1.25e200, -1.25e-200]), rtol=2e-15, atol=0)
@@ -576,30 +624,29 @@ def test_normalized_mass_gradient_keeps_centered_dual_residuals(monkeypatch, bin
     # This mean is 1e16 + 1 and has no binary64 representation. Combining
     # the source or target potential with the rounded mean would lose a unit.
     f = np.array([-1e16, 1e16])
-    g = np.array([1e16, 1e16 + 2.])
-    ga, gb = _api._mass_gradients(f, g, np.array([.6, .65]), None)
-    np.testing.assert_array_equal(ga, [1., 2e16])
+    g = np.array([1e16, 1e16 + 2.0])
+    ga, gb = _api._mass_gradients(f, g, np.array([0.6, 0.65]), None)
+    np.testing.assert_array_equal(ga, [1.0, 2e16])
     np.testing.assert_array_equal(gb, [-1.25, 1.25])
     # Division by the target total can also put the mean below binary64
     # before the source-to-target ratio restores a finite derivative.
-    ga, gb = _api._mass_gradients(np.array([0.]), np.array([1., 0.]),
-                                  np.array([1e300]), np.array([1e-300, 1e100]))
+    ga, gb = _api._mass_gradients(np.array([0.0]), np.array([1.0, 0.0]), np.array([1e300]), np.array([1e-300, 1e100]))
     np.testing.assert_allclose(gb, [1e200, -1e-200], rtol=3e-15, atol=0)
 
 
 def test_mass_gradient_balanced_roundoff_convention():
     from deblais import _api
 
-    f, g = np.array([0.]), np.array([4.])
+    f, g = np.array([0.0]), np.array([4.0])
     for ulps in (1, 4, 5, 12):
-        b = np.array([1. + ulps * np.finfo(float).eps])
+        b = np.array([1.0 + ulps * np.finfo(float).eps])
         ga, gb = _api._mass_gradients(f, g, None, b)
         if ulps <= 4:
             np.testing.assert_array_equal(ga, f)
             np.testing.assert_array_equal(gb, g)
         else:
-            np.testing.assert_array_equal(ga, [4.])
-            np.testing.assert_array_equal(gb, [0.])
+            np.testing.assert_array_equal(ga, [4.0])
+            np.testing.assert_array_equal(gb, [0.0])
 
 
 def test_gradient_descent_reaches_the_target():
@@ -620,8 +667,11 @@ def test_openmp_runtime_is_shared_with_torch():
         pytest.skip("no OpenMP runtime")
     maps = open("/proc/self/maps").read()
     # A renamed copy (libgomp-<hash>.so.1) is private to the package that ships it, POT for instance.
-    runtimes = {line.split()[-1] for line in maps.splitlines() if "libgomp" in line.split("/")[-1]
-                and not line.split("/")[-1].startswith("libgomp-")}
+    runtimes = {
+        line.split()[-1]
+        for line in maps.splitlines()
+        if "libgomp" in line.split("/")[-1] and not line.split("/")[-1].startswith("libgomp-")
+    }
     assert len(runtimes) == 1, runtimes
 
 
@@ -635,51 +685,57 @@ def test_cuda_tensors_come_back_on_their_device():
     assert x.grad.is_cuda
 
 
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
-    not torch.cuda.is_available(), reason="no CUDA device"))])
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device"))],
+)
 @pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize("method,p", [(deblais.solve, 2.), (deblais.solve, 3.), (deblais.solve_jit, 2.)])
+@pytest.mark.parametrize("method,p", [(deblais.solve, 2.0), (deblais.solve, 3.0), (solve_compiled, 2.0)])
 def test_shared_coordinate_hessian_preserves_residual(device, reverse, method, p):
-    hub = torch.tensor([0.], dtype=torch.float64, device=device, requires_grad=True)
-    leaves = hub.new_tensor([1., 2., 3.], requires_grad=True)
-    args = (leaves, hub, [1.] * 3, [3.]) if reverse else (hub, leaves, [3.], [1.] * 3)
+    hub = torch.tensor([0.0], dtype=torch.float64, device=device, requires_grad=True)
+    leaves = hub.new_tensor([1.0, 2.0, 3.0], requires_grad=True)
+    args = (leaves, hub, [1.0] * 3, [3.0]) if reverse else (hub, leaves, [3.0], [1.0] * 3)
     plan = method(*args, **({"p": p} if method is deblais.solve else {}))
-    g, = torch.autograd.grad(plan.cost, leaves, create_graph=True)
-    for scale, residual in ((2.**16, .1), (2.**55, 1.), (2.**1022, 1.)):
-        direction = leaves.new_tensor([scale if p == 2 else 3*scale, residual, -scale])
-        h, = torch.autograd.grad(g, hub, direction, retain_graph=True)
-        assert h.item() == (-2. if p == 2 else -12.) * residual
+    (g,) = torch.autograd.grad(plan.cost, leaves, create_graph=True)
+    for scale, residual in ((2.0**16, 0.1), (2.0**55, 1.0), (2.0**1022, 1.0)):
+        direction = leaves.new_tensor([scale if p == 2 else 3 * scale, residual, -scale])
+        (h,) = torch.autograd.grad(g, hub, direction, retain_graph=True)
+        assert h.item() == (-2.0 if p == 2 else -12.0) * residual
 
 
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
-    not torch.cuda.is_available(), reason="no CUDA device"))])
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device"))],
+)
 def test_hessian_scales_before_rounding_shared_and_joint_directions(device):
-    x = torch.tensor([0.], device=device, dtype=torch.float64, requires_grad=True)
-    y = x.new_tensor([1., 2., 3.], requires_grad=True)
-    plan = deblais.solve(x, y, [.375], [.125] * 3)
+    x = torch.tensor([0.0], device=device, dtype=torch.float64, requires_grad=True)
+    y = x.new_tensor([1.0, 2.0, 3.0], requires_grad=True)
+    plan = deblais.solve(x, y, [0.375], [0.125] * 3)
     gx, gy = torch.autograd.grad(plan.cost, (x, y), create_graph=True)
     tiny = float.fromhex("0x1p-1074")
-    hx, = torch.autograd.grad(gy, x, torch.full_like(y, tiny), retain_graph=True)
+    (hx,) = torch.autograd.grad(gy, x, torch.full_like(y, tiny), retain_graph=True)
     assert hx.item() == -tiny  # three quarter-ulp contributions
     large = float.fromhex("0x1p1023")
     # Each direction difference exceeds binary64 before multiplication by 1/4.
     hx, hy = torch.autograd.grad((gx, gy), (x, y), (torch.full_like(x, large), torch.full_like(y, -large)))
     assert hx.item() == 1.5 * large
-    assert hy.tolist() == [-.5 * large] * 3
+    assert hy.tolist() == [-0.5 * large] * 3
 
 
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
-    not torch.cuda.is_available(), reason="no CUDA device"))])
-@pytest.mark.parametrize("p", [1.5, 2., 3.])
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device"))],
+)
+@pytest.mark.parametrize("p", [1.5, 2.0, 3.0])
 def test_multisite_hessian_matches_fixed_coupling(device, p):
-    x = torch.tensor([[.1, .2], [3.2, .4], [6.8, .3]], device=device, dtype=torch.float64, requires_grad=True)
-    y = x.new_tensor([[.5, .15], [2.4, .1], [4.1, .05], [7.6, .25]], requires_grad=True)
-    plan = deblais.solve(x, y, [3., 4., 3.], [2., 3., 3., 2.], p=p)
+    x = torch.tensor([[0.1, 0.2], [3.2, 0.4], [6.8, 0.3]], device=device, dtype=torch.float64, requires_grad=True)
+    y = x.new_tensor([[0.5, 0.15], [2.4, 0.1], [4.1, 0.05], [7.6, 0.25]], requires_grad=True)
+    plan = deblais.solve(x, y, [3.0, 4.0, 3.0], [2.0, 3.0, 3.0, 2.0], p=p)
     assert plan.status == "optimal" and len(plan.mass) > len(y)
     d = x[plan.source] - y[plan.target]
-    expected = (plan.mass * d.square().sum(1).pow(p/2)).sum()
-    vx = x.new_tensor([[.25, -.8], [-.3, .7], [.55, .1]])
-    vy = y.new_tensor([[.65, .3], [-.1, -.25], [.35, .9], [-.6, .45]])
+    expected = (plan.mass * d.square().sum(1).pow(p / 2)).sum()
+    vx = x.new_tensor([[0.25, -0.8], [-0.3, 0.7], [0.55, 0.1]])
+    vy = y.new_tensor([[0.65, 0.3], [-0.1, -0.25], [0.35, 0.9], [-0.6, 0.45]])
 
     def derivatives(cost):
         g = torch.autograd.grad(cost, (x, y), create_graph=True)
@@ -689,6 +745,5 @@ def test_multisite_hessian_matches_fixed_coupling(device, p):
     for observed, reference in zip(result, oracle):
         torch.testing.assert_close(observed, reference, rtol=2e-13, atol=1e-14)
     if p != 2:
-        for a, b in zip(torch.autograd.grad(result, (x, y), (vx, vy)),
-                        torch.autograd.grad(oracle, (x, y), (vx, vy))):
+        for a, b in zip(torch.autograd.grad(result, (x, y), (vx, vy)), torch.autograd.grad(oracle, (x, y), (vx, vy))):
             torch.testing.assert_close(a, b, rtol=2e-12, atol=1e-13)

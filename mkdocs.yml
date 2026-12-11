@@ -98,14 +98,26 @@ nav:
           - Rebalancing bike stations: bike-rebalancing.md
           - Free boundaries: free-boundaries.md
       - Unbalanced optimal transport:
-          - Cut and fill: cut-and-fill.md
-          - Tracking particles: particle-tracking.md
-          - Dispatching rides: ride-dispatch.md
+          - Total variation:
+              - Cut and fill: cut-and-fill.md
+              - Tracking particles: particle-tracking.md
+              - Dispatching rides: ride-dispatch.md
+          - Kullback-Leibler:
+              - Growth of a population: population-growth.md
+          - Quadratic:
+              - Prices between farms and towns: grain-markets.md
+          - A penalty of your own:
+              - A zoo of penalties: penalty-zoo.md
+              - Growth with a ceiling: growth-ceiling.md
+              - A palette within a range: palette-range.md
+              - Queues and the price of anarchy: queue-anarchy.md
+              - Stocks under random demand: newsvendor-map.md
   - Interactive demos:
       - Paris to London: paris-london.md
       - From the Earth to a galaxy: earth-galaxy.md
       - A light show: drone-show.md
       - Particles in two vortices: two-vortices.md
+      - Leaving the concert: concert-exit.md
   - Performance:
       - Point clouds: performance.md
       - DOTmark images: dotmark.md

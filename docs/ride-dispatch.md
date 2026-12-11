@@ -8,14 +8,16 @@ empty drive to the rider costs per kilometre: here a pickup of 3 km costs
 the margin of a ride. The service does not have to serve every request nor
 to use every driver.
 
-[Unbalanced transport](unbalanced-transport.md) with unit masses takes this
+[Unbalanced transport](unbalanced-transport.md) with a
+[total variation penalty](unbalanced-transport.md#three-penalties) and unit
+masses takes this
 price. Each idle driver and each waiting request pays half of it, and the
 cost is the pickup distance (`p=1`): a driver goes to a rider while the
 pickup is shorter than 3 km, and the plan earns the most, the margins less
 the pickups.
 
 ```python
-plan = deblais.solve(drivers, riders, a, b, unbalanced=3 / 2, p=1, flows="integer")
+plan = deblais.unbalanced.solve(drivers, riders, a, b, deblais.TV(3 / 2), p=1, options=deblais.Options(flows="integer"))
 ```
 
 ![Drivers sent to the requests of a city at rush hour, and the extra margin of the optimal dispatch over the nearest driver first](examples/ride-dispatch.png)

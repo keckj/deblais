@@ -27,17 +27,29 @@ int main(int argc, char** argv) {
       const std::string prefix = std::string("--") + key + "=";
       return arg.compare(0, prefix.size(), prefix) == 0 ? arg.c_str() + prefix.size() : nullptr;
     };
-    if (const char* v = value("dim")) dim = std::atoi(v);
-    else if (const char* v = value("n")) n = (std::size_t)std::atof(v);
-    else if (const char* v = value("m")) m = (std::size_t)std::atof(v);
-    else if (const char* v = value("threads")) threads = std::atoi(v);
-    else if (const char* v = value("seed")) seed = (unsigned)std::atoi(v);
-    else if (const char* v = value("runs")) runs = std::atoi(v);
-    else if (const char* v = value("masses")) masses = v;
-    else if (const char* v = value("method")) method = v;
-    else if (const char* v = value("flows")) flows = v;
-    else if (const char* v = value("auction")) auction = std::atoi(v) != 0;
-    else if (const char* v = value("race-auction")) race_auction = std::atoi(v) != 0;
+    const char* v = nullptr;
+    if ((v = value("dim")))
+      dim = std::atoi(v);
+    else if ((v = value("n")))
+      n = (std::size_t)std::atof(v);
+    else if ((v = value("m")))
+      m = (std::size_t)std::atof(v);
+    else if ((v = value("threads")))
+      threads = std::atoi(v);
+    else if ((v = value("seed")))
+      seed = (unsigned)std::atoi(v);
+    else if ((v = value("runs")))
+      runs = std::atoi(v);
+    else if ((v = value("masses")))
+      masses = v;
+    else if ((v = value("method")))
+      method = v;
+    else if ((v = value("flows")))
+      flows = v;
+    else if ((v = value("auction")))
+      auction = std::atoi(v) != 0;
+    else if ((v = value("race-auction")))
+      race_auction = std::atoi(v) != 0;
     else {
       std::fprintf(stderr, "unknown argument %s\n", arg.c_str());
       return 2;
@@ -79,8 +91,10 @@ int main(int argc, char** argv) {
       std::uniform_int_distribution<std::size_t> pick(0, m - 1);
       while (ta != tb) {
         double& v = b[pick(rng)];
-        if (ta > tb && v < 10) ++v, ++tb;
-        else if (ta < tb && v > 1) --v, --tb;
+        if (ta > tb && v < 10)
+          ++v, ++tb;
+        else if (ta < tb && v > 1)
+          --v, --tb;
       }
     } else if (masses == "random") {
       a.resize(n);
@@ -100,12 +114,13 @@ int main(int argc, char** argv) {
         race = " single solve";
         if (plan.stats.auction_won.has_value()) race = *plan.stats.auction_won ? " auction won" : " simplex won";
       }
-      std::printf("dim %d  n %zu  m %zu  masses %s  seed %u  threads %d  method %s  %.3f s  (start %.3f s)  "
-                  "pivots %zu  bids %zu  %s flows  cost %.12g%s  %s\n",
-                  dim, n, m, masses.c_str(), seed + run, plan.stats.threads, names[(int)plan.method],
-                  plan.stats.seconds, plan.stats.seconds_start, plan.stats.pivots, plan.stats.auction_bids,
-                  plan.stats.integer_flows ? "integer" : "real", plan.cost, race,
-                  plan.status == deblais::Status::optimal ? "optimal" : "stalled");
+      std::printf(
+          "dim %d  n %zu  m %zu  masses %s  seed %u  threads %d  method %s  %.3f s  (start %.3f s)  "
+          "pivots %zu  bids %zu  %s flows  cost %.12g%s  %s\n",
+          dim, n, m, masses.c_str(), seed + run, plan.stats.threads, names[(int)plan.method], plan.stats.seconds,
+          plan.stats.seconds_start, plan.stats.pivots, plan.stats.auction_bids,
+          plan.stats.integer_flows ? "integer" : "real", plan.cost, race,
+          plan.status == deblais::Status::optimal ? "optimal" : "stalled");
       std::fflush(stdout);
     } catch (const std::exception& e) {
       std::fprintf(stderr, "%s\n", e.what());

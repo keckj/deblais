@@ -56,9 +56,12 @@ def main() -> None:
     torch.manual_seed(1)
     width = 256
     net = torch.nn.Sequential(
-        torch.nn.Linear(2, width), torch.nn.SiLU(),
-        torch.nn.Linear(width, width), torch.nn.SiLU(),
-        torch.nn.Linear(width, width), torch.nn.SiLU(),
+        torch.nn.Linear(2, width),
+        torch.nn.SiLU(),
+        torch.nn.Linear(width, width),
+        torch.nn.SiLU(),
+        torch.nn.Linear(width, width),
+        torch.nn.SiLU(),
         torch.nn.Linear(width, 2),
     )
     optimizer = torch.optim.Adam(net.parameters(), lr=args.lr)
