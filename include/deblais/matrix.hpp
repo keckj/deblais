@@ -1798,9 +1798,18 @@ struct SidedPenalty {
   std::vector<double> offset;   // min(nearest, gap)
 };
 
+// g++ 13 takes the penalty of a side that holds none for a value read before it is set, once this is
+// inlined into a caller that fills one side only, although the test of presence comes first.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
 inline bool sidedPenalties(const std::optional<double>& sources, const std::optional<double>& targets) {
   return sources && targets && !(*sources == *targets);
 }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 inline SidedPenalty sidedPenalty(double sources, double targets) {
   if (!(sources >= 0 && targets >= 0) || !std::isfinite(2 * std::min(sources, targets)))
