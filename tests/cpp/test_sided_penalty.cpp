@@ -18,13 +18,19 @@ namespace {
 const double inf = std::numeric_limits<double>::infinity();
 
 void check(bool pass, const std::string& message) {
-  if (!pass) { std::cerr << message << '\n'; std::exit(1); }
+  if (!pass) {
+    std::cerr << message << '\n';
+    std::exit(1);
+  }
 }
 
 template <class Call>
 bool rejects(Call&& call) {
-  try { call(); }
-  catch (const std::invalid_argument&) { return true; }
+  try {
+    call();
+  } catch (const std::invalid_argument&) {
+    return true;
+  }
   return false;
 }
 
@@ -126,12 +132,14 @@ void clouds(std::mt19937_64& gen, int n, int m, double p, double sources, double
   mo.unbalanced_target = targets;
   const auto dense = deblais::solveMatrix(deblais::DenseMatrix{C.data(), n, m}, a.data(), b.data(), mo);
   check(std::abs(certified(dense, n, m, cost, a, b, sources, targets, name + " matrix") - value) <=
-        1e-9 * (1 + std::abs(value)), name + ": the matrix cost");
+            1e-9 * (1 + std::abs(value)),
+        name + ": the matrix cost");
   const auto function = deblais::solveCost(n, m, cost, a.data(), b.data(), mo);
   check(std::abs(certified(function, n, m, cost, a, b, sources, targets, name + " function") - value) <=
-        1e-9 * (1 + std::abs(value)), name + ": the function cost");
+            1e-9 * (1 + std::abs(value)),
+        name + ": the function cost");
 }
-}
+}  // namespace
 
 int main() {
   // Two sources at 0 and 10 with a unit each, a target at 1 that asks for 3.
@@ -206,13 +214,16 @@ int main() {
     o.threads = 1;
     o.unbalanced = 1;
     o.unbalanced_target = inf;
-    check(rejects([&] { deblais::solveMatrix(deblais::CsrMatrix{values, offsets, indices, 2, 2, 2}, a, b, o); }),
+    check(rejects([&] {
+            deblais::solveMatrix(deblais::CsrMatrix{values, offsets, indices, 2, 2, 2}, a, b, o);
+          }),
           "a fixed target without a route");
     const double reached[] = {0, 4};
     const auto plan = deblais::solveMatrix(deblais::CsrMatrix{values, offsets, indices, 2, 2, 2}, a, reached, o);
     // The second source ships 4 at 3 and holds 3 more than its unit; the first keeps its own.
     check(plan.status == deblais::Status::optimal && plan.size() == 1 && plan.source[0] == 1 && plan.mass[0] == 4 &&
-          plan.cost == 12 + 3 + 1, "sparse fixed targets");
+              plan.cost == 12 + 3 + 1,
+          "sparse fixed targets");
     // Integer flows stay integers.
     o.flows = deblais::Flows::integer;
     const auto whole = deblais::solveMatrix(deblais::CsrMatrix{values, offsets, indices, 2, 2, 2}, a, reached, o);

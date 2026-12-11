@@ -190,18 +190,37 @@ def main() -> None:
     fresh = np.setdiff1d(np.arange(len(frames[-1][0])), target)
     ax.scatter(*frames[-2][0][alone].T, s=14, marker="x", color="#c0392b", linewidths=0.9, label="vanished")
     ax.scatter(*frames[-1][0][fresh].T, s=12, facecolors="none", edgecolors="#e67e22", linewidths=0.9, label="appeared")
-    ax.set(xlim=(0, 1), ylim=(0, 1), aspect="equal", xticks=[], yticks=[],
-           title=f"{args.frames} frames, {args.n} particles: tracks, and the last births and deaths")
+    ax.set(
+        xlim=(0, 1),
+        ylim=(0, 1),
+        aspect="equal",
+        xticks=[],
+        yticks=[],
+        title=f"{args.frames} frames, {args.n} particles: tracks, and the last births and deaths",
+    )
     ax.legend(loc="upper right", fontsize=8, framealpha=0.9)
 
     # Wrong and missed links between the first two frames, against the largest displacement.
     for row, (name, color) in enumerate((("unbalanced transport", "#2c3e50"), ("closest pairs first", "#e67e22"))):
-        bx.plot(reaches, errors[row, :, 0] + errors[row, :, 1], color=color, marker="o", markersize=3,
-                label=f"{name}: wrong + missed")
+        bx.plot(
+            reaches,
+            errors[row, :, 0] + errors[row, :, 1],
+            color=color,
+            marker="o",
+            markersize=3,
+            label=f"{name}: wrong + missed",
+        )
         bx.plot(reaches, errors[row, :, 0], color=color, linestyle=":", label=f"{name}: wrong")
-    bx.axvline(args.reach, color="#c0392b", linewidth=1, linestyle="--", label=f"reach of the tracking above, {args.reach}")
-    bx.set(xlabel="largest displacement of a link", ylabel="links", xscale="log", yscale="log",
-           title="First two frames: errors against the price of a link")
+    bx.axvline(
+        args.reach, color="#c0392b", linewidth=1, linestyle="--", label=f"reach of the tracking above, {args.reach}"
+    )
+    bx.set(
+        xlabel="largest displacement of a link",
+        ylabel="links",
+        xscale="log",
+        yscale="log",
+        title="First two frames: errors against the price of a link",
+    )
     bx.legend(fontsize=7)
     fig.tight_layout()
     fig.savefig(args.out, dpi=200, facecolor="white")

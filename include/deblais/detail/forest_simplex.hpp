@@ -51,7 +51,9 @@ struct Unstable {};
 // The cost of a squared distance: its power p / 2, with the square root itself for p = 1 (as
 // the library does) and nothing to compute for p = 2. One function for the solver, the
 // transforms and the check, so that all three see the same numbers.
-inline double power(double d2, double p) { return p == 2 ? d2 : p == 1 ? std::sqrt(d2) : std::pow(d2, p / 2); }
+inline double power(double d2, double p) {
+  return p == 2 ? d2 : p == 1 ? std::sqrt(d2) : std::pow(d2, p / 2);
+}
 
 inline double now() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -59,8 +61,8 @@ inline double now() {
 
 struct Cost {
   int n1 = 0, n2 = 0, dim = 0;
-  const double* dense = nullptr;  // n1 x n2, or null: |x - y|^p between two clouds
-  const double* x = nullptr;      // n1 x dim
+  const double* dense = nullptr;       // n1 x n2, or null: |x - y|^p between two clouds
+  const double* x = nullptr;           // n1 x dim
   std::vector<std::vector<double>> y;  // one array per coordinate
   double p = 2;
 
@@ -104,8 +106,12 @@ struct Entry {
   int node;
   unsigned ver;
 };
-inline bool above(const Entry& a, const Entry& b) { return a.key > b.key; }
-inline bool below(const Entry& a, const Entry& b) { return a.key < b.key; }
+inline bool above(const Entry& a, const Entry& b) {
+  return a.key > b.key;
+}
+inline bool below(const Entry& a, const Entry& b) {
+  return a.key < b.key;
+}
 
 // All of a node on one line of cache (two under a law of more than three sums).
 template <class Sums>
@@ -125,8 +131,14 @@ struct PairLaw {
   static constexpr bool walls = false;
   struct Sums {
     double A, B;
-    void operator+=(const Sums& o) { A += o.A; B += o.B; }
-    void operator-=(const Sums& o) { A -= o.A; B -= o.B; }
+    void operator+=(const Sums& o) {
+      A += o.A;
+      B += o.B;
+    }
+    void operator-=(const Sums& o) {
+      A -= o.A;
+      B -= o.B;
+    }
   };
   struct Shift {
     double d = 0, e1 = 1, e2 = 1;
@@ -137,7 +149,10 @@ struct PairLaw {
 
   PairLaw() = default;
   PairLaw(int n1_, int kind_, const double* m_, const double* c_) : n1(n1_), kind(kind_), m(m_), c(c_) {
-    if (kind == 1) { tau1 = c[0]; tau2 = c[n1]; }
+    if (kind == 1) {
+      tau1 = c[0];
+      tau2 = c[n1];
+    }
   }
   double scale(int n) const {
     double s = 0;
@@ -145,9 +160,16 @@ struct PairLaw {
     return s;
   }
   void own(int v, double base, Sums& q) const {
-    if (kind == 0) { q.A = -(v < n1 ? -1 : 1) * (m[v] - c[v] * base); q.B = c[v]; }
-    else if (v < n1) { q.A = m[v] * std::exp(-tau1 * base); q.B = 0; }
-    else { q.A = 0; q.B = m[v] * std::exp(-tau2 * base); }
+    if (kind == 0) {
+      q.A = -(v < n1 ? -1 : 1) * (m[v] - c[v] * base);
+      q.B = c[v];
+    } else if (v < n1) {
+      q.A = m[v] * std::exp(-tau1 * base);
+      q.B = 0;
+    } else {
+      q.A = 0;
+      q.B = m[v] * std::exp(-tau2 * base);
+    }
   }
   // Level at which the function cancels. It increases: +INF if it stays negative.
   double zero(const Sums& q) const {
@@ -163,12 +185,19 @@ struct PairLaw {
   Shift shift(double d) const {
     Shift g;
     g.d = d;
-    if (kind == 1) { g.e1 = std::exp(tau1 * d); g.e2 = std::exp(-tau2 * d); }
+    if (kind == 1) {
+      g.e1 = std::exp(tau1 * d);
+      g.e2 = std::exp(-tau2 * d);
+    }
     return g;
   }
   void move(Sums& q, const Shift& g) const {
-    if (kind == 0) q.A += q.B * g.d;
-    else { q.A *= g.e1; q.B *= g.e2; }
+    if (kind == 0)
+      q.A += q.B * g.d;
+    else {
+      q.A *= g.e1;
+      q.B *= g.e2;
+    }
   }
   // The function at the level of a shift.
   double at(const Sums& q, const Shift& g) const { return kind == 0 ? q.A + q.B * g.d : q.A * g.e1 - q.B * g.e2; }
@@ -181,7 +210,10 @@ struct PairLaw {
     double* m2 = store.data();
     double* c2 = m2 + n;
     DEBLAIS_OMP(parallel for schedule(static))
-    for (int k = 0; k < n; ++k) { m2[k] = m[from[k]]; c2[k] = c[from[k]]; }
+    for (int k = 0; k < n; ++k) {
+      m2[k] = m[from[k]];
+      c2[k] = c[from[k]];
+    }
     PairLaw out = *this;
     out.m = m2;
     out.c = c2;
@@ -223,8 +255,12 @@ struct TermLaw {
   static constexpr bool walls = true;
   struct Sums {
     double q[K];
-    void operator+=(const Sums& o) { for (int i = 0; i < K; ++i) q[i] += o.q[i]; }
-    void operator-=(const Sums& o) { for (int i = 0; i < K; ++i) q[i] -= o.q[i]; }
+    void operator+=(const Sums& o) {
+      for (int i = 0; i < K; ++i) q[i] += o.q[i];
+    }
+    void operator-=(const Sums& o) {
+      for (int i = 0; i < K; ++i) q[i] -= o.q[i];
+    }
   };
   struct Shift {
     double d = 0, e[K];
@@ -241,7 +277,11 @@ struct TermLaw {
 
   /// false: the terms of the two sides do not fit in K sums.
   bool set(int n1_, const TermSide& sources, const TermSide& targets, const double* wall_, double mass_) {
-    n1 = n1_; side[0] = sources; side[1] = targets; wall = wall_; mass = mass_;
+    n1 = n1_;
+    side[0] = sources;
+    side[1] = targets;
+    wall = wall_;
+    mass = mass_;
     blocks = 0;
     for (int s = 0; s < 2; ++s) {
       width[s] = side[s].width();
@@ -327,7 +367,10 @@ struct TermLaw {
     eval(q, t, f, df);
     for (int it = 0; it < 200; ++it) {
       if (f == 0) return t;
-      if (f < 0) lo = t; else hi = t;
+      if (f < 0)
+        lo = t;
+      else
+        hi = t;
       double u = t - f / df;
       const bool newton = df > 0 && u > lo && u < hi && std::abs(2 * f) <= std::abs(last * df);
       if (!newton) u = lo + 0.5 * (hi - lo);
@@ -363,7 +406,9 @@ struct TermLaw {
       if (g == 0 || u == t) return u;
       if ((g < 0) != (f < 0)) return f < 0 ? between(q, t, u, u) : between(q, u, t, u);
       if (!(std::abs(g) < std::abs(f))) return std::abs(step) <= 1e-9 * (std::abs(t) + std::abs(u)) ? u : far;
-      t = u; f = g; df = dg;
+      t = u;
+      f = g;
+      df = dg;
     }
     return t;
   }
@@ -466,12 +511,13 @@ struct ForestOf {
   // blocks included). A pivot moves a whole side of a tree: the nodes of its blocks are left
   // alone, the levels of the blocks alone change.
   // per block
-  std::vector<double> off;  // level of a block = its offset + the height of its tree: a tree moves as one, no block drifts
+  std::vector<double>
+      off;  // level of a block = its offset + the height of its tree: a tree moves as one, no block drifts
   std::vector<double> baseOf;  // copies of the bases and of the blocks of the nodes, for the sweeps
   std::vector<int> idOf;
   std::vector<int> topOf, size, group, freeIds;  // its top node, its number of nodes, its tree
   std::vector<std::vector<Entry>> up, down;      // zeros of the targets (least first), of the sources (largest first)
-  std::vector<char> hasHeap, unseen;             // unseen: the block was never searched, a heap may not be worth building
+  std::vector<char> hasHeap, unseen;  // unseen: the block was never searched, a heap may not be worth building
   // A heap holds the zeros nearest to the level only: all those of the targets up to top, all
   // those of the sources down to bot. The arcs of a large tree carry flows far from zero, most
   // of all the ones near the root, whose sums change at every pivot.
@@ -481,9 +527,9 @@ struct ForestOf {
   std::vector<int> rootOf, freeTrees;
   std::vector<double> height;
   int share = 8, least = 128;  // one zero in `share` is kept, `least` of them at least
-  int merge = 256;  // a block of fewer nodes melts into the one it hangs under
-  bool sift = true;  // dead entries are sifted out of the heaps (false: the heaps are built again)
-  int held = -1;                // block whose nodes `order` lists, if any
+  int merge = 256;             // a block of fewer nodes melts into the one it hangs under
+  bool sift = true;            // dead entries are sifted out of the heaps (false: the heaps are built again)
+  int held = -1;               // block whose nodes `order` lists, if any
   // scratch
   std::vector<int> order, pathA, pathB, pathE, chain, some;
   std::vector<unsigned> seenAt;
@@ -531,7 +577,10 @@ struct ForestOf {
     Node& x = nd[u];
     const int p = x.parent;
     if (p < 0) return;
-    if (x.prev >= 0) nd[x.prev].next = x.next; else nd[p].first = x.next;
+    if (x.prev >= 0)
+      nd[x.prev].next = x.next;
+    else
+      nd[p].first = x.next;
     if (x.next >= 0) nd[x.next].prev = x.prev;
     x.parent = x.next = x.prev = -1;
   }
@@ -559,7 +608,8 @@ struct ForestOf {
       Node& x = nd[pathE[i]];
       const Node& under = nd[pathE[i - 1]];
       x.cnt = whole.cnt - under.cnt;
-      if (x.cnt == 1) own(pathE[i], x.q);
+      if (x.cnt == 1)
+        own(pathE[i], x.q);
       else {
         seen(above, whole, x.id, t);
         seen(below, under, x.id, u);
@@ -568,7 +618,8 @@ struct ForestOf {
       }
     }
     seen(above, whole, nd[v].id, t);
-    nd[v].q = t; nd[v].cnt = whole.cnt;
+    nd[v].q = t;
+    nd[v].cnt = whole.cnt;
     for (int i = 0; i < k; ++i)
       if (i == 0 || nd[pathE[i - 1]].id != nd[pathE[i]].id) topOf[nd[pathE[i]].id] = pathE[i];
     int last = v, cur = nd[v].parent;
@@ -609,7 +660,10 @@ struct ForestOf {
       }
       for (int v = nd[order[k]].first; v >= 0; v = nd[v].next)
         if (nd[v].id == s) order.push_back(v);
-      if (order.size() > limit) { work += (std::int64_t)order.size(); return false; }
+      if (order.size() > limit) {
+        work += (std::int64_t)order.size();
+        return false;
+      }
     }
     work += (std::int64_t)order.size();
     return true;
@@ -628,8 +682,14 @@ struct ForestOf {
     return t;
   }
   void drop(int t) {
-    if (up[t].capacity() > 4096) std::vector<Entry>().swap(up[t]); else up[t].clear();
-    if (down[t].capacity() > 4096) std::vector<Entry>().swap(down[t]); else down[t].clear();
+    if (up[t].capacity() > 4096)
+      std::vector<Entry>().swap(up[t]);
+    else
+      up[t].clear();
+    if (down[t].capacity() > 4096)
+      std::vector<Entry>().swap(down[t]);
+    else
+      down[t].clear();
     hasHeap[t] = 0;
   }
   void release(int t) {
@@ -673,8 +733,10 @@ struct ForestOf {
       // Sums that are not numbers (exponentials at both ends of the range) give a zero that is
       // none: it has no place in a heap, and as the bound of a window it never lets a search end.
       if (key != key) throw Unstable{};
-      if (v < n1) { if (key != -INF) d.push_back({key, v, x.ver}); }
-      else if (key != INF) u.push_back({key, v, x.ver});
+      if (v < n1) {
+        if (key != -INF) d.push_back({key, v, x.ver});
+      } else if (key != INF)
+        u.push_back({key, v, x.ver});
     }
     top[s] = INF;
     bot[s] = -INF;
@@ -742,7 +804,10 @@ struct ForestOf {
         const Node& x = nd[v];
         if (v < n1 || x.parent < 0 || x.mark == stamp) continue;
         const double z = zeroOf(v, x);
-        if (z < key) { key = z; node = v; }
+        if (z < key) {
+          key = z;
+          node = v;
+        }
       }
       return;
     }
@@ -751,7 +816,11 @@ struct ForestOf {
       while (!h.empty()) {
         const Entry e = h.front();
         if (e.ver == nd[e.node].ver && nd[e.node].mark != stamp) {
-          if (e.key <= top[s] || limit <= top[s]) { node = e.node; key = e.key; return; }
+          if (e.key <= top[s] || limit <= top[s]) {
+            node = e.node;
+            key = e.key;
+            return;
+          }
           break;
         }
         std::pop_heap(h.begin(), h.end(), above);
@@ -773,7 +842,10 @@ struct ForestOf {
         const Node& x = nd[v];
         if (v >= n1 || x.parent < 0 || x.mark == stamp) continue;
         const double z = zeroOf(v, x);
-        if (z > key) { key = z; node = v; }
+        if (z > key) {
+          key = z;
+          node = v;
+        }
       }
       return;
     }
@@ -782,7 +854,11 @@ struct ForestOf {
       while (!h.empty()) {
         const Entry e = h.front();
         if (e.ver == nd[e.node].ver && nd[e.node].mark != stamp) {
-          if (e.key >= bot[s] || limit >= bot[s]) { node = e.node; key = e.key; return; }
+          if (e.key >= bot[s] || limit >= bot[s]) {
+            node = e.node;
+            key = e.key;
+            return;
+          }
           break;
         }
         std::pop_heap(h.begin(), h.end(), below);
@@ -803,7 +879,10 @@ struct ForestOf {
       int v;
       double z;
       blockUp(s, std::min(limit, key) - shift, v, z);
-      if (v >= 0 && z + shift < key) { key = z + shift; node = v; }
+      if (v >= 0 && z + shift < key) {
+        key = z + shift;
+        node = v;
+      }
     }
   }
   void nextDown(int k, double limit, int& node, double& key) {
@@ -815,7 +894,10 @@ struct ForestOf {
       int v;
       double z;
       blockDown(s, std::max(limit, key) - shift, v, z);
-      if (v >= 0 && z + shift > key) { key = z + shift; node = v; }
+      if (v >= 0 && z + shift > key) {
+        key = z + shift;
+        node = v;
+      }
     }
   }
   void raise(int k, double by) { height[k] += by; }
@@ -835,11 +917,18 @@ struct ForestOf {
       lower = collect(u, (std::size_t)size[s] / 2);
       if (!lower) collect(topOf[s]);
     }
-    for (const int v : order) { nd[v].id = idOf[v] = fresh; ++nd[v].ver; }
+    for (const int v : order) {
+      nd[v].id = idOf[v] = fresh;
+      ++nd[v].ver;
+    }
     size[fresh] = (int)order.size();
     size[s] -= size[fresh];
-    if (lower) topOf[fresh] = u;
-    else { topOf[fresh] = topOf[s]; topOf[s] = u; }
+    if (lower)
+      topOf[fresh] = u;
+    else {
+      topOf[fresh] = topOf[s];
+      topOf[s] = u;
+    }
     group[fresh] = group[s];
     blocks[group[s]].push_back(fresh);
     held = fresh;
@@ -860,15 +949,24 @@ struct ForestOf {
       chain.clear();
       bool in = false;
       for (int cur = s;;) {
-        if (seenAt[cur] == epoch) { in = isUnder[cur]; break; }
+        if (seenAt[cur] == epoch) {
+          in = isUnder[cur];
+          break;
+        }
         chain.push_back(cur);
         const int above = nd[topOf[cur]].parent;
         if (above < 0) break;
         cur = nd[above].id;
       }
-      for (const int b : chain) { seenAt[b] = epoch; isUnder[b] = in; }
-      if (in) { under.push_back(s); group[s] = fresh; }
-      else all[keep++] = s;
+      for (const int b : chain) {
+        seenAt[b] = epoch;
+        isUnder[b] = in;
+      }
+      if (in) {
+        under.push_back(s);
+        group[s] = fresh;
+      } else
+        all[keep++] = s;
     }
     all.resize(keep);
     rootOf[fresh] = u;
@@ -887,8 +985,10 @@ struct ForestOf {
       Node& x = nd[v];
       carry(q, in, x.id);
       x.cnt -= under;
-      if (x.cnt == 1) own(v, x.q);
-      else x.q -= q;
+      if (x.cnt == 1)
+        own(v, x.q);
+      else
+        x.q -= q;
       changed(v);
       ++steps;
     }
@@ -943,7 +1043,10 @@ struct ForestOf {
         }
         const double q = law.at(x.q, g);
         const double flow = -sgn(w) * q;
-        if (flow < first) { first = flow; cut = w; }
+        if (flow < first) {
+          first = flow;
+          cut = w;
+        }
       }
       w = x.parent;
       ++k;
@@ -963,8 +1066,16 @@ struct ForestOf {
     tidy(tree(b));
     pathA.clear();
     pathB.clear();
-    for (int u = a; u >= 0; u = nd[u].parent) { nd[u].mark = stamp; pathA.push_back(u); ++steps; }
-    for (int u = b; u >= 0; u = nd[u].parent) { nd[u].mark = stamp; pathB.push_back(u); ++steps; }
+    for (int u = a; u >= 0; u = nd[u].parent) {
+      nd[u].mark = stamp;
+      pathA.push_back(u);
+      ++steps;
+    }
+    for (int u = b; u >= 0; u = nd[u].parent) {
+      nd[u].mark = stamp;
+      pathB.push_back(u);
+      ++steps;
+    }
     for (;;) {
       const int ta = tree(a), tb = tree(b), ra = rootOf[ta], rb = rootOf[tb], sa = nd[ra].id, sb = nd[rb].id;
       const double la = lev(sa), lb = lev(sb);
@@ -983,20 +1094,36 @@ struct ForestOf {
       for (int u = a; nd[u].parent >= 0; u = nd[u].parent)
         if (u < n1) {
           const bool lone = nd[ra].cnt - nd[u].cnt == 1;
-          if (lone) own(ra, q);
-          else { seen(lens, nd[u], sa, part); q = nd[ra].q; q -= part; }
+          if (lone)
+            own(ra, q);
+          else {
+            seen(lens, nd[u], sa, part);
+            q = nd[ra].q;
+            q -= part;
+          }
           const double z = law.key(q, lone, ra, nd[ra].base, la);
-          if (z < ka) { ka = z; ua = u; }
+          if (z < ka) {
+            ka = z;
+            ua = u;
+          }
         }
       const double xa = ua >= 0 ? std::max(0., ka - la) : INF;
       nextDown(tb, lb - y - margin, ub, kb);
       for (int u = b; nd[u].parent >= 0; u = nd[u].parent)
         if (u >= n1) {
           const bool lone = nd[rb].cnt - nd[u].cnt == 1;
-          if (lone) own(rb, q);
-          else { seen(lens, nd[u], sb, part); q = nd[rb].q; q -= part; }
+          if (lone)
+            own(rb, q);
+          else {
+            seen(lens, nd[u], sb, part);
+            q = nd[rb].q;
+            q -= part;
+          }
           const double z = law.key(q, lone, rb, nd[rb].base, lb);
-          if (z > kb) { kb = z; ub = u; }
+          if (z > kb) {
+            kb = z;
+            ub = u;
+          }
         }
       const double yb = ub >= 0 ? std::max(0., lb - kb) : INF;
       const double ea = xa < x ? law.value(nd[ra].q, la + xa) : INF;
@@ -1007,8 +1134,15 @@ struct ForestOf {
         break;
       }
       if ((ea <= eb ? ua : ub) < 0) throw Unstable{};  // sums that are not numbers name no arc
-      if (ea <= eb) { raise(ta, xa); gap -= xa; cutAt(ua); }
-      else { raise(tb, -yb); gap -= yb; cutAt(ub); }
+      if (ea <= eb) {
+        raise(ta, xa);
+        gap -= xa;
+        cutAt(ua);
+      } else {
+        raise(tb, -yb);
+        gap -= yb;
+        cutAt(ub);
+      }
       ++events;
     }
     // The smaller tree hangs under the other by the new arc: its blocks stay as they are.
@@ -1016,7 +1150,11 @@ struct ForestOf {
     if (nd[rootOf[tree(a)]].cnt < nd[rootOf[tree(b)]].cnt) std::swap(lo, hi);
     const int ts = tree(lo), tg = tree(hi);
     const double lift = height[ts] - height[tg];
-    for (const int s : blocks[ts]) { off[s] += lift; group[s] = tg; blocks[tg].push_back(s); }
+    for (const int s : blocks[ts]) {
+      off[s] += lift;
+      group[s] = tg;
+      blocks[tg].push_back(s);
+    }
     blocks[ts].clear();
     freeTrees.push_back(ts);
     evert(lo);
@@ -1027,7 +1165,8 @@ struct ForestOf {
     for (int v = hi; v >= 0; v = nd[v].parent) {
       Node& x = nd[v];
       carry(add, in, x.id);
-      x.q += add; x.cnt += count;
+      x.q += add;
+      x.cnt += count;
       ++steps;
     }
     if (size[nd[lo].id] <= merge) absorb(nd[lo].id);
@@ -1040,7 +1179,10 @@ struct ForestOf {
   }
 
   void init(const Law& law_, int n1_, int n2_, const int* parent_, const double* pot_) {
-    law = law_; n1 = n1_; n2 = n2_; n = n1 + n2;
+    law = law_;
+    n1 = n1_;
+    n2 = n2_;
+    n = n1 + n2;
     Node blank{};
     blank.parent = blank.first = blank.next = blank.prev = blank.id = -1;
     blank.cnt = 1;
@@ -1048,9 +1190,21 @@ struct ForestOf {
     baseOf.assign(pot_, pot_ + n);
     idOf.assign(n, -1);
     for (int u = 0; u < n; ++u) nd[u].base = pot_[u];
-    off.assign(n, 0); height.assign(n, 0); rootOf.assign(n, -1); up.resize(n); down.resize(n); hasHeap.assign(n, 0); unseen.assign(n, 1);
-    top.assign(n, INF); bot.assign(n, -INF);
-    topOf.assign(n, -1); size.assign(n, 0); group.assign(n, -1); blocks.resize(n); seenAt.assign(n, 0); isUnder.assign(n, 0);
+    off.assign(n, 0);
+    height.assign(n, 0);
+    rootOf.assign(n, -1);
+    up.resize(n);
+    down.resize(n);
+    hasHeap.assign(n, 0);
+    unseen.assign(n, 1);
+    top.assign(n, INF);
+    bot.assign(n, -INF);
+    topOf.assign(n, -1);
+    size.assign(n, 0);
+    group.assign(n, -1);
+    blocks.resize(n);
+    seenAt.assign(n, 0);
+    isUnder.assign(n, 0);
     for (int u = 0; u < n; ++u)
       if (parent_[u] >= 0) attach(u, parent_[u]);
     // One block and one tree per root: `refresh`, which always comes next, labels the other
@@ -1066,7 +1220,10 @@ struct ForestOf {
         blocks[trees].push_back(trees);
         ++trees;
       }
-    for (int t = n - 1; t >= trees; --t) { freeIds.push_back(t); freeTrees.push_back(t); }
+    for (int t = n - 1; t >= trees; --t) {
+      freeIds.push_back(t);
+      freeTrees.push_back(t);
+    }
   }
   // Makes a basis of any forest: the arcs of negative flow are cut, the pieces
   // find their rest, until no flow is negative. A node loses one arc per round
@@ -1095,15 +1252,24 @@ struct ForestOf {
       if (Law::walls) {
         arcs.assign(n, 0);
         for (int u = 0; u < n; ++u)
-          if (nd[u].parent >= 0) { ++arcs[u]; ++arcs[nd[u].parent]; }
+          if (nd[u].parent >= 0) {
+            ++arcs[u];
+            ++arcs[nd[u].parent];
+          }
         // A node past its wall holds nothing, whatever its terms say: it leaves its tree, and
         // will rest alone at its wall.
         picked.assign(n, 0);
         for (int u = 0; u < n; ++u) {
           if ((nd[u].parent < 0 && nd[u].first < 0) || !law.beyond(u, pot(u))) continue;
-          if (nd[u].parent >= 0 && !picked[u] && may(u)) { picked[u] = 1; cut.push_back(u); }
+          if (nd[u].parent >= 0 && !picked[u] && may(u)) {
+            picked[u] = 1;
+            cut.push_back(u);
+          }
           for (int v = nd[u].first; v >= 0; v = nd[v].next)
-            if (!picked[v] && may(v)) { picked[v] = 1; cut.push_back(v); }
+            if (!picked[v] && may(v)) {
+              picked[v] = 1;
+              cut.push_back(v);
+            }
         }
       }
       for (int u = 0; u < n; ++u) {
@@ -1153,11 +1319,17 @@ struct ForestOf {
         const int v = order[q], p = nd[v].parent;
         nd[v].base = baseOf[v] = (v < n1 ? cost(v, p - n1) : cost(p, v - n1)) - nd[p].base;
       }
-      for (int v : order) { nd[v].id = idOf[v] = s; own(v, nd[v].q); nd[v].cnt = 1; ++nd[v].ver; }
+      for (int v : order) {
+        nd[v].id = idOf[v] = s;
+        own(v, nd[v].q);
+        nd[v].cnt = 1;
+        ++nd[v].ver;
+      }
       for (std::size_t q = order.size(); q-- > 1;) {
         const Node& x = nd[order[q]];
         Node& y = nd[x.parent];
-        y.q += x.q; y.cnt += x.cnt;
+        y.q += x.q;
+        y.cnt += x.cnt;
       }
       const double rest = zeroOf(r, nd[r]);
       if (std::isfinite(rest)) height[k] = rest;
@@ -1243,16 +1415,23 @@ struct Boxes {
   // the numbering depends on the number of points alone and comes first. The halving itself
   // then goes by tasks, each on its own stretch of the permutation.
   void number(int n_, int dim_) {
-    n = n_; dim = dim_;
+    n = n_;
+    dim = dim_;
     perm.resize(n);
     for (int j = 0; j < n; ++j) perm[j] = j;
-    lo.assign(1, 0); hi.assign(1, n); kid.assign(1, -1);
+    lo.assign(1, 0);
+    hi.assign(1, n);
+    kid.assign(1, -1);
     for (std::size_t b = 0; b < lo.size(); ++b) {
       if (hi[b] - lo[b] <= leaf) continue;
       const int l = lo[b], h = hi[b], mid = (l + h) / 2;
       kid[b] = (int)lo.size();
-      lo.push_back(l); hi.push_back(mid); kid.push_back(-1);
-      lo.push_back(mid); hi.push_back(h); kid.push_back(-1);
+      lo.push_back(l);
+      hi.push_back(mid);
+      kid.push_back(-1);
+      lo.push_back(mid);
+      hi.push_back(h);
+      kid.push_back(-1);
     }
     corner.resize(2 * (std::size_t)dim * lo.size());
   }
@@ -1260,7 +1439,10 @@ struct Boxes {
   void halve(const double* pts, int b) {
     double* low = corner.data() + 2 * (std::size_t)dim * b;
     double* high = low + dim;
-    for (int k = 0; k < dim; ++k) { low[k] = INF; high[k] = -INF; }
+    for (int k = 0; k < dim; ++k) {
+      low[k] = INF;
+      high[k] = -INF;
+    }
     for (int s = lo[b]; s < hi[b]; ++s)
       for (int k = 0; k < dim; ++k) {
         const double v = pts[(std::size_t)perm[s] * dim + k];
@@ -1272,9 +1454,8 @@ struct Boxes {
     for (int k = 1; k < dim; ++k)
       if (high[k] - low[k] > high[wide] - low[wide]) wide = k;
     const int mid = hi[kid[b]];
-    std::nth_element(perm.begin() + lo[b], perm.begin() + mid, perm.begin() + hi[b], [&](int p, int q) {
-      return pts[(std::size_t)p * dim + wide] < pts[(std::size_t)q * dim + wide];
-    });
+    std::nth_element(perm.begin() + lo[b], perm.begin() + mid, perm.begin() + hi[b],
+                     [&](int p, int q) { return pts[(std::size_t)p * dim + wide] < pts[(std::size_t)q * dim + wide]; });
     const int left = kid[b];
     if (hi[b] - lo[b] > 32768) {
       DEBLAIS_OMP(task)
@@ -1329,9 +1510,11 @@ struct Boxes {
         for (int s = lo[b]; s < hi[b]; ++s) {
           double z[3] = {0, 0, 0};
           for (int k = 0; k < dim; ++k) z[k] = y[k][s] - centre[k];
-          m[0] += 1; m[4] += g[s];
+          m[0] += 1;
+          m[4] += g[s];
           for (int k = 0; k < 3; ++k) {
-            m[1 + k] += z[k]; m[14 + k] += z[k] * g[s];
+            m[1 + k] += z[k];
+            m[14 + k] += z[k] * g[s];
             for (int l = 0; l < 3; ++l) m[5 + 3 * k + l] += z[k] * z[l];
           }
         }
@@ -1339,7 +1522,8 @@ struct Boxes {
       for (std::size_t b = count; b-- > 0;) {
         double* m = moment.data() + width * b;
         if (kid[b] >= 0)
-          for (int t = 0; t < width; ++t) m[t] = moment[width * (std::size_t)kid[b] + t] + moment[width * (std::size_t)(kid[b] + 1) + t];
+          for (int t = 0; t < width; ++t)
+            m[t] = moment[width * (std::size_t)kid[b] + t] + moment[width * (std::size_t)(kid[b] + 1) + t];
         if (tilting == 1 && b > 0) continue;
         if (m[0] < 2 * (dim + 1)) continue;
         double a[3][4], trace = 0;
@@ -1353,7 +1537,10 @@ struct Boxes {
           int best = col;
           for (int r = col + 1; r < dim; ++r)
             if (std::abs(a[r][col]) > std::abs(a[best][col])) best = r;
-          if (!(std::abs(a[best][col]) > 1e-9 * trace)) { sound = false; break; }
+          if (!(std::abs(a[best][col]) > 1e-9 * trace)) {
+            sound = false;
+            break;
+          }
           std::swap(a[col], a[best]);
           for (int r = 0; r < dim; ++r) {
             if (r == col) continue;
@@ -1366,7 +1553,8 @@ struct Boxes {
           step[k] = -a[k][3] / a[k][k] / 2;
           d2 += step[k] * step[k];
         }
-        const double raised = d2 + 1e-13 * (2 * largest + d2 + 8 * dim * std::sqrt(d2) * reach + 4 * dim * reach * reach);
+        const double raised =
+            d2 + 1e-13 * (2 * largest + d2 + 8 * dim * std::sqrt(d2) * reach + 4 * dim * reach * reach);
         if (!sound || !(d2 > 0) || !(raised < INF)) continue;
         for (int k = 0; k < dim; ++k) tilt[3 * b + k] = step[k];
         lift[b] = raised;
@@ -1437,11 +1625,16 @@ struct Best {
   void offer(double value, int target) {
     top = std::max(top, value);
     if (filled < width) {
-      v[filled] = value; j[filled] = target;
+      v[filled] = value;
+      j[filled] = target;
       if (++filled < width) return;
-      if (all) { floor = INF; return; }
+      if (all) {
+        floor = INF;
+        return;
+      }
     } else {
-      v[weakest] = value; j[weakest] = target;
+      v[weakest] = value;
+      j[weakest] = target;
     }
     weakest = 0;
     for (int k = 1; k < width; ++k)
@@ -1474,9 +1667,12 @@ inline void search(const Boxes& t, const double* x, double f, double p, Best& be
         for (int s = 0; s < count; ++s) value[s] += (xk - yk[s]) * (xk - yk[s]);
       }
       const double* g = t.g.data() + lo;
-      if (p == 2) for (int s = 0; s < count; ++s) value[s] = (f + g[s]) - value[s];
-      else if (p == 1) for (int s = 0; s < count; ++s) value[s] = (f + g[s]) - std::sqrt(value[s]);
-      else for (int s = 0; s < count; ++s) value[s] = (f + g[s]) - std::pow(value[s], p / 2);
+      if (p == 2)
+        for (int s = 0; s < count; ++s) value[s] = (f + g[s]) - value[s];
+      else if (p == 1)
+        for (int s = 0; s < count; ++s) value[s] = (f + g[s]) - std::sqrt(value[s]);
+      else
+        for (int s = 0; s < count; ++s) value[s] = (f + g[s]) - std::pow(value[s], p / 2);
       for (int s = 0; s < count; ++s)
         if (value[s] > best.floor) best.offer(value[s], t.perm[lo + s]);
       priced += count;
@@ -1484,11 +1680,15 @@ inline void search(const Boxes& t, const double* x, double f, double p, Best& be
     }
     const int l = t.kid[b], r = l + 1;
     const double bl = bound(l), br = bound(r);
-    if (bl >= br) { stack.push_back({br, r}); stack.push_back({bl, l}); }
-    else { stack.push_back({bl, l}); stack.push_back({br, r}); }
+    if (bl >= br) {
+      stack.push_back({br, r});
+      stack.push_back({bl, l});
+    } else {
+      stack.push_back({bl, l});
+      stack.push_back({br, r});
+    }
   }
 }
-
 
 // Solves from the forest `parent` and the potentials `pot`, both overwritten.
 // A full pass prices the arcs and feeds a pool of at most `cap` arcs per
@@ -1501,7 +1701,7 @@ inline void search(const Boxes& t, const double* x, double f, double p, Best& be
 // Returns the number of full passes, negative if max_passes was reached.
 // With `mend`, the forest given may carry negative flows: it is repaired first.
 struct Report {
-  double violation = 0;  // largest f_i + g_j - C_ij of the last full pass
+  double violation = 0;                     // largest f_i + g_j - C_ij of the last full pass
   int passes = 0, largest = 0, rounds = 0;  // full passes, nodes of the largest tree, rounds of the repair
   std::int64_t pivots = 0, cycles = 0, events = 0, steps = 0, work = 0, pushes = 0, pops = 0, scans = 0, builds = 0;
   std::int64_t pool = 0, cut = 0, sweeps = 0, priced = 0, scanned = 0, listed = 0;  // cut: arcs removed by the repair
@@ -1517,7 +1717,12 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
   // that rounding never end. The tolerance follows the potentials from there on.
   double tol = asked;
   Cost cost;
-  cost.n1 = n1; cost.n2 = n2; cost.dim = dim; cost.dense = dense; cost.x = x; cost.p = p;
+  cost.n1 = n1;
+  cost.n2 = n2;
+  cost.dim = dim;
+  cost.dense = dense;
+  cost.x = x;
+  cost.p = p;
   Boxes boxes;
   std::vector<int> rows(n1);
   for (int i = 0; i < n1; ++i) rows[i] = i;
@@ -1527,7 +1732,10 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
       for (int k = 0; k < dim; ++k) cost.y[k][j] = y[(std::size_t)j * dim + k];
     // The caller gives the points in the order of their boxes: the sources are priced in
     // their order, neighbours descending the same boxes, and the boxes of the targets are its own.
-    if (given) boxes = std::move(*given); else boxes.build(y, n2, dim);
+    if (given)
+      boxes = std::move(*given);
+    else
+      boxes.build(y, n2, dim);
   }
   ForestOf<Law> f;
   f.init(law, n1, n2, parent, pot);
@@ -1544,7 +1752,7 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
   std::int64_t priced = 0, scanned = 0, listed = 0, sweeps = 0, arcs_in_pool = 0;
   std::vector<Candidate> list, watch;
   const int tilting = 2;  // the boxes follow the slope of the potentials, as a plane then as a paraboloid
-  double reach = 0;  // largest coordinate
+  double reach = 0;       // largest coordinate
   if (!dense) {
     for (std::size_t t = 0; t < (std::size_t)n1 * dim; ++t) reach = std::max(reach, std::abs(x[t]));
     for (std::size_t t = 0; t < (std::size_t)n2 * dim; ++t) reach = std::max(reach, std::abs(y[t]));
@@ -1562,7 +1770,12 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
     std::vector<int> row, j;
     std::vector<std::size_t> first;
     std::vector<double> c;
-    void clear() { row.clear(); j.clear(); first.clear(); c.clear(); }
+    void clear() {
+      row.clear();
+      j.clear();
+      first.clear();
+      c.clear();
+    }
   };
   std::vector<Wide> wide(omp_get_max_threads());
   const int widening = 1;
@@ -1592,7 +1805,10 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
         const double* pc = pool.c.data() + (std::size_t)i * cap;
         for (int k = 0; k < pool.size[i]; ++k) {
           const double value = fi + gj[pj[k]] - pc[k];
-          if (value > bar) { mine.push_back({i, pj[k], pc[k]}); top = std::max(top, value); }
+          if (value > bar) {
+            mine.push_back({i, pj[k], pc[k]});
+            top = std::max(top, value);
+          }
         }
       }
       DEBLAIS_OMP(for schedule(dynamic, 1))
@@ -1604,7 +1820,10 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
           const std::size_t end = r + 1 < w.row.size() ? w.first[r + 1] : w.j.size();
           for (std::size_t k = w.first[r]; k < end; ++k) {
             const double value = fi + gj[w.j[k]] - w.c[k];
-            if (value > bar) { mine.push_back({i, w.j[k], w.c[k]}); top = std::max(top, value); }
+            if (value > bar) {
+              mine.push_back({i, w.j[k], w.c[k]});
+              top = std::max(top, value);
+            }
           }
         }
       }
@@ -1634,8 +1853,10 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
       if (watching) {
         const std::size_t had = watch.size();
         for (const Candidate& e : list) {
-          if (std::binary_search(watch.begin(), watch.begin() + had, e, before)) ++known;
-          else watch.push_back(e);
+          if (std::binary_search(watch.begin(), watch.begin() + had, e, before))
+            ++known;
+          else
+            watch.push_back(e);
         }
         std::sort(watch.begin() + had, watch.end(), before);
         std::inplace_merge(watch.begin(), watch.begin() + had, watch.end(), before);
@@ -1655,7 +1876,10 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
               // An arc of the forest is tight: what it shows is rounding, no pivot takes it away.
               if (value <= bar || f.linked(e.i, n1 + e.j)) continue;
               list[keep++] = e;
-              if (value > most) { most = value; best = e; }
+              if (value > most) {
+                most = value;
+                best = e;
+              }
             }
             listed += (std::int64_t)(end - start);
             if (best.i >= 0) f.pivot(best.i, n1 + best.j, best.c);
@@ -1762,7 +1986,10 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
           search(boxes, x + (std::size_t)i * dim, fi, p, best, stack, priced);
         }
         worst = std::max(worst, best.top);
-        if (best.top > tol) { sum += best.top; ++violated; }
+        if (best.top > tol) {
+          sum += best.top;
+          ++violated;
+        }
         // Feed the pool: a full row gives up its arc of least reduced cost.
         int* pj = pool.j.data() + (std::size_t)i * cap;
         double* pc = pool.c.data() + (std::size_t)i * cap;
@@ -1779,7 +2006,10 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
             slot = -1;
             for (int q = 0; q < size; ++q) {
               const double w = fi + g[pj[q]] - pc[q];
-              if (w < least) { least = w; slot = q; }
+              if (w < least) {
+                least = w;
+                slot = q;
+              }
             }
             if (slot < 0) continue;
           } else {
@@ -1796,7 +2026,9 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
           if (kept > wide_each) {
             order_w.resize(kept);
             for (int k = 0; k < kept; ++k) order_w[k] = {wide_v[k], wide_j[k]};
-            std::nth_element(order_w.begin(), order_w.begin() + wide_each, order_w.end(), [](const std::pair<double, int>& a, const std::pair<double, int>& b) { return a.first > b.first; });
+            std::nth_element(
+                order_w.begin(), order_w.begin() + wide_each, order_w.end(),
+                [](const std::pair<double, int>& a, const std::pair<double, int>& b) { return a.first > b.first; });
             kept = wide_each;
             for (int k = 0; k < kept; ++k) wide_j[k] = order_w[k].second;
           }
@@ -1827,12 +2059,16 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
     // removed too (the bound of the certificate is the worst of them times the whole mass),
     // in two more passes at most.
     const double rounding = tol / 64;
-    if (worst <= rounding || (worst <= tol && ++extra > 2)) { done = true; break; }
+    if (worst <= rounding || (worst <= tol && ++extra > 2)) {
+      done = true;
+      break;
+    }
     if (passes >= max_passes) break;
     // The bar follows the mean violation of the rows, not the worst one: a few far outliers
     // (small trees left at odd levels by the repair) would otherwise cost one pass per notch.
     const double lift = 1.0;
-    const double bar = worst <= tol ? rounding / 2 : std::max(tol / 2, theta * std::min(worst, lift * sum / std::max(1, violated)));
+    const double bar =
+        worst <= tol ? rounding / 2 : std::max(tol / 2, theta * std::min(worst, lift * sum / std::max(1, violated)));
     phase(bar);  // what the pool misses, the next pass finds
     t_pool += now() - t0;
   }
@@ -1845,22 +2081,39 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
     pot[u] = absolute[u];
     if (f.nd[u].parent < 0) largest = std::max(largest, f.nd[u].cnt);
   }
-  report.violation = worst; report.passes = passes; report.largest = largest; report.rounds = rounds;
-  report.pivots = f.pivots; report.cycles = f.cycles; report.events = f.events; report.steps = f.steps;
-  report.work = f.work; report.pushes = f.pushes; report.pops = f.pops; report.scans = f.scans;
-  report.builds = f.builds; report.pool = arcs; report.cut = removed; report.sweeps = sweeps;
-  report.priced = priced; report.scanned = scanned; report.listed = listed;
-  report.seconds_setup = t_setup; report.seconds_pass = t_full; report.seconds_pool = t_pool;
-  report.seconds_refresh = t_refresh; report.seconds_sweep = t_sweep;
+  report.violation = worst;
+  report.passes = passes;
+  report.largest = largest;
+  report.rounds = rounds;
+  report.pivots = f.pivots;
+  report.cycles = f.cycles;
+  report.events = f.events;
+  report.steps = f.steps;
+  report.work = f.work;
+  report.pushes = f.pushes;
+  report.pops = f.pops;
+  report.scans = f.scans;
+  report.builds = f.builds;
+  report.pool = arcs;
+  report.cut = removed;
+  report.sweeps = sweeps;
+  report.priced = priced;
+  report.scanned = scanned;
+  report.listed = listed;
+  report.seconds_setup = t_setup;
+  report.seconds_pass = t_full;
+  report.seconds_pool = t_pool;
+  report.seconds_refresh = t_refresh;
+  report.seconds_sweep = t_sweep;
   return done ? passes : -passes;
 }
 
 // The same, the points of two clouds being first put in the order of their
 // boxes: neighbours in space, hence in the trees, are then neighbours in memory.
 template <class Law>
-int solveLaw(const Law& law, int n1, int n2, const double* dense, const double* x, const double* y, int dim,
-             double p, int* parent, double* pot, int per_row, int cap, int block, double slack, double theta,
-             double fade, double tol, int max_passes, int mend, Report& report) {
+int solveLaw(const Law& law, int n1, int n2, const double* dense, const double* x, const double* y, int dim, double p,
+             int* parent, double* pot, int per_row, int cap, int block, double slack, double theta, double fade,
+             double tol, int max_passes, int mend, Report& report) {
   const double began = now();
   if (dense)
     return solveOrdered(law, n1, n2, dense, x, y, dim, p, parent, pot, per_row, cap, block, slack, theta, fade, tol,
@@ -1900,9 +2153,8 @@ int solveLaw(const Law& law, int n1, int n2, const double* dense, const double* 
     for (int d = 0; d < dim; ++d) slot[d] = point[d];
   }
   const double t_order = now() - began;
-  const int passes = solveOrdered(ordered, n1, n2, nullptr, x2.data(), y2.data(), dim, p, parent2.data(),
-                                  pot2.data(), per_row, cap, block, slack, theta, fade, tol, max_passes, mend,
-                                  report, &targets);
+  const int passes = solveOrdered(ordered, n1, n2, nullptr, x2.data(), y2.data(), dim, p, parent2.data(), pot2.data(),
+                                  per_row, cap, block, slack, theta, fade, tol, max_passes, mend, report, &targets);
   report.seconds_setup += t_order;
   DEBLAIS_OMP(parallel for schedule(static))
   for (int k = 0; k < n; ++k) {
@@ -1917,8 +2169,8 @@ int solveLaw(const Law& law, int n1, int n2, const double* dense, const double* 
 inline int solve(int n1, int n2, int kind, const double* m, const double* c, const double* dense, const double* x,
                  const double* y, int dim, double p, int* parent, double* pot, int per_row, int cap, int block,
                  double slack, double theta, double fade, double tol, int max_passes, int mend, Report& report) {
-  return solveLaw(PairLaw(n1, kind, m, c), n1, n2, dense, x, y, dim, p, parent, pot, per_row, cap, block, slack,
-                  theta, fade, tol, max_passes, mend, report);
+  return solveLaw(PairLaw(n1, kind, m, c), n1, n2, dense, x, y, dim, p, parent, pot, per_row, cap, block, slack, theta,
+                  fade, tol, max_passes, mend, report);
 }
 
 // Sums over the subtrees of a forest given by its parents (-1 at a root): s and t hold one
@@ -1932,17 +2184,27 @@ inline int treeSums(int n, const int* parent, double* s, double* t, int* root) {
   std::vector<int> fill(start.begin(), start.end() - 1);
   order.reserve(n);
   for (int u = 0; u < n; ++u) {
-    if (parent[u] >= 0) kids[fill[parent[u]]++] = u;
-    else { root[u] = u; order.push_back(u); }
+    if (parent[u] >= 0)
+      kids[fill[parent[u]]++] = u;
+    else {
+      root[u] = u;
+      order.push_back(u);
+    }
   }
   for (std::size_t q = 0; q < order.size(); ++q) {
     const int u = order[q];
-    for (int k = start[u]; k < start[u + 1]; ++k) { root[kids[k]] = root[u]; order.push_back(kids[k]); }
+    for (int k = start[u]; k < start[u + 1]; ++k) {
+      root[kids[k]] = root[u];
+      order.push_back(kids[k]);
+    }
   }
   if ((int)order.size() != n) return -1;
   for (int q = n - 1; q >= 0; --q) {
     const int u = order[q], p = parent[u];
-    if (p >= 0) { s[p] += s[u]; t[p] += t[u]; }
+    if (p >= 0) {
+      s[p] += s[u];
+      t[p] += t[u];
+    }
   }
   return 0;
 }
@@ -1951,10 +2213,16 @@ inline int treeSums(int n, const int* parent, double* s, double* t, int* root) {
 // that closes a cycle is left out.
 inline void forestOf(int n, int arcs, const int* u, const int* v, int* parent) {
   std::vector<int> start(n + 1, 0), to(2 * (std::size_t)arcs), queue;
-  for (int k = 0; k < arcs; ++k) { ++start[u[k] + 1]; ++start[v[k] + 1]; }
+  for (int k = 0; k < arcs; ++k) {
+    ++start[u[k] + 1];
+    ++start[v[k] + 1];
+  }
   for (int i = 0; i < n; ++i) start[i + 1] += start[i];
   std::vector<int> fill(start.begin(), start.end() - 1);
-  for (int k = 0; k < arcs; ++k) { to[fill[u[k]]++] = v[k]; to[fill[v[k]]++] = u[k]; }
+  for (int k = 0; k < arcs; ++k) {
+    to[fill[u[k]]++] = v[k];
+    to[fill[v[k]]++] = u[k];
+  }
   std::vector<char> seen(n, 0);
   for (int r = 0; r < n; ++r) {
     if (seen[r]) continue;
@@ -1964,7 +2232,11 @@ inline void forestOf(int n, int arcs, const int* u, const int* v, int* parent) {
     for (std::size_t q = 0; q < queue.size(); ++q) {
       const int w = queue[q];
       for (int k = start[w]; k < start[w + 1]; ++k)
-        if (!seen[to[k]]) { seen[to[k]] = 1; parent[to[k]] = w; queue.push_back(to[k]); }
+        if (!seen[to[k]]) {
+          seen[to[k]] = 1;
+          parent[to[k]] = w;
+          queue.push_back(to[k]);
+        }
     }
   }
 }
@@ -1996,7 +2268,6 @@ inline double violation(int n1, int n2, const double* dense, const double* x, co
   return worst;
 }
 
-
 // The same number for two clouds, without reading all the arcs. Written apart from the
 // pricing of the solver, and sharing nothing with it, so that a fault of one is not in the other.
 //
@@ -2015,16 +2286,19 @@ namespace verify {
 struct Tree {
   int dim = 0;
   double p = 2;
-  std::vector<int> index;                // targets, box after box
-  std::vector<double> point, g;          // their coordinates and potentials, in that order
-  std::vector<double> lo, hi, top;       // of each box
+  std::vector<int> index;           // targets, box after box
+  std::vector<double> point, g;     // their coordinates and potentials, in that order
+  std::vector<double> lo, hi, top;  // of each box
   std::vector<int> left, right, begin, end;
-  double tilt[3] = {0, 0, 0};            // the step d
+  double tilt[3] = {0, 0, 0};  // the step d
 
   int build(int a, int b) {
     const int id = (int)top.size();
     top.push_back(-INF);
-    left.push_back(-1); right.push_back(-1); begin.push_back(a); end.push_back(b);
+    left.push_back(-1);
+    right.push_back(-1);
+    begin.push_back(a);
+    end.push_back(b);
     lo.resize(lo.size() + dim, INF);
     hi.resize(hi.size() + dim, -INF);
     for (int t = a; t < b; ++t) {
@@ -2062,7 +2336,8 @@ struct Tree {
     std::copy(point2.begin(), point2.end(), point.begin() + (std::size_t)a * dim);
     const int l = build(a, a + half);
     const int r = build(a + half, b);
-    left[id] = l; right[id] = r;
+    left[id] = l;
+    right[id] = r;
     return id;
   }
 
@@ -2110,9 +2385,15 @@ struct Tree {
 // to x_i. `arg`, if given, receives the j of the least value. For p = 2 the boxes are tilted (the
 // bound of a box follows the slope of G); for another power they are not, the tilt belongs to
 // the squared distance.
-inline void transform(int n, const double* x, int count, const double* Y, const double* G, int dim, double p, double* out,
-                      int* arg = nullptr) {
-  if (count == 0) { for (int i = 0; i < n; ++i) { out[i] = INF; if (arg) arg[i] = -1; } return; }
+inline void transform(int n, const double* x, int count, const double* Y, const double* G, int dim, double p,
+                      double* out, int* arg = nullptr) {
+  if (count == 0) {
+    for (int i = 0; i < n; ++i) {
+      out[i] = INF;
+      if (arg) arg[i] = -1;
+    }
+    return;
+  }
   Boxes boxes;
   boxes.build(Y, count, dim);
   double largest = 0, reach = 0;
@@ -2139,7 +2420,8 @@ inline void transform(int n, const double* x, int count, const double* Y, const 
 inline double violationTree(int n1, int n2, const double* x, const double* y, int dim, double p, const double* pot,
                             double* priced = nullptr) {
   verify::Tree tree;
-  tree.dim = dim; tree.p = p;
+  tree.dim = dim;
+  tree.p = p;
   tree.index.resize(n2);
   tree.g.assign(pot + n1, pot + n1 + n2);
   tree.point.assign(y, y + (std::size_t)n2 * dim);
@@ -2154,7 +2436,10 @@ inline double violationTree(int n1, int n2, const double* x, const double* y, in
       for (std::size_t t = 0; t < (std::size_t)n1 * dim; ++t) reach = std::max(reach, std::abs(x[t]));
       for (std::size_t t = 0; t < (std::size_t)n2 * dim; ++t) reach = std::max(reach, std::abs(y[t]));
       lifted = d2 + 1e-13 * (2 * largest + d2 + 8 * dim * std::sqrt(d2) * reach + 4 * dim * reach * reach);
-      if (!(lifted < INF)) { lifted = 0; for (int k = 0; k < 3; ++k) tree.tilt[k] = 0; }
+      if (!(lifted < INF)) {
+        lifted = 0;
+        for (int k = 0; k < 3; ++k) tree.tilt[k] = 0;
+      }
     }
   }
   if (n2 > 0) tree.build(0, n2);
@@ -2182,7 +2467,8 @@ inline double violationTree(int n1, int n2, const double* x, const double* y, in
       if (!(mine == mine) || !(f == f)) bad = true;  // a number that is not one: nothing can be said
       tree.visit(0, mine, xi, f, xb.data(), fb, best, count);
       double old = shared.load(std::memory_order_relaxed);
-      while (best > old && !shared.compare_exchange_weak(old, best, std::memory_order_relaxed)) {}
+      while (best > old && !shared.compare_exchange_weak(old, best, std::memory_order_relaxed)) {
+      }
     }
   }
   if (priced) *priced = (double)count;

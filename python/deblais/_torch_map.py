@@ -33,7 +33,7 @@ def _recover(result, source, target, mass, upstream, suspect):
         order = np.argsort(groups, kind="stable")
         start = 0
         for k, count in enumerate(counts):
-            group = order[start:start + count]
+            group = order[start : start + count]
             for d in np.flatnonzero(bad[k]):
                 if not np.isfinite(carried[group, d]).all():
                     continue
@@ -71,8 +71,11 @@ def project_labels(labels, source, target, mass, row, weights, original=None):
             selected = suspect[source]
             local = torch.searchsorted(rows, source[selected])
             targets = target[selected]
-            values = (_numpy(flat[targets]) if original is None or original.is_floating_point()
-                      else _numpy(original)[_numpy(targets)])
+            values = (
+                _numpy(flat[targets])
+                if original is None or original.is_floating_point()
+                else _numpy(original)[_numpy(targets)]
+            )
             raw = _numpy_barycenter(_numpy(local), np.arange(len(values)), _numpy(mass[selected]), values, len(rows))
             out.index_copy_(0, rows, torch.as_tensor(raw, device=labels.device))
     if labels.requires_grad:

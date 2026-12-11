@@ -34,11 +34,11 @@ def test_matrix_against_lp(restricted):
 
 def test_sparse_zero_duplicates_and_infeasible():
     # The only feasible solution uses two explicit zero costs and a duplicate.
-    c = sparse.coo_array(([0., 0., -3., 1.], ([0, 1, 2, 2], [1, 2, 0, 0])), shape=(3, 3))
+    c = sparse.coo_array(([0.0, 0.0, -3.0, 1.0], ([0, 1, 2, 2], [1, 2, 0, 0])), shape=(3, 3))
     plan = deblais.solve_matrix(c)
     assert plan.cost == pytest.approx(-2 / 3)
     np.testing.assert_array_equal(plan.assignment(), [1, 2, 0])
-    np.testing.assert_allclose(plan.map(np.array([1., 2., 3.])), [2., 3., 1.])
+    np.testing.assert_allclose(plan.map(np.array([1.0, 2.0, 3.0])), [2.0, 3.0, 1.0])
     with pytest.raises(ValueError, match="target values"):
         plan.map()
     for a, b in [([1, 1, 2], [1, 2, 1]), ([1, 1, 1], [1, 1 + 1e-10, 1 - 1e-10])]:
@@ -54,24 +54,23 @@ def test_sparse_zero_duplicates_and_infeasible():
 @pytest.mark.parametrize("kind", [sparse.dia_array, sparse.dia_matrix])
 def test_diagonal_storage_preserves_free_routes(kind):
     # The only minimum uses the two explicit zeros on the central diagonal.
-    diagonal = sparse.diags([[1.], [0., 0.], [1.]], [-1, 0, 1], format="dia")
+    diagonal = sparse.diags([[1.0], [0.0, 0.0], [1.0]], [-1, 0, 1], format="dia")
     plan = deblais.solve_matrix(kind(diagonal), [1, 1], [1, 1])
-    assert plan.status == "optimal" and plan.cost == 0.
+    assert plan.status == "optimal" and plan.cost == 0.0
     np.testing.assert_array_equal(plan.assignment(), [0, 1])
 
     # The two offset bands have four in-shape prices. Padding, including
     # nonfinite sentinels, describes no route and must never enter the solve.
-    data = [[np.nan, np.nan, 0., 3., np.nan],
-            [0., 4., np.nan, np.nan, np.nan]]
+    data = [[np.nan, np.nan, 0.0, 3.0, np.nan], [0.0, 4.0, np.nan, np.nan, np.nan]]
     rect = kind((data, [2, -1]), shape=(3, 4))
     q = deblais.solve_matrix(rect, [1, 2, 1], [1, 1, 1, 1])
-    assert q.status == "optimal" and q.cost == 7.
+    assert q.status == "optimal" and q.cost == 7.0
     np.testing.assert_array_equal(q.dense(), [[0, 0, 1, 0], [1, 0, 0, 1], [0, 1, 0, 0]])
 
     # SciPy permits a band whose data stops before the end of the diagonal.
     # (0,0) is present and free; (2,2) has no stored price.
-    short = kind(([[0., 2.]], [0]), shape=(3, 3))
-    assert deblais.solve_matrix(short, [1, 1, 0], [1, 1, 0]).cost == 2.
+    short = kind(([[0.0, 2.0]], [0]), shape=(3, 3))
+    assert deblais.solve_matrix(short, [1, 1, 0], [1, 1, 0]).cost == 2.0
     with pytest.raises(ValueError, match="infeasible"):
         deblais.solve_matrix(short, [1, 1, 1], [1, 1, 1])
 
@@ -109,7 +108,7 @@ def test_many_sources_one_target():
 
 def test_dense_tensor_gradient():
     torch = pytest.importorskip("torch")
-    c = torch.tensor([[2., -3.], [-1., 2.]], requires_grad=True)
+    c = torch.tensor([[2.0, -3.0], [-1.0, 2.0]], requires_grad=True)
     a = torch.ones(2, requires_grad=True)
     plan = deblais.solve_matrix(c, a, torch.ones(2))
     plan.cost.backward()
@@ -121,25 +120,25 @@ def test_offset_matrix_selects_exact_cost_gradient():
     torch = pytest.importorskip("torch")
     k = float(2**52)
     c = torch.tensor([[k, k + 1], [-k, -k]], dtype=torch.float64, requires_grad=True)
-    plan = deblais.solve_matrix(c, a=[2., 4.], b=[3., 3.])
+    plan = deblais.solve_matrix(c, a=[2.0, 4.0], b=[3.0, 3.0])
     plan.cost.backward()
-    expected = torch.tensor([[2., 0.], [1., 3.]], dtype=c.dtype)
-    assert plan.status == "optimal" and plan.cost.item() == -2*k
+    expected = torch.tensor([[2.0, 0.0], [1.0, 3.0]], dtype=c.dtype)
+    assert plan.status == "optimal" and plan.cost.item() == -2 * k
     torch.testing.assert_close(c.grad, expected, rtol=0, atol=0)
 
 
 def test_offset_assignment_between_disconnected_shipments():
     k = float(2**50)
     # The two positive basic arcs are in different support components.
-    c = np.array([[4*k + 7, 2*k - 2], [k - 1, -k + 6]])
-    plan = deblais.solve_matrix(c, a=[1., 1.], b=[1., 1.])
-    assert plan.status == "optimal" and plan.cost == 3*k - 3
+    c = np.array([[4 * k + 7, 2 * k - 2], [k - 1, -k + 6]])
+    plan = deblais.solve_matrix(c, a=[1.0, 1.0], b=[1.0, 1.0])
+    assert plan.status == "optimal" and plan.cost == 3 * k - 3
     np.testing.assert_array_equal(plan.assignment(), [1, 0])
 
 
 def test_signed_tensor_cost_keeps_native_objective():
     torch = pytest.importorskip("torch")
-    c = torch.tensor([[300.], [-300.]], dtype=torch.float16, requires_grad=True)
+    c = torch.tensor([[300.0], [-300.0]], dtype=torch.float16, requires_grad=True)
     plan = deblais.solve_matrix(c, a=[300, 300], b=[600])
     assert plan.cost.item() == 0
     plan.cost.backward()
@@ -153,17 +152,17 @@ def test_map_extreme_masses_and_empty_sources(backend):
         torch = pytest.importorskip("torch")
         costs = torch.as_tensor(costs)
     # The smaller normalized weight is 1e-600, but its contribution is representable.
-    plan = deblais.solve_matrix(costs, [1e300, 0.], [1e-300, 1e300])
-    values = np.array([[1e300, 0.], [0., 1e300]])
+    plan = deblais.solve_matrix(costs, [1e300, 0.0], [1e-300, 1e300])
+    values = np.array([[1e300, 0.0], [0.0, 1e300]])
     result = np.asarray(plan.map(values))
     np.testing.assert_allclose(result[0], [1e-300, 1e300], atol=0, rtol=2e-15)
     assert np.isnan(result[1]).all()
     with pytest.raises(ValueError, match="one value per target"):
-        plan.map([1.])
+        plan.map([1.0])
 
     costs = np.zeros((1, 3)) if backend == "numpy" else torch.zeros(1, 3, dtype=torch.float64)
-    equal = deblais.solve_matrix(costs, [3.], [1., 1., 1.])
-    assert float(equal.map([-1e300, 1., 1e300])[0]) == 1 / 3
+    equal = deblais.solve_matrix(costs, [3.0], [1.0, 1.0, 1.0])
+    assert float(equal.map([-1e300, 1.0, 1e300])[0]) == 1 / 3
 
 
 @pytest.mark.parametrize("exponent", [52, 200, 600])
@@ -173,13 +172,13 @@ def test_small_positive_marginals_on_restricted_routes(exponent):
     def free_routes(rows, cols, shape):
         return sparse.coo_array((np.zeros(len(rows)), (rows, cols)), shape=shape)
 
-    a = [1., small]
+    a = [1.0, small]
     with pytest.raises(ValueError, match="infeasible"):
         deblais.solve_matrix(free_routes([0, 0], [0, 1], (2, 2)), a, a)
     # Target 2 can receive only half of its mass, although every vertex has a route.
     connected = free_routes([0, 0, 1, 1, 2, 2], [0, 1, 0, 1, 1, 2], (3, 3))
     with pytest.raises(ValueError, match="infeasible"):
-        deblais.solve_matrix(connected, [1., 2 * small, small], [small, 1., 2 * small])
+        deblais.solve_matrix(connected, [1.0, 2 * small, small], [small, 1.0, 2 * small])
     feasible = free_routes([0, 0, 1], [0, 1, 0], (2, 2))
     p = deblais.solve_matrix(feasible, a, a)
     assert p.status == "optimal"
@@ -187,22 +186,22 @@ def test_small_positive_marginals_on_restricted_routes(exponent):
 
 
 def test_small_deficit_on_disconnected_components():
-    larger = np.nextafter(1., 2.)
+    larger = np.nextafter(1.0, 2.0)
     with pytest.raises(ValueError, match="infeasible"):
-        deblais.solve_matrix(sparse.eye(2), [1., larger], [larger, 1.])
+        deblais.solve_matrix(sparse.eye(2), [1.0, larger], [larger, 1.0])
 
 
 def test_dual_gauge_on_low_price_arc():
-    p = deblais.solve_matrix([[1e-5, 1.], [.7, .5]], [1.25, .75], [1., 1.])
+    p = deblais.solve_matrix([[1e-5, 1.0], [0.7, 0.5]], [1.25, 0.75], [1.0, 1.0])
     assert p.status == "optimal"
-    assert p.cost == pytest.approx(.62501)
-    np.testing.assert_array_equal(p.dense(), [[1., .25], [0., .75]])
+    assert p.cost == pytest.approx(0.62501)
+    np.testing.assert_array_equal(p.dense(), [[1.0, 0.25], [0.0, 0.75]])
 
 
 @pytest.mark.parametrize("exponent", [-600, 600])
 def test_normalized_marginals_outside_double_ratio(exponent):
-    a = np.ldexp([1., 2.], exponent)
-    b = np.ldexp([1., 2.], -exponent)
+    a = np.ldexp([1.0, 2.0], exponent)
+    b = np.ldexp([1.0, 2.0], -exponent)
     p = deblais.solve_matrix(np.zeros((2, 2)), a, b, mass_tolerance=1)
     assert p.status == "optimal"
     np.testing.assert_array_equal(p.dense().sum(axis=0), a)
@@ -212,10 +211,10 @@ def test_normalized_marginals_outside_double_ratio(exponent):
 @pytest.mark.parametrize("exponent", [-600, 600])
 def test_mass_gradient_outside_double_ratio(exponent):
     torch = pytest.importorskip("torch")
-    a = torch.from_numpy(np.ldexp([1., 2.], exponent))
-    b = torch.from_numpy(np.ldexp([1., 2.], -exponent)).requires_grad_()
-    price = np.ldexp(1., -exponent)
-    plan = deblais.solve_matrix([[0., price], [0., price]], a, b, mass_tolerance=1)
+    a = torch.from_numpy(np.ldexp([1.0, 2.0], exponent))
+    b = torch.from_numpy(np.ldexp([1.0, 2.0], -exponent)).requires_grad_()
+    price = np.ldexp(1.0, -exponent)
+    plan = deblais.solve_matrix([[0.0, price], [0.0, price]], a, b, mass_tolerance=1)
     plan.cost.backward()
     assert plan.cost.item() == pytest.approx(2)
     np.testing.assert_allclose(b.grad.numpy(), np.ldexp([-2 / 3, 1 / 3], exponent), rtol=2e-15, atol=0)
@@ -233,11 +232,11 @@ def test_invalid_matrix_dimensions_before_copy_or_csr(monkeypatch):
         pytest.fail("matrix storage converted before rejecting its shape")
 
     for shape in ((1 << 29, 1), (1, 1 << 29), (1 << 30, 2), (0, 1), (1, 0)):
-        matrices = [np.broadcast_to(np.float32(0.), shape), sparse.coo_array(shape)]
+        matrices = [np.broadcast_to(np.float32(0.0), shape), sparse.coo_array(shape)]
         if min(shape):
-            matrices.append(sparse.dia_matrix(([[0.]], [0]), shape=shape))
+            matrices.append(sparse.dia_matrix(([[0.0]], [0]), shape=shape))
             if shape[1] == 1:
-                matrices.append(sparse.csc_matrix(([0.], [0], [0, 1]), shape=shape))
+                matrices.append(sparse.csc_matrix(([0.0], [0], [0, 1]), shape=shape))
         for cost in matrices:
             with monkeypatch.context() as patch:
                 patch.setattr("deblais._api._numpy", unexpected)
@@ -271,20 +270,22 @@ def test_mismatched_marginals_before_materializing_any_input(monkeypatch):
 
     # A legitimate axis below the native limit; all fixtures use O(1) storage.
     n = (1 << 29) - 1
-    mass = np.broadcast_to(np.float32(1.), (n,))
+    mass = np.broadcast_to(np.float32(1.0), (n,))
     short = np.ones(1)
     wrong = np.ones(2)
     monkeypatch.setattr("deblais._api._numpy", unexpected)
     monkeypatch.setattr("deblais._api._dia_cost_csr", unexpected)
     monkeypatch.setattr(sparse.coo_array, "tocsr", unexpected)
-    for count, other, a, b in ((n, 1, short, short), (n, 1, mass, wrong),
-                               (1, n, wrong, mass), (1, n, short, short)):
+    for count, other, a, b in ((n, 1, short, short), (n, 1, mass, wrong), (1, n, wrong, mass), (1, n, short, short)):
         shape = (count, other)
-        for cost in (np.broadcast_to(np.float32(0.), shape), sparse.coo_array(shape),
-                     sparse.dia_matrix(([[0.]], [0]), shape=shape)):
+        for cost in (
+            np.broadcast_to(np.float32(0.0), shape),
+            sparse.coo_array(shape),
+            sparse.dia_matrix(([[0.0]], [0]), shape=shape),
+        ):
             with pytest.raises(ValueError, match="one mass per point"):
                 deblais.solve_matrix(cost, a, b)
-        x, y = (np.broadcast_to(np.float32(0.), (size, 1)) for size in shape)
+        x, y = (np.broadcast_to(np.float32(0.0), (size, 1)) for size in shape)
         for method in (deblais.solve, deblais.solve_jit, deblais.tune):
             with pytest.raises(ValueError, match="one mass per point"):
                 method(x, y, a, b)

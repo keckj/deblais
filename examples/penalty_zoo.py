@@ -53,11 +53,25 @@ def zoo():
             ("total variation", None, lambda q: (q < 1).astype(float), "#666666"),
             ("Pearson", a * (s - 1) ** 2 / 2, lambda q: np.maximum(1 - q, 0), "#257de0"),
             ("power 3", cube, lambda q: np.maximum(1 - q / 3, 0) ** 3, "#f47230"),
-            ("Fermi-Dirac", a * (s * sp.log(s) + (2 - s) * sp.log(2 - s)) / 2, lambda q: 2 / (1 + np.exp(2 * q)), "#00b894"),
+            (
+                "Fermi-Dirac",
+                a * (s * sp.log(s) + (2 - s) * sp.log(2 - s)) / 2,
+                lambda q: 2 / (1 + np.exp(2 * q)),
+                "#00b894",
+            ),
             ("Kullback-Leibler", a * (s * sp.log(s) - s + 1), lambda q: np.exp(-q), "#f2a600"),
-            ("Jensen-Shannon", 2 * a * (s * sp.log(s) - (1 + s) * sp.log((1 + s) / 2)),
-             lambda q: np.where(q > -2 * np.log(2), 1 / (2 * np.exp(q / 2) - 1), np.nan), "#ee7fac"),
-            ("Hellinger", 2 * a * (sp.sqrt(s) - 1) ** 2, lambda q: np.where(q > -2, 1 / (1 + q / 2) ** 2, np.nan), "#008a17"),
+            (
+                "Jensen-Shannon",
+                2 * a * (s * sp.log(s) - (1 + s) * sp.log((1 + s) / 2)),
+                lambda q: np.where(q > -2 * np.log(2), 1 / (2 * np.exp(q / 2) - 1), np.nan),
+                "#ee7fac",
+            ),
+            (
+                "Hellinger",
+                2 * a * (sp.sqrt(s) - 1) ** 2,
+                lambda q: np.where(q > -2, 1 / (1 + q / 2) ** 2, np.nan),
+                "#008a17",
+            ),
             ("Burg", a * (s - sp.log(s) - 1), lambda q: np.where(q > -1, 1 / (1 + q), np.nan), "#6a4ce2"),
         ]
 
@@ -82,17 +96,24 @@ def kept(x, y, penalty, divergence, law, threads):
     if divergence is None:
         plan = deblais.solve(x, y, a, b, unbalanced=penalty, unbalanced_type="TV", potentials=True, threads=threads)
     else:
-        plan = deblais.solve(x, y, a, b, unbalanced=penalty, penalty=divergence, penalty_law=law, potentials=True,
-                             threads=threads)
-    fraction = np.concatenate([np.bincount(plan.source, plan.mass, minlength=len(x)) / a,
-                               np.bincount(plan.target, plan.mass, minlength=len(y)) / b])
+        plan = deblais.solve(
+            x, y, a, b, unbalanced=penalty, penalty=divergence, penalty_law=law, potentials=True, threads=threads
+        )
+    fraction = np.concatenate(
+        [
+            np.bincount(plan.source, plan.mass, minlength=len(x)) / a,
+            np.bincount(plan.target, plan.mass, minlength=len(y)) / b,
+        ]
+    )
     return fraction, np.concatenate([plan.f, plan.g]) / penalty, plan
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--points", type=int, default=40000, help="points of each shape")
-    parser.add_argument("--penalty", type=float, default=0.03, help="weight of the divergences, in the unit of the squared distances")
+    parser.add_argument(
+        "--penalty", type=float, default=0.03, help="weight of the divergences, in the unit of the squared distances"
+    )
     parser.add_argument("--no-law", action="store_true", help="solve every divergence through quadratic problems")
     parser.add_argument("--threads", type=int, default=0)
     parser.add_argument("--out", default="penalty-zoo.png")
@@ -106,10 +127,19 @@ def main():
         fraction, price, plan = kept(x, y, args.penalty, divergence, False if args.no_law else None, args.threads)
         seconds = time.perf_counter() - began
         found[name] = fraction, price
-        how = ("built in" if divergence is None else "its law, one simplex" if plan.stats.get("penalty_law") else
-               f"{plan.stats['local_problems']} quadratic problems")
-        print(f"{name:17s} {plan.status}, {seconds:5.1f} s ({how}), ships {plan.transported_mass:.3f}, "
-              f"points left with nothing: {np.mean(fraction == 0):.0%}, most kept: x{fraction.max():.2f}")
+        how = (
+            "built in"
+            if divergence is None
+            else (
+                "its law, one simplex"
+                if plan.stats.get("penalty_law")
+                else f"{plan.stats['local_problems']} quadratic problems"
+            )
+        )
+        print(
+            f"{name:17s} {plan.status}, {seconds:5.1f} s ({how}), ships {plan.transported_mass:.3f}, "
+            f"points left with nothing: {np.mean(fraction == 0):.0%}, most kept: x{fraction.max():.2f}"
+        )
 
     import matplotlib
 
@@ -120,8 +150,17 @@ def main():
     blues = LinearSegmentedColormap.from_list("kept", ["#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"])
     norm = LogNorm(1e-3, 1)
     fig = plt.figure(figsize=(16, 6.6))
-    grid = fig.add_gridspec(2, 6, width_ratios=[1.55, 0.5, 1, 1, 1, 1], wspace=0.04, hspace=0.04,
-                            left=0.05, right=0.99, top=0.94, bottom=0.14)
+    grid = fig.add_gridspec(
+        2,
+        6,
+        width_ratios=[1.55, 0.5, 1, 1, 1, 1],
+        wspace=0.04,
+        hspace=0.04,
+        left=0.05,
+        right=0.99,
+        top=0.94,
+        bottom=0.14,
+    )
 
     # The laws, and on each the points of the two shapes: the kept fraction against the price.
     ax = fig.add_subplot(grid[:, 0])
@@ -129,9 +168,16 @@ def main():
     rng = np.random.default_rng(1)
     some = rng.permutation(len(both))[:1500]
     # Each name by its curve, where no other curve passes.
-    labels = {"total variation": (1.05, 0.78, "left"), "Pearson": (0.88, 1.6e-2, "right"), "power 3": (2.55, 1.6e-3, "right"),
-              "Fermi-Dirac": (3.75, 1.6e-3, "left"), "Kullback-Leibler": (6.6, 1.4e-3, "left"),
-              "Jensen-Shannon": (6.6, 1.9e-2, "left"), "Hellinger": (6.6, 5.4e-2, "left"), "Burg": (6.6, 0.13, "left")}
+    labels = {
+        "total variation": (1.05, 0.78, "left"),
+        "Pearson": (0.88, 1.6e-2, "right"),
+        "power 3": (2.55, 1.6e-3, "right"),
+        "Fermi-Dirac": (3.75, 1.6e-3, "left"),
+        "Kullback-Leibler": (6.6, 1.4e-3, "left"),
+        "Jensen-Shannon": (6.6, 1.9e-2, "left"),
+        "Hellinger": (6.6, 5.4e-2, "left"),
+        "Burg": (6.6, 0.13, "left"),
+    }
     for name, divergence, law, color in zoo():
         fraction, price = found[name]
         with np.errstate(all="ignore"):
@@ -140,8 +186,17 @@ def main():
         if divergence is not None:
             ax.scatter(price[seen], fraction[seen], s=9, color=color, edgecolors="white", linewidths=0.4, zorder=4)
         at, height, side = labels[name]
-        ax.annotate(name, (at, height), ha=side, va="center", fontsize=9.5, color="0.15", xytext=(4 if side == "left" else -4, 0),
-                    textcoords="offset points", annotation_clip=False)
+        ax.annotate(
+            name,
+            (at, height),
+            ha=side,
+            va="center",
+            fontsize=9.5,
+            color="0.15",
+            xytext=(4 if side == "left" else -4, 0),
+            textcoords="offset points",
+            annotation_clip=False,
+        )
     ax.set_yscale("log")
     ax.set_xlim(-1, 6.6)
     ax.set_ylim(1e-3, 3)
@@ -159,12 +214,25 @@ def main():
         fraction = found[name][0]
         none = fraction == 0
         bx.scatter(*both[none].T, s=0.5, color="#e2e2e2", linewidths=0, rasterized=True)
-        image = bx.scatter(*both[~none].T, c=np.clip(fraction[~none], 1e-3, 1), s=0.5, cmap=blues, norm=norm, linewidths=0,
-                           rasterized=True)
+        image = bx.scatter(
+            *both[~none].T,
+            c=np.clip(fraction[~none], 1e-3, 1),
+            s=0.5,
+            cmap=blues,
+            norm=norm,
+            linewidths=0,
+            rasterized=True,
+        )
         bx.plot([0.105], [0.875], "s", color=color, markersize=7)
         bx.text(0.135, 0.875, name, fontsize=11, va="center", color="0.1")
-        bx.text(0.1, 0.105, f"nothing left on {np.mean(none):.0%} of the points" if none.any() else "every point keeps some mass",
-                fontsize=8.5, color="0.35", va="center")
+        bx.text(
+            0.1,
+            0.105,
+            f"nothing left on {np.mean(none):.0%} of the points" if none.any() else "every point keeps some mass",
+            fontsize=8.5,
+            color="0.35",
+            va="center",
+        )
         bx.set_aspect("equal")
         bx.set_xlim(0.07, 0.95)
         bx.set_ylim(0.06, 0.94)
@@ -172,7 +240,9 @@ def main():
         bx.set_yticks([])
         for side in bx.spines.values():
             side.set_color("0.8")
-    bar = fig.colorbar(image, cax=fig.add_axes([0.58, 0.085, 0.3, 0.018]), orientation="horizontal", ticks=[1e-3, 1e-2, 1e-1, 1])
+    bar = fig.colorbar(
+        image, cax=fig.add_axes([0.58, 0.085, 0.3, 0.018]), orientation="horizontal", ticks=[1e-3, 1e-2, 1e-1, 1]
+    )
     bar.ax.set_xticklabels(["1/1000 or less", "1/100", "1/10", "all or more"])
     bar.ax.minorticks_off()
     bar.set_label("fraction of its mass that a point keeps (grey: nothing at all)")

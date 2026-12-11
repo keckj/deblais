@@ -74,8 +74,8 @@ void implicitProbabilities() {
     for (bool implicit_target : {false, true}) {
       const double total = implicit_source ? 1 : 3;
       p.mass.assign(15, total / 16);
-      const auto c = deblais::certify<1>({x, 3, implicit_source ? nullptr : ones},
-                                         {y, 5, implicit_target ? nullptr : ones}, p);
+      const auto c =
+          deblais::certify<1>({x, 3, implicit_source ? nullptr : ones}, {y, 5, implicit_target ? nullptr : ones}, p);
       // Rows contain 5/16 and columns 3/16 of the requested total.
       check(c.primal == total * 15 / 16 && c.dual == total, "normalized uniform objectives");
       check(c.marginal_error == 1. / 48 && c.local_marginal_error == 1. / 16, "normalized uniform marginals");
@@ -262,14 +262,16 @@ void normalizedMarginalRange() {
             "normalized column residual outside working exponent range");
       check(!c.optimal(0) && !c.optimal(), "costly marginal error passed certification");
       // The exact repair is (2^52+1)/(2^53+1). Permit rounding upwards.
-      check(full ? c.marginal_cost_bound >= 0.5 && c.marginal_cost_bound <= std::nextafter(0.5, 1.) :
-                   std::isnan(c.marginal_cost_bound), "normalized marginal repair in objective units");
+      check(full ? c.marginal_cost_bound >= 0.5 && c.marginal_cost_bound <= std::nextafter(0.5, 1.)
+                 : std::isnan(c.marginal_cost_bound),
+            "normalized marginal repair in objective units");
     }
     const double powered_points[] = {0, std::ldexp(1., -2 * exponent / 3)};
     p.p = 1.5;
     const auto powered = deblais::certify<1>({powered_points, 2, a}, {powered_points, 2, b}, p);
     check(powered.marginal_cost_bound >= 0.5 && powered.marginal_cost_bound <= std::nextafter(0.5, 1.) &&
-          !powered.optimal(), "powered repair under extreme normalization");
+              !powered.optimal(),
+          "powered repair under extreme normalization");
     p.p = 2;
     const double inactive[] = {0, b[1]};
     p.mass[1] = 0;
@@ -459,8 +461,9 @@ void signedRadicalObjectives() {
   }
   q.potential_target = {0};
   const auto unresolved = deblais::certify<2>({many.data(), 11}, {zero, 1}, q, false);
-  check(!unresolved.optimal() && (std::isnan(unresolved.primal) ||
-        unresolved.primal == std::numeric_limits<double>::infinity()), "unproved signed result at precision limit");
+  check(!unresolved.optimal() &&
+            (std::isnan(unresolved.primal) || unresolved.primal == std::numeric_limits<double>::infinity()),
+        "unproved signed result at precision limit");
 }
 
 void ordinaryPowerObjectives() {

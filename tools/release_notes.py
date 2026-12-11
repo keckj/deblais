@@ -22,8 +22,10 @@ HEADING = re.compile(r"^## (\d+\.\d+\.\d+)\b.*$", re.M)
 def sections(text: str) -> list[tuple[str, str]]:
     """(version, body) for each ``## X.Y.Z`` section, newest first."""
     marks = list(HEADING.finditer(text))
-    return [(m[1], text[m.end():marks[k + 1].start() if k + 1 < len(marks) else len(text)].strip())
-            for k, m in enumerate(marks)]
+    return [
+        (m[1], text[m.end() : marks[k + 1].start() if k + 1 < len(marks) else len(text)].strip())
+        for k, m in enumerate(marks)
+    ]
 
 
 BLOCK = re.compile(r"^\s*([-*+] |\d+\. |#|\||```|>)")
@@ -38,8 +40,14 @@ def unwrap(text: str) -> str:
             fence = not fence
             out.append(line)
             continue
-        joinable = (not fence and out and line.strip() and not BLOCK.match(line)
-                    and out[-1].strip() and not out[-1].lstrip().startswith(("#", "|", "```")))
+        joinable = (
+            not fence
+            and out
+            and line.strip()
+            and not BLOCK.match(line)
+            and out[-1].strip()
+            and not out[-1].lstrip().startswith(("#", "|", "```"))
+        )
         if joinable:
             out[-1] = out[-1].rstrip() + " " + line.strip()
         else:

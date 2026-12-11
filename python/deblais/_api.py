@@ -47,7 +47,8 @@ def _object_scalar(value):
         if value.is_complex() or value.numel() != 1:
             raise ValueError("deblais: expected real numeric values")
     elif isinstance(value, complex) or not (
-            isinstance(value, (str, bytes)) or hasattr(value, "__float__") or hasattr(value, "__index__")):
+        isinstance(value, (str, bytes)) or hasattr(value, "__float__") or hasattr(value, "__index__")
+    ):
         raise ValueError("deblais: expected real numeric values")
     return value
 
@@ -143,8 +144,10 @@ def _input_views(x, y, a, b, *, jit=False, settings=None):
         if not 1 <= dim <= np.iinfo(np.intc).max:
             raise ValueError("deblais: the JIT point dimension must fit in a positive C++ int")
     elif not 1 <= dim <= _core.max_dim:
-        raise ValueError(f"deblais: solve supports dimensions 1 to {_core.max_dim}, got {dim}. "
-                         "Use solve_jit for larger dimensions.")
+        raise ValueError(
+            f"deblais: solve supports dimensions 1 to {_core.max_dim}, got {dim}. "
+            "Use solve_jit for larger dimensions."
+        )
     if settings is not None:
         settings.check_dimension(dim)
     return shapes, inputs, _mass_views(a, b, shapes[0][0], shapes[1][0])
@@ -254,7 +257,7 @@ def _numpy_barycenter(source, target, mass, values, n):
         suspect = _cancelling_sums(out, magnitudes, np.bincount(source, minlength=n), precision.eps)
         suspect |= (~np.isfinite(result) | ~np.isfinite(row[:, None])) & (row[:, None] != 0)
         if original.dtype.kind in "iu" and original.dtype.itemsize >= 8:
-            large = (original >= 2**53) | (original <= -2**53)
+            large = (original >= 2**53) | (original <= -(2**53))
             np.logical_or.at(suspect, source, large[target])
         if precision.maxexp == np.finfo(float).maxexp:
             # Even one product may underflow before division by the row mass.
@@ -330,8 +333,23 @@ class Plan:
         and False when it used the simplex-only branch. It is None for a single solve.
     """
 
-    __slots__ = ("cost", "source", "target", "mass", "potential_source", "potential_target", "p", "status", "method",
-                 "shape", "stats", "_y", "_map_mass", "transported_mass", "potential_mass")
+    __slots__ = (
+        "cost",
+        "source",
+        "target",
+        "mass",
+        "potential_source",
+        "potential_target",
+        "p",
+        "status",
+        "method",
+        "shape",
+        "stats",
+        "_y",
+        "_map_mass",
+        "transported_mass",
+        "potential_mass",
+    )
 
     def __init__(self, **fields: Any) -> None:
         for name, value in fields.items():
@@ -341,8 +359,10 @@ class Plan:
         return int(self.mass.shape[0])
 
     def __repr__(self) -> str:
-        return (f"Plan(cost={float(self.cost):.12g}, arcs={len(self)}, shape={self.shape}, "
-                f"method='{self.method}', status='{self.status}')")
+        return (
+            f"Plan(cost={float(self.cost):.12g}, arcs={len(self)}, shape={self.shape}, "
+            f"method='{self.method}', status='{self.status}')"
+        )
 
     @property
     def f(self):
@@ -364,8 +384,13 @@ class Plan:
             import torch
 
             # the arcs are sorted and distinct: the tensor is already coalesced
-            return torch.sparse_coo_tensor(torch.stack([self.source, self.target]), self.mass, self.shape,
-                                           check_invariants=False, is_coalesced=True)
+            return torch.sparse_coo_tensor(
+                torch.stack([self.source, self.target]),
+                self.mass,
+                self.shape,
+                check_invariants=False,
+                is_coalesced=True,
+            )
         from scipy.sparse import coo_array
 
         return coo_array((self.mass, (self.source, self.target)), shape=self.shape)
@@ -422,7 +447,11 @@ class Plan:
             mass = torch.as_tensor(native_mass, dtype=torch.float64, device=y.device)
             row = mass.new_zeros(self.shape[0]).index_add_(0, self.source, mass)
             out = project_labels(labels.double(), self.source, self.target, mass, row, mass / row[self.source], labels)
-            return out.masked_fill(row[:, None] == 0, float("nan")).to(dtype).reshape((self.shape[0],) + tuple(y.shape[1:]))
+            return (
+                out.masked_fill(row[:, None] == 0, float("nan"))
+                .to(dtype)
+                .reshape((self.shape[0],) + tuple(y.shape[1:]))
+            )
         y = _numpy_data(y)
         out = _numpy_barycenter(self.source, self.target, self.mass, y, self.shape[0])
         return out.reshape((self.shape[0],) + y.shape[1:])
@@ -471,15 +500,21 @@ def _penalty_type(unbalanced_type, clouds=True):
     kind = unbalanced_type.upper() if isinstance(unbalanced_type, str) else None
     if kind == "CUSTOM":
         if not clouds:
-            raise ValueError("deblais: a penalty function applies to point clouds (solve); "
-                             "a cost matrix or a custom cost takes the total variation, 'TV'")
+            raise ValueError(
+                "deblais: a penalty function applies to point clouds (solve); "
+                "a cost matrix or a custom cost takes the total variation, 'TV'"
+            )
         return "custom"
     if kind not in ("TV", "KL", "L2"):
-        raise ValueError("deblais: unbalanced_type must be 'TV' (total variation), 'KL' (Kullback-Leibler) "
-                         f"or 'L2' (quadratic), got {unbalanced_type!r}")
+        raise ValueError(
+            "deblais: unbalanced_type must be 'TV' (total variation), 'KL' (Kullback-Leibler) "
+            f"or 'L2' (quadratic), got {unbalanced_type!r}"
+        )
     if kind != "TV" and not clouds:
-        raise ValueError(f"deblais: unbalanced_type={kind!r} applies to point clouds (solve, solve_grid); "
-                         "a cost matrix or a custom cost takes the total variation, 'TV'")
+        raise ValueError(
+            f"deblais: unbalanced_type={kind!r} applies to point clouds (solve, solve_grid); "
+            "a cost matrix or a custom cost takes the total variation, 'TV'"
+        )
     return kind
 
 
@@ -519,8 +554,18 @@ def _penalty_pair(unbalanced, unbalanced_type):
     return pair if len(pair) == 2 else pair * 2
 
 
-def _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, transported_mass=None, unbalanced=None,
-                     unbalanced_type="TV", clouds=False):
+def _matrix_settings(
+    a,
+    b,
+    flows,
+    threads,
+    potentials,
+    mass_tolerance,
+    transported_mass=None,
+    unbalanced=None,
+    unbalanced_type="TV",
+    clouds=False,
+):
     precision = np.finfo(np.float64).eps
     if _is_torch(transported_mass) and transported_mass.is_floating_point():
         import torch
@@ -530,19 +575,45 @@ def _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, transport
         mass_dtype = np.asarray(transported_mass).dtype
         if np.issubdtype(mass_dtype, np.floating):
             precision = max(precision, np.finfo(mass_dtype).eps)
-    settings = _core.MatrixOptions(flows, int(_option_scalar(threads)), bool(_option_scalar(potentials)),
-                                   float(_option_scalar(mass_tolerance)),
-                                   None if transported_mass is None else float(_option_scalar(transported_mass)), precision,
-                                   *_penalty(unbalanced, unbalanced_type, clouds))
+    settings = _core.MatrixOptions(
+        flows,
+        int(_option_scalar(threads)),
+        bool(_option_scalar(potentials)),
+        float(_option_scalar(mass_tolerance)),
+        None if transported_mass is None else float(_option_scalar(transported_mass)),
+        precision,
+        *_penalty(unbalanced, unbalanced_type, clouds),
+    )
     _check_mass_gradients(a, b, settings.potentials)
     _check_mass_gradients(transported_mass, None, settings.potentials)
     return settings
 
 
-def _solver_settings(a, b, /, p=2, method="auto", threads=0, potentials=True, flows="auto", mass_tolerance=1e-6,
-                     sweeps=-1, cell=0, auction=True, reverse_bids=False, pool=0, helpers=-1, min_size=0,
-                     orientation="auto", race_auction=False, m=None, unbalanced=None, unbalanced_type="TV",
-                     kernels=None, **unknown):
+def _solver_settings(
+    a,
+    b,
+    /,
+    p=2,
+    method="auto",
+    threads=0,
+    potentials=True,
+    flows="auto",
+    mass_tolerance=1e-6,
+    sweeps=-1,
+    cell=0,
+    auction=True,
+    reverse_bids=False,
+    pool=0,
+    helpers=-1,
+    min_size=0,
+    orientation="auto",
+    race_auction=False,
+    m=None,
+    unbalanced=None,
+    unbalanced_type="TV",
+    kernels=None,
+    **unknown,
+):
     if unknown:
         if any(name.startswith("penalty") for name in unknown):
             raise TypeError("deblais: a penalty function (penalty, penalty_grad, penalty_hess) is for solve only")
@@ -550,11 +621,20 @@ def _solver_settings(a, b, /, p=2, method="auto", threads=0, potentials=True, fl
     if kernels is None and unbalanced is not None and _penalty_type(unbalanced_type) == "custom":
         raise ValueError("deblais: unbalanced_type='custom' needs its function: solve(..., penalty=...)")
     return _core.SolverOptions(
-        method, _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type, True),
-        int(_option_scalar(sweeps)), int(_option_scalar(cell)), bool(_option_scalar(auction)),
-        bool(_option_scalar(reverse_bids)), int(_option_scalar(pool)), int(_option_scalar(helpers)),
-        int(_option_scalar(min_size)), orientation, float(_option_scalar(p)), bool(_option_scalar(race_auction)),
-        "TV" if unbalanced is None else _penalty_type(unbalanced_type), _penalty_pair(unbalanced, unbalanced_type),
+        method,
+        _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type, True),
+        int(_option_scalar(sweeps)),
+        int(_option_scalar(cell)),
+        bool(_option_scalar(auction)),
+        bool(_option_scalar(reverse_bids)),
+        int(_option_scalar(pool)),
+        int(_option_scalar(helpers)),
+        int(_option_scalar(min_size)),
+        orientation,
+        float(_option_scalar(p)),
+        bool(_option_scalar(race_auction)),
+        "TV" if unbalanced is None else _penalty_type(unbalanced_type),
+        _penalty_pair(unbalanced, unbalanced_type),
         None if kernels is None else tuple(kernel.address for kernel in kernels),
     )
 
@@ -566,15 +646,51 @@ def _solve_prepared(x, y, a, b, settings, transported_mass=None, unbalanced=None
 
         settings.set_penalty_laws(_law_values(laws[0], ma), _law_values(laws[1], mb))
     r = _core.solve(px, py, ma, mb, settings)
-    return _plan(r, x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb),
-                 transported_mass=transported_mass, unbalanced=unbalanced, unbalanced_type=unbalanced_type)
+    return _plan(
+        r,
+        x,
+        y,
+        a,
+        b,
+        (px.shape[0], py.shape[0]),
+        py,
+        settings.p,
+        (ma, mb),
+        transported_mass=transported_mass,
+        unbalanced=unbalanced,
+        unbalanced_type=unbalanced_type,
+    )
 
 
-def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str = "TV", p: float = 2,
-          method: str = "auto", threads: int = 0, potentials: bool = True,
-          flows: str = "auto", mass_tolerance: float = 1e-6, sweeps: int = -1, cell: int = 0, auction: bool = True,
-          reverse_bids: bool = False, pool: int = 0, helpers: int = -1, min_size: int = 0, orientation: str = "auto",
-          race_auction: bool = False, penalty=None, penalty_grad=None, penalty_hess=None, penalty_law=None) -> Plan:
+def solve(
+    x,
+    y,
+    a=None,
+    b=None,
+    *,
+    m=None,
+    unbalanced=None,
+    unbalanced_type: str = "TV",
+    p: float = 2,
+    method: str = "auto",
+    threads: int = 0,
+    potentials: bool = True,
+    flows: str = "auto",
+    mass_tolerance: float = 1e-6,
+    sweeps: int = -1,
+    cell: int = 0,
+    auction: bool = True,
+    reverse_bids: bool = False,
+    pool: int = 0,
+    helpers: int = -1,
+    min_size: int = 0,
+    orientation: str = "auto",
+    race_auction: bool = False,
+    penalty=None,
+    penalty_grad=None,
+    penalty_hess=None,
+    penalty_law=None,
+) -> Plan:
     r"""Exact optimal transport between two weighted point clouds, cost \(|x - y|^p\).
 
     Solves
@@ -759,8 +875,10 @@ def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str
         if not isinstance(unbalanced_type, str) or unbalanced_type.upper() not in ("TV", "CUSTOM"):
             raise ValueError("deblais: a penalty function replaces unbalanced_type: leave it out")
         if any(_is_torch(v) and v.requires_grad for v in (a, b, *_penalty_sides(unbalanced))):
-            raise ValueError("deblais: with a penalty function the cost is differentiated with respect to the points "
-                             "only, not the masses or the weight of the penalty")
+            raise ValueError(
+                "deblais: with a penalty function the cost is differentiated with respect to the points "
+                "only, not the masses or the weight of the penalty"
+            )
         from ._jit import _penalty_kernels, _penalty_laws
 
         kernels = _penalty_kernels(penalty, penalty_grad, penalty_hess)  # kept loaded until the solve returns
@@ -768,9 +886,29 @@ def solve(x, y, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str
         unbalanced_type = "custom"
     elif penalty_grad is not None or penalty_hess is not None:
         raise ValueError("deblais: penalty_grad and penalty_hess go with penalty")
-    settings = _solver_settings(a, b, p, method, threads, potentials, flows, mass_tolerance, sweeps, cell, auction,
-                                reverse_bids, pool, helpers, min_size, orientation, race_auction, m, unbalanced,
-                                unbalanced_type, kernels)
+    settings = _solver_settings(
+        a,
+        b,
+        p,
+        method,
+        threads,
+        potentials,
+        flows,
+        mass_tolerance,
+        sweeps,
+        cell,
+        auction,
+        reverse_bids,
+        pool,
+        helpers,
+        min_size,
+        orientation,
+        race_auction,
+        m,
+        unbalanced,
+        unbalanced_type,
+        kernels,
+    )
     return _solve_prepared(x, y, a, b, settings, m, unbalanced, unbalanced_type, laws)
 
 
@@ -796,8 +934,19 @@ def _dia_cost_csr(cost):
     return csr_matrix((np.concatenate(prices), (np.concatenate(rows), np.concatenate(cols))), shape=cost.shape)
 
 
-def solve_matrix(cost, a=None, b=None, *, m=None, unbalanced=None, unbalanced_type: str = "TV", flows: str = "auto",
-                 threads: int = 0, potentials: bool = True, mass_tolerance: float = 1e-6) -> Plan:
+def solve_matrix(
+    cost,
+    a=None,
+    b=None,
+    *,
+    m=None,
+    unbalanced=None,
+    unbalanced_type: str = "TV",
+    flows: str = "auto",
+    threads: int = 0,
+    potentials: bool = True,
+    mass_tolerance: float = 1e-6,
+) -> Plan:
     """Solve balanced, fixed-mass partial or unbalanced transport with a rectangular cost matrix.
 
     Pass a dense real array, a dense PyTorch tensor, or a SciPy sparse matrix
@@ -883,7 +1032,9 @@ def _grid_parameters(shape: tuple, spacing, origin, name: str):
     try:
         sp, org = as_axes(spacing), as_axes(origin)
     except (TypeError, ValueError, OverflowError):
-        raise ValueError(f"deblais: the spacing and the origin of {name} must be numbers or one per axis ({d})") from None
+        raise ValueError(
+            f"deblais: the spacing and the origin of {name} must be numbers or one per axis ({d})"
+        ) from None
     if not (np.all(sp > 0) and np.all(np.isfinite(sp)) and np.all(np.isfinite(org))):
         raise ValueError(f"deblais: the spacing of {name} must be positive and finite, and its origin finite")
     for n, step, start in zip(shape, sp, org):
@@ -943,13 +1094,25 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
             raise ValueError("deblais: grid shapes must have fewer than 2^29 cells each")
     settings.check_dimension(len(sa))
     source_axes = _grid_parameters(sa, spacing, origin, "a")
-    target_axes = _grid_parameters(sb, spacing if target_spacing is None else target_spacing,
-                                   origin if target_origin is None else target_origin, "b")
+    target_axes = _grid_parameters(
+        sb,
+        spacing if target_spacing is None else target_spacing,
+        origin if target_origin is None else target_origin,
+        "b",
+    )
     a, b = _real_arrays(a, b)
     x = _grid_points(sa, *source_axes)
     y = _grid_points(sb, *target_axes)
-    return _solve_prepared(x, y, a.reshape(-1), b.reshape(-1), settings, options.get("m"), options.get("unbalanced"),
-                           options.get("unbalanced_type", "TV"))
+    return _solve_prepared(
+        x,
+        y,
+        a.reshape(-1),
+        b.reshape(-1),
+        settings,
+        options.get("m"),
+        options.get("unbalanced"),
+        options.get("unbalanced_type", "TV"),
+    )
 
 
 def _exact_mass_gradients(f, g, a, b, grad_a, grad_b, repair_a, repair_b):
@@ -1024,9 +1187,10 @@ def _mass_gradients(f, g, a, b):
 def _smooth_penalty(kind, penalties, r, shape, raw_masses):
     """Derivatives of the cost of a Kullback-Leibler or quadratic plan: by the masses, and by the penalty of each side."""
     grads, left = [], []
-    for side, n, potential, given, penalty in zip(("source", "target"), shape,
-                                                  (r["potential_source"], r["potential_target"]), raw_masses, penalties):
-        masses = np.full(n, 1. / n) if given is None else np.asarray(given, dtype=np.float64)
+    for side, n, potential, given, penalty in zip(
+        ("source", "target"), shape, (r["potential_source"], r["potential_target"]), raw_masses, penalties
+    ):
+        masses = np.full(n, 1.0 / n) if given is None else np.asarray(given, dtype=np.float64)
         held = np.bincount(r[side], weights=r["mass"], minlength=n)
         if potential is None:
             grads.append(None)
@@ -1042,7 +1206,7 @@ def _smooth_penalty(kind, penalties, r, shape, raw_masses):
             # d/da of penalty / 2 * (r - a)^2 at r = max(a - f / penalty, 0)
             grads.append(np.minimum(potential, penalty * masses))
         if penalty == np.inf:
-            left.append(0.)
+            left.append(0.0)
         elif kind == "KL":
             some = held > 0
             left.append(fsum(held[some] * np.log(held[some] / masses[some])) - fsum(held) + fsum(masses))
@@ -1051,18 +1215,46 @@ def _smooth_penalty(kind, penalties, r, shape, raw_masses):
     return grads[0], grads[1], left
 
 
-def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | None, raw_masses: tuple,
-          transported_mass=None, coordinate_variation=None, unbalanced=None, unbalanced_type="TV") -> Plan:
+def _plan(
+    r: dict,
+    x,
+    y,
+    a,
+    b,
+    shape: tuple,
+    py: np.ndarray | None,
+    p: float | None,
+    raw_masses: tuple,
+    transported_mass=None,
+    coordinate_variation=None,
+    unbalanced=None,
+    unbalanced_type="TV",
+) -> Plan:
     """The Plan of a result of the core, in the type of the inputs."""
-    fields = dict(status=r["status"], method=r["method"], shape=shape, stats=r["stats"], p=p,
-                  transported_mass=r["transported_mass"], potential_mass=r["potential_mass"])
+    fields = dict(
+        status=r["status"],
+        method=r["method"],
+        shape=shape,
+        stats=r["stats"],
+        p=p,
+        transported_mass=r["transported_mass"],
+        potential_mass=r["potential_mass"],
+    )
     source, target = r["source"].astype(np.int64), r["target"].astype(np.int64)
 
     sides = _penalty_sides(unbalanced)
     like = next((v for v in (x, y, a, b, transported_mass, *sides) if _is_torch(v)), None)
     if like is None:
-        return Plan(cost=r["cost"], source=source, target=target, mass=r["mass"],
-                    potential_source=r["potential_source"], potential_target=r["potential_target"], _y=py, **fields)
+        return Plan(
+            cost=r["cost"],
+            source=source,
+            target=target,
+            mass=r["mass"],
+            potential_source=r["potential_source"],
+            potential_target=r["potential_target"],
+            _y=py,
+            **fields,
+        )
 
     import torch
 
@@ -1132,18 +1324,21 @@ def _plan(r: dict, x, y, a, b, shape: tuple, py: np.ndarray | None, p: float | N
         elif len(sides) == 2:  # the total variation of the marginal of this side
             index, count = (source, shape[0]) if k == 0 else (target, shape[1])
             held = np.bincount(index, weights=r["mass"], minlength=count)
-            given = np.full(count, 1. / count) if raw_masses[k] is None else np.asarray(raw_masses[k], dtype=np.float64)
+            given = (
+                np.full(count, 1.0 / count) if raw_masses[k] is None else np.asarray(raw_masses[k], dtype=np.float64)
+            )
             left = float(np.abs(held - given.reshape(-1)).sum())
         else:
-            left = fsum((*(fsum(v) if v is not None else 1. for v in raw_masses), -2 * r["transported_mass"]))
+            left = fsum((*(fsum(v) if v is not None else 1.0 for v in raw_masses), -2 * r["transported_mass"]))
         mm = weight.to(**double)
         cost = cost + ((mm - mm.detach()) * left).sum().to(dtype)
     if dtype != torch.float64:
         # A positive arc may round to zero (or infinity) in the public tensor.
         fields["_map_mass"] = r["mass"]
     target_values = y if _is_torch(y) else py
-    return Plan(cost=cost, source=src, target=tgt, mass=mass, potential_source=f, potential_target=g,
-                _y=target_values, **fields)
+    return Plan(
+        cost=cost, source=src, target=tgt, mass=mass, potential_source=f, potential_target=g, _y=target_values, **fields
+    )
 
 
 def wasserstein2(x, y, a=None, b=None, **options):
@@ -1210,10 +1405,26 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
         # metadata. Export the canonical float64 amount used by these solves.
         for config in [r["options"], *(trial["options"] for trial in r["trials"])]:
             config["m"] = r["result"]["transported_mass"]
-    return dict(options=r["options"], seconds=r["seconds"], seconds_automatic=r["seconds_automatic"],
-                trials=r["trials"], plan=_plan(r["result"], x, y, a, b, (px.shape[0], py.shape[0]), py, settings.p, (ma, mb),
-                                              transported_mass=options.get("m"), unbalanced=options.get("unbalanced"),
-                                              unbalanced_type=options.get("unbalanced_type", "TV")))
+    return dict(
+        options=r["options"],
+        seconds=r["seconds"],
+        seconds_automatic=r["seconds_automatic"],
+        trials=r["trials"],
+        plan=_plan(
+            r["result"],
+            x,
+            y,
+            a,
+            b,
+            (px.shape[0], py.shape[0]),
+            py,
+            settings.p,
+            (ma, mb),
+            transported_mass=options.get("m"),
+            unbalanced=options.get("unbalanced"),
+            unbalanced_type=options.get("unbalanced_type", "TV"),
+        ),
+    )
 
 
 def recipe(dim: int, n: int, m: int, p: float = 2, *, partial: bool = False, unbalanced: bool = False) -> dict:
@@ -1231,8 +1442,9 @@ def recipe(dim: int, n: int, m: int, p: float = 2, *, partial: bool = False, unb
     :returns: ``{"method": ..., "sweeps": ..., "cell": ..., "min_size": ...}``.
     """
     dim, n, m = (int(_option_scalar(k)) for k in (dim, n, m))
-    return _core.recipe(dim, n, m, float(_option_scalar(p)), bool(_option_scalar(partial)),
-                        bool(_option_scalar(unbalanced)))
+    return _core.recipe(
+        dim, n, m, float(_option_scalar(p)), bool(_option_scalar(partial)), bool(_option_scalar(unbalanced))
+    )
 
 
 def openmp_info() -> dict:

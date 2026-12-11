@@ -18,12 +18,18 @@ using deblais::Penalty;
 using deblais::PenaltyFunction;
 
 void check(bool pass, const std::string& message) {
-  if (!pass) { std::cerr << message << '\n'; std::exit(1); }
+  if (!pass) {
+    std::cerr << message << '\n';
+    std::exit(1);
+  }
 }
 template <class Call>
 bool rejects(Call&& call) {
-  try { call(); }
-  catch (const std::invalid_argument&) { return true; }
+  try {
+    call();
+  } catch (const std::invalid_argument&) {
+    return true;
+  }
   return false;
 }
 
@@ -31,24 +37,34 @@ const double INF = std::numeric_limits<double>::infinity();
 
 // The divergences: value, slope and curvature at (r, a).
 void quadratic(double r, double a, double* out, const void*) {
-  out[0] = (r - a) * (r - a) / 2; out[1] = r - a; out[2] = 1;
+  out[0] = (r - a) * (r - a) / 2;
+  out[1] = r - a;
+  out[2] = 1;
 }
 void kullback(double r, double a, double* out, const void*) {
-  out[0] = r * std::log(r / a) - r + a; out[1] = std::log(r / a); out[2] = 1 / r;
+  out[0] = r * std::log(r / a) - r + a;
+  out[1] = std::log(r / a);
+  out[2] = 1 / r;
 }
 // Squared Hellinger distance, 2 (sqrt r - sqrt a)^2: an infinite slope at zero, a slope below 2.
 void hellinger(double r, double a, double* out, const void*) {
   const double q = std::sqrt(r) - std::sqrt(a);
-  out[0] = 2 * q * q; out[1] = 2 * (1 - std::sqrt(a / r)); out[2] = std::sqrt(a / r) / r;
+  out[0] = 2 * q * q;
+  out[1] = 2 * (1 - std::sqrt(a / r));
+  out[2] = std::sqrt(a / r) / r;
 }
 // Reverse Kullback-Leibler divergence, a log(a / r) + r - a: a slope below 1, an infinite value at zero.
 void reversed(double r, double a, double* out, const void*) {
-  out[0] = a * std::log(a / r) + r - a; out[1] = 1 - a / r; out[2] = a / (r * r);
+  out[0] = a * std::log(a / r) + r - a;
+  out[1] = 1 - a / r;
+  out[2] = a / (r * r);
 }
 // Not a divergence: a slope that is positive under the mass of the point, on a function that
 // is concave.
 void concave(double r, double a, double* out, const void*) {
-  out[0] = -(r - a) * (r - a); out[1] = -2 * (r - a); out[2] = -2;
+  out[0] = -(r - a) * (r - a);
+  out[1] = -2 * (r - a);
+  out[2] = -2;
 }
 // Power divergence a phi(r / a), phi(s) = (s^q - q (s - 1) - 1) / (q (q - 1)), with the power q
 // in the context: a finite slope at zero for q > 1 (the points can give up all their mass).
@@ -60,10 +76,16 @@ void power(double r, double a, double* out, const void* context) {
 }
 // The quadratic penalty with a curvature that is wrong by a factor: the plan must not change.
 void careless(double r, double a, double* out, const void*) {
-  out[0] = (r - a) * (r - a) / 2; out[1] = r - a; out[2] = 3;
+  out[0] = (r - a) * (r - a) / 2;
+  out[1] = r - a;
+  out[2] = 3;
 }
 // A slope that is never positive: no marginal is the best one.
-void falling(double r, double, double* out, const void*) { out[0] = -r; out[1] = -1; out[2] = 0; }
+void falling(double r, double, double* out, const void*) {
+  out[0] = -r;
+  out[1] = -1;
+  out[2] = 0;
+}
 
 struct Problem {
   int dim = 2;
@@ -100,8 +122,8 @@ deblais::Plan solve(const Problem& P, const deblais::Options& o) {
 void verify(const Problem& P, const deblais::Options& o, const deblais::Plan& plan, const std::string& name) {
   const std::size_t n1 = P.n1(), n2 = P.n2();
   const double weight[2] = {*o.unbalanced, o.unbalanced_target.value_or(*o.unbalanced)};
-  const PenaltyFunction function[2] = {o.penalty_function,
-                                       o.penalty_function_target.evaluate ? o.penalty_function_target : o.penalty_function};
+  const PenaltyFunction function[2] = {
+      o.penalty_function, o.penalty_function_target.evaluate ? o.penalty_function_target : o.penalty_function};
   check(plan.status == deblais::Status::optimal, name + ": not optimal");
   check(plan.transported_mass.has_value() && !plan.potential_mass, name + ": metadata");
   check(plan.potential_source.size() == n1 && plan.potential_target.size() == n2, name + ": potentials");
@@ -207,8 +229,12 @@ int main() {
   const double cube = 3, root = 1.5;
   const PenaltyFunction L2{&quadratic, nullptr}, KL{&kullback, nullptr}, H{&hellinger, nullptr}, R{&reversed, nullptr},
       P3{&power, &cube}, P15{&power, &root}, wrong{&careless, nullptr};
-  struct Named { const char* name; PenaltyFunction function; };
-  const Named all[] = {{"L2", L2}, {"KL", KL}, {"Hellinger", H}, {"reverse KL", R}, {"power 3", P3}, {"power 3/2", P15}};
+  struct Named {
+    const char* name;
+    PenaltyFunction function;
+  };
+  const Named all[] = {{"L2", L2},        {"KL", KL},      {"Hellinger", H},
+                       {"reverse KL", R}, {"power 3", P3}, {"power 3/2", P15}};
 
   // One source and one target: the plans of the Kullback-Leibler and quadratic penalties are known.
   for (double lambda : {0.05, 1.0, 40.0}) {
@@ -226,8 +252,9 @@ int main() {
     const auto l2 = solve(P, options(P, L2, lambda));
     const double s = std::max(0.55 - C / (2 * lambda), 0.0);
     check((s > 0 ? l2.size() == 1 && std::abs(l2.mass[0] - s) <= 1e-13 : l2.size() == 0), "one pair, L2: mass");
-    for (const Named& d : all) verify(P, options(P, d.function, lambda), solve(P, options(P, d.function, lambda)),
-                                      std::string("one pair, ") + d.name);
+    for (const Named& d : all)
+      verify(P, options(P, d.function, lambda), solve(P, options(P, d.function, lambda)),
+             std::string("one pair, ") + d.name);
   }
 
   // The penalties that the library has, given by their functions: the same plans.
@@ -245,7 +272,8 @@ int main() {
             deblais::Options known = o;
             known.penalty = k ? Penalty::quadratic : Penalty::kullback_leibler;
             // Under the quadratic penalty a point without mass creates some; the masses here are positive.
-            const double largest = std::max(*std::max_element(P.a.begin(), P.a.end()), *std::max_element(P.b.begin(), P.b.end()));
+            const double largest =
+                std::max(*std::max_element(P.a.begin(), P.a.end()), *std::max_element(P.b.begin(), P.b.end()));
             same(got, solve(P, known), name + (k ? " L2 against the library" : " KL against the library"),
                  1e-12 * largest * (double)(P.n1() + P.n2()));
             // The first quadratic problem is the problem itself: its forest ships the masses asked for.

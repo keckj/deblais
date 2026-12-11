@@ -22,8 +22,9 @@ def reference(x, y, a, b, p=2):
     C = costs(x, y, p)
     rows = np.kron(np.eye(n), np.ones((1, m)))
     cols = np.kron(np.ones((1, n)), np.eye(m))
-    r = scipy_optimize.linprog(C.ravel(), A_eq=np.vstack([rows, cols])[:-1], b_eq=np.concatenate([a, b])[:-1],
-                               bounds=(0, None), method="highs")
+    r = scipy_optimize.linprog(
+        C.ravel(), A_eq=np.vstack([rows, cols])[:-1], b_eq=np.concatenate([a, b])[:-1], bounds=(0, None), method="highs"
+    )
     assert r.status == 0
     return r.fun
 
@@ -166,7 +167,7 @@ def test_zero_masses_and_rescaling():
     assert deblais.solve(x, y, 3 * a, 3 * b).cost == pytest.approx(3 * plan.cost, rel=1e-11)
 
 
-@pytest.mark.parametrize("a,b", [([1, 0], [.5, .5]), ([.5, .5], [1, 0])])
+@pytest.mark.parametrize("a,b", [([1, 0], [0.5, 0.5]), ([0.5, 0.5], [1, 0])])
 def test_assignment_rejects_repeated_indices(a, b):
     plan = deblais.solve([0, 1], [0, 1], a, b)
     assert len(plan) == 2  # one marginal splits despite the apparent number of arcs
@@ -205,7 +206,16 @@ def test_tune():
     a, b = a / a.sum(), b / b.sum()
     t = deblais.tune(x, y, a, b, max_seconds=20)
     assert set(t) == {"options", "seconds", "seconds_automatic", "trials", "plan"}
-    assert set(t["options"]) == {"method", "threads", "sweeps", "cell", "min_size", "auction", "reverse_bids", "orientation"}
+    assert set(t["options"]) == {
+        "method",
+        "threads",
+        "sweeps",
+        "cell",
+        "min_size",
+        "auction",
+        "reverse_bids",
+        "orientation",
+    }
     assert t["options"]["method"] in ("simplex", "multiscale", "decomposition") and len(t["trials"]) >= 4
     ref = deblais.solve(x, y, a, b)
     assert t["plan"].cost == pytest.approx(ref.cost, rel=1e-11)
@@ -262,21 +272,26 @@ def test_threads():
     assert info["threads"] >= 1 and set(info) == {"enabled", "threads", "runtime"}
 
 
-@pytest.mark.parametrize("call", [
-    lambda x, y: deblais.solve(x, y[:, :2]),
-    lambda x, y: deblais.solve(x[:0], y),
-    lambda x, y: deblais.solve(x[None], y),
-    lambda x, y: deblais.solve(np.zeros((4, deblais.max_dim + 1)), np.zeros((4, deblais.max_dim + 1))),
-    lambda x, y: deblais.solve(x, y, np.ones(3)),
-    lambda x, y: deblais.solve(x, y, -np.ones(len(x))),
-    lambda x, y: deblais.solve(x, y, np.zeros(len(x))),
-    lambda x, y: deblais.solve(x, y, np.ones(len(x)), 2 * np.ones(len(y)) * len(x) / len(y)),
-    lambda x, y: deblais.solve(np.where(x > 0.5, np.nan, x), y),
-    lambda x, y: deblais.solve(x, y, method="sinkhorn"),
-    lambda x, y: deblais.solve(x, y, method="line"),
-    lambda x, y: deblais.solve(x, y, flows="exact"),
-    lambda x, y: deblais.solve(x, y, np.linspace(0.3, 1.7, len(x)), np.full(len(y), len(x) / len(y)), flows="integer"),
-])
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda x, y: deblais.solve(x, y[:, :2]),
+        lambda x, y: deblais.solve(x[:0], y),
+        lambda x, y: deblais.solve(x[None], y),
+        lambda x, y: deblais.solve(np.zeros((4, deblais.max_dim + 1)), np.zeros((4, deblais.max_dim + 1))),
+        lambda x, y: deblais.solve(x, y, np.ones(3)),
+        lambda x, y: deblais.solve(x, y, -np.ones(len(x))),
+        lambda x, y: deblais.solve(x, y, np.zeros(len(x))),
+        lambda x, y: deblais.solve(x, y, np.ones(len(x)), 2 * np.ones(len(y)) * len(x) / len(y)),
+        lambda x, y: deblais.solve(np.where(x > 0.5, np.nan, x), y),
+        lambda x, y: deblais.solve(x, y, method="sinkhorn"),
+        lambda x, y: deblais.solve(x, y, method="line"),
+        lambda x, y: deblais.solve(x, y, flows="exact"),
+        lambda x, y: deblais.solve(
+            x, y, np.linspace(0.3, 1.7, len(x)), np.full(len(y), len(x) / len(y)), flows="integer"
+        ),
+    ],
+)
 def test_invalid_inputs(call):
     rng = np.random.default_rng(5)
     with pytest.raises(ValueError, match="deblais"):
@@ -313,39 +328,45 @@ def test_solve_grid(dim):
     assert plan.potential_source.reshape(sa).shape == sa
 
 
-@pytest.mark.parametrize("scale", [1., 2.**52])
+@pytest.mark.parametrize("scale", [1.0, 2.0**52])
 def test_solve_grid_affine_coordinates_round_once(scale):
     # The last source coordinate is -scale*2^-52. Rounding the product
     # first would place that cell at zero, coinciding with the only target.
-    spacing = scale * np.nextafter(1., 2.)
+    spacing = scale * np.nextafter(1.0, 2.0)
     origin = -float(3 * spacing)
-    residual = -(scale * 2.**-52)
+    residual = -(scale * 2.0**-52)
     source = np.zeros((2, 4))
-    source[1, 3] = 1.
+    source[1, 3] = 1.0
     target = np.zeros((3, 1))
-    target[1, 0] = 1.
-    source_options = dict(spacing=(.25, spacing), origin=(.5, origin))
-    target_options = dict(target_spacing=(.5, 1.), target_origin=(.25, 0.))
+    target[1, 0] = 1.0
+    source_options = dict(spacing=(0.25, spacing), origin=(0.5, origin))
+    target_options = dict(target_spacing=(0.5, 1.0), target_origin=(0.25, 0.0))
     for reverse in (False, True):
         if reverse:
-            plan = deblais.solve_grid(target, source, spacing=(.5, 1.), origin=(.25, 0.),
-                                      target_spacing=(.25, spacing), target_origin=(.5, origin))
+            plan = deblais.solve_grid(
+                target,
+                source,
+                spacing=(0.5, 1.0),
+                origin=(0.25, 0.0),
+                target_spacing=(0.25, spacing),
+                target_origin=(0.5, origin),
+            )
             assert plan.source.tolist() == [1] and plan.target.tolist() == [7]
-            assert plan.map()[1].tolist() == [.75, residual]
+            assert plan.map()[1].tolist() == [0.75, residual]
         else:
             plan = deblais.solve_grid(source, target, **source_options, **target_options)
             assert plan.source.tolist() == [7] and plan.target.tolist() == [1]
-            assert plan.map()[7].tolist() == [.75, 0.]
+            assert plan.map()[7].tolist() == [0.75, 0.0]
         assert plan.status == "optimal" and plan.cost == residual**2
 
 
 def test_solve_grid_intermediate_overflow():
-    step = 2.**1023
-    plan = deblais.solve_grid([1., 1., 1.], [1., 1., 1.], spacing=step, origin=-step, p=.5)
-    assert plan.cost == 0. and plan.map()[:, 0].tolist() == [-step, 0., step]
+    step = 2.0**1023
+    plan = deblais.solve_grid([1.0, 1.0, 1.0], [1.0, 1.0, 1.0], spacing=step, origin=-step, p=0.5)
+    assert plan.cost == 0.0 and plan.map()[:, 0].tolist() == [-step, 0.0, step]
     for options in (dict(origin=step), dict(origin=-step, target_origin=step)):
         with pytest.raises(ValueError, match="coordinate.*range"):
-            deblais.solve_grid([1., 1.], [1., 1.], spacing=step, **options)
+            deblais.solve_grid([1.0, 1.0], [1.0, 1.0], spacing=step, **options)
 
 
 def test_solve_grid_shapes_before_materializing_either_cloud(monkeypatch):
@@ -381,23 +402,29 @@ def test_solve_grid_parameters_before_materializing_either_cloud(monkeypatch):
         pytest.fail("grid axis allocated before validating both grids")
 
     monkeypatch.setattr("deblais._api._core.grid_axis", unexpected)
-    step = 2.**1023
+    step = 2.0**1023
     for a, b, side, prefix in ((virtual, small, "b", "target_"), (small, virtual, "a", "")):
         for key in ("spacing", "origin"):
-            for value in (WrongShape(), [WrongShape()], ((1., 2.),), np.array(1. + 2.j),
-                          np.array([1. + 2.j]), np.array([np.complex128(1. + 2.j)], dtype=object)):
+            for value in (
+                WrongShape(),
+                [WrongShape()],
+                ((1.0, 2.0),),
+                np.array(1.0 + 2.0j),
+                np.array([1.0 + 2.0j]),
+                np.array([np.complex128(1.0 + 2.0j)], dtype=object),
+            ):
                 with pytest.raises(ValueError, match=f"origin of {side} must be numbers"):
                     deblais.solve_grid(a, b, **{prefix + key: value})
-        for key, value in (("spacing", [1., 0.]), ("spacing", np.inf), ("origin", [0., np.nan])):
+        for key, value in (("spacing", [1.0, 0.0]), ("spacing", np.inf), ("origin", [0.0, np.nan])):
             with pytest.raises(ValueError, match=f"spacing of {side} must be positive"):
                 deblais.solve_grid(a, b, **{prefix + key: value})
         with pytest.raises(ValueError, match="coordinate.*range"):
-            deblais.solve_grid(a, b, **{prefix + "spacing": [1., step], prefix + "origin": [0., step]})
+            deblais.solve_grid(a, b, **{prefix + "spacing": [1.0, step], prefix + "origin": [0.0, step]})
 
 
 def test_solve_grid_rejects_complex_masses_before_allocating_axes(monkeypatch):
     virtual = np.broadcast_to(np.float64(1), (12_000_000, 1))
-    invalid = [np.array([[1. + 2.j]]), np.array([[np.complex128(1. + 2.j)]], dtype=object)]
+    invalid = [np.array([[1.0 + 2.0j]]), np.array([[np.complex128(1.0 + 2.0j)]], dtype=object)]
 
     def unexpected(*args):
         pytest.fail("grid axis allocated before checking both mass types")
@@ -411,11 +438,11 @@ def test_solve_grid_rejects_complex_masses_before_allocating_axes(monkeypatch):
 
 def test_solve_grid_strided_mass_views():
     source = np.zeros((3, 5))
-    source[2, 4] = 3.
+    source[2, 4] = 3.0
     a = source[::-1, ::-2]  # 3 units in the cell (0, 0)
-    b = source.T[::2]       # 3 units in the cell (2, 2)
+    b = source.T[::2]  # 3 units in the cell (2, 2)
     plan = deblais.solve_grid(a, b)
-    assert plan.cost == 24. and plan.mass.tolist() == [3.]
+    assert plan.cost == 24.0 and plan.mass.tolist() == [3.0]
     assert plan.source.tolist() == [0] and plan.target.tolist() == [8]
 
 
@@ -431,8 +458,8 @@ def test_geometric_options_before_materializing_clouds_or_grids(monkeypatch):
     invalid = [
         ({"p": np.array(2 + 0j)}, ValueError, "real numeric"),
         ({"p": np.nan}, ValueError, "positive and finite"),
-        ({"p": 0.}, ValueError, "positive and finite"),
-        ({"mass_tolerance": -1.}, ValueError, "mass_tolerance"),
+        ({"p": 0.0}, ValueError, "positive and finite"),
+        ({"mass_tolerance": -1.0}, ValueError, "mass_tolerance"),
         ({"mass_tolerance": np.inf}, ValueError, "mass_tolerance"),
         ({"unrecognized": True}, TypeError, "unrecognized"),
         ({"method": "direct"}, ValueError, "unknown method"),
@@ -446,27 +473,39 @@ def test_geometric_options_before_materializing_clouds_or_grids(monkeypatch):
             with pytest.raises(error, match=message):
                 solve(virtual, small, **options)
         with pytest.raises(ValueError, match="convex"):
-            solve(virtual[:, 0], small[:, 0], method="line", p=.5)
+            solve(virtual[:, 0], small[:, 0], method="line", p=0.5)
 
 
 def test_same_geometric_options_on_grids_clouds_and_tune():
-    options = dict(method="simplex", p=np.array(3.), flows="real", orientation="swapped",
-                   threads=np.int64(1), potentials=False, mass_tolerance=2., cell=-2, pool=-3)
-    a, b = np.array([3., 0.]), np.array([0., 1.])
-    x = np.arange(2.)
-    plans = [deblais.solve_grid(a, b, **options), deblais.solve(x, x, a, b, **options),
-             deblais.tune(x, x, a, b, max_seconds=.001, **options)["plan"]]
+    options = dict(
+        method="simplex",
+        p=np.array(3.0),
+        flows="real",
+        orientation="swapped",
+        threads=np.int64(1),
+        potentials=False,
+        mass_tolerance=2.0,
+        cell=-2,
+        pool=-3,
+    )
+    a, b = np.array([3.0, 0.0]), np.array([0.0, 1.0])
+    x = np.arange(2.0)
+    plans = [
+        deblais.solve_grid(a, b, **options),
+        deblais.solve(x, x, a, b, **options),
+        deblais.tune(x, x, a, b, max_seconds=0.001, **options)["plan"],
+    ]
     for plan in plans:
-        assert plan.p == 3. and plan.cost == 3. and plan.method == "simplex"
-        assert plan.source.tolist() == [0] and plan.target.tolist() == [1] and plan.mass.tolist() == [3.]
+        assert plan.p == 3.0 and plan.cost == 3.0 and plan.method == "simplex"
+        assert plan.source.tolist() == [0] and plan.target.tolist() == [1] and plan.mass.tolist() == [3.0]
         assert plan.f is None and plan.g is None
 
 
 def test_solve_grid_broadcast_axis_parameters():
     a, b = np.zeros((2, 1)), np.zeros((1, 2))
-    a[1, 0] = b[0, 1] = 1.
-    plan = deblais.solve_grid(a, b, spacing=[2.], origin=np.array([1.]), target_origin=(4., -3.))
-    assert plan.cost == 5. and plan.map()[1].tolist() == [4., -1.]
+    a[1, 0] = b[0, 1] = 1.0
+    plan = deblais.solve_grid(a, b, spacing=[2.0], origin=np.array([1.0]), target_origin=(4.0, -3.0))
+    assert plan.cost == 5.0 and plan.map()[1].tolist() == [4.0, -1.0]
 
 
 def test_solve_grid_images():
@@ -482,13 +521,16 @@ def test_solve_grid_images():
     assert (a.ravel()[plan.source] > 0).all() and (b.ravel()[plan.target] > 0).all()
 
 
-@pytest.mark.parametrize("call", [
-    lambda: deblais.solve_grid(np.ones((3, 3)), np.ones(9)),
-    lambda: deblais.solve_grid(np.ones((3, 3)), np.ones((3, 3)), spacing=0),
-    lambda: deblais.solve_grid(np.ones((3, 3)), np.ones((3, 3)), spacing=(1, 2, 3)),
-    lambda: deblais.solve_grid(np.ones((3, 0)), np.ones((3, 3))),
-    lambda: deblais.solve_grid(np.float64(1), np.float64(1)),
-])
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: deblais.solve_grid(np.ones((3, 3)), np.ones(9)),
+        lambda: deblais.solve_grid(np.ones((3, 3)), np.ones((3, 3)), spacing=0),
+        lambda: deblais.solve_grid(np.ones((3, 3)), np.ones((3, 3)), spacing=(1, 2, 3)),
+        lambda: deblais.solve_grid(np.ones((3, 0)), np.ones((3, 3))),
+        lambda: deblais.solve_grid(np.float64(1), np.float64(1)),
+    ],
+)
 def test_solve_grid_invalid(call):
     with pytest.raises(ValueError, match="deblais"):
         call()
@@ -501,12 +543,12 @@ def test_invalid_point_shapes_before_any_coordinate_copy(solver, monkeypatch):
 
     monkeypatch.setattr("deblais._api._numpy", unexpected)
     good = np.zeros((1, 1))
-    huge = np.broadcast_to(np.float32(0.), ((1 << 29), 1))
+    huge = np.broadcast_to(np.float32(0.0), ((1 << 29), 1))
     for x, y in ((huge, good), (good, huge), (good, good[:0])):
         with pytest.raises(ValueError, match=r"positive.*2\^29"):
             solver(x, y)
     invalid_dim = (1 << 32) if solver is deblais.solve_jit else deblais.max_dim + 1
-    wide = np.broadcast_to(np.float32(0.), (1, invalid_dim))
+    wide = np.broadcast_to(np.float32(0.0), (1, invalid_dim))
     with pytest.raises(ValueError, match="dimension"):
         solver(wide, wide)
     with pytest.raises(ValueError, match="same dimension"):

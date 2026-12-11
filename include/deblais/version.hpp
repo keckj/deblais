@@ -17,8 +17,8 @@
 #define DEBLAIS_VERSION_STRING "1.5.0"
 
 namespace deblais {
-  /** @brief Version of the library, "major.minor.patch". */
-  inline constexpr const char* version = DEBLAIS_VERSION_STRING;
+/** @brief Version of the library, "major.minor.patch". */
+inline constexpr const char* version = DEBLAIS_VERSION_STRING;
 }  // namespace deblais
 
 #endif

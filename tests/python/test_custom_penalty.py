@@ -22,43 +22,73 @@ def _kl(r, m):
 # derivative, second derivative).
 DIVERGENCES = {
     "KL": dict(
-        value=_kl, mass=lambda y, m: m * np.exp(y), top=np.inf,
+        value=_kl,
+        mass=lambda y, m: m * np.exp(y),
+        top=np.inf,
         symbolic=lambda s, r, a: r * s.log(r / a) - r + a,
-        cxx=("[](double r, double a) { return r > 0 ? r * std::log(r / a) - r + a : a; }",
-             "[](double r, double a) { return std::log(r / a); }",
-             "[](double r, double a) { return 1 / r; }"),
-        python=(lambda r, a: r * np.log(r / a) - r + a, lambda r, a: np.log(r / a), lambda r, a: 1 / r)),
+        cxx=(
+            "[](double r, double a) { return r > 0 ? r * std::log(r / a) - r + a : a; }",
+            "[](double r, double a) { return std::log(r / a); }",
+            "[](double r, double a) { return 1 / r; }",
+        ),
+        python=(lambda r, a: r * np.log(r / a) - r + a, lambda r, a: np.log(r / a), lambda r, a: 1 / r),
+    ),
     "L2": dict(
-        value=lambda r, m: (r - m) ** 2 / 2, mass=lambda y, m: np.maximum(m + y, 0), top=np.inf,
+        value=lambda r, m: (r - m) ** 2 / 2,
+        mass=lambda y, m: np.maximum(m + y, 0),
+        top=np.inf,
         symbolic=lambda s, r, a: (r - a) ** 2 / 2,
-        cxx=("[](double r, double a) { return (r - a) * (r - a) / 2; }",
-             "[](double r, double a) { return r - a; }",
-             "[](double, double) { return 1.; }"),
-        python=(lambda r, a: (r - a) ** 2 / 2, lambda r, a: r - a, lambda r, a: 1.)),
+        cxx=(
+            "[](double r, double a) { return (r - a) * (r - a) / 2; }",
+            "[](double r, double a) { return r - a; }",
+            "[](double, double) { return 1.; }",
+        ),
+        python=(lambda r, a: (r - a) ** 2 / 2, lambda r, a: r - a, lambda r, a: 1.0),
+    ),
     "Hellinger": dict(
-        value=lambda r, m: 2 * (np.sqrt(r) - np.sqrt(m)) ** 2, mass=lambda y, m: m / (1 - y / 2) ** 2, top=2.,
+        value=lambda r, m: 2 * (np.sqrt(r) - np.sqrt(m)) ** 2,
+        mass=lambda y, m: m / (1 - y / 2) ** 2,
+        top=2.0,
         symbolic=lambda s, r, a: 2 * (s.sqrt(r) - s.sqrt(a)) ** 2,
-        cxx=("[](double r, double a) { const double q = std::sqrt(r) - std::sqrt(a); return 2 * q * q; }",
-             "[](double r, double a) { return 2 * (1 - std::sqrt(a / r)); }",
-             "[](double r, double a) { return std::sqrt(a / r) / r; }"),
-        python=(lambda r, a: 2 * (np.sqrt(r) - np.sqrt(a)) ** 2, lambda r, a: 2 * (1 - np.sqrt(a / r)),
-                lambda r, a: np.sqrt(a / r) / r)),
+        cxx=(
+            "[](double r, double a) { const double q = std::sqrt(r) - std::sqrt(a); return 2 * q * q; }",
+            "[](double r, double a) { return 2 * (1 - std::sqrt(a / r)); }",
+            "[](double r, double a) { return std::sqrt(a / r) / r; }",
+        ),
+        python=(
+            lambda r, a: 2 * (np.sqrt(r) - np.sqrt(a)) ** 2,
+            lambda r, a: 2 * (1 - np.sqrt(a / r)),
+            lambda r, a: np.sqrt(a / r) / r,
+        ),
+    ),
     "reverse KL": dict(
-        value=lambda r, m: m * np.log(m / r) + r - m, mass=lambda y, m: m / (1 - y), top=1.,
+        value=lambda r, m: m * np.log(m / r) + r - m,
+        mass=lambda y, m: m / (1 - y),
+        top=1.0,
         symbolic=lambda s, r, a: a * s.log(a / r) + r - a,
-        cxx=("[](double r, double a) { return a * std::log(a / r) + r - a; }",
-             "[](double r, double a) { return 1 - a / r; }",
-             "[](double r, double a) { return a / (r * r); }"),
-        python=(lambda r, a: a * np.log(a / r) + r - a, lambda r, a: 1 - a / r, lambda r, a: a / (r * r))),
+        cxx=(
+            "[](double r, double a) { return a * std::log(a / r) + r - a; }",
+            "[](double r, double a) { return 1 - a / r; }",
+            "[](double r, double a) { return a / (r * r); }",
+        ),
+        python=(lambda r, a: a * np.log(a / r) + r - a, lambda r, a: 1 - a / r, lambda r, a: a / (r * r)),
+    ),
     "power 3": dict(
         value=lambda r, m: m * ((r / m) ** 3 - 3 * (r / m - 1) - 1) / 6,
-        mass=lambda y, m: m * np.sqrt(np.maximum(1 + 2 * y, 0)), top=np.inf,
+        mass=lambda y, m: m * np.sqrt(np.maximum(1 + 2 * y, 0)),
+        top=np.inf,
         symbolic=lambda s, r, a: a * ((r / a) ** 3 - 3 * (r / a - 1) - 1) / 6,
-        cxx=("[](double r, double a) { const double s = r / a; return a * (s * s * s - 3 * (s - 1) - 1) / 6; }",
-             "[](double r, double a) { const double s = r / a; return (s * s - 1) / 2; }",
-             "[](double r, double a) { return r / (a * a); }"),
-        python=(lambda r, a: a * ((r / a) ** 3 - 3 * (r / a - 1) - 1) / 6, lambda r, a: ((r / a) ** 2 - 1) / 2,
-                lambda r, a: r / (a * a))),
+        cxx=(
+            "[](double r, double a) { const double s = r / a; return a * (s * s * s - 3 * (s - 1) - 1) / 6; }",
+            "[](double r, double a) { const double s = r / a; return (s * s - 1) / 2; }",
+            "[](double r, double a) { return r / (a * a); }",
+        ),
+        python=(
+            lambda r, a: a * ((r / a) ** 3 - 3 * (r / a - 1) - 1) / 6,
+            lambda r, a: ((r / a) ** 2 - 1) / 2,
+            lambda r, a: r / (a * a),
+        ),
+    ),
 }
 NAMES = tuple(DIVERGENCES)
 
@@ -103,7 +133,7 @@ def check_plan(plan, C, a, b, names, penalty):
     r = np.bincount(plan.source, weights=plan.mass, minlength=len(a))
     s = np.bincount(plan.target, weights=plan.mass, minlength=len(b))
     close = 1e-8 * max(a.max(), b.max())
-    primal, dual = (plan.mass * C[plan.source, plan.target]).sum(), 0.
+    primal, dual = (plan.mass * C[plan.source, plan.target]).sum(), 0.0
     for name, weight, potential, held, masses in zip(both(names), both(penalty), (f, g), (r, s), (a, b)):
         some = masses > 0  # a point without mass takes no part
         assert np.all(held[~some] == 0)
@@ -123,10 +153,10 @@ def check_plan(plan, C, a, b, names, penalty):
     return r, s
 
 
-def problem(seed, n, m, dim, moved=0.):
+def problem(seed, n, m, dim, moved=0.0):
     rng = np.random.default_rng(seed)
     x, y = rng.random((n, dim)), rng.random((m, dim)) + moved
-    return x, y, (.2 + rng.random(n)) / n, 1.3 * (.2 + rng.random(m)) / m
+    return x, y, (0.2 + rng.random(n)) / n, 1.3 * (0.2 + rng.random(m)) / m
 
 
 def reference(C, a, b, names, penalty):
@@ -144,16 +174,25 @@ def reference(C, a, b, names, penalty):
     jacobian[np.arange(n * m), i] = -1
     jacobian[np.arange(n * m), n + j] = -1
     # A potential stays above the slope that its divergence never reaches.
-    bounds = [(-.999 * weight * DIVERGENCES[name]["top"] if weight * DIVERGENCES[name]["top"] < np.inf else None, None)
-              for name, weight, count in zip(names, weights, (n, m)) for _ in range(count)]
+    bounds = [
+        (-0.999 * weight * DIVERGENCES[name]["top"] if weight * DIVERGENCES[name]["top"] < np.inf else None, None)
+        for name, weight, count in zip(names, weights, (n, m))
+        for _ in range(count)
+    ]
     # Where a mass reaches zero the slope of the dual may have no bound (the cubic divergence), and
     # a line search gives up near its end: the search starts again from there. The value it reaches
     # is a lower bound of the cost whatever its status, and the test asks for the cost itself.
     start = np.zeros(n + m)
     for _ in range(4):
-        result = minimize(value, start, jac=True, method="SLSQP", bounds=bounds,
-                          constraints=dict(type="ineq", fun=lambda v: C.ravel() - v[i] - v[n + j], jac=lambda v: jacobian),
-                          options=dict(maxiter=3000, ftol=1e-14))
+        result = minimize(
+            value,
+            start,
+            jac=True,
+            method="SLSQP",
+            bounds=bounds,
+            constraints=dict(type="ineq", fun=lambda v: C.ravel() - v[i] - v[n + j], jac=lambda v: jacobian),
+            options=dict(maxiter=3000, ftol=1e-14),
+        )
         if result.status == 0:
             break
         start = result.x
@@ -166,9 +205,9 @@ def reference(C, a, b, names, penalty):
 def test_custom_penalty_against_a_maximization(name, seed):
     rng = np.random.default_rng(seed)
     n, m, dim = rng.integers(1, 7), rng.integers(1, 7), rng.integers(1, 4)
-    x, y, a, b = problem(200 + seed, n, m, dim, moved=.3 * (seed % 3))
+    x, y, a, b = problem(200 + seed, n, m, dim, moved=0.3 * (seed % 3))
     a, b = a * n, b * m
-    penalty = (.05, .5, 5.)[seed % 3]
+    penalty = (0.05, 0.5, 5.0)[seed % 3]
     C = costs(x, y)
     plan = deblais.solve(x, y, a, b, unbalanced=penalty, penalty=expression(name))
     check_plan(plan, C, a, b, name, penalty)
@@ -179,10 +218,10 @@ def test_custom_penalty_against_a_maximization(name, seed):
 def test_custom_penalty_sides_against_a_maximization(seed):
     rng = np.random.default_rng(50 + seed)
     n, m, dim = rng.integers(2, 7), rng.integers(2, 7), rng.integers(1, 4)
-    x, y, a, b = problem(300 + seed, n, m, dim, moved=.2 * (seed % 2))
+    x, y, a, b = problem(300 + seed, n, m, dim, moved=0.2 * (seed % 2))
     a, b = a * n, b * m
     names = (NAMES[seed % 5], NAMES[(seed + 2) % 5])
-    penalty = ((.3, .05), (2., np.inf), (np.inf, .4), (.05, 1.))[seed % 4]
+    penalty = ((0.3, 0.05), (2.0, np.inf), (np.inf, 0.4), (0.05, 1.0))[seed % 4]
     C = costs(x, y)
     plan = deblais.solve(x, y, a, b, unbalanced=penalty, penalty=tuple(expression(name) for name in names))
     check_plan(plan, C, a, b, names, penalty)
@@ -190,9 +229,9 @@ def test_custom_penalty_sides_against_a_maximization(seed):
 
 
 @pytest.mark.parametrize("kind", ("KL", "L2"))
-@pytest.mark.parametrize("penalty", (1e-3, .05, 1., 300., (.2, np.inf), (np.inf, .05), (.5, .02)))
+@pytest.mark.parametrize("penalty", (1e-3, 0.05, 1.0, 300.0, (0.2, np.inf), (np.inf, 0.05), (0.5, 0.02)))
 def test_custom_penalty_against_the_penalties_of_the_library(kind, penalty):
-    x, y, a, b = problem(7, 400, 350, 2, moved=.2)
+    x, y, a, b = problem(7, 400, 350, 2, moved=0.2)
     known = deblais.solve(x, y, a, b, unbalanced=penalty, unbalanced_type=kind)
     plan = deblais.solve(x, y, a, b, unbalanced=penalty, penalty=expression(kind))
     check_plan(plan, costs(x, y), a, b, kind, penalty)
@@ -206,26 +245,29 @@ def test_custom_penalty_against_the_penalties_of_the_library(kind, penalty):
 @pytest.mark.parametrize("name", NAMES)
 def test_custom_penalty_forms(name):
     """The same divergence as a symbolic expression and as C++ lambdas, with and without its curvature."""
-    x, y, a, b = problem(11, 220, 260, 2, moved=.25)
+    x, y, a, b = problem(11, 220, 260, 2, moved=0.25)
     C = costs(x, y)
-    expected = deblais.solve(x, y, a, b, unbalanced=.08, penalty=expression(name))
-    check_plan(expected, C, a, b, name, .08)
+    expected = deblais.solve(x, y, a, b, unbalanced=0.08, penalty=expression(name))
+    check_plan(expected, C, a, b, name, 0.08)
     for form in (lambdas(name), lambdas(name, hess=False)):
-        plan = deblais.solve(x, y, a, b, unbalanced=.08, **form)
-        check_plan(plan, C, a, b, name, .08)
+        plan = deblais.solve(x, y, a, b, unbalanced=0.08, **form)
+        check_plan(plan, C, a, b, name, 0.08)
         assert plan.cost == pytest.approx(expected.cost, rel=1e-11)
 
 
 @pytest.mark.parametrize("name", NAMES)
 def test_custom_penalty_python_functions(name):
     pytest.importorskip("numba")
-    x, y, a, b = problem(12, 180, 150, 3, moved=.1)
+    x, y, a, b = problem(12, 180, 150, 3, moved=0.1)
     C = costs(x, y)
-    expected = deblais.solve(x, y, a, b, unbalanced=.3, **lambdas(name))
+    expected = deblais.solve(x, y, a, b, unbalanced=0.3, **lambdas(name))
     value, grad, hess = DIVERGENCES[name]["python"]
-    for functions in (dict(penalty=value, penalty_grad=grad, penalty_hess=hess), dict(penalty=value, penalty_grad=grad)):
-        plan = deblais.solve(x, y, a, b, unbalanced=.3, **functions)
-        check_plan(plan, C, a, b, name, .3)
+    for functions in (
+        dict(penalty=value, penalty_grad=grad, penalty_hess=hess),
+        dict(penalty=value, penalty_grad=grad),
+    ):
+        plan = deblais.solve(x, y, a, b, unbalanced=0.3, **functions)
+        check_plan(plan, C, a, b, name, 0.3)
         assert plan.cost == pytest.approx(expected.cost, rel=1e-11)
 
 
@@ -233,32 +275,43 @@ def test_custom_penalty_python_functions_already_compiled():
     numba = pytest.importorskip("numba")
     x, y, a, b = problem(13, 60, 50, 2)
     value, grad, _ = DIVERGENCES["Hellinger"]["python"]
-    plan = deblais.solve(x, y, a, b, unbalanced=.3, penalty=numba.njit(value), penalty_grad=numba.njit(grad))
-    check_plan(plan, costs(x, y), a, b, "Hellinger", .3)
+    plan = deblais.solve(x, y, a, b, unbalanced=0.3, penalty=numba.njit(value), penalty_grad=numba.njit(grad))
+    check_plan(plan, costs(x, y), a, b, "Hellinger", 0.3)
     with pytest.raises(ValueError, match="penalty_grad"):
-        deblais.solve(x, y, a, b, unbalanced=.3, penalty=value)
+        deblais.solve(x, y, a, b, unbalanced=0.3, penalty=value)
     with pytest.raises(ValueError, match="penalty_hess"):
-        deblais.solve(x, y, a, b, unbalanced=.3, penalty=value, penalty_grad=grad, penalty_hess="[](double, double) { return 1.; }")
+        deblais.solve(
+            x,
+            y,
+            a,
+            b,
+            unbalanced=0.3,
+            penalty=value,
+            penalty_grad=grad,
+            penalty_hess="[](double, double) { return 1.; }",
+        )
 
 
 @pytest.mark.parametrize("name", NAMES)
 @pytest.mark.parametrize("dim", range(1, 5))
 @pytest.mark.parametrize("p", [2, 1, 1.5])
 def test_custom_penalty_optimality(name, dim, p):
-    for seed, penalty in enumerate((1e-3, .05, 1., 300.)):
-        x, y, a, b = problem(20 * dim + seed, 130, 170, dim, moved=.2 * (seed % 2))
+    for seed, penalty in enumerate((1e-3, 0.05, 1.0, 300.0)):
+        x, y, a, b = problem(20 * dim + seed, 130, 170, dim, moved=0.2 * (seed % 2))
         plan = deblais.solve(x, y, a, b, p=p, unbalanced=penalty, **lambdas(name))
         check_plan(plan, costs(x, y, p), a, b, name, penalty)
 
 
 @pytest.mark.parametrize("name", NAMES)
 def test_custom_penalty_sides(name):
-    x, y, a, b = problem(5, 150, 120, 2, moved=.3)
+    x, y, a, b = problem(5, 150, 120, 2, moved=0.3)
     C = costs(x, y)
     other = "Hellinger" if name != "Hellinger" else "power 3"
-    pair = dict(penalty=(DIVERGENCES[name]["cxx"][0], DIVERGENCES[other]["cxx"][0]),
-                penalty_grad=(DIVERGENCES[name]["cxx"][1], DIVERGENCES[other]["cxx"][1]))
-    for penalty in ((.3, .02), (.02, .3), (.3, np.inf), (np.inf, .3), (.3, 0.), (0., .3)):
+    pair = dict(
+        penalty=(DIVERGENCES[name]["cxx"][0], DIVERGENCES[other]["cxx"][0]),
+        penalty_grad=(DIVERGENCES[name]["cxx"][1], DIVERGENCES[other]["cxx"][1]),
+    )
+    for penalty in ((0.3, 0.02), (0.02, 0.3), (0.3, np.inf), (np.inf, 0.3), (0.3, 0.0), (0.0, 0.3)):
         plan = deblais.solve(x, y, a, b, unbalanced=penalty, **pair)
         r, s = check_plan(plan, C, a, b, (name, other), penalty)
         if penalty[1] == np.inf:
@@ -266,40 +319,56 @@ def test_custom_penalty_sides(name):
         if penalty[0] == np.inf:
             np.testing.assert_allclose(r, a, rtol=1e-9)
     # A side free of charge on both sides ships nothing; one divergence for both sides is the pair of it twice.
-    assert len(deblais.solve(x, y, a, b, unbalanced=(0., 0.), **pair).mass) == 0
-    once = deblais.solve(x, y, a, b, unbalanced=.1, **lambdas(name))
-    twice = deblais.solve(x, y, a, b, unbalanced=(.1, .1), penalty=(DIVERGENCES[name]["cxx"][0],) * 2,
-                          penalty_grad=(DIVERGENCES[name]["cxx"][1],) * 2)
+    assert len(deblais.solve(x, y, a, b, unbalanced=(0.0, 0.0), **pair).mass) == 0
+    once = deblais.solve(x, y, a, b, unbalanced=0.1, **lambdas(name))
+    twice = deblais.solve(
+        x,
+        y,
+        a,
+        b,
+        unbalanced=(0.1, 0.1),
+        penalty=(DIVERGENCES[name]["cxx"][0],) * 2,
+        penalty_grad=(DIVERGENCES[name]["cxx"][1],) * 2,
+    )
     assert once.cost == pytest.approx(twice.cost, rel=1e-12)
     # An expression for the sources and C++ lambdas for the targets.
-    mixed = deblais.solve(x, y, a, b, unbalanced=(.3, .02), penalty=(expression(name), DIVERGENCES[other]["cxx"][0]),
-                          penalty_grad=(None, DIVERGENCES[other]["cxx"][1]))
-    assert mixed.cost == pytest.approx(deblais.solve(x, y, a, b, unbalanced=(.3, .02), **pair).cost, rel=1e-11)
+    mixed = deblais.solve(
+        x,
+        y,
+        a,
+        b,
+        unbalanced=(0.3, 0.02),
+        penalty=(expression(name), DIVERGENCES[other]["cxx"][0]),
+        penalty_grad=(None, DIVERGENCES[other]["cxx"][1]),
+    )
+    assert mixed.cost == pytest.approx(deblais.solve(x, y, a, b, unbalanced=(0.3, 0.02), **pair).cost, rel=1e-11)
 
 
 @pytest.mark.parametrize("name", NAMES)
 def test_custom_penalty_points_without_mass(name):
-    x, y, a, b = problem(6, 80, 90, 2, moved=.2)
+    x, y, a, b = problem(6, 80, 90, 2, moved=0.2)
     a[::5] = 0
     b[3::7] = 0
     C = costs(x, y)
-    for penalty in (.05, (.05, np.inf), (np.inf, 2.)):
+    for penalty in (0.05, (0.05, np.inf), (np.inf, 2.0)):
         plan = deblais.solve(x, y, a, b, unbalanced=penalty, **lambdas(name))
         check_plan(plan, C, a, b, name, penalty)
         keep, kept = a > 0, b > 0
         alone = deblais.solve(x[keep], y[kept], a[keep], b[kept], unbalanced=penalty, **lambdas(name))
         assert plan.cost == pytest.approx(alone.cost, rel=1e-11)
     # A side without any mass: nothing is shipped, and the other side pays for its masses, where it can.
-    nothing = deblais.solve(x, y, a, np.zeros_like(b), unbalanced=.5, **lambdas(name))
+    nothing = deblais.solve(x, y, a, np.zeros_like(b), unbalanced=0.5, **lambdas(name))
     assert len(nothing.mass) == 0 and nothing.transported_mass == 0
-    at_zero = dict(KL=a.sum(), L2=(a ** 2).sum() / 2, Hellinger=2 * a.sum(), **{"reverse KL": np.inf, "power 3": a.sum() / 3})
-    assert nothing.cost == pytest.approx(.5 * at_zero[name], rel=1e-12)
+    at_zero = dict(
+        KL=a.sum(), L2=(a**2).sum() / 2, Hellinger=2 * a.sum(), **{"reverse KL": np.inf, "power 3": a.sum() / 3}
+    )
+    assert nothing.cost == pytest.approx(0.5 * at_zero[name], rel=1e-12)
 
 
 @pytest.mark.parametrize("name", NAMES)
 def test_custom_penalty_on_large_clouds(name):
-    x, y, a, b = problem(8, 30000, 26000, 2, moved=.15)
-    plan = deblais.solve(x, y, a, b, unbalanced=.05, **lambdas(name))
+    x, y, a, b = problem(8, 30000, 26000, 2, moved=0.15)
+    plan = deblais.solve(x, y, a, b, unbalanced=0.05, **lambdas(name))
     assert plan.status == "optimal"
     f, g = plan.f, plan.g
     rows = np.arange(0, 30000, 97)
@@ -308,9 +377,9 @@ def test_custom_penalty_on_large_clouds(name):
     r = np.bincount(plan.source, weights=plan.mass, minlength=len(a))
     s = np.bincount(plan.target, weights=plan.mass, minlength=len(b))
     for potential, held, masses in ((f, r, a), (g, s, b)):
-        want = DIVERGENCES[name]["mass"](-potential / .05, masses)
+        want = DIVERGENCES[name]["mass"](-potential / 0.05, masses)
         assert np.all(abs(held - want) <= 1e-8 * masses.max() + 1e-7 * want)
-    one = deblais.solve(x, y, a, b, unbalanced=.05, threads=1, **lambdas(name))
+    one = deblais.solve(x, y, a, b, unbalanced=0.05, threads=1, **lambdas(name))
     assert one.cost == pytest.approx(plan.cost, rel=1e-11)
 
 
@@ -320,22 +389,29 @@ def test_custom_penalty_parameters_and_cache():
     r, a = deblais.penalty_symbols()
     q = symox.Symbol("q", positive=True)
     power = a * ((r / a) ** q - q * (r / a - 1) - 1) / (q * (q - 1))
-    x, y, m, w = problem(9, 120, 100, 2, moved=.2)
+    x, y, m, w = problem(9, 120, 100, 2, moved=0.2)
     with pytest.raises(ValueError, match="unexpected penalty symbol q"):
-        deblais.solve(x, y, m, w, unbalanced=.1, penalty=power)
-    cube = deblais.solve(x, y, m, w, unbalanced=.1, penalty=power.subs(q, 3))
-    check_plan(cube, costs(x, y), m, w, "power 3", .1)
+        deblais.solve(x, y, m, w, unbalanced=0.1, penalty=power)
+    cube = deblais.solve(x, y, m, w, unbalanced=0.1, penalty=power.subs(q, 3))
+    check_plan(cube, costs(x, y), m, w, "power 3", 0.1)
     # At q = 2 it is (r - a)^2 / (2 a), the quadratic penalty of the library over the mass of each point.
-    square = deblais.solve(x, y, m, w, unbalanced=.1, penalty=power.subs(q, 2))
-    same = deblais.solve(x, y, m, w, unbalanced=.1, penalty="[](double r, double a) { return (r - a) * (r - a) / (2 * a); }",
-                         penalty_grad="[](double r, double a) { return (r - a) / a; }",
-                         penalty_hess="[](double r, double a) { return 1 / a; }")
+    square = deblais.solve(x, y, m, w, unbalanced=0.1, penalty=power.subs(q, 2))
+    same = deblais.solve(
+        x,
+        y,
+        m,
+        w,
+        unbalanced=0.1,
+        penalty="[](double r, double a) { return (r - a) * (r - a) / (2 * a); }",
+        penalty_grad="[](double r, double a) { return (r - a) / a; }",
+        penalty_hess="[](double r, double a) { return 1 / a; }",
+    )
     assert square.cost == pytest.approx(same.cost, rel=1e-11)
     assert same.stats["local_problems"] == 1  # the first quadratic problem is the problem itself
     # Close to q = 1 the power divergence is the Kullback-Leibler one.
-    near = deblais.solve(x, y, m, w, unbalanced=.1, penalty=power.subs(q, symox.Rational(1000001, 1000000)))
-    assert near.cost == pytest.approx(deblais.solve(x, y, m, w, unbalanced=.1, unbalanced_type="KL").cost, rel=1e-5)
-    again = deblais.solve(x, y, m, w, unbalanced=.1, penalty=power.subs(q, 3))
+    near = deblais.solve(x, y, m, w, unbalanced=0.1, penalty=power.subs(q, symox.Rational(1000001, 1000000)))
+    assert near.cost == pytest.approx(deblais.solve(x, y, m, w, unbalanced=0.1, unbalanced_type="KL").cost, rel=1e-5)
+    again = deblais.solve(x, y, m, w, unbalanced=0.1, penalty=power.subs(q, 3))
     assert again.cost == cube.cost
 
 
@@ -346,55 +422,71 @@ def test_custom_penalty_validation():
     with pytest.raises(ValueError, match="needs its weight"):
         deblais.solve(x, y, a, b, **good)
     with pytest.raises(ValueError, match="replaces unbalanced_type"):
-        deblais.solve(x, y, a, b, unbalanced=.5, unbalanced_type="KL", **good)
+        deblais.solve(x, y, a, b, unbalanced=0.5, unbalanced_type="KL", **good)
     with pytest.raises(ValueError, match="go with penalty"):
-        deblais.solve(x, y, a, b, unbalanced=.5, penalty_grad=grad)
+        deblais.solve(x, y, a, b, unbalanced=0.5, penalty_grad=grad)
     with pytest.raises(ValueError, match="needs penalty_grad"):
-        deblais.solve(x, y, a, b, unbalanced=.5, penalty=value)
+        deblais.solve(x, y, a, b, unbalanced=0.5, penalty=value)
     with pytest.raises(ValueError, match="needs its function"):
-        deblais.solve(x, y, a, b, unbalanced=.5, unbalanced_type="custom")
+        deblais.solve(x, y, a, b, unbalanced=0.5, unbalanced_type="custom")
     with pytest.raises(ValueError, match="nonempty"):
-        deblais.solve(x, y, a, b, unbalanced=.5, penalty=value, penalty_grad=" ")
+        deblais.solve(x, y, a, b, unbalanced=0.5, penalty=value, penalty_grad=" ")
     with pytest.raises(ValueError, match="a pair"):
-        deblais.solve(x, y, a, b, unbalanced=.5, penalty=(value, value, value), penalty_grad=grad)
+        deblais.solve(x, y, a, b, unbalanced=0.5, penalty=(value, value, value), penalty_grad=grad)
     with pytest.raises(ValueError, match="penalty must be"):
-        deblais.solve(x, y, a, b, unbalanced=.5, penalty=3.)
+        deblais.solve(x, y, a, b, unbalanced=0.5, penalty=3.0)
     with pytest.raises(ValueError, match="C\\+\\+ penalty compilation failed"):
-        deblais.solve(x, y, a, b, unbalanced=.5, penalty="[](double r, double a) { return nothing; }", penalty_grad=grad)
+        deblais.solve(
+            x, y, a, b, unbalanced=0.5, penalty="[](double r, double a) { return nothing; }", penalty_grad=grad
+        )
     # A function whose derivative is never positive has no best marginal; neither has one that is not convex.
     with pytest.raises(ValueError, match="derivative of a penalty function"):
-        deblais.solve(x, y, a, b, unbalanced=.5, penalty="[](double r, double) { return -r; }",
-                      penalty_grad="[](double, double) { return -1.; }")
+        deblais.solve(
+            x,
+            y,
+            a,
+            b,
+            unbalanced=0.5,
+            penalty="[](double r, double) { return -r; }",
+            penalty_grad="[](double, double) { return -1.; }",
+        )
     with pytest.raises(ValueError, match="must be convex"):
-        deblais.solve(x, y, a, b, unbalanced=.5, penalty="[](double r, double a) { return -(r - a) * (r - a); }",
-                      penalty_grad="[](double r, double a) { return -2 * (r - a); }")
+        deblais.solve(
+            x,
+            y,
+            a,
+            b,
+            unbalanced=0.5,
+            penalty="[](double r, double a) { return -(r - a) * (r - a); }",
+            penalty_grad="[](double r, double a) { return -2 * (r - a); }",
+        )
     # The penalties of the two sides cannot both be infinite, nor negative.
     with pytest.raises(ValueError):
         deblais.solve(x, y, a, b, unbalanced=(np.inf, np.inf), **good)
     with pytest.raises(ValueError):
-        deblais.solve(x, y, a, b, unbalanced=-1., **good)
+        deblais.solve(x, y, a, b, unbalanced=-1.0, **good)
     # Real flows and the method of the smooth penalties only.
     with pytest.raises(ValueError, match="real flows"):
-        deblais.solve(x, y, a, b, unbalanced=.5, flows="integer", **good)
+        deblais.solve(x, y, a, b, unbalanced=0.5, flows="integer", **good)
     with pytest.raises(ValueError, match="one method"):
-        deblais.solve(x, y, a, b, unbalanced=.5, method="multiscale", **good)
+        deblais.solve(x, y, a, b, unbalanced=0.5, method="multiscale", **good)
     # The other entry points do not take a penalty function.
     with pytest.raises(TypeError, match="solve only"):
-        deblais.tune(x, y, a, b, unbalanced=.5, **good)
+        deblais.tune(x, y, a, b, unbalanced=0.5, **good)
     with pytest.raises(TypeError):
-        deblais.solve_grid(np.ones((4, 4)), np.ones((4, 4)), unbalanced=.5, **good)
+        deblais.solve_grid(np.ones((4, 4)), np.ones((4, 4)), unbalanced=0.5, **good)
     with pytest.raises(TypeError):
-        deblais.solve_matrix(costs(x, y), a, b, unbalanced=.5, **good)
+        deblais.solve_matrix(costs(x, y), a, b, unbalanced=0.5, **good)
     with pytest.raises(ValueError, match="penalty function"):
-        deblais.solve_matrix(costs(x, y), a, b, unbalanced=.5, unbalanced_type="custom")
+        deblais.solve_matrix(costs(x, y), a, b, unbalanced=0.5, unbalanced_type="custom")
     symox = pytest.importorskip("symox", minversion="0.1.2")
     r, m = deblais.penalty_symbols()
     with pytest.raises(ValueError, match="differentiated symbolically"):
-        deblais.solve(x, y, a, b, unbalanced=.5, penalty=(r - m) ** 2, penalty_grad=grad)
+        deblais.solve(x, y, a, b, unbalanced=0.5, penalty=(r - m) ** 2, penalty_grad=grad)
     with pytest.raises(ValueError, match="depend on the marginal"):
-        deblais.solve(x, y, a, b, unbalanced=.5, penalty=m ** 2)
+        deblais.solve(x, y, a, b, unbalanced=0.5, penalty=m**2)
     with pytest.raises(ValueError, match="unexpected penalty symbol"):
-        deblais.solve(x, y, a, b, unbalanced=.5, penalty=(symox.Symbol("s") - m) ** 2)
+        deblais.solve(x, y, a, b, unbalanced=0.5, penalty=(symox.Symbol("s") - m) ** 2)
     with pytest.raises(ValueError, match="backend"):
         deblais.penalty_symbols("numpy")
 
@@ -406,11 +498,11 @@ def test_custom_penalty_gradients():
     a0, b0 = 9 * a0, 7 * b0
     form = lambdas("Hellinger")
     x, y = torch.tensor(x0, **double), torch.tensor(y0, **double)
-    plan = deblais.solve(x, y, a0, b0, unbalanced=.7, **form)
+    plan = deblais.solve(x, y, a0, b0, unbalanced=0.7, **form)
     plan.cost.backward()
 
     def value(x_=x0, y_=y0):
-        return deblais.solve(x_, y_, a0, b0, unbalanced=.7, **form).cost
+        return deblais.solve(x_, y_, a0, b0, unbalanced=0.7, **form).cost
 
     assert plan.cost.item() == pytest.approx(value(), rel=1e-14)
     eps = 1e-6
@@ -426,12 +518,18 @@ def test_custom_penalty_gradients():
     # The masses and the weight of the penalty are not differentiated.
     for masses in (dict(a=torch.tensor(a0, **double), b=b0), dict(a=a0, b=torch.tensor(b0, **double))):
         with pytest.raises(ValueError, match="with respect to the points"):
-            deblais.solve(x0, y0, masses["a"], masses["b"], unbalanced=.7, **form)
+            deblais.solve(x0, y0, masses["a"], masses["b"], unbalanced=0.7, **form)
     with pytest.raises(ValueError, match="with respect to the points"):
-        deblais.solve(x0, y0, a0, b0, unbalanced=torch.tensor(.7, **double), **form)
+        deblais.solve(x0, y0, a0, b0, unbalanced=torch.tensor(0.7, **double), **form)
     # Tensors that ask for no gradient pass, and the plan comes back in their type.
-    plain = deblais.solve(torch.tensor(x0), torch.tensor(y0), torch.tensor(a0), torch.tensor(b0),
-                          unbalanced=torch.tensor(.7, dtype=torch.float64), **form)
+    plain = deblais.solve(
+        torch.tensor(x0),
+        torch.tensor(y0),
+        torch.tensor(a0),
+        torch.tensor(b0),
+        unbalanced=torch.tensor(0.7, dtype=torch.float64),
+        **form,
+    )
     assert torch.is_tensor(plain.cost) and plain.cost.item() == pytest.approx(plan.cost.item(), rel=1e-12)
 
 
@@ -443,11 +541,11 @@ def _range_entropy(least, most):
     return a * ((u - least) * symox.log((u - least) / (1 - least)) + (most - u) * symox.log((most - u) / (most - 1)))
 
 
-@pytest.mark.parametrize("weight", (.5, .05, 5e-3, 5e-4, 5e-6))
+@pytest.mark.parametrize("weight", (0.5, 0.05, 5e-3, 5e-4, 5e-6))
 def test_custom_penalty_with_a_wall(weight):
     """No marginal passes the wall, the cost is a number on it, and the plan tends to a partial transport."""
-    most = 3.
-    x, y, a, b = problem(41, 150, 120, 2, moved=.4)
+    most = 3.0
+    x, y, a, b = problem(41, 150, 120, 2, moved=0.4)
     plan = deblais.solve(x, y, a, b, unbalanced=(np.inf, weight), penalty=_range_entropy(0, most))
     assert plan.status == "optimal"
     C = ((x[:, None] - y[None]) ** 2).sum(-1)
@@ -464,20 +562,23 @@ def test_custom_penalty_with_a_wall(weight):
     inside = np.minimum(u, most)
     with np.errstate(divide="ignore", invalid="ignore"):
         value = np.where(inside > 0, inside * np.log(inside), 0) + np.where(
-            inside < most, (most - inside) * np.log((most - inside) / (most - 1)), 0)
+            inside < most, (most - inside) * np.log((most - inside) / (most - 1)), 0
+        )
     shipping = (plan.mass * C[plan.source, plan.target]).sum()
     assert np.isfinite(plan.cost)
     assert plan.cost == pytest.approx(shipping + weight * (b * value).sum(), rel=1e-8)
     # Between the transport into the range and the same with the most that the penalty can cost.
     capacity = deblais.solve(x, y, a, most * b, m=a.sum())
-    assert capacity.cost * (1 - 1e-9) <= plan.cost <= capacity.cost + weight * most * np.log(most) * b.sum() * (1 + 1e-9)
+    assert (
+        capacity.cost * (1 - 1e-9) <= plan.cost <= capacity.cost + weight * most * np.log(most) * b.sum() * (1 + 1e-9)
+    )
 
 
-@pytest.mark.parametrize("weight", (.05, 5e-4, 5e-6))
+@pytest.mark.parametrize("weight", (0.05, 5e-4, 5e-6))
 def test_custom_penalty_with_a_wall_on_the_sources(weight):
     """The sides exchanged: the same cost, the fixed marginals on the targets and the wall on the sources."""
-    most = 3.
-    x, y, a, b = problem(41, 150, 120, 2, moved=.4)
+    most = 3.0
+    x, y, a, b = problem(41, 150, 120, 2, moved=0.4)
     entropy = _range_entropy(0, most)
     plan = deblais.solve(y, x, b, a, unbalanced=(weight, np.inf), penalty=entropy)
     mirror = deblais.solve(x, y, a, b, unbalanced=(np.inf, weight), penalty=entropy)
@@ -489,8 +590,8 @@ def test_custom_penalty_with_a_wall_on_the_sources(weight):
 
 def test_custom_penalty_with_a_range_above_zero():
     """A range that starts above zero has no value on a target that receives nothing: every target receives its share."""
-    least, most, weight = .5, 3., .05
-    x, y, a, b = problem(43, 150, 120, 2, moved=.4)
+    least, most, weight = 0.5, 3.0, 0.05
+    x, y, a, b = problem(43, 150, 120, 2, moved=0.4)
     plan = deblais.solve(x, y, a, b, unbalanced=(np.inf, weight), penalty=_range_entropy(least, most))
     assert plan.status == "optimal"
     load = np.bincount(plan.target, weights=plan.mass, minlength=len(b)) / b
@@ -519,7 +620,7 @@ def test_custom_penalty_with_a_pole(name, weight):
     These penalties are the least on an empty target, not at its mass.
     """
     times = 1.25
-    x, y, a, b = problem(47, 150, 120, 2, moved=.4)
+    x, y, a, b = problem(47, 150, 120, 2, moved=0.4)
     rate = times * b
     assert a.sum() < rate.sum()
     plan = deblais.solve(x, y, a, b, unbalanced=(np.inf, weight), penalty=_queues(times)[name])
@@ -537,8 +638,8 @@ def test_custom_penalty_with_a_pole(name, weight):
 @pytest.mark.parametrize("name", ("queue", "wait"))
 def test_custom_penalty_with_a_pole_under_the_mass(name):
     """A counter that serves less than its mass: the penalty has no value there, and the plan stays under the rate."""
-    times, weight = .9, 1e-2
-    x, y, a, b = problem(47, 150, 120, 2, moved=.4)
+    times, weight = 0.9, 1e-2
+    x, y, a, b = problem(47, 150, 120, 2, moved=0.4)
     rate = times * b
     assert a.sum() < rate.sum()
     plan = deblais.solve(x, y, a, b, unbalanced=(np.inf, weight), penalty=_queues(times)[name])
@@ -552,7 +653,7 @@ def test_custom_penalty_with_a_pole_under_the_mass(name):
     assert regret.max() <= 1e-7 * (1 + paid.min(1).max())
 
 
-SHELF = (.1, 1., .25)  # a unit left over, a sale missed, the spread of the demand of a shop of unit mean
+SHELF = (0.1, 1.0, 0.25)  # a unit left over, a sale missed, the spread of the demand of a shop of unit mean
 
 
 def _shelf():
@@ -564,10 +665,10 @@ def _shelf():
     symox = pytest.importorskip("symox", minversion="0.1.2")
     left, missed, spread = SHELF
     r, a = deblais.penalty_symbols()
-    return (left + missed) / 2 * (symox.sqrt(spread ** 2 * a + (r - a) ** 2) + (r - a)) - missed * (r - a)
+    return (left + missed) / 2 * (symox.sqrt(spread**2 * a + (r - a) ** 2) + (r - a)) - missed * (r - a)
 
 
-@pytest.mark.parametrize("times", (.6, 1., 2.5, 6., 40.))
+@pytest.mark.parametrize("times", (0.6, 1.0, 2.5, 6.0, 40.0))
 def test_custom_penalty_that_grows_like_a_line(times):
     """A fixed side that holds several times what the other asks for, against a penalty whose slope has a limit.
 
@@ -577,7 +678,7 @@ def test_custom_penalty_that_grows_like_a_line(times):
     left, missed, spread = SHELF
     x, y, a, b = problem(53, 5, 400, 2)
     a = times * b.sum() * a / a.sum()
-    plan = deblais.solve(x, y, a, b, unbalanced=(np.inf, 1.), penalty=_shelf(), p=1, potentials=True)
+    plan = deblais.solve(x, y, a, b, unbalanced=(np.inf, 1.0), penalty=_shelf(), p=1, potentials=True)
     assert plan.status == "optimal"
     load = np.bincount(plan.target, weights=plan.mass, minlength=len(b))
     assert np.bincount(plan.source, weights=plan.mass, minlength=len(a)) == pytest.approx(a, rel=1e-9)
@@ -595,7 +696,7 @@ def test_custom_penalty_that_grows_like_a_line(times):
 
 
 @pytest.mark.parametrize("weight", (1e3, 1e6))
-@pytest.mark.parametrize("times", (1., 2.5, 40.))
+@pytest.mark.parametrize("times", (1.0, 2.5, 40.0))
 def test_custom_penalty_with_a_side_held_by_a_heavy_weight(weight, times):
     """No side is fixed, and one is all but: what it holds is bounded by what the empty plan pays.
 
@@ -605,7 +706,7 @@ def test_custom_penalty_with_a_side_held_by_a_heavy_weight(weight, times):
     left, missed, spread = SHELF
     x, y, a, b = problem(53, 5, 400, 2)
     a = times * b.sum() * a / a.sum()
-    plan = deblais.solve(x, y, a, b, unbalanced=(weight, 1.), penalty=_shelf(), p=1, potentials=True)
+    plan = deblais.solve(x, y, a, b, unbalanced=(weight, 1.0), penalty=_shelf(), p=1, potentials=True)
     assert plan.status == "optimal" and np.isfinite(plan.cost)
     way = np.linalg.norm(x[:, None] - y[None], axis=-1)
     slack = way - plan.f[:, None] - plan.g[None]
@@ -623,19 +724,29 @@ def test_custom_penalty_with_a_side_held_by_a_heavy_weight(weight, times):
     assert np.abs(slope(load, b) + plan.g)[load > 0].max() <= 1e-9
     assert np.all((slope(load, b) + plan.g)[load == 0] >= -1e-9)
     # No more than the plan that ships nothing: the bound on the masses rests on it.
-    nothing = weight * (left + missed) / 2 * (np.sqrt(spread ** 2 * a + a * a) - a) + missed * weight * a
-    nothing = nothing.sum() + ((left + missed) / 2 * (np.sqrt(spread ** 2 * b + b * b) - b) + missed * b).sum()
+    nothing = weight * (left + missed) / 2 * (np.sqrt(spread**2 * a + a * a) - a) + missed * weight * a
+    nothing = nothing.sum() + ((left + missed) / 2 * (np.sqrt(spread**2 * b + b * b) - b) + missed * b).sum()
     assert plan.cost <= nothing
 
 
-HUBER = ("[](double r, double a) { double z = (r - a) / a; return a * (std::abs(z) <= 1 ? z * z / 2 : std::abs(z) - .5); }",
-         "[](double r, double a) { double z = (r - a) / a; return z < -1 ? -1. : z > 1 ? 1. : z; }",
-         "[](double r, double a) { double z = (r - a) / a; return std::abs(z) <= 1 ? 1 / a : 0.; }")
+HUBER = (
+    "[](double r, double a) { double z = (r - a) / a; return a * (std::abs(z) <= 1 ? z * z / 2 : std::abs(z) - .5); }",
+    "[](double r, double a) { double z = (r - a) / a; return z < -1 ? -1. : z > 1 ? 1. : z; }",
+    "[](double r, double a) { double z = (r - a) / a; return std::abs(z) <= 1 ? 1 / a : 0.; }",
+)
 
 
 @pytest.mark.parametrize("hess", (True, False))
-@pytest.mark.parametrize("penalty, times, ends", (((np.inf, 1.), .3, True), ((np.inf, .2), .3, True), ((1., 1.), 2.5, True),
-                                                  ((np.inf, 1.), 2.5, False), ((np.inf, .2), 1.8, False)))
+@pytest.mark.parametrize(
+    "penalty, times, ends",
+    (
+        ((np.inf, 1.0), 0.3, True),
+        ((np.inf, 0.2), 0.3, True),
+        ((1.0, 1.0), 2.5, True),
+        ((np.inf, 1.0), 2.5, False),
+        ((np.inf, 0.2), 1.8, False),
+    ),
+)
 def test_custom_penalty_with_a_line_is_optimal_or_says_it_is_not(penalty, times, ends, hess):
     """A penalty that is a line past twice the mass of its point: there a price allows many masses.
 
@@ -645,8 +756,18 @@ def test_custom_penalty_with_a_line_is_optimal_or_says_it_is_not(penalty, times,
     value, grad, curvature = HUBER
     x, y, a, b = problem(53, 5, 400, 2)
     a = times * b.sum() * a / a.sum()
-    plan = deblais.solve(x, y, a, b, unbalanced=penalty, penalty=value, penalty_grad=grad, p=1, potentials=True,
-                         **(dict(penalty_hess=curvature) if hess else {}))
+    plan = deblais.solve(
+        x,
+        y,
+        a,
+        b,
+        unbalanced=penalty,
+        penalty=value,
+        penalty_grad=grad,
+        p=1,
+        potentials=True,
+        **(dict(penalty_hess=curvature) if hess else {}),
+    )
     assert plan.status in ("optimal", "stalled")
     if ends:
         assert plan.status == "optimal"
@@ -656,8 +777,10 @@ def test_custom_penalty_with_a_line_is_optimal_or_says_it_is_not(penalty, times,
     slack = way - plan.f[:, None] - plan.g[None]
     assert slack.min() >= -1e-11
     assert np.abs(slack[plan.source, plan.target]).max() <= 1e-11
-    for held, masses, potential, weight in ((np.bincount(plan.source, weights=plan.mass, minlength=len(a)), a, plan.f, penalty[0]),
-                                            (np.bincount(plan.target, weights=plan.mass, minlength=len(b)), b, plan.g, penalty[1])):
+    for held, masses, potential, weight in (
+        (np.bincount(plan.source, weights=plan.mass, minlength=len(a)), a, plan.f, penalty[0]),
+        (np.bincount(plan.target, weights=plan.mass, minlength=len(b)), b, plan.g, penalty[1]),
+    ):
         if weight == np.inf:
             assert held == pytest.approx(masses, rel=1e-9)
             continue
@@ -686,8 +809,10 @@ def test_custom_penalty_with_a_corner_past_a_flat_slope():
             b2 = A * (6 * t - 6 * t * t) / 0.3;
         }
         const double q = 1.4 - r > 0 ? 1.4 - r : 0;"""
-    value = ("[](double r, double a) { %s return a > 1.5 ? eps / 2 * (r - 2) * (r - 2) + b0 + q * q * q * q / 4 "
-             ": (r - 1) * (r - 1) / 2; }" % start)
+    value = (
+        "[](double r, double a) { %s return a > 1.5 ? eps / 2 * (r - 2) * (r - 2) + b0 + q * q * q * q / 4 "
+        ": (r - 1) * (r - 1) / 2; }" % start
+    )
     grad = "[](double r, double a) { %s return a > 1.5 ? eps * (r - 2) + b1 - q * q * q : r - 1; }" % start
     hess = "[](double r, double a) { %s return a > 1.5 ? eps + b2 + 3 * q * q : 1.0; }" % start
 
@@ -696,8 +821,17 @@ def test_custom_penalty_with_a_corner_past_a_flat_slope():
 
     best = min(cost(first) for first in np.linspace(0, 1, 100001))
     for curvature in (dict(penalty_hess=hess), {}):
-        plan = deblais.solve(np.zeros((1, 2)), np.zeros((2, 2)), np.array([1.0]), np.array([2.0, 1.0]), unbalanced=(np.inf, 1.0),
-                             penalty=value, penalty_grad=grad, threads=1, **curvature)
+        plan = deblais.solve(
+            np.zeros((1, 2)),
+            np.zeros((2, 2)),
+            np.array([1.0]),
+            np.array([2.0, 1.0]),
+            unbalanced=(np.inf, 1.0),
+            penalty=value,
+            penalty_grad=grad,
+            threads=1,
+            **curvature,
+        )
         assert plan.status in ("optimal", "stalled")
         if plan.status == "optimal":
             assert plan.cost == pytest.approx(best, abs=1e-8)
@@ -705,16 +839,16 @@ def test_custom_penalty_with_a_corner_past_a_flat_slope():
 
 def _huber(r, a):
     z = (r - a) / a
-    return a * (z * z / 2 if abs(z) <= .3 else .3 * (abs(z) - .15)), min(max(z, -.3), .3)
+    return a * (z * z / 2 if abs(z) <= 0.3 else 0.3 * (abs(z) - 0.15)), min(max(z, -0.3), 0.3)
 
 
 def _flat(r, a):
     z = r / a
-    if z < .5:
-        return a * ((z - .5) ** 2 / 2 - .3 * (z - .5) + .15), z - .8
+    if z < 0.5:
+        return a * ((z - 0.5) ** 2 / 2 - 0.3 * (z - 0.5) + 0.15), z - 0.8
     if z <= 1:
-        return a * .3 * (1 - z), -.3
-    return a * ((z - 1) ** 2 / 2 - .3 * (z - 1)), z - 1.3
+        return a * 0.3 * (1 - z), -0.3
+    return a * ((z - 1) ** 2 / 2 - 0.3 * (z - 1)), z - 1.3
 
 
 # Divergences that are not smooth, or that do not hold every mass: C++ lambdas (value, slope,
@@ -722,51 +856,83 @@ def _flat(r, a):
 # that the divergence holds, in masses of its point.
 SHAPES = {
     "a line past a mass": dict(  # of Huber: the masses on the line share one price
-        cxx=("[](double r, double a) { const double z = (r - a) / a, t = std::abs(z); return a * (t <= .3 ? z * z / 2 : .3 * (t - .15)); }",
-             "[](double r, double a) { const double z = (r - a) / a; return z < -.3 ? -.3 : z > .3 ? .3 : z; }",
-             "[](double r, double a) { return std::abs(r - a) <= .3 * a ? 1 / a : 0.; }"),
-        python=_huber, range=(0., np.inf)),
+        cxx=(
+            "[](double r, double a) { const double z = (r - a) / a, t = std::abs(z); return a * (t <= .3 ? z * z / 2 : .3 * (t - .15)); }",
+            "[](double r, double a) { const double z = (r - a) / a; return z < -.3 ? -.3 : z > .3 ? .3 : z; }",
+            "[](double r, double a) { return std::abs(r - a) <= .3 * a ? 1 / a : 0.; }",
+        ),
+        python=_huber,
+        range=(0.0, np.inf),
+    ),
     "a line between two masses": dict(
-        cxx=("[](double r, double a) { const double z = r / a; return a * (z < .5 ? (z - .5) * (z - .5) / 2 - .3 * (z - .5) + .15 "
-             ": z <= 1 ? .3 * (1 - z) : (z - 1) * (z - 1) / 2 - .3 * (z - 1)); }",
-             "[](double r, double a) { const double z = r / a; return z < .5 ? z - .8 : z <= 1 ? -.3 : z - 1.3; }",
-             "[](double r, double a) { return r < a / 2 || r > a ? 1 / a : 0.; }"),
-        python=_flat, range=(0., np.inf)),
+        cxx=(
+            "[](double r, double a) { const double z = r / a; return a * (z < .5 ? (z - .5) * (z - .5) / 2 - .3 * (z - .5) + .15 "
+            ": z <= 1 ? .3 * (1 - z) : (z - 1) * (z - 1) / 2 - .3 * (z - 1)); }",
+            "[](double r, double a) { const double z = r / a; return z < .5 ? z - .8 : z <= 1 ? -.3 : z - 1.3; }",
+            "[](double r, double a) { return r < a / 2 || r > a ? 1 / a : 0.; }",
+        ),
+        python=_flat,
+        range=(0.0, np.inf),
+    ),
     "two lines": dict(  # the total variation
-        cxx=("[](double r, double a) { return std::abs(r - a); }",
-             "[](double r, double a) { return r > a ? 1. : r < a ? -1. : 0.; }",
-             "[](double, double) { return 0.; }"),
-        python=lambda r, a: (abs(r - a), float(np.sign(r - a))), range=(0., np.inf)),
+        cxx=(
+            "[](double r, double a) { return std::abs(r - a); }",
+            "[](double r, double a) { return r > a ? 1. : r < a ? -1. : 0.; }",
+            "[](double, double) { return 0.; }",
+        ),
+        python=lambda r, a: (abs(r - a), float(np.sign(r - a))),
+        range=(0.0, np.inf),
+    ),
     "a corner": dict(
-        cxx=("[](double r, double a) { return std::abs(r - a) / 2 + (r - a) * (r - a) / (2 * a); }",
-             "[](double r, double a) { return (r - a) / a + (r > a ? .5 : r < a ? -.5 : 0.); }",
-             "[](double, double a) { return 1 / a; }"),
-        python=lambda r, a: (abs(r - a) / 2 + (r - a) ** 2 / (2 * a), (r - a) / a + np.sign(r - a) / 2), range=(0., np.inf)),
+        cxx=(
+            "[](double r, double a) { return std::abs(r - a) / 2 + (r - a) * (r - a) / (2 * a); }",
+            "[](double r, double a) { return (r - a) / a + (r > a ? .5 : r < a ? -.5 : 0.); }",
+            "[](double, double a) { return 1 / a; }",
+        ),
+        python=lambda r, a: (abs(r - a) / 2 + (r - a) ** 2 / (2 * a), (r - a) / a + np.sign(r - a) / 2),
+        range=(0.0, np.inf),
+    ),
     "a ceiling at the mass": dict(
-        cxx=("[](double r, double a) { return r > a ? HUGE_VAL : (r - a) * (r - a) / (2 * a); }",
-             "[](double r, double a) { return r > a ? HUGE_VAL : (r - a) / a; }",
-             "[](double, double a) { return 1 / a; }"),
-        python=lambda r, a: ((r - a) ** 2 / (2 * a), (r - a) / a), range=(0., 1.)),
+        cxx=(
+            "[](double r, double a) { return r > a ? HUGE_VAL : (r - a) * (r - a) / (2 * a); }",
+            "[](double r, double a) { return r > a ? HUGE_VAL : (r - a) / a; }",
+            "[](double, double a) { return 1 / a; }",
+        ),
+        python=lambda r, a: ((r - a) ** 2 / (2 * a), (r - a) / a),
+        range=(0.0, 1.0),
+    ),
     "a floor and a ceiling": dict(
-        cxx=("[](double r, double a) { return r > 2 * a || r < a / 2 ? HUGE_VAL : (r - a) * (r - a) / (2 * a); }",
-             "[](double r, double a) { return r > 2 * a ? HUGE_VAL : r < a / 2 ? -HUGE_VAL : (r - a) / a; }",
-             "[](double, double a) { return 1 / a; }"),
-        python=lambda r, a: ((r - a) ** 2 / (2 * a), (r - a) / a), range=(.5, 2.)),
+        cxx=(
+            "[](double r, double a) { return r > 2 * a || r < a / 2 ? HUGE_VAL : (r - a) * (r - a) / (2 * a); }",
+            "[](double r, double a) { return r > 2 * a ? HUGE_VAL : r < a / 2 ? -HUGE_VAL : (r - a) / a; }",
+            "[](double, double a) { return 1 / a; }",
+        ),
+        python=lambda r, a: ((r - a) ** 2 / (2 * a), (r - a) / a),
+        range=(0.5, 2.0),
+    ),
     "a wall above zero": dict(  # no value at half the mass or under: the penalty grows without bound towards it
-        cxx=("[](double r, double a) { const double z = 2 * r / a - 1; return z > 0 ? a * (z - std::log(z) - 1) / 2 : HUGE_VAL; }",
-             "[](double r, double a) { const double z = 2 * r / a - 1; return z > 0 ? 1 - 1 / z : -HUGE_VAL; }",
-             "[](double r, double a) { const double z = 2 * r / a - 1; return 2 / (z * z * a); }"),
-        python=lambda r, a: (a * (2 * r / a - 1 - np.log(2 * r / a - 1) - 1) / 2, 1 - 1 / (2 * r / a - 1)), range=(.5, np.inf)),
+        cxx=(
+            "[](double r, double a) { const double z = 2 * r / a - 1; return z > 0 ? a * (z - std::log(z) - 1) / 2 : HUGE_VAL; }",
+            "[](double r, double a) { const double z = 2 * r / a - 1; return z > 0 ? 1 - 1 / z : -HUGE_VAL; }",
+            "[](double r, double a) { const double z = 2 * r / a - 1; return 2 / (z * z * a); }",
+        ),
+        python=lambda r, a: (a * (2 * r / a - 1 - np.log(2 * r / a - 1) - 1) / 2, 1 - 1 / (2 * r / a - 1)),
+        range=(0.5, np.inf),
+    ),
     "a pole under the mass": dict(
-        cxx=("[](double r, double a) { const double z = .8 - r / a; return z > 0 ? a * (r / a - std::log(z)) : HUGE_VAL; }",
-             "[](double r, double a) { const double z = .8 - r / a; return z > 0 ? 1 + 1 / z : HUGE_VAL; }",
-             "[](double r, double a) { const double z = .8 - r / a; return 1 / (z * z * a); }"),
-        python=lambda r, a: (a * (r / a - np.log(.8 - r / a)), 1 + 1 / (.8 - r / a)), range=(0., .8)),
+        cxx=(
+            "[](double r, double a) { const double z = .8 - r / a; return z > 0 ? a * (r / a - std::log(z)) : HUGE_VAL; }",
+            "[](double r, double a) { const double z = .8 - r / a; return z > 0 ? 1 + 1 / z : HUGE_VAL; }",
+            "[](double r, double a) { const double z = .8 - r / a; return 1 / (z * z * a); }",
+        ),
+        python=lambda r, a: (a * (r / a - np.log(0.8 - r / a)), 1 + 1 / (0.8 - r / a)),
+        range=(0.0, 0.8),
+    ),
 }
 
 
 @pytest.mark.parametrize("hess", (True, False))
-@pytest.mark.parametrize("weight", (.02, 1.))
+@pytest.mark.parametrize("weight", (0.02, 1.0))
 @pytest.mark.parametrize("fixed", (None, 0, 1))
 @pytest.mark.parametrize("name", tuple(SHAPES))
 def test_custom_penalty_shapes(name, fixed, weight, hess):
@@ -779,17 +945,27 @@ def test_custom_penalty_shapes(name, fixed, weight, hess):
     shape = SHAPES[name]
     value, grad, curvature = shape["cxx"]
     least, most = shape["range"]
-    x, y, a, b = problem(61, 60, 50, 2, moved=.3)
+    x, y, a, b = problem(61, 60, 50, 2, moved=0.3)
     penalty = [weight, weight]
     if fixed is not None:  # the fixed side ships a total that the other one holds
         penalty[fixed] = np.inf
-        total = (least + min(most, 3.)) / 2
+        total = (least + min(most, 3.0)) / 2
         if fixed == 0:
             a = a * total * b.sum() / a.sum()
         else:
             b = b * total * a.sum() / b.sum()
-    plan = deblais.solve(x, y, a, b, unbalanced=tuple(penalty), penalty=value, penalty_grad=grad, potentials=True, threads=2,
-                         **(dict(penalty_hess=curvature) if hess else {}))
+    plan = deblais.solve(
+        x,
+        y,
+        a,
+        b,
+        unbalanced=tuple(penalty),
+        penalty=value,
+        penalty_grad=grad,
+        potentials=True,
+        threads=2,
+        **(dict(penalty_hess=curvature) if hess else {}),
+    )
     assert plan.status == "optimal"
     C = costs(x, y)
     scale = C.max()
@@ -797,8 +973,10 @@ def test_custom_penalty_shapes(name, fixed, weight, hess):
     if len(plan.mass):  # a penalty that grows from zero on both sides ships nothing
         assert np.abs(C[plan.source, plan.target] - plan.f[plan.source] - plan.g[plan.target]).max() <= 1e-9 * scale
     cost = (plan.mass * C[plan.source, plan.target]).sum()
-    marginals = (np.bincount(plan.source, weights=plan.mass, minlength=len(a)),
-                 np.bincount(plan.target, weights=plan.mass, minlength=len(b)))
+    marginals = (
+        np.bincount(plan.source, weights=plan.mass, minlength=len(a)),
+        np.bincount(plan.target, weights=plan.mass, minlength=len(b)),
+    )
     for w, potentials, marginal, masses in zip(penalty, (plan.f, plan.g), marginals, (a, b)):
         if w == np.inf:
             assert marginal == pytest.approx(masses, rel=1e-9)
@@ -820,12 +998,12 @@ def test_custom_penalty_without_a_plan():
     x, y, a, b = problem(3, 30, 40, 2)
     functions = dict(penalty=value, penalty_grad=grad, penalty_hess=curvature)
     with pytest.raises(ValueError, match="no total mass in common"):
-        deblais.solve(x, y, a, 5 * b * a.sum() / b.sum(), unbalanced=1., **functions)
+        deblais.solve(x, y, a, 5 * b * a.sum() / b.sum(), unbalanced=1.0, **functions)
     with pytest.raises(ValueError, match="no total mass in common"):
-        deblais.solve(x, y, a, 3 * b * a.sum() / b.sum(), unbalanced=(np.inf, 1.), **functions)
+        deblais.solve(x, y, a, 3 * b * a.sum() / b.sum(), unbalanced=(np.inf, 1.0), **functions)
     with pytest.raises(ValueError, match="no total mass in common"):
-        deblais.solve(x, y, 3 * a * b.sum() / a.sum(), b, unbalanced=(1., np.inf), **functions)
-    assert deblais.solve(x, y, a, 3 * b * a.sum() / b.sum(), unbalanced=1., **functions).status == "optimal"
+        deblais.solve(x, y, 3 * a * b.sum() / a.sum(), b, unbalanced=(1.0, np.inf), **functions)
+    assert deblais.solve(x, y, a, 3 * b * a.sum() / b.sum(), unbalanced=1.0, **functions).status == "optimal"
 
 
 def test_sympy_expressions_are_refused_with_the_way_out():
@@ -834,9 +1012,9 @@ def test_sympy_expressions_are_refused_with_the_way_out():
     x, y, a, b = problem(3, 20, 20, 2)
     r, m = sympy.symbols("r a", positive=True)
     with pytest.raises(ValueError, match="built with symox"):
-        deblais.solve(x, y, a, b, unbalanced=.5, penalty=m * (r / m - 1) ** 2)
+        deblais.solve(x, y, a, b, unbalanced=0.5, penalty=m * (r / m - 1) ** 2)
     with pytest.raises(ValueError, match="built with symox"):
-        deblais.solve(x, y, a, b, unbalanced=(.5, .5), penalty=(m * (r / m - 1) ** 2, m * (r / m - 1) ** 2))
+        deblais.solve(x, y, a, b, unbalanced=(0.5, 0.5), penalty=(m * (r / m - 1) ** 2, m * (r / m - 1) ** 2))
     with pytest.raises(ValueError, match="built with symox"):
         deblais.solve_jit(x, y, cost=sympy.Symbol("x[0]") ** 2)
     with pytest.raises(ValueError, match="built with symox"):
@@ -857,10 +1035,18 @@ def test_symbolic_powers_go_by_roots_and_products(p):
     assert ("std::pow" in _jit._statements(penalty)) == (p == "7/5")
     e = float(q)
     form = "[](double r, double a) { const double s = r / a, p = %r; return %%s; }" % e
-    x, y, a, b = problem(17, 150, 170, 2, moved=.2)
-    expected = deblais.solve(x, y, a, b, unbalanced=.1, penalty=form % "a * (std::pow(s, p) - p * (s - 1) - 1) / (p * (p - 1))",
-                             penalty_grad=form % "(std::pow(s, p - 1) - 1) / (p - 1)", penalty_hess=form % "std::pow(s, p - 2) / a")
-    plan = deblais.solve(x, y, a, b, unbalanced=.1, penalty=penalty)
+    x, y, a, b = problem(17, 150, 170, 2, moved=0.2)
+    expected = deblais.solve(
+        x,
+        y,
+        a,
+        b,
+        unbalanced=0.1,
+        penalty=form % "a * (std::pow(s, p) - p * (s - 1) - 1) / (p * (p - 1))",
+        penalty_grad=form % "(std::pow(s, p - 1) - 1) / (p - 1)",
+        penalty_hess=form % "std::pow(s, p - 2) / a",
+    )
+    plan = deblais.solve(x, y, a, b, unbalanced=0.1, penalty=penalty)
     assert plan.status == expected.status == "optimal"
     assert plan.cost == pytest.approx(expected.cost, rel=1e-10)
     received = [np.bincount(p.target, weights=p.mass, minlength=len(b)) for p in (plan, expected)]
@@ -873,12 +1059,14 @@ def test_symbolic_penalty_is_prepared_once(monkeypatch):
 
     prepared = []
     prepare = _jit._symbolic_penalty
-    monkeypatch.setattr(_jit, "_symbolic_penalty", lambda penalty, backend: prepared.append(penalty) or prepare(penalty, backend))
+    monkeypatch.setattr(
+        _jit, "_symbolic_penalty", lambda penalty, backend: prepared.append(penalty) or prepare(penalty, backend)
+    )
     monkeypatch.setattr(_jit, "_SOURCES", {})
     x, y, a, b = problem(5, 40, 50, 2)
-    costs_ = {deblais.solve(x, y, a, b, unbalanced=.2, penalty=expression("Hellinger")).cost for _ in range(3)}
+    costs_ = {deblais.solve(x, y, a, b, unbalanced=0.2, penalty=expression("Hellinger")).cost for _ in range(3)}
     assert len(prepared) == 1 and len(costs_) == 1
-    deblais.solve(x, y, a, b, unbalanced=.2, penalty=expression("power 3"))
+    deblais.solve(x, y, a, b, unbalanced=0.2, penalty=expression("power 3"))
     assert len(prepared) == 2
 
 
@@ -889,7 +1077,9 @@ def test_python_penalty_is_compiled_once_and_again_when_what_it_reads_changes(mo
 
     built = []
     build = _jit._NumbaKernel.__init__
-    monkeypatch.setattr(_jit._NumbaKernel, "__init__", lambda self, *functions: built.append(functions) or build(self, *functions))
+    monkeypatch.setattr(
+        _jit._NumbaKernel, "__init__", lambda self, *functions: built.append(functions) or build(self, *functions)
+    )
     monkeypatch.setattr(_jit, "_NUMBA", {})
     weight = 1.0
 
@@ -900,18 +1090,20 @@ def test_python_penalty_is_compiled_once_and_again_when_what_it_reads_changes(mo
         return weight * (r - a) / a
 
     def lambdas_of(w):
-        return dict(penalty="[](double r, double a) { return %r * (r - a) * (r - a) / (2 * a); }" % w,
-                    penalty_grad="[](double r, double a) { return %r * (r - a) / a; }" % w)
+        return dict(
+            penalty="[](double r, double a) { return %r * (r - a) * (r - a) / (2 * a); }" % w,
+            penalty_grad="[](double r, double a) { return %r * (r - a) / a; }" % w,
+        )
 
-    x, y, a, b = problem(6, 60, 70, 2, moved=.3)
-    first = deblais.solve(x, y, a, b, unbalanced=.2, penalty=value, penalty_grad=grad)
-    again = deblais.solve(x, y, a, b, unbalanced=.2, penalty=value, penalty_grad=grad)
+    x, y, a, b = problem(6, 60, 70, 2, moved=0.3)
+    first = deblais.solve(x, y, a, b, unbalanced=0.2, penalty=value, penalty_grad=grad)
+    again = deblais.solve(x, y, a, b, unbalanced=0.2, penalty=value, penalty_grad=grad)
     assert len(built) == 1 and again.cost == first.cost
-    assert first.cost == pytest.approx(deblais.solve(x, y, a, b, unbalanced=.2, **lambdas_of(1.0)).cost, rel=1e-11)
+    assert first.cost == pytest.approx(deblais.solve(x, y, a, b, unbalanced=0.2, **lambdas_of(1.0)).cost, rel=1e-11)
     weight = 3.0
-    other = deblais.solve(x, y, a, b, unbalanced=.2, penalty=value, penalty_grad=grad)
+    other = deblais.solve(x, y, a, b, unbalanced=0.2, penalty=value, penalty_grad=grad)
     assert len(built) == 2
-    assert other.cost == pytest.approx(deblais.solve(x, y, a, b, unbalanced=.2, **lambdas_of(3.0)).cost, rel=1e-11)
+    assert other.cost == pytest.approx(deblais.solve(x, y, a, b, unbalanced=0.2, **lambdas_of(3.0)).cost, rel=1e-11)
     assert other.cost > first.cost * 1.5
 
 
@@ -924,5 +1116,5 @@ def test_custom_penalty_without_curvature_on_masses_that_underflow(form):
     x, y, a, b = problem(8, 12, 14, 2)
     a[:3] = 1e-320
     b[:2] = 1e-310
-    plan = deblais.solve(x, y, a, b, unbalanced=.3, penalty=value, penalty_grad=grad)
+    plan = deblais.solve(x, y, a, b, unbalanced=0.3, penalty=value, penalty_grad=grad)
     assert plan.status == "optimal" and np.isfinite(plan.cost)

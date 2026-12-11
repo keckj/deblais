@@ -1,4 +1,5 @@
 """A weighted quartic transport cost in twelve dimensions, checked against the cost matrix."""
+
 import deblais
 import numpy as np
 

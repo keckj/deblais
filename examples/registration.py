@@ -86,20 +86,36 @@ def register(model: np.ndarray, scan: np.ndarray, overlap, r, t, threads: int, i
     return r, t, plan
 
 
-def search(model: np.ndarray, scan: np.ndarray, overlap, threads: int, rng: np.random.Generator,
-           coarse: int = 200, step: float = 20.0, shift: float = 0.2, keep: int = 4):
+def search(
+    model: np.ndarray,
+    scan: np.ndarray,
+    overlap,
+    threads: int,
+    rng: np.random.Generator,
+    coarse: int = 200,
+    step: float = 20.0,
+    shift: float = 0.2,
+    keep: int = 4,
+):
     """The loop only finds the closest pose. Start it from many poses on a few points, then
     refine the best ones on all the points and keep the pose of least matching cost."""
     few_model = model[rng.choice(len(model), coarse, replace=False)]
     few_scan = scan[rng.choice(len(scan), coarse * len(scan) // len(model), replace=False)]
     size = np.ptp(model, axis=0).max()
     shifts = shift * size * np.array([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]])
-    starts = [(rotation(a), few_scan.mean(0) - rotation(a) @ few_model.mean(0) + s)
-              for a in np.arange(0.0, 360.0, step) for s in shifts]
-    poses = sorted((register(few_model, few_scan, overlap, r, t, threads) for r, t in starts), key=lambda pose: pose[2].cost)
+    starts = [
+        (rotation(a), few_scan.mean(0) - rotation(a) @ few_model.mean(0) + s)
+        for a in np.arange(0.0, 360.0, step)
+        for s in shifts
+    ]
+    poses = sorted(
+        (register(few_model, few_scan, overlap, r, t, threads) for r, t in starts), key=lambda pose: pose[2].cost
+    )
     kept = []
     for r, t, _ in poses:  # distinct poses only
-        if all(abs((angle_of(r) - angle_of(k[0]) + 180) % 360 - 180) > 5 or np.linalg.norm(t - k[1]) > 0.05 for k in kept):
+        if all(
+            abs((angle_of(r) - angle_of(k[0]) + 180) % 360 - 180) > 5 or np.linalg.norm(t - k[1]) > 0.05 for k in kept
+        ):
             kept.append((r, t))
         if len(kept) == keep:
             break
@@ -134,15 +150,19 @@ def main() -> None:
     print(f"model: {args.n} points, scan: {len(seen)} points of the shape and {len(clutter)} of clutter, m = {m}")
 
     def error(r, t):
-        return abs(angle_of(r @ truth_r.T)), np.sqrt(np.mean(np.sum((model @ r.T + t - model @ truth_r.T - truth_t) ** 2, axis=1)))
+        return abs(angle_of(r @ truth_r.T)), np.sqrt(
+            np.mean(np.sum((model @ r.T + t - model @ truth_r.T - truth_t) ** 2, axis=1))
+        )
 
     results = {}
     for name, overlap in (("balanced transport", None), ("partial transport", args.overlap)):
         start = time.perf_counter()
         r, t, plan = results[name] = search(model, scan, overlap, args.threads, np.random.default_rng(args.seed))
         angle, distance = error(r, t)
-        print(f"{name:20s} rotation off by {angle:6.2f} degrees, points off by {distance:.4f} (rms, glyph of height 1)"
-              f"   {time.perf_counter() - start:.1f} s")
+        print(
+            f"{name:20s} rotation off by {angle:6.2f} degrees, points off by {distance:.4f} (rms, glyph of height 1)"
+            f"   {time.perf_counter() - start:.1f} s"
+        )
     plan = results["partial transport"][2]
     print(f"matched pairs that end on clutter: {int(np.sum(plan.target >= len(seen)))} of {m}")
 

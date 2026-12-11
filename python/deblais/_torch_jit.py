@@ -20,19 +20,57 @@ def symbolic_cost(expression):
     both branches with torch.where would differentiate invalid expressions
     on inactive points (for example sqrt(x) when x is negative).
     """
-    unary = {name: getattr(torch, name) for name in (
-        "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
-        "asinh", "acosh", "atanh", "exp", "log", "floor", "ceil", "erf", "erfc", "sign")}
+    unary = {
+        name: getattr(torch, name)
+        for name in (
+            "sin",
+            "cos",
+            "tan",
+            "asin",
+            "acos",
+            "atan",
+            "sinh",
+            "cosh",
+            "tanh",
+            "asinh",
+            "acosh",
+            "atanh",
+            "exp",
+            "log",
+            "floor",
+            "ceil",
+            "erf",
+            "erfc",
+            "sign",
+        )
+    }
     unary.update(Abs=torch.abs, ceiling=torch.ceil, loggamma=torch.lgamma)
-    binary = {"Pow": torch.pow, "Mod": torch.remainder, "atan2": torch.atan2,
-              "Equality": torch.eq, "Unequality": torch.ne,
-              "StrictLessThan": torch.lt, "LessThan": torch.le,
-              "StrictGreaterThan": torch.gt, "GreaterThan": torch.ge,
-              "Rel(==)": torch.eq, "Rel(!=)": torch.ne, "Rel(<)": torch.lt,
-              "Rel(<=)": torch.le, "Rel(>)": torch.gt, "Rel(>=)": torch.ge}
-    fold = {"Add": operator.add, "Mul": operator.mul, "Min": torch.minimum,
-            "Max": torch.maximum, "And": torch.logical_and, "Or": torch.logical_or,
-            "Xor": torch.logical_xor}
+    binary = {
+        "Pow": torch.pow,
+        "Mod": torch.remainder,
+        "atan2": torch.atan2,
+        "Equality": torch.eq,
+        "Unequality": torch.ne,
+        "StrictLessThan": torch.lt,
+        "LessThan": torch.le,
+        "StrictGreaterThan": torch.gt,
+        "GreaterThan": torch.ge,
+        "Rel(==)": torch.eq,
+        "Rel(!=)": torch.ne,
+        "Rel(<)": torch.lt,
+        "Rel(<=)": torch.le,
+        "Rel(>)": torch.gt,
+        "Rel(>=)": torch.ge,
+    }
+    fold = {
+        "Add": operator.add,
+        "Mul": operator.mul,
+        "Min": torch.minimum,
+        "Max": torch.maximum,
+        "And": torch.logical_and,
+        "Or": torch.logical_or,
+        "Xor": torch.logical_xor,
+    }
     nodes = {}
 
     def compile_node(expr):
@@ -53,7 +91,11 @@ def symbolic_cost(expression):
             evaluate = lambda x, y, cache: x.new_tensor(value)
         elif name == "Piecewise":
             # Some versions of Symox store ExprCondPair nodes, as SymPy does; others expose a flat sequence.
-            pairs = args if getattr(getattr(args[0], "func", None), "__name__", "") == "ExprCondPair" else zip(args[::2], args[1::2])
+            pairs = (
+                args
+                if getattr(getattr(args[0], "func", None), "__name__", "") == "ExprCondPair"
+                else zip(args[::2], args[1::2])
+            )
             branches = [(compile_node(value), compile_node(condition)) for value, condition in pairs]
 
             def evaluate(x, y, cache):
@@ -70,6 +112,7 @@ def symbolic_cost(expression):
                         result = result.index_copy(0, indices, values)
                     remaining = remaining[~selected]
                 return result
+
         else:
             children = [compile_node(arg) for arg in args]
             if name in unary:
@@ -82,12 +125,16 @@ def symbolic_cost(expression):
             elif name == "Not":
                 operation = torch.logical_not
             elif name == "Heaviside":
+
                 def operation(value, at_zero=None):
-                    at_zero = value.new_tensor(.5) if at_zero is None else at_zero
+                    at_zero = value.new_tensor(0.5) if at_zero is None else at_zero
                     return torch.where(value == 0, at_zero, (value > 0).to(value.dtype)) + value * 0
+
             else:
-                raise ValueError(f"deblais: symbolic operation {name!r} is unsupported for coordinate gradients; "
-                                 "supply cost_grad=callable for this cost")
+                raise ValueError(
+                    f"deblais: symbolic operation {name!r} is unsupported for coordinate gradients; "
+                    "supply cost_grad=callable for this cost"
+                )
             evaluate = lambda x, y, cache: operation(*(child(x, y, cache) for child in children))
 
         key = len(nodes)
@@ -126,8 +173,10 @@ def _accumulate(unit, mass, upstream, indices, count):
         for row in rows:
             arcs = np.flatnonzero(index == row)
             scales = [Fraction(float(mass[k])) * weight for k in arcs]
-            exact = [_round_fraction(sum(s * Fraction(float(values[k, d])) for s, k in zip(scales, arcs)))
-                     for d in range(unit.shape[1])]
+            exact = [
+                _round_fraction(sum(s * Fraction(float(values[k, d])) for s, k in zip(scales, arcs)))
+                for d in range(unit.shape[1])
+            ]
             corrected[row] = torch.as_tensor(exact, device=unit.device, dtype=unit.dtype)
     return _RoundedValue.apply(result, corrected)
 
@@ -158,9 +207,13 @@ class _JitVariation(torch.autograd.Function):
                 if not bool(torch.isfinite(prices).all()):
                     raise ValueError("deblais: symbolic coordinate evaluation produced nonfinite costs")
                 inputs = tuple(v for v, need in zip((ax, ay), needed) if need)
-                gradients = (torch.autograd.grad(prices, inputs, grad_outputs=torch.ones_like(prices),
-                                                create_graph=graph, allow_unused=True)
-                             if prices.requires_grad else (None,) * len(inputs))
+                gradients = (
+                    torch.autograd.grad(
+                        prices, inputs, grad_outputs=torch.ones_like(prices), create_graph=graph, allow_unused=True
+                    )
+                    if prices.requires_grad
+                    else (None,) * len(inputs)
+                )
                 selected = iter(gradients)
                 gradients = tuple(next(selected) if need else None for need in needed)
             else:
@@ -175,10 +228,15 @@ class _JitVariation(torch.autograd.Function):
                 continue
             if gradient is None and ctx.cost_grad is None:
                 gradient = torch.zeros_like(arc)
-            if (not isinstance(gradient, torch.Tensor) or gradient.shape != arc.shape or
-                    gradient.device != arc.device or not gradient.is_floating_point()):
-                raise ValueError("deblais: cost_grad must return floating tensors of shape (arcs, dimension) "
-                                 "on the input device")
+            if (
+                not isinstance(gradient, torch.Tensor)
+                or gradient.shape != arc.shape
+                or gradient.device != arc.device
+                or not gradient.is_floating_point()
+            ):
+                raise ValueError(
+                    "deblais: cost_grad must return floating tensors of shape (arcs, dimension) " "on the input device"
+                )
             if not bool(torch.isfinite(gradient).all()):
                 raise ValueError("deblais: cost coordinate gradients must be finite")
             gradient = gradient.to(arc.dtype)
@@ -192,4 +250,5 @@ class _JitVariation(torch.autograd.Function):
 def coordinate_variation(cost=None, cost_grad=None):
     def variation(x, y, source, target, mass):
         return _JitVariation.apply(x, y, source, target, mass, cost, cost_grad)
+
     return variation

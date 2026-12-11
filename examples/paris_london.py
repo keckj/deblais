@@ -88,13 +88,17 @@ def main() -> None:
 
     paris, london = grains(fetch("streets.bin.gz", args.cache))
     if args.check:
-        sigma = np.concatenate([np.frombuffer(fetch(f"assignment-{p}.i32.gz", args.cache), dtype="<i4") for p in range(4)])
+        sigma = np.concatenate(
+            [np.frombuffer(fetch(f"assignment-{p}.i32.gz", args.cache), dtype="<i4") for p in range(4)]
+        )
         if np.unique(sigma).size != COUNT:
             raise ValueError("the published assignment is not a permutation")
         d = paris - london[sigma]
         cost = np.einsum("ij,ij->", d, d)
-        print(f"published assignment: mean squared displacement {cost / COUNT:.6e}, "
-              f"rms {np.sqrt(cost / COUNT) * METERS:.2f} m")
+        print(
+            f"published assignment: mean squared displacement {cost / COUNT:.6e}, "
+            f"rms {np.sqrt(cost / COUNT) * METERS:.2f} m"
+        )
         return
 
     import deblais  # after the data, so that a failed download fails fast
@@ -105,8 +109,7 @@ def main() -> None:
     plan = deblais.solve(x, y, threads=args.threads)
     seconds = time.perf_counter() - t
     sigma = plan.assignment()
-    print(f"{plan.status} in {seconds:.2f} s ({plan.method}), rms displacement "
-          f"{np.sqrt(plan.cost) * METERS:.2f} m")
+    print(f"{plan.status} in {seconds:.2f} s ({plan.method}), rms displacement " f"{np.sqrt(plan.cost) * METERS:.2f} m")
     if args.out:
         sigma.astype("<i4").tofile(args.out)
 

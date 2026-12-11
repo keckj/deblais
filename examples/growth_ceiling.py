@@ -46,11 +46,19 @@ def penalties():
     s = r / a
     with np.errstate(all="ignore"):
         return [
-            ("two chances of one half", a * (s * sp.log(s) + (2 - s) * sp.log(2 - s)),
-             lambda s: np.where(s <= 2, s * np.log(s) + (2 - s) * np.log(np.maximum(2 - s, 1e-300)), np.nan), "#257de0"),
+            (
+                "two chances of one half",
+                a * (s * sp.log(s) + (2 - s) * sp.log(2 - s)),
+                lambda s: np.where(s <= 2, s * np.log(s) + (2 - s) * np.log(np.maximum(2 - s, 1e-300)), np.nan),
+                "#257de0",
+            ),
             ("Poisson", a * (s * sp.log(s) - s + 1), lambda s: s * np.log(s) - s + 1, "#f47230"),
-            ("geometric", a * (s * sp.log(s) - (1 + s) * sp.log((1 + s) / 2)),
-             lambda s: s * np.log(s) - (1 + s) * np.log((1 + s) / 2), "#00b894"),
+            (
+                "geometric",
+                a * (s * sp.log(s) - (1 + s) * sp.log((1 + s) / 2)),
+                lambda s: s * np.log(s) - (1 + s) * np.log((1 + s) / 2),
+                "#00b894",
+            ),
         ]
 
 
@@ -67,15 +75,18 @@ def snapshots(cells, seed=0):
 def growth(x, y, penalty, divergence, threads):
     """Descendants of each cell of x, and the plan they are read on."""
     # One unit per cell. The sources pay the penalty; the targets are fixed, by an infinite one.
-    plan = deblais.solve(x, y, np.ones(len(x)), np.ones(len(y)), unbalanced=(penalty, np.inf), penalty=divergence,
-                         threads=threads)
+    plan = deblais.solve(
+        x, y, np.ones(len(x)), np.ones(len(y)), unbalanced=(penalty, np.inf), penalty=divergence, threads=threads
+    )
     return np.bincount(plan.source, plan.mass, minlength=len(x)), plan
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--cells", type=int, default=60000, help="cells of the first snapshot")
-    parser.add_argument("--penalty", type=float, default=0.1, help="price of growth, in the unit of the squared distances")
+    parser.add_argument(
+        "--penalty", type=float, default=0.1, help="price of growth, in the unit of the squared distances"
+    )
     parser.add_argument("--threads", type=int, default=0)
     parser.add_argument("--out", default="growth-ceiling.png")
     args = parser.parse_args()
@@ -87,8 +98,10 @@ def main():
         found[name], plan = growth(x, y, args.penalty, divergence, args.threads)
         seconds = time.perf_counter() - began
         error = np.sqrt(np.mean((found[name] - rate) ** 2))
-        print(f"{name:24s} {len(x)} cells to {len(y)}, {seconds:5.1f} s, {plan.status}, error of the rate {error:.3f} (rms), "
-              f"cells read above two descendants: {np.mean(found[name] > 2):.1%}, most: {found[name].max():.2f}")
+        print(
+            f"{name:24s} {len(x)} cells to {len(y)}, {seconds:5.1f} s, {plan.status}, error of the rate {error:.3f} (rms), "
+            f"cells read above two descendants: {np.mean(found[name] > 2):.1%}, most: {found[name].max():.2f}"
+        )
 
     import matplotlib
 
@@ -99,15 +112,35 @@ def main():
 
     # The penalties: what it costs to read s descendants where one was expected.
     s = np.linspace(1e-9, 3.4, 1500)
-    places = {"two chances of one half": (1.93, 1.2, "right"), "Poisson": (3.05, 1.42, "right"), "geometric": (3.3, 0.7, "right")}
+    places = {
+        "two chances of one half": (1.93, 1.2, "right"),
+        "Poisson": (3.05, 1.42, "right"),
+        "geometric": (3.3, 0.7, "right"),
+    }
     for name, _, value, color in penalties():
         with np.errstate(all="ignore"):
             ax.plot(s, value(s), color=color, linewidth=2)
         at, height, side = places[name]
-        ax.annotate(name, (at, height), ha=side, va="bottom", fontsize=9.5, color="0.15", xytext=(-5, 2), textcoords="offset points")
+        ax.annotate(
+            name,
+            (at, height),
+            ha=side,
+            va="bottom",
+            fontsize=9.5,
+            color="0.15",
+            xytext=(-5, 2),
+            textcoords="offset points",
+        )
     ax.axvline(2, color="0.5", linewidth=1, linestyle="--")
-    ax.annotate("two descendants:\none division", (2, 0.03), xytext=(6, 0), textcoords="offset points", fontsize=9, color="0.35",
-                va="bottom")
+    ax.annotate(
+        "two descendants:\none division",
+        (2, 0.03),
+        xytext=(6, 0),
+        textcoords="offset points",
+        fontsize=9,
+        color="0.35",
+        va="bottom",
+    )
     ax.set_xlim(0, 3.4)
     ax.set_ylim(0, 1.6)
     ax.set_xticks([0, 1, 2, 3])
@@ -127,8 +160,16 @@ def main():
     over = over[np.argsort(read[over])]  # the largest families on top
     bx.scatter(*x[under].T, s=0.8, color="#d9d9d9", linewidths=0, rasterized=True)
     oranges = LinearSegmentedColormap.from_list("families", ["#f9b48f", "#f47230", "#8f3a0e", "#4a1c05"])
-    image = bx.scatter(*x[over].T, c=read[over], s=2.2, cmap=oranges, vmin=2, vmax=max(4.0, np.ceil(read.max())), linewidths=0,
-                       rasterized=True)
+    image = bx.scatter(
+        *x[over].T,
+        c=read[over],
+        s=2.2,
+        cmap=oranges,
+        vmin=2,
+        vmax=max(4.0, np.ceil(read.max())),
+        linewidths=0,
+        rasterized=True,
+    )
     bar = fig.colorbar(image, ax=bx, fraction=0.046, pad=0.02)
     bar.set_label("descendants read on the cell (grey: two at most)")
     bx.set_title(f"Penalty of Poisson: {above.mean():.0%} of the cells read above one division")
@@ -144,12 +185,21 @@ def main():
     middle = [np.median(rate[k]) for k in inside]
     ends = {"two chances of one half": -14, "Poisson": 8}
     for name, _, _, color in penalties()[:2]:
-        low, mid, high, top = (np.array([np.quantile(found[name][k], q) for k in inside]) for q in (0.25, 0.5, 0.75, 0.99))
+        low, mid, high, top = (
+            np.array([np.quantile(found[name][k], q) for k in inside]) for q in (0.25, 0.5, 0.75, 0.99)
+        )
         cx.fill_between(middle, low, high, color=color, alpha=0.22, linewidth=0)
         cx.plot(middle, mid, color=color, linewidth=2)
         cx.plot(middle, top, color=color, linewidth=1, linestyle=":")
-        cx.annotate(name, (middle[-1], top[-1]), xytext=(6, ends[name]), textcoords="offset points", fontsize=9.5, color="0.15",
-                    va="center")
+        cx.annotate(
+            name,
+            (middle[-1], top[-1]),
+            xytext=(6, ends[name]),
+            textcoords="offset points",
+            fontsize=9.5,
+            color="0.15",
+            va="center",
+        )
     cx.plot([0.2, 1.9], [0.2, 1.9], color="0.4", linewidth=1, linestyle="--")
     cx.annotate("true rate", (0.6, 0.6), xytext=(8, -8), textcoords="offset points", fontsize=9, color="0.35")
     cx.axhline(2, color="0.5", linewidth=1, linestyle="--")

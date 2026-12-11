@@ -30,4 +30,19 @@ from ._api import Plan, openmp_info, recipe, solve, solve_grid, solve_matrix, tu
 
 from ._jit import clear_jit_cache, penalty_symbols, solve_jit, symbols  # noqa: E402
 
-__all__ = ["Plan", "solve", "solve_grid", "solve_jit", "symbols", "penalty_symbols", "clear_jit_cache", "solve_matrix", "wasserstein2", "tune", "recipe", "openmp_info", "max_dim", "__version__"]
+__all__ = [
+    "Plan",
+    "solve",
+    "solve_grid",
+    "solve_jit",
+    "symbols",
+    "penalty_symbols",
+    "clear_jit_cache",
+    "solve_matrix",
+    "wasserstein2",
+    "tune",
+    "recipe",
+    "openmp_info",
+    "max_dim",
+    "__version__",
+]

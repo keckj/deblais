@@ -36,7 +36,9 @@ THUMBNAILS = {
 def thumbnail(name: str, layout: str, boxes: list) -> Image.Image:
     figure = Image.open(FIGURES / f"{name}.png").convert("RGB")
     width, height = figure.size
-    parts = [figure.crop((round(l * width), round(t * height), round(r * width), round(b * height))) for l, t, r, b in boxes]
+    parts = [
+        figure.crop((round(l * width), round(t * height), round(r * width), round(b * height))) for l, t, r, b in boxes
+    ]
     along = 0 if layout == "row" else 1
     extent = [max(p.size[0] for p in parts), max(p.size[1] for p in parts)]
     extent[along] = sum(p.size[along] for p in parts)

@@ -17,12 +17,18 @@ namespace {
 using deblais::Penalty;
 
 void check(bool pass, const std::string& message) {
-  if (!pass) { std::cerr << message << '\n'; std::exit(1); }
+  if (!pass) {
+    std::cerr << message << '\n';
+    std::exit(1);
+  }
 }
 template <class Call>
 bool rejects(Call&& call) {
-  try { call(); }
-  catch (const std::invalid_argument&) { return true; }
+  try {
+    call();
+  } catch (const std::invalid_argument&) {
+    return true;
+  }
   return false;
 }
 
@@ -113,15 +119,15 @@ void verify(const Problem& P, Penalty kind, double lambda, const deblais::Plan& 
   // a point without mass holds none under the Kullback-Leibler penalty, at any potential.
   const bool lone = kind == Penalty::kullback_leibler;
   for (std::size_t i = 0; i < n1; ++i) {
-    check(weight[0] == 0 ? f[i] >= -tight || (lone && P.a[i] == 0 && out[i] == 0) :
-                           std::abs(out[i] - asked(kind, weight[0], f[i], P.a[i])) <= close,
+    check(weight[0] == 0 ? f[i] >= -tight || (lone && P.a[i] == 0 && out[i] == 0)
+                         : std::abs(out[i] - asked(kind, weight[0], f[i], P.a[i])) <= close,
           name + ": source marginal");
     primal += penaltyOf(kind, weight[0], out[i], P.a[i]);
     dual += dualOf(kind, weight[0], f[i], P.a[i]);
   }
   for (std::size_t j = 0; j < n2; ++j) {
-    check(weight[1] == 0 ? g[j] >= -tight || (lone && P.b[j] == 0 && in[j] == 0) :
-                           std::abs(in[j] - asked(kind, weight[1], g[j], P.b[j])) <= close,
+    check(weight[1] == 0 ? g[j] >= -tight || (lone && P.b[j] == 0 && in[j] == 0)
+                         : std::abs(in[j] - asked(kind, weight[1], g[j], P.b[j])) <= close,
           name + ": target marginal");
     primal += penaltyOf(kind, weight[1], in[j], P.b[j]);
     dual += dualOf(kind, weight[1], g[j], P.b[j]);
@@ -204,15 +210,16 @@ int main() {
     verify(P, Penalty::kullback_leibler, lambda, kl, "one pair, KL, fixed target", 400, INF);
     const auto l2 = solve(P, Penalty::quadratic, INF, 0, lambda);  // the source fixed: 0.7 arrives
     check(l2.size() == 1 && std::abs(l2.mass[0] - 0.7) <= 1e-14, "one pair, L2, fixed source: mass");
-    check(std::abs(l2.cost - (0.25 * 0.7 + lambda / 2 * 0.09)) <= 1e-13 * (1 + lambda), "one pair, L2, fixed source: cost");
+    check(std::abs(l2.cost - (0.25 * 0.7 + lambda / 2 * 0.09)) <= 1e-13 * (1 + lambda),
+          "one pair, L2, fixed source: cost");
     verify(P, Penalty::quadratic, INF, l2, "one pair, L2, fixed source", 400, lambda);
   }
 
   // A penalty for each side: two prices, a fixed side, a side free of charge.
   {
     const std::size_t shapes[][2] = {{1, 7}, {6, 1}, {40, 55}, {900, 700}, {5000, 5600}};
-    const double pairs[][2] = {{0.3, 4.0}, {2.0, 0.02}, {0.5, INF}, {INF, 0.5}, {0.02, INF}, {INF, 30.0},
-                               {0.0, 0.7}, {0.7, 0.0}, {0.0, INF}, {INF, 0.0}};
+    const double pairs[][2] = {{0.3, 4.0},  {2.0, 0.02}, {0.5, INF}, {INF, 0.5}, {0.02, INF},
+                               {INF, 30.0}, {0.0, 0.7},  {0.7, 0.0}, {0.0, INF}, {INF, 0.0}};
     for (int dim : {1, 2, 3})
       for (double p : {2.0, 1.0})
         for (const auto& size : shapes) {
@@ -221,9 +228,10 @@ int main() {
             for (int k = 0; k < 2; ++k) {
               Problem P = cloud(gen, dim, p, size[0], size[1], (int)(size[0] + size[1]) % 3);
               if (size[0] == 40) P.a[3] = P.a[17] = P.b[5] = 0;  // points without mass, on a fixed side too
-              const std::string name = std::string(names[k]) + " sides d" + std::to_string(dim) + " p" + std::to_string(p) +
-                                       " " + std::to_string(size[0]) + "x" + std::to_string(size[1]) + " " +
-                                       std::to_string(pair[0]) + " " + std::to_string(pair[1]);
+              const std::string name = std::string(names[k]) + " sides d" + std::to_string(dim) + " p" +
+                                       std::to_string(p) + " " + std::to_string(size[0]) + "x" +
+                                       std::to_string(size[1]) + " " + std::to_string(pair[0]) + " " +
+                                       std::to_string(pair[1]);
               const auto plan = solve(P, kinds[k], pair[0], 0, pair[1]);
               verify(P, kinds[k], pair[0], plan, name, 400, pair[1]);
               if (size[0] != 900) continue;
@@ -250,8 +258,9 @@ int main() {
         for (double lambda : {0.01, 1.0, 100.0})
           for (int k = 0; k < 2; ++k) {
             const Problem P = cloud(gen, dim, p, size[0], size[1], (int)(size[0] + size[1]) % 3);
-            const std::string name = std::string(names[k]) + " d" + std::to_string(dim) + " p" + std::to_string(p) + " " +
-                                     std::to_string(size[0]) + "x" + std::to_string(size[1]) + " " + std::to_string(lambda);
+            const std::string name = std::string(names[k]) + " d" + std::to_string(dim) + " p" + std::to_string(p) +
+                                     " " + std::to_string(size[0]) + "x" + std::to_string(size[1]) + " " +
+                                     std::to_string(lambda);
             verify(P, kinds[k], lambda, solve(P, kinds[k], lambda), name);
           }
       }
@@ -292,8 +301,9 @@ int main() {
       check(heavy.cost <= balanced.cost * (1 + 1e-9) && heavy.cost >= balanced.cost * (1 - 1e-3),
             std::string(names[k]) + ": heavy penalty against balanced transport");
       const auto free = solve(P, kinds[k], 0.0);
-      check(free.status == deblais::Status::optimal && free.size() == 0 && free.cost == 0 && free.transported_mass == 0.0,
-            std::string(names[k]) + ": zero penalty");
+      check(
+          free.status == deblais::Status::optimal && free.size() == 0 && free.cost == 0 && free.transported_mass == 0.0,
+          std::string(names[k]) + ": zero penalty");
     }
   }
 
@@ -328,7 +338,10 @@ int main() {
     // A fixed side without mass receives nothing; a fixed side with mass needs mass to take from.
     Problem P = cloud(gen, 2, 2, 5, 4, 0);
     double squares = 0, total = 0;
-    for (double v : P.a) { squares += v * v; total += v; }
+    for (double v : P.a) {
+      squares += v * v;
+      total += v;
+    }
     Problem Q = P;
     for (double& v : Q.b) v = 0;
     const auto l2 = solve(Q, Penalty::quadratic, 3.0, 0, INF);
@@ -348,12 +361,18 @@ int main() {
       for (std::size_t i = 0; i < P.n1(); ++i) {
         if (shape == 0) P.x[2 * i] = P.x[2 * i + 1] = 0.25;
         if (shape == 1) P.x[2 * i + 1] = 0.5;
-        if (shape == 2 && i % 2) { P.x[2 * i] = P.x[2 * i - 2]; P.x[2 * i + 1] = P.x[2 * i - 1]; }
+        if (shape == 2 && i % 2) {
+          P.x[2 * i] = P.x[2 * i - 2];
+          P.x[2 * i + 1] = P.x[2 * i - 1];
+        }
       }
       for (std::size_t j = 0; j < P.n2(); ++j) {
         if (shape == 0) P.y[2 * j] = P.y[2 * j + 1] = 0.25;
         if (shape == 1) P.y[2 * j + 1] = 0.5;
-        if (shape == 2 && j < P.n1()) { P.y[2 * j] = P.x[2 * j]; P.y[2 * j + 1] = P.x[2 * j + 1]; }
+        if (shape == 2 && j < P.n1()) {
+          P.y[2 * j] = P.x[2 * j];
+          P.y[2 * j + 1] = P.x[2 * j + 1];
+        }
       }
       for (double lambda : {0.05, 3.0})
         verify(P, kinds[k], lambda, solve(P, kinds[k], lambda),
@@ -387,7 +406,8 @@ int main() {
       o.unbalanced = 1;
       o.penalty = Penalty::total_variation;
       // The total variation takes a penalty for each side as well (test_sided_penalty.cpp).
-      check(deblais::solve<2>(source, target, o).status == deblais::Status::optimal, "two total variation penalties refused");
+      check(deblais::solve<2>(source, target, o).status == deblais::Status::optimal,
+            "two total variation penalties refused");
       o.penalty = kind;
       o.unbalanced_target.reset();
       o.flows = deblais::Flows::integer;

@@ -56,7 +56,9 @@ def city(inhabitants, seed=0):
     which = rng.choice(len(centers), inhabitants, p=shares)
     x = np.clip(centers[which] + spread[which, None] * rng.standard_normal((inhabitants, 2)), 0.0, 1.0)
     # Two counters downtown, one in each district, two on the roads between them.
-    y = np.array([[0.46, 0.56], [0.57, 0.45], [0.21, 0.74], [0.80, 0.28], [0.26, 0.22], [0.75, 0.78], [0.50, 0.85], [0.52, 0.16]])
+    y = np.array(
+        [[0.46, 0.56], [0.57, 0.45], [0.21, 0.74], [0.80, 0.28], [0.26, 0.22], [0.75, 0.78], [0.50, 0.85], [0.52, 0.16]]
+    )
     built = np.array([0.15, 0.15, 0.13, 0.13, 0.11, 0.11, 0.11, 0.11])
     return x, y, built / built.sum()
 
@@ -82,7 +84,14 @@ def read(plan, way, rates, weight, tolled):
     price = wait + toll if tolled else wait
     travel = float((plan.mass * way[plan.source, plan.target]).sum())
     regret = float((way[plan.source, plan.target] + price[plan.target] - (way + price[None]).min(1)[plan.source]).max())
-    return {"load": load, "travel": travel, "queue": float((load * wait).sum()), "regret": regret, "toll": toll, "plan": plan}
+    return {
+        "load": load,
+        "travel": travel,
+        "queue": float((load * wait).sum()),
+        "regret": regret,
+        "toll": toll,
+        "plan": plan,
+    }
 
 
 def main():
@@ -102,41 +111,62 @@ def main():
 
     closest = way.argmin(1)
     crowd = np.bincount(closest, minlength=len(y)) / len(x)
-    print("closest counter: way %.4f, loads over rates " % way.min(1).mean() + " ".join(f"{v:.0%}" for v in crowd / rates))
+    print(
+        "closest counter: way %.4f, loads over rates " % way.min(1).mean() + " ".join(f"{v:.0%}" for v in crowd / rates)
+    )
 
     # The limit of a large city: the transport of everybody into the rates of the counters.
     start = time.perf_counter()
     limit = deblais.solve(x, y, a, rates, m=1.0, p=1, threads=args.threads)
     rent = float(-(rates * limit.g).sum())
-    print(f"partial transport: way {limit.cost:.6f}, rent of the full counters {rent:.6f}, "
-          f"price of anarchy of a large city {1 + rent / limit.cost:.4f}  ({time.perf_counter() - start:.2f} s)")
+    print(
+        f"partial transport: way {limit.cost:.6f}, rent of the full counters {rent:.6f}, "
+        f"price of anarchy of a large city {1 + rent / limit.cost:.4f}  ({time.perf_counter() - start:.2f} s)"
+    )
 
     weights = sorted(set(np.logspace(-8, 0, 33).tolist() + [args.weight]))
     found = {name: [] for name in penalties()}
     for name, penalty in penalties().items():
         for weight in weights:
             start = time.perf_counter()
-            plan = deblais.solve(x, y, a, built, unbalanced=(math.inf, weight), penalty=penalty, p=1, threads=args.threads)
+            plan = deblais.solve(
+                x, y, a, built, unbalanced=(math.inf, weight), penalty=penalty, p=1, threads=args.threads
+            )
             seconds = time.perf_counter() - start
             if plan.status != "optimal":
                 raise RuntimeError(f"{name} at {weight:g}: {plan.status}")
             found[name].append(read(plan, way, rates, weight, tolled=name == "optimum"))
             found[name][-1]["seconds"] = seconds
-    print("%9s  %-11s %8s %8s %8s  %7s  %8s  %s" % ("weight", "plan", "way", "queues", "total", "fullest", "regret", "seconds"))
+    print(
+        "%9s  %-11s %8s %8s %8s  %7s  %8s  %s"
+        % ("weight", "plan", "way", "queues", "total", "fullest", "regret", "seconds")
+    )
     anarchy = []
     for k, weight in enumerate(weights):
         for name in found:
             f = found[name][k]
-            print("%9.2e  %-11s %8.5f %8.5f %8.5f  %6.1f%%  %8.1e  %.2f" % (
-                weight, name, f["travel"], f["queue"], f["travel"] + f["queue"], 100 * (f["load"] / rates).max(), f["regret"],
-                f["seconds"]))
+            print(
+                "%9.2e  %-11s %8.5f %8.5f %8.5f  %6.1f%%  %8.1e  %.2f"
+                % (
+                    weight,
+                    name,
+                    f["travel"],
+                    f["queue"],
+                    f["travel"] + f["queue"],
+                    100 * (f["load"] / rates).max(),
+                    f["regret"],
+                    f["seconds"],
+                )
+            )
         total = [found[name][k]["travel"] + found[name][k]["queue"] for name in ("equilibrium", "optimum")]
         anarchy.append(total[0] / total[1])
         print("%9s  price of anarchy %.4f" % ("", anarchy[-1]))
     at = weights.index(args.weight)
     best, selfish = found["optimum"][at], found["equilibrium"][at]
-    print("tolls that make the optimum an equilibrium, weight %g: " % args.weight
-          + " ".join(f"{n}={t:.4f}" for n, t in zip(names, best["toll"])))
+    print(
+        "tolls that make the optimum an equilibrium, weight %g: " % args.weight
+        + " ".join(f"{n}={t:.4f}" for n, t in zip(names, best["toll"]))
+    )
 
     import matplotlib
 
@@ -162,18 +192,29 @@ def main():
         return where
 
     past = [names[j] for j in range(len(y)) if crowd[j] >= rates[j]]
-    maps = [("Closest counter" + (f": {', '.join(past)} past their rates" if past else ""), closest, crowd),
-            ("Equilibrium: everyone at their least time", counter_of(selfish["plan"]), selfish["load"]),
-            ("Optimum: the least total time", counter_of(best["plan"]), best["load"])]
+    maps = [
+        ("Closest counter" + (f": {', '.join(past)} past their rates" if past else ""), closest, crowd),
+        ("Equilibrium: everyone at their least time", counter_of(selfish["plan"]), selfish["load"]),
+        ("Optimum: the least total time", counter_of(best["plan"]), best["load"]),
+    ]
     for k, (title, where, load) in enumerate(maps):
         ax = fig.add_subplot(grid[0, k])
         ax.scatter(*x[shown].T, s=1.6, color=tints[where[shown]], alpha=0.5, linewidths=0, rasterized=True)
         for j, (px, py) in enumerate(y):
             ax.scatter([px], [py], s=150, color=COLORS[j], edgecolors="white", linewidths=2, zorder=3)
             full = load[j] / rates[j]
-            ax.annotate(f"{names[j]}  {full:.0%}", (px, py), xytext=(0, 11), textcoords="offset points", ha="center", va="bottom",
-                        fontsize=9.5, color="0.1", zorder=4,
-                        bbox={"boxstyle": "round,pad=0.2", "facecolor": "white", "edgecolor": "none", "alpha": 0.85})
+            ax.annotate(
+                f"{names[j]}  {full:.0%}",
+                (px, py),
+                xytext=(0, 11),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=9.5,
+                color="0.1",
+                zorder=4,
+                bbox={"boxstyle": "round,pad=0.2", "facecolor": "white", "edgecolor": "none", "alpha": 0.85},
+            )
         ax.set_title(title)
         ax.set_aspect("equal")
         ax.set_xlim(0, 1)
@@ -182,25 +223,44 @@ def main():
         ax.set_yticks([])
         for side in ax.spines.values():
             side.set_color("0.8")
-    fig.text(0.125, 0.455, "Each inhabitant in the color of their counter; at each counter, what it receives over the rate of its service.",
-             fontsize=9.5, color="0.35")
+    fig.text(
+        0.125,
+        0.455,
+        "Each inhabitant in the color of their counter; at each counter, what it receives over the rate of its service.",
+        fontsize=9.5,
+        color="0.35",
+    )
 
     # What each counter receives, over its rate.
     bx = fig.add_subplot(grid[1, 0])
     order = np.arange(len(y))
     for j in order:
-        bx.plot([j, j], [selfish["load"][j] / rates[j], best["load"][j] / rates[j]], color="0.75", linewidth=2, zorder=1)
-        bx.scatter([j], [selfish["load"][j] / rates[j]], s=70, color=COLORS[j], edgecolors="white", linewidths=1.5, zorder=3)
-        bx.scatter([j], [best["load"][j] / rates[j]], s=70, facecolors="white", edgecolors=COLORS[j], linewidths=2, zorder=3)
+        bx.plot(
+            [j, j], [selfish["load"][j] / rates[j], best["load"][j] / rates[j]], color="0.75", linewidth=2, zorder=1
+        )
+        bx.scatter(
+            [j], [selfish["load"][j] / rates[j]], s=70, color=COLORS[j], edgecolors="white", linewidths=1.5, zorder=3
+        )
+        bx.scatter(
+            [j], [best["load"][j] / rates[j]], s=70, facecolors="white", edgecolors=COLORS[j], linewidths=2, zorder=3
+        )
     bx.axhline(1, color="0.4", linewidth=1, linestyle="--")
-    bx.annotate("rate of the service", (len(y) - 0.6, 1), xytext=(0, 4), textcoords="offset points", fontsize=9, color="0.35", ha="right")
+    bx.annotate(
+        "rate of the service",
+        (len(y) - 0.6, 1),
+        xytext=(0, 4),
+        textcoords="offset points",
+        fontsize=9,
+        color="0.35",
+        ha="right",
+    )
     bx.axhline(1 / SPARE, color="0.7", linewidth=1, linestyle=":")
     bx.annotate("built for", (-0.5, 1 / SPARE), xytext=(0, -11), textcoords="offset points", fontsize=9, color="0.35")
     bx.scatter([], [], s=70, color="0.35", edgecolors="white", linewidths=1.5, label="equilibrium")
     bx.scatter([], [], s=70, facecolors="white", edgecolors="0.35", linewidths=2, label="optimum")
     bx.legend(frameon=False, loc="lower left", fontsize=9.5)
     bx.set_xticks(order)
-    bx.set_xticklabels(list(names[:len(y)]))
+    bx.set_xticklabels(list(names[: len(y)]))
     bx.set_xlim(-0.6, len(y) - 0.4)
     bx.set_ylim(0.3, 1.06)
     bx.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
@@ -214,13 +274,32 @@ def main():
         cx.barh(k, f["travel"], height=0.5, color="#257de0", edgecolor="white", linewidth=2)
         cx.barh(k, f["queue"], left=f["travel"], height=0.5, color="#f47230", edgecolor="white", linewidth=2)
         cx.annotate(f"{f['travel']:.4f}", (f["travel"] / 2, k), ha="center", va="center", fontsize=9.5, color="white")
-        cx.annotate(f"{f['queue']:.4f}", (f["travel"] + f["queue"] / 2, k), ha="center", va="center", fontsize=9.5, color="white")
-        cx.annotate(f"{f['travel'] + f['queue']:.4f}", (f["travel"] + f["queue"], k), xytext=(6, 0), textcoords="offset points",
-                    va="center", fontsize=10, color="0.1")
+        cx.annotate(
+            f"{f['queue']:.4f}",
+            (f["travel"] + f["queue"] / 2, k),
+            ha="center",
+            va="center",
+            fontsize=9.5,
+            color="white",
+        )
+        cx.annotate(
+            f"{f['travel'] + f['queue']:.4f}",
+            (f["travel"] + f["queue"], k),
+            xytext=(6, 0),
+            textcoords="offset points",
+            va="center",
+            fontsize=10,
+            color="0.1",
+        )
     from matplotlib.patches import Patch
 
-    cx.legend(handles=[Patch(color="#257de0", label="way"), Patch(color="#f47230", label="queue")], frameon=False,
-              loc="upper center", ncols=2, fontsize=9.5)
+    cx.legend(
+        handles=[Patch(color="#257de0", label="way"), Patch(color="#f47230", label="queue")],
+        frameon=False,
+        loc="upper center",
+        ncols=2,
+        fontsize=9.5,
+    )
     cx.set_yticks([0, 1])
     cx.set_yticklabels([name for name, _ in rows])
     cx.set_ylim(-0.6, 1.9)
@@ -231,13 +310,30 @@ def main():
     # The price of anarchy against the weight, and its limit read on the partial transport.
     dx = fig.add_subplot(grid[1, 2])
     dx.axhline(1 + rent / limit.cost, color="0.4", linewidth=1, linestyle="--")
-    dx.annotate(f"limit, read on the partial transport: {1 + rent / limit.cost:.3f}", (weights[0], 1 + rent / limit.cost),
-                xytext=(0, -14), textcoords="offset points", fontsize=9, color="0.35")
+    dx.annotate(
+        f"limit, read on the partial transport: {1 + rent / limit.cost:.3f}",
+        (weights[0], 1 + rent / limit.cost),
+        xytext=(0, -14),
+        textcoords="offset points",
+        fontsize=9,
+        color="0.35",
+    )
     dx.plot(weights, anarchy, color="#257de0", linewidth=2)
     dx.scatter([args.weight], [anarchy[at]], s=70, color="#257de0", edgecolors="white", linewidths=2, zorder=3)
-    dx.annotate("the maps", (args.weight, anarchy[at]), xytext=(8, 4), textcoords="offset points", fontsize=9, color="0.35")
-    dx.annotate("larger city", (0.04, 0.05), xytext=(0.3, 0.05), xycoords="axes fraction", textcoords="axes fraction", fontsize=9,
-                color="0.35", va="center", arrowprops={"arrowstyle": "->", "color": "0.5"})
+    dx.annotate(
+        "the maps", (args.weight, anarchy[at]), xytext=(8, 4), textcoords="offset points", fontsize=9, color="0.35"
+    )
+    dx.annotate(
+        "larger city",
+        (0.04, 0.05),
+        xytext=(0.3, 0.05),
+        xycoords="axes fraction",
+        textcoords="axes fraction",
+        fontsize=9,
+        color="0.35",
+        va="center",
+        arrowprops={"arrowstyle": "->", "color": "0.5"},
+    )
     dx.set_xscale("log")
     dx.set_ylim(1, None)
     dx.set_xlabel("weight: time between two arrivals")

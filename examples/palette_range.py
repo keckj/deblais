@@ -80,7 +80,9 @@ def main():
     parser.add_argument("photo", nargs="?", default="rocket", help="image to recolor (file or scikit-image sample)")
     parser.add_argument("palette", nargs="?", default="coffee", help="image whose colors are taken")
     parser.add_argument("--bins", type=int, default=64, help="cells per axis of the RGB cube")
-    parser.add_argument("--most", type=float, default=3.0, help="a color of the palette is used at most this many times its share")
+    parser.add_argument(
+        "--most", type=float, default=3.0, help="a color of the palette is used at most this many times its share"
+    )
     parser.add_argument("--penalty", type=float, default=0.02, help="temperature of the range")
     parser.add_argument("--threads", type=int, default=0)
     parser.add_argument("--out", default="palette_range.png", help="figure written")
@@ -115,9 +117,11 @@ def main():
         ranged[penalty] = plan
         slack = penalty * most * math.log(max(most, most / (most - 1)))  # D / b at the ends of the range
         inside = capacity.cost - 1e-9 <= plan.cost <= capacity.cost + slack + 1e-9
-        print(f"  range, penalty {penalty:<7g} shipping {shipping(plan):.6f}   {seconds:6.2f} s   cost {plan.cost:.6f} "
-              f"{'in' if inside else 'OUT OF'} [{capacity.cost:.6f}, {capacity.cost + slack:.6f}]   "
-              f"certificate {plan.stats['max_violation']:.1e}")
+        print(
+            f"  range, penalty {penalty:<7g} shipping {shipping(plan):.6f}   {seconds:6.2f} s   cost {plan.cost:.6f} "
+            f"{'in' if inside else 'OUT OF'} [{capacity.cost:.6f}, {capacity.cost + slack:.6f}]   "
+            f"certificate {plan.stats['max_violation']:.1e}"
+        )
     shown = ranged[args.penalty]
 
     def recolored(plan):
@@ -136,10 +140,12 @@ def main():
     ink, soft = "0.15", "0.4"
     blues = LinearSegmentedColormap.from_list("use", ["#ffffff", "#9cc4f1", "#257de0", "#0f3f7a", "#081f3f"])
     fig, axes = plt.subplots(2, 4, figsize=(16, 6.4), layout="constrained")
-    top = [(photo, "Photograph"),
-           (recolored(balanced), "Balanced: the palette in its proportions"),
-           (recolored(shown), f"Range: each color {most:g} times its share at most"),
-           (recolored(capacity), "Temperature zero: a partial transport")]
+    top = [
+        (photo, "Photograph"),
+        (recolored(balanced), "Balanced: the palette in its proportions"),
+        (recolored(shown), f"Range: each color {most:g} times its share at most"),
+        (recolored(capacity), "Temperature zero: a partial transport"),
+    ]
     for ax, (image, title) in zip(axes[0], top):
         ax.imshow(image)
         ax.set_title(title, fontsize=11, color=ink)
@@ -155,10 +161,22 @@ def main():
     shades = ["#9cc4f1", "#257de0", "#0f3f7a"]
     with np.errstate(over="ignore"):
         for penalty, shade in zip(temperatures, shades):
-            ax.plot(g, most / (1 + (most - 1) * np.exp(g / penalty)), color=shade, linewidth=2, label=f"penalty {penalty:g}")
+            ax.plot(
+                g, most / (1 + (most - 1) * np.exp(g / penalty)), color=shade, linewidth=2, label=f"penalty {penalty:g}"
+            )
     ax.plot([-wide, 0, 0, wide], [most, most, 0, 0], color=ink, linewidth=1, linestyle="--", label="range constraint")
     # The colors of the palette under the penalty shown, each at its potential.
-    ax.scatter(shown.g, use(shown), s=9, color="#257de0", edgecolors="white", linewidths=0.4, alpha=0.6, zorder=3, rasterized=True)
+    ax.scatter(
+        shown.g,
+        use(shown),
+        s=9,
+        color="#257de0",
+        edgecolors="white",
+        linewidths=0.4,
+        alpha=0.6,
+        zorder=3,
+        rasterized=True,
+    )
     ax.axhline(1, color="0.6", linewidth=0.8)
     ax.annotate("its share", (-wide, 1), xytext=(3, 3), textcoords="offset points", fontsize=9, color=soft)
     ax.set_xlim(-wide, wide)
@@ -173,8 +191,10 @@ def main():
         ax.spines[side].set_visible(False)
 
     # What the photograph takes of the palette: each pixel of the palette by the use of its color.
-    for ax, plan, title in ((axes[1, 2], shown, f"Use of the palette, penalty {args.penalty:g}"),
-                            (axes[1, 3], capacity, "Use of the palette, temperature zero")):
+    for ax, plan, title in (
+        (axes[1, 2], shown, f"Use of the palette, penalty {args.penalty:g}"),
+        (axes[1, 3], capacity, "Use of the palette, temperature zero"),
+    ):
         used = use(plan)
         image = ax.imshow(used[cell_y].reshape(palette.shape[:2]), cmap=blues, vmin=0, vmax=most)
         ax.set_title(title, fontsize=11, color=ink)

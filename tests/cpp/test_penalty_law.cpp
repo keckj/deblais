@@ -21,7 +21,10 @@ using deblais::PenaltyLaw;
 const double INF = std::numeric_limits<double>::infinity();
 
 void check(bool pass, const std::string& message) {
-  if (!pass) { std::cerr << message << '\n'; std::exit(1); }
+  if (!pass) {
+    std::cerr << message << '\n';
+    std::exit(1);
+  }
 }
 template <class Call>
 bool rejects(Call&& call) {
@@ -34,10 +37,14 @@ bool rejects(Call&& call) {
 }
 
 void quadratic(double r, double a, double* out, const void*) {
-  out[0] = (r - a) * (r - a) / 2; out[1] = r - a; out[2] = 1;
+  out[0] = (r - a) * (r - a) / 2;
+  out[1] = r - a;
+  out[2] = 1;
 }
 void kullback(double r, double a, double* out, const void*) {
-  out[0] = r > 0 ? r * std::log(r / a) - r + a : a; out[1] = std::log(r / a); out[2] = 1 / r;
+  out[0] = r > 0 ? r * std::log(r / a) - r + a : a;
+  out[1] = std::log(r / a);
+  out[2] = 1 / r;
 }
 // The power divergence whose marginal at the price q is a (1 - q / k)^k, k in the context;
 // k = 1 is the divergence of Pearson, (r - a)^2 / (2 a).
@@ -105,8 +112,8 @@ Problem cloud(std::mt19937_64& gen, int dim, double p, std::size_t n1, std::size
   return P;
 }
 
-deblais::Options options(const Problem& P, const Divergence& sources, const Divergence& targets, double lambda, double other,
-                         bool laws) {
+deblais::Options options(const Problem& P, const Divergence& sources, const Divergence& targets, double lambda,
+                         double other, bool laws) {
   deblais::Options o;
   o.p = P.p;
   o.unbalanced = lambda;
@@ -168,7 +175,8 @@ int main() {
               if (n > 1000 && (s + t) % 3 != 0) continue;  // a third of the pairs on the large clouds
               const Problem P = cloud(gen, dim, p, n, n + n / 7, (int)((s + t) % 3));
               const std::string name = all[s].name + " / " + all[t].name + " d" + std::to_string(dim) + " p" +
-                                       std::to_string((int)p) + " n " + std::to_string(n) + " lambda " + std::to_string(lambda);
+                                       std::to_string((int)p) + " n " + std::to_string(n) + " lambda " +
+                                       std::to_string(lambda);
               const auto with = solve(P, options(P, all[s], all[t], lambda, 1.7 * lambda, true));
               same(with, solve(P, options(P, all[s], all[t], lambda, 1.7 * lambda, false)), name);
               ++solved;
@@ -223,7 +231,8 @@ int main() {
       o.penalty_law.coefficients.clear();
       o.penalty_law_target.coefficients.clear();
       for (double a : P.a) o.penalty_law.coefficients.insert(o.penalty_law.coefficients.end(), {a, a, -1.0});
-      for (double b : P.b) o.penalty_law_target.coefficients.insert(o.penalty_law_target.coefficients.end(), {b, b, -1.0});
+      for (double b : P.b)
+        o.penalty_law_target.coefficients.insert(o.penalty_law_target.coefficients.end(), {b, b, -1.0});
       same(solve(P, o), expected, "law of two terms");
     }
   }

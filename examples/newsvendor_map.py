@@ -95,11 +95,18 @@ def read(plan, x, y, b):
     slack = (reach - plan.g[None]).min()
     tight = np.abs(way - plan.f[plan.source] - plan.g[plan.target]).max()
     return {
-        "delivered": s, "out": out, "house": house, "served": served, "price": price,
+        "delivered": s,
+        "out": out,
+        "house": house,
+        "served": served,
+        "price": price,
         "way": float((plan.mass * way).sum()),
         "left": float((H * sigma / 2 * (root + z)).sum()),
         "missed": float((P * sigma / 2 * (root - z)).sum()),
-        "law": float(law), "wait": float(wait), "slack": float(slack), "tight": float(tight),
+        "law": float(law),
+        "wait": float(wait),
+        "slack": float(slack),
+        "tight": float(tight),
         "distance": np.linalg.norm(x[np.maximum(house, 0)] - y, axis=1),
     }
 
@@ -107,7 +114,9 @@ def read(plan, x, y, b):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--shops", type=int, default=20000)
-    parser.add_argument("--margin", type=float, default=1.25, help="stock of a warehouse over the mean demand around it")
+    parser.add_argument(
+        "--margin", type=float, default=1.25, help="stock of a warehouse over the mean demand around it"
+    )
     parser.add_argument("--lost", type=float, default=0.5, help="share of its stock that the largest warehouse loses")
     parser.add_argument("--threads", type=int, default=0)
     parser.add_argument("--seed", type=int, default=10)
@@ -124,8 +133,9 @@ def main() -> None:
         held = stock.copy()
         held[hit] *= 1 - lost
         start = time.perf_counter()
-        plan = deblais.solve(x, y, held, b, unbalanced=(math.inf, 1.0), penalty=cost, p=1, potentials=True,
-                             threads=args.threads)
+        plan = deblais.solve(
+            x, y, held, b, unbalanced=(math.inf, 1.0), penalty=cost, p=1, potentials=True, threads=args.threads
+        )
         seconds = time.perf_counter() - start
         if plan.status != "optimal":
             raise SystemExit(f"the solve ended {plan.status} with {lost:.0%} lost")
@@ -138,24 +148,38 @@ def main() -> None:
     whole, burnt = solve(0.0), solve(args.lost)
     for name, facts in (("whole stock", whole), (f"{NAMES[hit]} loses {args.lost:.0%}", burnt)):
         total = facts["way"] + facts["left"] + facts["missed"]
-        print(f"{name}: way {facts['way']:.5f} left over {facts['left']:.5f} missed {facts['missed']:.5f} total {total:.5f} "
-              f"(plan {facts['plan'].cost:.5f}) in {facts['seconds']:.2f}s")
+        print(
+            f"{name}: way {facts['way']:.5f} left over {facts['left']:.5f} missed {facts['missed']:.5f} total {total:.5f} "
+            f"(plan {facts['plan'].cost:.5f}) in {facts['seconds']:.2f}s"
+        )
         print("  price at the warehouses " + " ".join(f"{NAMES[i]}={-v:.4f}" for i, v in enumerate(facts["plan"].f)))
-        print(f"  shops not served {(~facts['served']).sum()}, mean chance of running out "
-              f"{(b * facts['out']).sum():.3f}, by warehouse "
-              + " ".join(f"{NAMES[i]}={np.average(facts['out'][facts['house'] == i], weights=b[facts['house'] == i]):.3f}"
-                         for i in range(len(x)) if (facts["house"] == i).any()))
-        print(f"  law off by {facts['law']:.1e}, prices feasible to {min(facts['slack'], 0):.1e}, tight to {facts['tight']:.1e}, "
-              f"a shop not served would lose at least {facts['wait']:.1e} on a first unit")
+        print(
+            f"  shops not served {(~facts['served']).sum()}, mean chance of running out "
+            f"{(b * facts['out']).sum():.3f}, by warehouse "
+            + " ".join(
+                f"{NAMES[i]}={np.average(facts['out'][facts['house'] == i], weights=b[facts['house'] == i]):.3f}"
+                for i in range(len(x))
+                if (facts["house"] == i).any()
+            )
+        )
+        print(
+            f"  law off by {facts['law']:.1e}, prices feasible to {min(facts['slack'], 0):.1e}, tight to {facts['tight']:.1e}, "
+            f"a shop not served would lose at least {facts['wait']:.1e} on a first unit"
+        )
 
     sweep = np.linspace(0, 1, 21)
     rows = [solve(float(lost)) for lost in sweep]
     seconds = [row["seconds"] for row in rows]
-    print(f"{len(rows)} solves of the sweep, {min(seconds):.2f} to {max(seconds):.2f}s each; law off by "
-          f"{max(row['law'] for row in rows):.1e} at most")
+    print(
+        f"{len(rows)} solves of the sweep, {min(seconds):.2f} to {max(seconds):.2f}s each; law off by "
+        f"{max(row['law'] for row in rows):.1e} at most"
+    )
     for row in rows[::4]:
-        print(f"  lost {row['lost']:.0%}: prices " + " ".join(f"{-v:.4f}" for v in row["plan"].f)
-              + f"  not served {(~row['served']).sum()}  total {row['way'] + row['left'] + row['missed']:.5f}")
+        print(
+            f"  lost {row['lost']:.0%}: prices "
+            + " ".join(f"{-v:.4f}" for v in row["plan"].f)
+            + f"  not served {(~row['served']).sum()}  total {row['way'] + row['left'] + row['missed']:.5f}"
+        )
 
     draw(args, x, y, b, whole, burnt, rows, hit)
 
@@ -167,26 +191,57 @@ def draw(args, x, y, b, whole, burnt, rows, hit) -> None:
     import matplotlib.pyplot as plt
     from matplotlib.colors import LinearSegmentedColormap
 
-    plt.rcParams.update({"font.size": 10, "axes.edgecolor": SOFT, "axes.labelcolor": INK, "text.color": INK,
-                         "xtick.color": SOFT, "ytick.color": SOFT, "axes.spines.top": False, "axes.spines.right": False})
+    plt.rcParams.update(
+        {
+            "font.size": 10,
+            "axes.edgecolor": SOFT,
+            "axes.labelcolor": INK,
+            "text.color": INK,
+            "xtick.color": SOFT,
+            "ytick.color": SOFT,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+        }
+    )
     blues = LinearSegmentedColormap.from_list("out", ["#cfe2f8", "#8ab8ee", "#257de0", "#123f78", "#0a1f3d"])
     fig = plt.figure(figsize=(15.5, 9.6))
-    grid = fig.add_gridspec(2, 3, height_ratios=[1.25, 1], hspace=0.3, wspace=0.24, left=0.045, right=0.985, top=0.93, bottom=0.07)
+    grid = fig.add_gridspec(
+        2, 3, height_ratios=[1.25, 1], hspace=0.3, wspace=0.24, left=0.045, right=0.985, top=0.93, bottom=0.07
+    )
     rng = np.random.default_rng(0)
     shown = rng.permutation(len(b))[: min(len(b), 20000)]
     size = 2.5 + 22 * b[shown] / b.max()
 
     def chart(ax, facts, title):
         served = facts["served"][shown]
-        ax.scatter(*y[shown][~served].T, s=size[~served], facecolor="none", edgecolor="#ec4647", linewidth=0.6, zorder=2)
-        dots = ax.scatter(*y[shown][served].T, s=size[served], c=facts["out"][shown][served], cmap=blues, vmin=0, vmax=0.9,
-                          linewidth=0, zorder=3)
+        ax.scatter(
+            *y[shown][~served].T, s=size[~served], facecolor="none", edgecolor="#ec4647", linewidth=0.6, zorder=2
+        )
+        dots = ax.scatter(
+            *y[shown][served].T,
+            s=size[served],
+            c=facts["out"][shown][served],
+            cmap=blues,
+            vmin=0,
+            vmax=0.9,
+            linewidth=0,
+            zorder=3,
+        )
         for i, at in enumerate(x):
             full = facts["stock"][i] / whole["stock"][i]
             ax.scatter(*at, s=260, marker="s", color="white", edgecolor=INK, linewidth=1.4, zorder=5)
             ax.scatter(*at, s=260 * full, marker="s", color=COLORS[i], linewidth=0, zorder=6)
-            ax.annotate(NAMES[i], at, xytext=(0, 13), textcoords="offset points", ha="center", fontsize=12, weight="bold",
-                        zorder=7, bbox=dict(boxstyle="round,pad=0.12", facecolor="white", edgecolor="none", alpha=0.8))
+            ax.annotate(
+                NAMES[i],
+                at,
+                xytext=(0, 13),
+                textcoords="offset points",
+                ha="center",
+                fontsize=12,
+                weight="bold",
+                zorder=7,
+                bbox=dict(boxstyle="round,pad=0.12", facecolor="white", edgecolor="none", alpha=0.8),
+            )
         ax.set_xlim(0, 1), ax.set_ylim(0, 1), ax.set_aspect("equal")
         ax.set_xticks([]), ax.set_yticks([])
         for side in ax.spines.values():
@@ -199,7 +254,9 @@ def draw(args, x, y, b, whole, burnt, rows, hit) -> None:
     dots = chart(middle, burnt, f"{NAMES[hit]} has lost {args.lost:.0%} of its stock")
     missing = int((~burnt["served"]).sum())
     if missing:
-        middle.scatter([], [], s=18, facecolor="none", edgecolor="#ec4647", linewidth=0.8, label=f"{missing} shops get nothing")
+        middle.scatter(
+            [], [], s=18, facecolor="none", edgecolor="#ec4647", linewidth=0.8, label=f"{missing} shops get nothing"
+        )
         middle.legend(loc="lower left", frameon=False, fontsize=9.5, handletextpad=0.2)
     bar = fig.colorbar(dots, ax=[left, middle], orientation="horizontal", fraction=0.035, pad=0.03, aspect=50)
     bar.set_label("chance that the shop runs out of stock")
@@ -214,8 +271,16 @@ def draw(args, x, y, b, whole, burnt, rows, hit) -> None:
         mine = served & (burnt["house"] == i)
         if not mine.any():
             continue
-        law.scatter(burnt["distance"][mine], burnt["out"][mine], s=5, color=COLORS[i], linewidth=0, alpha=0.5, zorder=3,
-                    label=f"{NAMES[i]}, a unit there is worth {-burnt['plan'].f[i]:.3f}")
+        law.scatter(
+            burnt["distance"][mine],
+            burnt["out"][mine],
+            s=5,
+            color=COLORS[i],
+            linewidth=0,
+            alpha=0.5,
+            zorder=3,
+            label=f"{NAMES[i]}, a unit there is worth {-burnt['plan'].f[i]:.3f}",
+        )
     law.set_xlim(0, far * 1.05), law.set_ylim(0, None)
     law.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
     law.set_xlabel("way from the warehouse that serves the shop")
@@ -235,21 +300,42 @@ def draw(args, x, y, b, whole, burnt, rows, hit) -> None:
     for i in np.argsort(worth[-1]):
         at[i] = max(worth[-1, i], max(at.values()) + gap) if at else worth[-1, i]
     for i, height in at.items():
-        price.annotate(NAMES[i], (lost[-1], height), xytext=(7, 0), textcoords="offset points", va="center", fontsize=11,
-                       weight="bold")
+        price.annotate(
+            NAMES[i],
+            (lost[-1], height),
+            xytext=(7, 0),
+            textcoords="offset points",
+            va="center",
+            fontsize=11,
+            weight="bold",
+        )
     price.axvline(args.lost, color=SOFT, linewidth=0.8, linestyle=(0, (3, 3)))
-    price.annotate("the map above", (args.lost, price.get_ylim()[1]), xytext=(-5, -4), textcoords="offset points", ha="right",
-                   va="top", fontsize=9.5, color=SOFT)
+    price.annotate(
+        "the map above",
+        (args.lost, price.get_ylim()[1]),
+        xytext=(-5, -4),
+        textcoords="offset points",
+        ha="right",
+        va="top",
+        fontsize=9.5,
+        color=SOFT,
+    )
     price.xaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
     price.set_xlabel(f"share of its stock that {NAMES[hit]} has lost")
     price.set_ylabel("worth of one more unit at the warehouse")
     price.grid(color=GRID, linewidth=0.6), price.set_axisbelow(True)
     price.legend(loc="upper left", frameon=False, ncol=5, fontsize=9.5, handlelength=1.2, columnspacing=1.2)
-    price.set_title("The loss of one warehouse raises the price of a unit at all of them", loc="left", fontsize=11.5, weight="bold")
+    price.set_title(
+        "The loss of one warehouse raises the price of a unit at all of them", loc="left", fontsize=11.5, weight="bold"
+    )
 
     # The bill: way, units left over, sales missed.
     bill = fig.add_subplot(grid[1, 2])
-    parts = [("way", "way to the shops", "#257de0"), ("left", "units left over", "#f47230"), ("missed", "sales missed", "#00b894")]
+    parts = [
+        ("way", "way to the shops", "#257de0"),
+        ("left", "units left over", "#f47230"),
+        ("missed", "sales missed", "#00b894"),
+    ]
     base = np.zeros(len(rows))
     for key, label, color in parts:
         value = np.array([row[key] for row in rows])

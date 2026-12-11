@@ -33,8 +33,11 @@ def recover_scalar_product(total, terms, x, y, exponent, upstream):
         a, b, d, powers = (t.detach().cpu().numpy().ravel() for t in args)
         if not (np.isfinite(a).all() and np.isfinite(b).all() and np.isfinite(d).all()):
             return total
-        value = sum(Fraction(u) * Fraction(v) * Fraction(w) * Fraction(2)**int(e)
-                    for u, v, w, e in zip(a, b, d, powers) if u and v and w)
+        value = sum(
+            Fraction(u) * Fraction(v) * Fraction(w) * Fraction(2) ** int(e)
+            for u, v, w, e in zip(a, b, d, powers)
+            if u and v and w
+        )
         corrected = torch.full_like(total, _round_fraction(value))
     return _RoundedValue.apply(total, corrected)
 
@@ -49,8 +52,10 @@ def _round_fraction(value):
 def _quadratic_sum(x, y, mass, upstream):
     scale = 2 * Fraction(upstream)
     weights = [scale * Fraction(w) for w in mass]
-    return [_round_fraction(sum(w * (Fraction(a) - Fraction(b)) for w, a, b in zip(weights, u, v)))
-            for u, v in zip(x.T, y.T)]
+    return [
+        _round_fraction(sum(w * (Fraction(a) - Fraction(b)) for w, a, b in zip(weights, u, v)))
+        for u, v in zip(x.T, y.T)
+    ]
 
 
 def _powered_sum(x, y, mass, p, upstream):
@@ -68,18 +73,21 @@ def _powered_sum(x, y, mass, p, upstream):
             largest = [-1000] * x.shape[1]
             for u, v, w in points:
                 d = [a - b for a, b in zip(u, v)]
-                sq = sum(t*t for t in d)
+                sq = sum(t * t for t in d)
                 if not sq:
                     continue
-                slope = upstream * w * p * sq**(p / 2 - 1)
+                slope = upstream * w * p * sq ** (p / 2 - 1)
                 for k, t in enumerate(d):
                     term = slope * t
                     sums[k] += term
                     if term:
                         largest[k] = max(largest[k], term.adjusted())
             # Below half the least positive double the result rounds to zero.
-            needed = 32 + power_digits + max(
-                e - max(-325, value.adjusted() if value else -325) for e, value in zip(largest, sums))
+            needed = (
+                32
+                + power_digits
+                + max(e - max(-325, value.adjusted() if value else -325) for e, value in zip(largest, sums))
+            )
             if needed <= precision:
                 return list(map(float, sums))
             precision = needed + 8
@@ -102,15 +110,15 @@ def _hessian_sum(x, y, directions, mass, p, upstream):
     grouped = {}
     for a, b, u, v, m in zip(x, y, vx, vy, mass):
         d = [Fraction(u) - Fraction(z) for u, z in zip(a, b)]
-        squared = sum(z*z for z in d)
+        squared = sum(z * z for z in d)
         if not squared:
             continue
         vector = [Fraction(t) - Fraction(z) for t, z in zip(u, v)]
-        radial = (power - 2) * sum(z*t for z, t in zip(d, vector))
+        radial = (power - 2) * sum(z * t for z, t in zip(d, vector))
         weight = Fraction(m) * power * Fraction(upstream)
         row = grouped.setdefault(squared, [0] * len(d))
         for j, (z, t) in enumerate(zip(d, vector)):
-            row[j] += weight * (squared*t + z*radial)
+            row[j] += weight * (squared * t + z * radial)
 
     # For modest integer powers with rational radii the entire contraction
     # can be rational, including an exact midpoint between adjacent doubles.
@@ -121,11 +129,11 @@ def _hessian_sum(x, y, directions, mass, p, upstream):
             base = squared
             if exponent.denominator == 2:
                 u, v = math.isqrt(squared.numerator), math.isqrt(squared.denominator)
-                if u*u != squared.numerator or v*v != squared.denominator:
+                if u * u != squared.numerator or v * v != squared.denominator:
                     continue
                 base = Fraction(u, v)
             scale = base**exponent.numerator
-            exact = [a + scale*b for a, b in zip(exact, row)]
+            exact = [a + scale * b for a, b in zip(exact, row)]
             del grouped[squared]
         if not grouped:
             return [_round_fraction(a) for a in exact]
@@ -144,15 +152,14 @@ def _hessian_sum(x, y, directions, mass, p, upstream):
             for squared, row in grouped.items():
                 if not any(row):
                     continue
-                scale = dec(squared)**(power/2 - 2)
+                scale = dec(squared) ** (power / 2 - 2)
                 for j, q in enumerate(row):
                     if q:
                         term = scale * dec(q)
                         sums[j] += term
                         if term:
                             largest[j] = max(largest[j], term.adjusted())
-            needed = 32 + power_digits + max(
-                e - max(-325, v.adjusted() if v else -325) for e, v in zip(largest, sums))
+            needed = 32 + power_digits + max(e - max(-325, v.adjusted() if v else -325) for e, v in zip(largest, sums))
             if needed <= precision:
                 return list(map(float, sums))
             precision = needed + 8

@@ -22,38 +22,50 @@
 #include <omp.h>
 #else
 namespace deblais::detail {
-  inline int omp_get_max_threads() { return 1; }
-  inline int omp_get_num_threads() { return 1; }
-  inline int omp_get_thread_num() { return 0; }
-  inline int omp_in_parallel() { return 0; }
-  inline void omp_set_num_threads(int) {}
-  inline int omp_get_max_active_levels() { return 1; }
-  inline void omp_set_max_active_levels(int) {}
+inline int omp_get_max_threads() {
+  return 1;
+}
+inline int omp_get_num_threads() {
+  return 1;
+}
+inline int omp_get_thread_num() {
+  return 0;
+}
+inline int omp_in_parallel() {
+  return 0;
+}
+inline void omp_set_num_threads(int) {}
+inline int omp_get_max_active_levels() {
+  return 1;
+}
+inline void omp_set_max_active_levels(int) {}
 }  // namespace deblais::detail
 #endif
 
 namespace deblais::detail {
 
-  inline bool stopRequested(const std::atomic<bool>* stop) {
-    return stop && stop->load(std::memory_order_relaxed);
+inline bool stopRequested(const std::atomic<bool>* stop) {
+  return stop && stop->load(std::memory_order_relaxed);
+}
+
+/// Threads of the next parallel region.
+inline int maxThreads() {
+  return omp_get_max_threads();
+}
+
+/// Sets the number of OpenMP threads for the lifetime of the object.
+class ThreadScope {
+ public:
+  explicit ThreadScope(int threads) : _previous(omp_get_max_threads()) {
+    if (threads > 0) omp_set_num_threads(threads);
   }
+  ~ThreadScope() { omp_set_num_threads(_previous); }
+  ThreadScope(const ThreadScope&) = delete;
+  ThreadScope& operator=(const ThreadScope&) = delete;
 
-  /// Threads of the next parallel region.
-  inline int maxThreads() { return omp_get_max_threads(); }
-
-  /// Sets the number of OpenMP threads for the lifetime of the object.
-  class ThreadScope {
-   public:
-    explicit ThreadScope(int threads) : _previous(omp_get_max_threads()) {
-      if (threads > 0) omp_set_num_threads(threads);
-    }
-    ~ThreadScope() { omp_set_num_threads(_previous); }
-    ThreadScope(const ThreadScope&) = delete;
-    ThreadScope& operator=(const ThreadScope&) = delete;
-
-   private:
-    int _previous;
-  };
+ private:
+  int _previous;
+};
 
 }  // namespace deblais::detail
 

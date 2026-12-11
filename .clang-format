@@ -9,3 +9,4 @@ DerivePointerAlignment: false
 PointerAlignment: Left
 IncludeBlocks: Preserve
 SortIncludes: false
+StatementMacros: [DEBLAIS_OMP]

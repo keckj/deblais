@@ -10,7 +10,10 @@
 
 namespace {
 void check(bool pass, const char* message) {
-  if (!pass) { std::cerr << message << '\n'; std::exit(1); }
+  if (!pass) {
+    std::cerr << message << '\n';
+    std::exit(1);
+  }
 }
 // The penalized objective of a plan, and its dual: potentials within the
 // penalty whose weighted sum is the cost.
@@ -24,7 +27,7 @@ void unbalancedPlan(const deblais::Plan& p, const double* C, const double* a, co
     check(p.source[k] < 2 && p.target[k] < 2, "reservoir shipments leaked");
     out[p.source[k]] += p.mass[k];
     in[p.target[k]] += p.mass[k];
-    linear += p.mass[k] * C[2*p.source[k] + p.target[k]];
+    linear += p.mass[k] * C[2 * p.source[k] + p.target[k]];
   }
   double left = 0, dual = 0;
   for (int k = 0; k < 2; ++k) {
@@ -35,17 +38,20 @@ void unbalancedPlan(const deblais::Plan& p, const double* C, const double* a, co
   }
   for (int i = 0; i < 2; ++i)
     for (int j = 0; j < 2; ++j)
-      check(p.potential_source[i] + p.potential_target[j] <= C[2*i+j], "unbalanced dual inequality");
+      check(p.potential_source[i] + p.potential_target[j] <= C[2 * i + j], "unbalanced dual inequality");
   check(p.cost == expected && linear + penalty * left == expected, "unbalanced objective");
   check(dual == expected, "unbalanced dual objective");
 }
 template <class Call>
 bool rejects(Call&& call) {
-  try { call(); }
-  catch (const std::invalid_argument&) { return true; }
+  try {
+    call();
+  } catch (const std::invalid_argument&) {
+    return true;
+  }
   return false;
 }
-}
+}  // namespace
 
 int main() {
   const double C[] = {0, 5, 2, 1}, a[] = {3, 1}, b[] = {2, 4};
@@ -58,10 +64,11 @@ int main() {
   for (const auto& [penalty, amount, expected] : cases) {
     o.unbalanced = penalty;
     unbalancedPlan(deblais::solveMatrix(deblais::DenseMatrix{C, 2, 2}, a, b, o), C, a, b, penalty, amount, expected);
-    unbalancedPlan(deblais::solveMatrix(deblais::CsrMatrix{C, offsets, indices, 4, 2, 2}, a, b, o), C, a, b,
-                   penalty, amount, expected);
-    unbalancedPlan(deblais::solveCost(2, 2, [&](int i, int j) { return C[2*i+j]; }, a, b, o), C, a, b, penalty,
+    unbalancedPlan(deblais::solveMatrix(deblais::CsrMatrix{C, offsets, indices, 4, 2, 2}, a, b, o), C, a, b, penalty,
                    amount, expected);
+    unbalancedPlan(deblais::solveCost(
+                       2, 2, [&](int i, int j) { return C[2 * i + j]; }, a, b, o),
+                   C, a, b, penalty, amount, expected);
   }
   // Without a penalty nothing has to move, and nothing is owed.
   o.unbalanced = 0;
@@ -72,17 +79,24 @@ int main() {
   const double route[] = {7.}, one[] = {1, 1};
   const std::int64_t route_offsets[] = {0, 1, 1}, route_indices[] = {1};
   o.unbalanced = 2;
-  const auto sparse = deblais::solveMatrix(deblais::CsrMatrix{route, route_offsets, route_indices, 1, 2, 2}, one, one, o);
+  const auto sparse =
+      deblais::solveMatrix(deblais::CsrMatrix{route, route_offsets, route_indices, 1, 2, 2}, one, one, o);
   check(sparse.status == deblais::Status::optimal && sparse.size() == 0 && sparse.cost == 8 &&
-        sparse.transported_mass == 0, "missing routes stay");
+            sparse.transported_mass == 0,
+        "missing routes stay");
   o.unbalanced = 4;
-  const auto routed = deblais::solveMatrix(deblais::CsrMatrix{route, route_offsets, route_indices, 1, 2, 2}, one, one, o);
+  const auto routed =
+      deblais::solveMatrix(deblais::CsrMatrix{route, route_offsets, route_indices, 1, 2, 2}, one, one, o);
   check(routed.status == deblais::Status::optimal && routed.size() == 1 && routed.cost == 15 &&
-        routed.transported_mass == 1, "stored route ships below the threshold");
+            routed.transported_mass == 1,
+        "stored route ships below the threshold");
 
   // The amount and the penalty exclude each other; the penalty and the costs have a sign.
   o.transported_mass = 1;
-  check(rejects([&] { deblais::solveMatrix(deblais::DenseMatrix{C, 2, 2}, a, b, o); }), "amount with a penalty accepted");
+  check(rejects([&] {
+          deblais::solveMatrix(deblais::DenseMatrix{C, 2, 2}, a, b, o);
+        }),
+        "amount with a penalty accepted");
   o.transported_mass.reset();
   for (double bad : {-1., std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN(),
                      std::numeric_limits<double>::max()}) {
@@ -91,7 +105,9 @@ int main() {
   }
   const double negative[] = {0, 5, -2, 1};
   o.unbalanced = 1;
-  check(rejects([&] { deblais::solveMatrix(deblais::DenseMatrix{negative, 2, 2}, a, b, o); }),
+  check(rejects([&] {
+          deblais::solveMatrix(deblais::DenseMatrix{negative, 2, 2}, a, b, o);
+        }),
         "negative cost accepted");
 
   // Point clouds: squared costs 81 and 10000 from the first source, 1 and 8100 from the second.
@@ -111,15 +127,16 @@ int main() {
         const auto plane = deblais::solve<2>({x2, 2, xa}, {y2, 2, yb}, g);
         for (const auto* plan : {&line, &plane}) {
           check(plan->status == deblais::Status::optimal && plan->cost == expected &&
-                plan->transported_mass == amount && !plan->potential_mass, "unbalanced point clouds");
+                    plan->transported_mass == amount && !plan->potential_mass,
+                "unbalanced point clouds");
           const auto chosen = method != deblais::Method::automatic ? method : deblais::Method::multiscale;
           check(plan->method == chosen, "unbalanced method");
           check(plan->size() == (std::size_t)amount, "unbalanced shipments");
           for (std::size_t k = 0; k < plan->size(); ++k)
             check(amount == 1 ? plan->source[k] == 1 && plan->target[k] == 0 : plan->source[k] == plan->target[k],
                   "unbalanced selection or transposition");
-          const double dual = 2*plan->potential_source[0] + plan->potential_source[1] +
-                              plan->potential_target[0] + plan->potential_target[1];
+          const double dual = 2 * plan->potential_source[0] + plan->potential_source[1] + plan->potential_target[0] +
+                              plan->potential_target[1];
           check(dual == expected, "unbalanced dual objective of point clouds");
         }
       }

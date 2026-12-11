@@ -148,8 +148,10 @@ _PENALTY_TEMPLATE = _PENALTY_TEMPLATE.replace("HELPERS\n", _HELPERS)
 
 
 _SYMOX = (0, 1, 2)  # the oldest symox that prints, solves and expands what is asked of it here
-_NO_SYMPY = ("deblais: SymPy is not read any more. Expressions are built with symox, which has the API of SymPy: "
-             "deblais.symbols and deblais.penalty_symbols give its symbols, and 'import symox' its functions")
+_NO_SYMPY = (
+    "deblais: SymPy is not read any more. Expressions are built with symox, which has the API of SymPy: "
+    "deblais.symbols and deblais.penalty_symbols give its symbols, and 'import symox' its functions"
+)
 
 
 def _checked(symox):
@@ -158,8 +160,10 @@ def _checked(symox):
         return symox
     found = tuple(int(part) for part in re.findall(r"[0-9]+", getattr(symox, "__version__", "0"))[:3])
     if found < _SYMOX:
-        raise ImportError("deblais: symbolic expressions need symox {} or newer, and this one is {}. Update it with: "
-                          "python -m pip install -U symox".format(".".join(map(str, _SYMOX)), symox.__version__))
+        raise ImportError(
+            "deblais: symbolic expressions need symox {} or newer, and this one is {}. Update it with: "
+            "python -m pip install -U symox".format(".".join(map(str, _SYMOX)), symox.__version__)
+        )
     try:
         symox._deblais_checked = True
     except AttributeError:
@@ -178,8 +182,10 @@ def _backend(name, what: str):
     except ModuleNotFoundError as error:
         if error.name != "symox":
             raise
-        raise ImportError(f"deblais.{what} needs 'symox', which builds the symbolic expressions of deblais. "
-                          "Install it with: python -m pip install symox") from error
+        raise ImportError(
+            f"deblais.{what} needs 'symox', which builds the symbolic expressions of deblais. "
+            "Install it with: python -m pip install symox"
+        ) from error
 
 
 def symbols(dim: int, backend: str | None = None) -> tuple[np.ndarray, np.ndarray]:
@@ -243,10 +249,17 @@ def _printer():
     class Printer(CXX17CodePrinter):
         def _print_Pow(self, expr):
             base, power = expr.base, expr.exp
-            if power.is_Rational and power.q in (1, 2, 3, 4) and 0 < abs(power.p) <= 16 and (power.p, power.q) != (1, 1) \
-                    and (power.q != 3 or base.is_positive):
+            if (
+                power.is_Rational
+                and power.q in (1, 2, 3, 4)
+                and 0 < abs(power.p) <= 16
+                and (power.p, power.q) != (1, 1)
+                and (power.q != 3 or base.is_positive)
+            ):
                 root = self._print(base)
-                root = {1: "({})", 2: "std::sqrt({})", 3: "std::cbrt({})", 4: "std::sqrt(std::sqrt({}))"}[power.q].format(root)
+                root = {1: "({})", 2: "std::sqrt({})", 3: "std::cbrt({})", 4: "std::sqrt(std::sqrt({}))"}[
+                    power.q
+                ].format(root)
                 return root if power.p == 1 else f"deblais_power({root}, {power.p})"
             return super()._print_Pow(expr)
 
@@ -274,6 +287,7 @@ _SIMPLIFY_SECONDS = 2.0  # a derivative that takes longer to simplify is printed
 
 def _same_values(one, other, marginal, mass) -> bool:
     """Whether two expressions of the penalty symbols agree where a penalty is read."""
+
     def value(expression, at):
         try:
             found = complex(expression.subs(at).evalf())
@@ -301,13 +315,18 @@ def _simpler(expression, backend, marginal, mass):
     Jensen-Shannon's slope has seven divisions, for a / (r (a + r)). The simpler form is checked at
     fifteen points before it is taken, and an expression in pieces is left as it is.
     """
-    if any(expression.has(getattr(backend, name)) for name in
-           ("Piecewise", "Abs", "sign", "Min", "Max", "Heaviside", "floor", "ceiling", "Mod") if hasattr(backend, name)):
+    if any(
+        expression.has(getattr(backend, name))
+        for name in ("Piecewise", "Abs", "sign", "Min", "Max", "Heaviside", "floor", "ceiling", "Mod")
+        if hasattr(backend, name)
+    ):
         return expression
     try:
         with _time_limit(_SIMPLIFY_SECONDS):
             found = backend.simplify(expression)
-            if backend.count_ops(found) < backend.count_ops(expression) and _same_values(expression, found, marginal, mass):
+            if backend.count_ops(found) < backend.count_ops(expression) and _same_values(
+                expression, found, marginal, mass
+            ):
                 return found
     except Exception:  # too long, or a function that the simplifier does not know
         pass
@@ -339,8 +358,10 @@ def _symbolic_penalty(penalty, backend) -> tuple:
     marginal = mass = None
     for symbol in penalty.free_symbols:
         if not symbol.is_Symbol or str(symbol) not in ("r", "a"):
-            raise ValueError(f"deblais: unexpected penalty symbol {symbol!s}. "
-                             "Use deblais.penalty_symbols() and substitute any other parameters.")
+            raise ValueError(
+                f"deblais: unexpected penalty symbol {symbol!s}. "
+                "Use deblais.penalty_symbols() and substitute any other parameters."
+            )
         if str(symbol) == "r":
             marginal = symbol
         else:
@@ -365,13 +386,16 @@ def _penalty_sources(penalty, grad, hess) -> tuple:
     backend = _expression_backend(penalty)
     if backend is not None:
         if grad is not None or hess is not None:
-            raise ValueError("deblais: a symbolic penalty is differentiated symbolically: "
-                             "leave penalty_grad and penalty_hess out")
+            raise ValueError(
+                "deblais: a symbolic penalty is differentiated symbolically: " "leave penalty_grad and penalty_hess out"
+            )
         # Derived, simplified and printed once: it costs as much as a small solve.
         return _kept(_SOURCES, _SOURCES_KEPT, penalty, lambda: _symbolic_penalty(penalty, backend))
     if not isinstance(penalty, str):
-        raise ValueError("deblais: penalty must be a symox expression of deblais.penalty_symbols(), "
-                         "a C++ lambda string, or a Python function compiled by Numba")
+        raise ValueError(
+            "deblais: penalty must be a symox expression of deblais.penalty_symbols(), "
+            "a C++ lambda string, or a Python function compiled by Numba"
+        )
     if not isinstance(grad, str):
         raise ValueError("deblais: a C++ penalty needs penalty_grad, the C++ lambda of its derivative in r")
     if hess is not None and not isinstance(hess, str):
@@ -398,8 +422,11 @@ def _function_key(function):
     if not isinstance(function, types.FunctionType):
         hash(function)
         return function
-    read = (*(cell.cell_contents for cell in function.__closure__ or ()), *(function.__defaults__ or ()),
-            *(function.__globals__.get(name, None) for name in function.__code__.co_names))
+    read = (
+        *(cell.cell_contents for cell in function.__closure__ or ()),
+        *(function.__defaults__ or ()),
+        *(function.__globals__.get(name, None) for name in function.__code__.co_names),
+    )
     hash(read)
     return function, read
 
@@ -422,8 +449,10 @@ class _NumbaKernel:
         except ModuleNotFoundError as error:
             if error.name != "numba":
                 raise
-            raise ImportError("deblais: a penalty given as Python functions needs 'numba'. Install it with: "
-                              "python -m pip install numba, or give a symbolic expression or C++ lambdas") from error
+            raise ImportError(
+                "deblais: a penalty given as Python functions needs 'numba'. Install it with: "
+                "python -m pip install numba, or give a symbolic expression or C++ lambdas"
+            ) from error
         if not callable(grad):
             raise ValueError("deblais: a Python penalty needs penalty_grad, the function of its derivative in r")
         if hess is not None and not callable(hess):
@@ -431,11 +460,16 @@ class _NumbaKernel:
 
         def compiled(function):
             # The model of NumPy: a division by zero gives an infinity, not an exception.
-            return function if isinstance(function, numba.core.dispatcher.Dispatcher) else \
-                numba.njit(error_model="numpy")(function)
+            return (
+                function
+                if isinstance(function, numba.core.dispatcher.Dispatcher)
+                else numba.njit(error_model="numpy")(function)
+            )
 
         f, g = compiled(value), compiled(grad)
-        signature = numba.types.void(numba.types.float64, numba.types.float64, numba.types.CPointer(numba.types.float64))
+        signature = numba.types.void(
+            numba.types.float64, numba.types.float64, numba.types.CPointer(numba.types.float64)
+        )
         if hess is not None:
             h = compiled(hess)
 
@@ -443,6 +477,7 @@ class _NumbaKernel:
                 out[0] = f(r, a)
                 out[1] = g(r, a)
                 out[2] = h(r, a)
+
         else:
             unbounded = float("inf")
 
@@ -470,6 +505,7 @@ class _NumbaKernel:
                 else:
                     step = max(1e-6 * a, 2.3e-308)  # a step that is a number, whatever the mass
                     out[2] = (g(r + step, a) - out[1]) / step
+
         try:
             self._function = numba.cfunc(signature, nopython=True, error_model="numpy")(kernel)
         except numba.core.errors.NumbaError as error:
@@ -484,6 +520,7 @@ def _time_limit(seconds):
     An alarm does it, which only the main thread of a POSIX system can set: elsewhere the block
     takes the time that it takes.
     """
+
     def expire(signum, frame):
         raise TimeoutError
 
@@ -625,8 +662,12 @@ def _law_values(law, masses):
     held = masses > 0
     safe = np.where(held, masses, 1.0)
     with np.errstate(all="ignore"):
-        columns = [np.where(held, np.broadcast_to(np.asarray(c(safe) if callable(c) else c, dtype=np.float64), masses.shape), 0.0)
-                   for c in coefficients]
+        columns = [
+            np.where(
+                held, np.broadcast_to(np.asarray(c(safe) if callable(c) else c, dtype=np.float64), masses.shape), 0.0
+            )
+            for c in coefficients
+        ]
     values = np.ascontiguousarray(np.stack(columns, axis=1))
     if values.shape != (masses.size, sum(degrees) + len(degrees)) or not np.isfinite(values).all():
         return None
@@ -656,6 +697,7 @@ def _penalty_laws(penalty, given) -> tuple:
     given: None to read them from symbolic penalties, False for none, or the laws themselves,
     one for both sides or a pair.
     """
+
     def pair(value):
         return tuple(value) if isinstance(value, (tuple, list)) and len(value) == 2 else (value, value)
 
@@ -678,6 +720,7 @@ def _penalty_kernels(penalty, grad, hess) -> tuple:
     Each of the three arguments is one object for both sides or a pair. The
     kernels returned must stay alive during the solve.
     """
+
     def pair(value):
         if isinstance(value, (tuple, list)):
             if len(value) != 2:
@@ -695,10 +738,17 @@ def _penalty_kernels(penalty, grad, hess) -> tuple:
         else:
             value, slope, curvature = _penalty_sources(*side)
             # One pass over the template: the sources of the user are not searched for its marks.
-            parts = dict(VALUE=value, SLOPE=slope,
-                         CURVATURE=_PENALTY_DIFFERENCE if curvature is None else
-                         "".join(curvature if piece == "HESS" else piece
-                                 for piece in re.split("(HESS)", _PENALTY_CURVATURE)))
+            parts = dict(
+                VALUE=value,
+                SLOPE=slope,
+                CURVATURE=(
+                    _PENALTY_DIFFERENCE
+                    if curvature is None
+                    else "".join(
+                        curvature if piece == "HESS" else piece for piece in re.split("(HESS)", _PENALTY_CURVATURE)
+                    )
+                ),
+            )
             code = re.sub("VALUE|SLOPE|CURVATURE", lambda found: parts[found[0]], _PENALTY_TEMPLATE)
             compiler = _compiler_context(os.environ.get("CXX", "c++"), code)
             cache = _cache_dir()
@@ -716,8 +766,10 @@ def _symbolic_source(cost, dim: int) -> str:
     for symbol in cost.free_symbols:
         coord = re.fullmatch(r"[xy]\[(0|[1-9][0-9]*)\]", str(symbol))
         if not symbol.is_Symbol or coord is None or int(coord[1]) >= dim:
-            raise ValueError(f"deblais: unexpected cost symbol {symbol!s} for dimension {dim}. "
-                             "Use deblais.symbols(dim) and substitute any other parameters.")
+            raise ValueError(
+                f"deblais: unexpected cost symbol {symbol!s} for dimension {dim}. "
+                "Use deblais.symbols(dim) and substitute any other parameters."
+            )
     return "[](const double* x, const double* y) {\n" + _statements(cost) + "\n}"
 
 
@@ -833,8 +885,14 @@ def _load(dim: int, source: str, compiler, cache: Path, symbol: str = "deblais_c
             for name in _INCLUDE_VARS:
                 env.pop(name, None)
             env.update(includes)
-            build = subprocess.run([*command, *flags, "-x", "c++", "-", "-o", str(output)],
-                                   input=code, capture_output=True, text=True, cwd=cwd, env=env)
+            build = subprocess.run(
+                [*command, *flags, "-x", "c++", "-", "-o", str(output)],
+                input=code,
+                capture_output=True,
+                text=True,
+                cwd=cwd,
+                env=env,
+            )
             if build.returncode:
                 raise ValueError(f"deblais: C++ {'cost' if cost else 'penalty'} compilation failed\n{build.stderr}")
             library = cache / f"{key}.{output.stat().st_ino}.so"
@@ -842,9 +900,22 @@ def _load(dim: int, source: str, compiler, cache: Path, symbol: str = "deblais_c
         return _Kernel(library, symbol)
 
 
-def solve_jit(x, y, a=None, b=None, *, cost=None, cost_grad=None, m=None, unbalanced=None,
-              unbalanced_type: str = "TV", threads: int = 0,
-              flows: str = "auto", potentials: bool = True, mass_tolerance: float = 1e-6) -> Plan:
+def solve_jit(
+    x,
+    y,
+    a=None,
+    b=None,
+    *,
+    cost=None,
+    cost_grad=None,
+    m=None,
+    unbalanced=None,
+    unbalanced_type: str = "TV",
+    threads: int = 0,
+    flows: str = "auto",
+    potentials: bool = True,
+    mass_tolerance: float = 1e-6,
+) -> Plan:
     """Solve using a native C++17 cost specialized for the input point dimension.
 
     Pass a scalar expression built from `deblais.symbols`. For example,
@@ -915,5 +986,17 @@ def solve_jit(x, y, a=None, b=None, *, cost=None, cost_grad=None, m=None, unbala
     with _locked_cache(cache, exclusive=False):
         kernel = _load(dim, source, compiler, cache)
     r = _core.solve_jit(px, py, ma, mb, dim, kernel.address, settings)
-    return _plan(r, x, y, a, b, (n, cols), py, 2.0 if cost is None else None, (ma, mb),
-                 transported_mass=m, coordinate_variation=variation, unbalanced=unbalanced)
+    return _plan(
+        r,
+        x,
+        y,
+        a,
+        b,
+        (n, cols),
+        py,
+        2.0 if cost is None else None,
+        (ma, mb),
+        transported_mass=m,
+        coordinate_variation=variation,
+        unbalanced=unbalanced,
+    )

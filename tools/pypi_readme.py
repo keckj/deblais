@@ -28,8 +28,7 @@ def rewrite(text: str, ref: str = "main") -> str:
     # Images of HTML tags (<img src>, <source srcset>) and of Markdown
     text = re.sub(r'\b(src|srcset)="(?!https?:)([^"]+)"', lambda m: f'{m.group(1)}="{raw}{m.group(2)}"', text)
     text = re.sub(r"(!\[[^\]]*\])\((?!https?:)([^)]+)\)", lambda m: f"{m.group(1)}({raw}{m.group(2)})", text)
-    text = re.sub(r"\]\(docs/([^)#]+?)\.md(#[^)]*)?\)",
-                  lambda m: f"]({SITE}{m.group(1)}/{m.group(2) or ''})", text)
+    text = re.sub(r"\]\(docs/([^)#]+?)\.md(#[^)]*)?\)", lambda m: f"]({SITE}{m.group(1)}/{m.group(2) or ''})", text)
     # PyPI gives no anchors to the headings: point to the README on GitHub
     text = re.sub(r"\]\((#[^)]+)\)", lambda m: f"]({blob}README.md{m.group(1)})", text)
     text = re.sub(r"\]\((?!https?:|#|mailto:)([^)]+)\)", lambda m: f"]({blob}{m.group(1)})", text)

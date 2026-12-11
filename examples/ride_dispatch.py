@@ -41,8 +41,16 @@ def city(count: int, weights, rng: np.random.Generator) -> np.ndarray:
 
 def dispatch(drivers: np.ndarray, riders: np.ndarray, reach: float, threads: int):
     """Pairs of the plan of largest margin: pickups shorter than reach, in km."""
-    plan = deblais.solve(drivers, riders, np.ones(len(drivers)), np.ones(len(riders)),
-                         unbalanced=reach / 2, p=1, flows="integer", threads=threads)
+    plan = deblais.solve(
+        drivers,
+        riders,
+        np.ones(len(drivers)),
+        np.ones(len(riders)),
+        unbalanced=reach / 2,
+        p=1,
+        flows="integer",
+        threads=threads,
+    )
     return plan.source, plan.target
 
 
@@ -84,13 +92,19 @@ def main() -> None:
     greedy = nearest_first(drivers, riders, args.reach, rng)
     for name, (source, target) in (("unbalanced transport", plan), ("nearest driver first", greedy)):
         pickup = np.hypot(*(drivers[source] - riders[target]).T)
-        print(f"{name:21} {len(source)} rides, pickups of {pickup.mean():.2f} km on average, "
-              f"margin {margin(source, target, args.reach):,.0f} km")
+        print(
+            f"{name:21} {len(source)} rides, pickups of {pickup.mean():.2f} km on average, "
+            f"margin {margin(source, target, args.reach):,.0f} km"
+        )
     print(f"one solve in {seconds:.2f} s")
 
     reaches = args.reach * np.geomspace(0.25, 4, 13)
-    sweep = np.array([[margin(*dispatch(drivers, riders, r, args.threads), r),
-                       margin(*nearest_first(drivers, riders, r, rng), r)] for r in reaches])
+    sweep = np.array(
+        [
+            [margin(*dispatch(drivers, riders, r, args.threads), r), margin(*nearest_first(drivers, riders, r, rng), r)]
+            for r in reaches
+        ]
+    )
 
     import matplotlib.pyplot as plt
 
@@ -103,15 +117,25 @@ def main() -> None:
     ax.scatter(*drivers[idle].T, s=3, color="#2980b9", label=f"idle drivers, {len(idle)}")
     ax.scatter(*riders[waiting].T, s=3, color="#c0392b", label=f"waiting requests, {len(waiting)}")
     ax.plot([], [], color="0.2", linewidth=0.8, label=f"pickups, {len(source)}")
-    ax.set(xlim=(-10, 10), ylim=(-10, 10), xticks=[], yticks=[], aspect="equal",
-           title=f"Rush hour: the dispatch of largest margin, pickups under {args.reach:g} km")
+    ax.set(
+        xlim=(-10, 10),
+        ylim=(-10, 10),
+        xticks=[],
+        yticks=[],
+        aspect="equal",
+        title=f"Rush hour: the dispatch of largest margin, pickups under {args.reach:g} km",
+    )
     ax.legend(loc="lower left", fontsize=8, framealpha=0.9, markerscale=2)
 
     bx.plot(reaches, 100 * (sweep[:, 0] / sweep[:, 1] - 1), color="#2c3e50", marker="o", markersize=3)
     bx.axvline(args.reach, color="#c0392b", linewidth=1, linestyle="--", label=f"this rush hour, {args.reach:g} km")
-    bx.set(xscale="log", xlabel="pickup that costs the margin of a ride, km", ylim=(0, None),
-           ylabel="margin of unbalanced transport over the nearest driver first, %",
-           title="What the optimal dispatch earns more")
+    bx.set(
+        xscale="log",
+        xlabel="pickup that costs the margin of a ride, km",
+        ylim=(0, None),
+        ylabel="margin of unbalanced transport over the nearest driver first, %",
+        title="What the optimal dispatch earns more",
+    )
     bx.legend(fontsize=8)
     fig.tight_layout()
     fig.savefig(args.out, dpi=200, facecolor="white")

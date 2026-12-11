@@ -61,8 +61,16 @@ def main():
     # The cost is the freight, in euros per tonne: the distance (p=1) in kilometres times the rate.
     # A tonne at the reference price for each farm and each household; the penalty of a side is
     # the price that takes one tonne off its curve.
-    plan = deblais.solve(args.freight * x, args.freight * y, np.ones(n), np.ones(n), p=1,
-                         unbalanced=(PRICE / args.supply, PRICE / args.demand), unbalanced_type="L2", threads=args.threads)
+    plan = deblais.solve(
+        args.freight * x,
+        args.freight * y,
+        np.ones(n),
+        np.ones(n),
+        p=1,
+        unbalanced=(PRICE / args.supply, PRICE / args.demand),
+        unbalanced_type="L2",
+        threads=args.threads,
+    )
     seconds = time.perf_counter() - began
     src, tgt, flow = plan.source, plan.target, plan.mass
     sold = np.bincount(src, weights=flow, minlength=n)
@@ -70,9 +78,13 @@ def main():
     idle = sold == 0
     haul = np.hypot(*(x[src] - y[tgt]).T)
     print(f"{n} farms and {n} households, {seconds:.1f} s, {plan.status}, {len(flow)} routes")
-    print(f"sold {sold.sum():.0f} t of {n} at the reference price, {idle.sum()} farms stop growing, "
-          f"mean haul {np.average(haul, weights=flow):.0f} km")
-    print(f"price at the farms {farm_price[~idle].min():.0f} to {farm_price.max():.0f}, in the towns {town_price.min():.0f} to {town_price.max():.0f} euros per tonne")
+    print(
+        f"sold {sold.sum():.0f} t of {n} at the reference price, {idle.sum()} farms stop growing, "
+        f"mean haul {np.average(haul, weights=flow):.0f} km"
+    )
+    print(
+        f"price at the farms {farm_price[~idle].min():.0f} to {farm_price.max():.0f}, in the towns {town_price.min():.0f} to {town_price.max():.0f} euros per tonne"
+    )
 
     import matplotlib
 
@@ -118,11 +130,24 @@ def main():
     reach = np.array([0.0, away.max()])
     top = farm_price[selling].max()
     cx.plot(reach, top - args.freight * reach, color="#c0392b", linewidth=1.5, linestyle="--")
-    cx.annotate(f"slope: the freight,\n{args.freight:g} euros per tonne and km", (reach[1] * 0.42, top - args.freight * reach[1] * 0.42),
-                xytext=(8, 8), textcoords="offset points", fontsize=9, color="0.2")
+    cx.annotate(
+        f"slope: the freight,\n{args.freight:g} euros per tonne and km",
+        (reach[1] * 0.42, top - args.freight * reach[1] * 0.42),
+        xytext=(8, 8),
+        textcoords="offset points",
+        fontsize=9,
+        color="0.2",
+    )
     floor = PRICE - PRICE / args.supply
     cx.axhline(floor, color="0.5", linewidth=1)
-    cx.annotate("below this price a farm grows nothing", (0, floor), xytext=(4, 4), textcoords="offset points", fontsize=9, color="0.35")
+    cx.annotate(
+        "below this price a farm grows nothing",
+        (0, floor),
+        xytext=(4, 4),
+        textcoords="offset points",
+        fontsize=9,
+        color="0.35",
+    )
     cx.set_xlabel("distance from the farm to its town, km")
     cx.set_ylabel("price paid to the farm, euros per tonne")
     cx.set_title("One town, one slope")
