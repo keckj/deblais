@@ -133,7 +133,12 @@ def reference(C, a, b, kind, penalty):
         constraints=dict(type="ineq", fun=lambda v: C.ravel() - v[i] - v[n + j], jac=lambda v: jacobian),
         options=dict(maxiter=2000, ftol=1e-14),
     )
-    assert result.status == 0
+    # The exit 8 is that of a line search with nothing left to gain at this tolerance, and the last bits of
+    # the machine decide between it and 0. A point that meets the constraints bounds the optimum from below
+    # whatever the exit, and the caller sets it against the cost of a plan, which bounds it from above: the
+    # two agree at the optimum alone.
+    assert result.status in (0, 8), result.message
+    assert (C.ravel() - result.x[i] - result.x[n + j]).min() >= -1e-9
     return -result.fun
 
 
