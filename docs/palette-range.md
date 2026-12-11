@@ -2,7 +2,7 @@
 
 !!! warning "Experimental"
 
-    The penalty of this page goes through `penalty=`, a part of the
+    The penalty of this page is a `deblais.Divergence`, a part of the
     interface that may change in a later version.
 
 [`palette_range.py`](https://github.com/keckj/deblais/blob/main/examples/palette_range.py)
@@ -34,18 +34,19 @@ D(s \mid b) = b \left( u \log u + (\beta - u) \log \frac{\beta - u}{\beta - 1} \
 It is the entropy of mixing between what a color gives, \(s\), and what it
 has left to give, \(\beta b - s\). It is zero at \(u = 1\), bounded on the
 range, and its slope is infinite at both ends: no price takes a color past
-\(\beta\) times its share. It is none of the penalties of
-`unbalanced_type`, and the two sides differ: it is written as an
-expression, and the sources are fixed by an infinite weight.
+\(\beta\) times its share. It is none of `deblais.TV`, `deblais.KL` and
+`deblais.L2`, and the two sides differ: it is written as an expression and
+given in a `deblais.Divergence` for the targets, and the sources are fixed
+by `deblais.Fixed()`.
 
 ```python
 s, b = deblais.penalty_symbols()
 u = s / b
 entropy = b * (u * symox.log(u) + (3 - u) * symox.log((3 - u) / 2))   # at most 3 times its share
 
-plan = deblais.solve(x, y, a, b,                     # the colors of the two images and their shares
-                     unbalanced=(math.inf, 0.02),    # the photograph is fixed, the palette pays
-                     penalty=entropy)
+plan = deblais.unbalanced.solve(x, y, a, b,                       # the colors of the two images and their shares
+                                deblais.Fixed(),                  # the photograph is fixed
+                                deblais.Divergence(entropy, 0.02))  # the palette pays
 recolored = plan.map()                               # each color at the barycenter of what it receives
 ```
 
@@ -82,7 +83,7 @@ times the palette, which is a
 [partial transport](partial-transport.md) and is solved as such:
 
 ```python
-capacity = deblais.solve(x, y, a, 3 * b, m=a.sum())
+capacity = deblais.solve(x, y, a, 3 * b, mass=a.sum())
 ```
 
 The two solves check each other. The plan of the penalty is one of the
@@ -97,9 +98,8 @@ most \(\lambda\) times the largest value of \(D / b\) on the range,
 The script prints the three numbers for each temperature.
 
 The plans are exact, with their dual certificates under their own penalty.
-The law is not a sum of polynomials times exponentials: each plan is
-reached through a
-[sequence of quadratic problems](unbalanced-transport.md#the-law-of-a-divergence).
+Each plan is reached through a
+[sequence of quadratic problems](unbalanced-transport.md#how-a-divergence-is-solved).
 
 A range that starts above zero, the least use of
 Ferradans et al., is a penalty of the same kind with a second wall: every

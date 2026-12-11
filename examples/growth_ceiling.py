@@ -75,8 +75,14 @@ def snapshots(cells, seed=0):
 def growth(x, y, penalty, divergence, threads):
     """Descendants of each cell of x, and the plan they are read on."""
     # One unit per cell. The sources pay the penalty; the targets are fixed, by an infinite one.
-    plan = deblais.solve(
-        x, y, np.ones(len(x)), np.ones(len(y)), unbalanced=(penalty, np.inf), penalty=divergence, threads=threads
+    plan = deblais.unbalanced.solve(
+        x,
+        y,
+        np.ones(len(x)),
+        np.ones(len(y)),
+        deblais.Divergence(divergence, penalty),
+        deblais.Fixed(),
+        options=deblais.Options(threads=threads),
     )
     return np.bincount(plan.source, plan.mass, minlength=len(x)), plan
 

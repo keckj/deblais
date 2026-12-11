@@ -10,6 +10,8 @@ Four problems run in the browser, as interactive demos:
 [from the Earth to a galaxy](earth-galaxy.md),
 [a light show](drone-show.md) and
 [particles in two vortices](two-vortices.md).
+An unbalanced one runs there too: [leaving the concert](concert-exit.md), a
+crowd of 14,000 and seats for six people in seven.
 
 ## Optimal transport
 
@@ -85,18 +87,17 @@ its examples below. The page on
 [unbalanced transport](unbalanced-transport.md) gives the problem and its
 options.
 
-| Penalty | What it models | `unbalanced_type` |
+| Penalty | What it models | Object |
 | --- | --- | --- |
-| [Total variation](#total-variation) | a price per unit: a unit moves or stays | `"TV"`, the default |
-| [Kullback-Leibler](#kullback-leibler) | a growth: each mass is multiplied by a factor | `"KL"` |
-| [Quadratic](#quadratic) | a supply or a demand curve: each mass moves with its price | `"L2"` |
-| [Of your own](#a-penalty-of-your-own) | any convex divergence with a slope, as an expression or a function (experimental) | `penalty=` |
+| [Total variation](#total-variation) | a price per unit: a unit moves or stays | `deblais.TV(weight)` |
+| [Kullback-Leibler](#kullback-leibler) | a growth: each mass is multiplied by a factor | `deblais.KL(weight)` |
+| [Quadratic](#quadratic) | a supply or a demand curve: each mass moves with its price | `deblais.L2(weight)` |
+| [Of your own](#a-penalty-of-your-own) | any convex divergence with a slope, as an expression or a function (experimental) | `deblais.Divergence(function, weight)` |
 
 ### Total variation
 
 Each unit that stays pays the same price: the earth that is not worth its
-haul, the particles that appear or vanish. This is the penalty of the
-library, `unbalanced=...`.
+haul, the particles that appear or vanish. This is `deblais.TV(weight)`.
 
 <div class="grid cards three" markdown>
 
@@ -158,7 +159,7 @@ or a demand curve.
 ### A penalty of your own
 
 Any convex divergence with a slope, given as an expression or as a function
-through [`penalty=`](unbalanced-transport.md#a-penalty-of-your-own). This
+in a [`deblais.Divergence`](unbalanced-transport.md#a-penalty-of-your-own). This
 part of the interface is experimental.
 
 <div class="grid cards three" markdown>

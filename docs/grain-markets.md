@@ -23,13 +23,15 @@ potentials are the prices, counted from the reference: a farm is paid
 \(200 - f_i\), a household pays \(200 + g_j\).
 
 ```python
-plan = deblais.solve(0.4 * farms, 0.4 * households,  # kilometres times the freight: euros per tonne
-                     np.ones(n), np.ones(n),         # tonnes at the reference price
-                     p=1, unbalanced=(200 / 3, 400), unbalanced_type="L2")
+plan = deblais.unbalanced.solve(
+    0.4 * farms, 0.4 * households,           # kilometres times the freight: euros per tonne
+    np.ones(n), np.ones(n),                  # tonnes at the reference price
+    deblais.L2(200 / 3), deblais.L2(400),    # the farms, then the households
+    p=1)
 farm_price, town_price = 200 - plan.f, 200 + plan.g
 ```
 
-The pair gives [one penalty per side](unbalanced-transport.md#one-penalty-per-side),
+The two penalties give [one penalty per side](unbalanced-transport.md#one-penalty-per-side),
 the farms then the households.
 
 ![The price at each farm and in each town, the shipments from the farms to the towns, and the price paid to a farm against its distance to its town](examples/markets.png)

@@ -19,15 +19,16 @@ and never cancels it, where \(f\) is the potential of the sources and
 \(\lambda\) the penalty, the price of growth.
 
 ```python
-plan = deblais.solve(x, y, np.ones(len(x)), np.ones(len(y)),  # one unit per cell
-                     unbalanced=(0.1, np.inf),                # the sources pay, the targets are fixed
-                     unbalanced_type="KL")
+plan = deblais.unbalanced.solve(x, y, np.ones(len(x)), np.ones(len(y)),  # one unit per cell
+                                deblais.KL(0.1),                          # the sources pay
+                                deblais.Fixed())                          # the targets are fixed
 descendants = np.exp(-plan.f / 0.1)                           # what each cell sends
 ```
 
-The pair gives [one penalty per side](unbalanced-transport.md#one-penalty-per-side):
-0.1 for the cells of the first snapshot, in the unit of the squared
-distances, and an infinite one for the second, whose masses are kept.
+The two penalties give [one penalty per side](unbalanced-transport.md#one-penalty-per-side):
+a weight of 0.1 for the cells of the first snapshot, in the unit of the
+squared distances, and `deblais.Fixed()` for the second, whose masses are
+kept.
 
 ![Two snapshots of a population, the growth of each cell read on the plan, and the growth found against the true one for three penalties](examples/growth.png)
 

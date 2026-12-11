@@ -58,7 +58,9 @@ def sweep(a: np.ndarray, b: np.ndarray, fractions: np.ndarray, threads: int, blo
     prices, costs, seconds, segments = [], [], [], []
     for k, fraction in enumerate(fractions):
         start = time.perf_counter()
-        plan = deblais.solve_grid(a, b, spacing=1 / size, m=fraction * most, threads=threads)
+        plan = deblais.solve_grid(
+            a, b, spacing=1 / size, mass=fraction * most, options=deblais.Options(threads=threads)
+        )
         seconds.append(time.perf_counter() - start)
         shipped = np.bincount(plan.source, plan.mass, minlength=a.size)
         received = np.bincount(plan.target, plan.mass, minlength=b.size)

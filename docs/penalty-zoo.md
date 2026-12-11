@@ -2,8 +2,8 @@
 
 !!! warning "Experimental"
 
-    The penalties of this page go through `penalty=`, a part of the
-    interface that may change in a later version.
+    The penalties of this page are `deblais.Divergence` objects, a part of
+    the interface that may change in a later version.
 
 [`penalty_zoo.py`](https://github.com/keckj/deblais/blob/main/examples/penalty_zoo.py)
 solves the same [unbalanced transport](unbalanced-transport.md) under eight
@@ -21,7 +21,7 @@ had, \(a\):
 
 At the optimum a point of potential \(f\) keeps the fraction
 \(r / a = \ell(f / \lambda)\) of its mass, where \(\ell\) is
-[the law of the divergence](unbalanced-transport.md#the-law-of-a-divergence),
+[the law of the divergence](unbalanced-transport.md#how-a-divergence-is-solved),
 the inverse of its slope. The eight divergences are scaled to the same
 curvature at \(r = a\): they agree on the small changes of mass, and differ
 by their tails alone. With \(s = r / a\):
@@ -50,7 +50,7 @@ s = r / a
 hellinger = 2 * a * (symox.sqrt(s) - 1) ** 2
 burg = a * (s - 1 - symox.log(s))
 
-plan = deblais.solve(x, y, masses, masses, unbalanced=0.03, penalty=burg)
+plan = deblais.unbalanced.solve(x, y, masses, masses, deblais.Divergence(burg, 0.03))
 kept = np.bincount(plan.source, plan.mass, len(x)) / masses   # the fraction that each point keeps
 ```
 
@@ -96,16 +96,13 @@ The plans ship from 0.04 (Pearson) to 0.32 (Burg) of a total mass of 1,
 for the same weight \(\lambda = 0.03\) and the same curvature.
 
 Every plan is exact, with its dual certificate under its own divergence.
-The laws of Pearson, of the power 3 and of Kullback-Leibler are sums of
-polynomials times exponentials: each is followed by one simplex on a
-forest. The four others have no such form and are reached through four to
-six quadratic problems. `--no-law` solves all of them the second way and
-gives the same plans.
+Each is reached through a
+[sequence of quadratic problems](unbalanced-transport.md#how-a-divergence-is-solved)
+tangent to its divergence.
 
 ```bash
 python examples/penalty_zoo.py
 python examples/penalty_zoo.py --points 100000 --penalty 0.02
-python examples/penalty_zoo.py --no-law
 ```
 
 ## References

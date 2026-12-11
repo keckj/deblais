@@ -4,6 +4,7 @@ For an annotated reading guide, see the [bibliography by problem](bibliography.m
 
 - **The problem.** G. Monge. *Mémoire sur la théorie des déblais et des
   remblais.* Histoire de l'Académie Royale des Sciences de Paris, 1781.
+  [Record of the work](https://www.huntington.org/collections/lib-750474)
 - **Network simplex for transport between point clouds.** N. Bonneel,
   M. van de Panne, S. Paris, W. Heidrich. *Displacement Interpolation Using
   Lagrangian Mass Transport.* ACM Transactions on Graphics (SIGGRAPH Asia),
@@ -34,6 +35,7 @@ For an annotated reading guide, see the [bibliography by problem](bibliography.m
 - **Domain decomposition for optimal transport.** J.-D. Benamou. *A domain
   decomposition method for the polar factorization of vector-valued
   mappings.* SIAM Journal on Numerical Analysis 32(6), pp. 1808-1838, 1995.
+  [doi:10.1137/0732082](https://doi.org/10.1137/0732082).
   M. Bonafini, B. Schmitzer. *Domain decomposition for entropy regularized
   optimal transport.* Numerische Mathematik 149, pp. 819-870, 2021.
   [doi:10.1007/s00211-021-01245-0](https://doi.org/10.1007/s00211-021-01245-0)
@@ -47,11 +49,26 @@ For an annotated reading guide, see the [bibliography by problem](bibliography.m
 - **Partial transport**, the subject of the [Partial transport](partial-transport.md)
   page. L. A. Caffarelli, R. J. McCann. *Free boundaries in optimal transport
   and Monge-Ampère obstacle problems.* Annals of Mathematics 171(2),
-  pp. 673-730, 2010. A. Figalli. *The optimal partial transport problem.*
-  Archive for Rational Mechanics and Analysis 195(2), pp. 533-560, 2010.
+  pp. 673-730, 2010.
+  [doi:10.4007/annals.2010.171.673](https://doi.org/10.4007/annals.2010.171.673).
+  A. Figalli. *The optimal partial transport problem.* Archive for Rational
+  Mechanics and Analysis 195(2), pp. 533-560, 2010.
+  [doi:10.1007/s00205-008-0212-7](https://doi.org/10.1007/s00205-008-0212-7)
+- **Unbalanced transport**, the subject of the
+  [Unbalanced transport](unbalanced-transport.md) page, where each penalty
+  has its own references. M. Liero, A. Mielke, G. Savaré. *Optimal
+  entropy-transport problems and a new Hellinger-Kantorovich distance
+  between positive measures.* Inventiones mathematicae 211(3),
+  pp. 969-1117, 2018.
+  [doi:10.1007/s00222-017-0759-8](https://doi.org/10.1007/s00222-017-0759-8).
+  L. Chapel, R. Flamary, H. Wu, C. Févotte, G. Gasso. *Unbalanced optimal
+  transport through non-negative penalized linear regression.* NeurIPS 2021.
+  [arXiv:2106.04145](https://arxiv.org/abs/2106.04145)
 - **POT**, the library that the tests and the measurements compare with.
   R. Flamary et al. *POT: Python Optimal Transport.* Journal of Machine
-  Learning Research 22(78), pp. 1-8, 2021. <https://pythonot.github.io>
+  Learning Research 22(78), pp. 1-8, 2021.
+  [jmlr.org/papers/v22/20-451](https://jmlr.org/papers/v22/20-451.html),
+  <https://pythonot.github.io>
 - **Entropic transport**, the subject of the twin project
   [remblais](https://github.com/keckj/remblais): see its
   [references](https://keckj.github.io/remblais/references/).

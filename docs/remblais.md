@@ -11,9 +11,9 @@ name the two ends of the same transport, and two twin libraries:
 | Result | an optimal vertex: sparse plan, exact cost, dual certificate | a smooth loss, with a blur parameter that trades accuracy for speed |
 | Runs on | single CPU (OpenMP) | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, and CPUs |
 | Cost functions | powers of the distance \(\lvert x - y \rvert^p\), squared Euclidean by default, symbolic or callable costs, dense or sparse prices | any cost or kernel formula |
-| Data | point clouds (geometric wheel up to 8D, JIT in higher dimensions), grids, cost matrices | point clouds in any dimension, images and volumes |
+| Data | point clouds (precompiled up to 8D, compiled on first use above), grids, cost matrices | point clouds in any dimension, images and volumes |
 | Interface | C++17 headers; Python for NumPy and PyTorch | Python for PyTorch, drop-in replacement of GeomLoss |
-| Unequal masses | [partial transport](partial-transport.md): a prescribed amount moves; [unbalanced transport](unbalanced-transport.md) with a total variation penalty. Both exact | unbalanced transport with a Kullback-Leibler penalty on the marginals |
+| Unequal masses | [partial transport](partial-transport.md): a prescribed amount moves; [unbalanced transport](unbalanced-transport.md) under a total variation, Kullback-Leibler or quadratic penalty, or a divergence of your own. All exact | unbalanced transport with a Kullback-Leibler penalty on the marginals |
 
 ## Which one?
 
@@ -32,7 +32,7 @@ Use **remblais** when you need a loss to minimize, many times, on a GPU:
 - training a model with a geometric loss, where a smooth, positive definite
   divergence behaves better than a raw transport cost;
 - millions of points per evaluation, in single precision;
-- unbalanced measures and smooth losses on images, volumes or high-dimensional clouds.
+- smooth losses, balanced or unbalanced, on images, volumes or high-dimensional clouds.
 
 The two meet when the blur of the Sinkhorn divergence goes to zero: with
 \(\varepsilon = \mathrm{blur}^p\), the divergence

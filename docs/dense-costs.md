@@ -37,49 +37,68 @@ optimum is unique.
 
 ## Partial transport
 
-Pass `m` to choose how much mass to transport. The supplied masses become
+Pass `mass` to choose how much mass to transport. The supplied masses become
 capacities: row sums must not exceed `a`, column sums must not exceed `b`,
-and the total shipped mass is `m`. The capacities are not normalized.
+and the total shipped mass is `mass`. The capacities are not normalized.
 The page [Partial transport](partial-transport.md) describes the problem,
 its potentials and its gradients for every kind of cost.
 
 ```python
 C = np.array([[0., 5.], [2., 1.]])
-plan = deblais.solve_matrix(C, a=[3., 1.], b=[2., 4.], m=3.)
+plan = deblais.solve_matrix(C, a=[3., 1.], b=[2., 4.], mass=3.)
 plan.dense()  # [[2., 0.], [0., 1.]]
 plan.cost     # 1.0
 ```
 
-The amount must be finite and satisfy `0 <= m <= min(sum(a), sum(b))`.
-Omitted capacities are uniform probabilities of total one. `m=0` returns
-an empty plan, including when a marginal is all zero. Without `m`, the
-solver uses the balanced formulation. `mass_tolerance` does not relax
-partial capacities. When `m` is within floating-point summation roundoff
-of the smaller marginal total, the solver uses that exact total. This makes
-`m=b.sum()` fill the targets even when the sum rounds slightly up or down.
-The precision of a NumPy or PyTorch scalar `m` is taken into account;
-individual capacities remain unchanged. `plan.transported_mass` reports
-the float64 representation of the amount used.
-For partial transport, `flows="integer"` requires integer capacities and
-an integer transported amount within the native flow range; `"auto"`
-selects real flows for other inputs.
+The amount must be finite and satisfy `0 <= mass <= min(sum(a), sum(b))`.
+Omitted capacities are uniform probabilities of total one. `mass=0` returns
+an empty plan, including when a marginal is all zero. Without `mass`, the
+solver uses the balanced formulation. The option `mass_tolerance` does not
+relax partial capacities. When `mass` is within floating-point summation
+roundoff of the smaller marginal total, the solver uses that exact total.
+This makes `mass=b.sum()` fill the targets even when the sum rounds slightly
+up or down. The precision of a NumPy or PyTorch scalar `mass` is taken into
+account; individual capacities remain unchanged. `plan.transported_mass`
+reports the float64 representation of the amount used.
+For partial transport, `options=deblais.Options(flows="integer")` requires
+integer capacities and an integer transported amount within the native flow
+range; the default, `"auto"`, selects real flows for other inputs.
 
-This also works with sparse costs, `solve_jit`, `solve` and `solve_grid`. A restricted support
+This also works with sparse costs, with `solve` (a cost of your own
+included) and with `solve_grid`. A restricted support
 may not carry the requested amount even if both marginal totals suffice.
 The solver adds two internal reservoirs without copying the cost matrix;
 returned indices and shipments refer only to the original points.
 
 The returned partial potentials satisfy `f <= 0`, `g <= 0` and
 `f[i] + g[j] + h <= C[i,j]`, where `h = plan.potential_mass`. Their objective
-is `a @ f + b @ g + m*h`. The transported amount is in `plan.transported_mass`.
+is `a @ f + b @ g + mass*h`. The transported amount is in `plan.transported_mass`.
 With PyTorch, these potentials supply the gradients of the capacities and
-of a tensor `m`; cost-entry gradients are still the shipped masses.
+of a tensor `mass`; cost-entry gradients are still the shipped masses.
 At a corner of the value function they are subgradients. Requesting mass
-gradients requires `potentials=True`.
+gradients requires the potentials, which the option `potentials` returns by
+default.
 
 Geometric partial solves share the same capacity and certificate handling.
 They also support the 1D Monge path, multiscale starts and domain decomposition.
 See [Partial transport](partial-transport.md).
+
+## Unbalanced transport
+
+To give a price to the mass created or destroyed, in place of an amount,
+call `deblais.unbalanced.solve_matrix` with a penalty after the masses:
+
+```python
+plan = deblais.unbalanced.solve_matrix(C, [3., 1.], [2., 4.], deblais.KL(1.))
+plan.dense()             # [[2.4495, 0.], [0., 1.2131]]
+plan.transported_mass    # 3.6626
+```
+
+A dense matrix takes every penalty of
+[unbalanced transport](unbalanced-transport.md): `deblais.TV`, `deblais.KL`,
+`deblais.L2` and a `deblais.Divergence` of your own, one for both sides or
+one a side, and `deblais.Fixed()` for a side that keeps its masses. A sparse
+matrix takes the total variation, `deblais.TV`.
 
 ## Numeric range of unit costs
 

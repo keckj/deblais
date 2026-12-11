@@ -83,7 +83,7 @@ reports the following floating-point diagnostics.
 | Field | Meaning |
 | --- | --- |
 | `marginal_error` | largest error on a row or column sum, relative to the total mass |
-| `local_marginal_error` | largest row or column error relative to that site’s requested mass, infinite for a nonzero residual at a zero-mass site |
+| `local_marginal_error` | largest row or column error relative to that site's requested mass, infinite for a nonzero residual at a zero-mass site |
 | `gap` | \(\lvert \text{primal} - \text{dual} \rvert / \text{primal}\) |
 | `dual_violation` | largest \(f_i + g_j - \lvert x_i - y_j \rvert^p\), relative to the largest cost |
 | `feasible_gap` | gap to the dual after subtracting each row's largest positive violation from its source potential, relative to the primal objective |
@@ -157,8 +157,9 @@ deblais retries with the integer simplex.
 
 Assignments and the closed-form solver on the line use integer arithmetic
 directly when eligible. With uniform masses the returned masses are multiples
-of the common flow unit. Set `flows="integer"` to force integer arithmetic
-throughout, or `flows="real"` for double arithmetic on the original masses.
+of the common flow unit. Set the option `flows="integer"` to force integer
+arithmetic throughout, or `flows="real"` for double arithmetic on the
+original masses.
 
 Uniform masses on clouds of different sizes could take integer flows too
 (\(m / g\) per source and \(n / g\) per target, \(g\) their gcd), but most pivots

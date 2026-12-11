@@ -5,58 +5,216 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
-## 1.5.0 (2026-12-09)
+## 2.0.0 (2026-12-11)
 
-Version 1.5.0 adds two penalties to unbalanced transport, the
-Kullback-Leibler divergence and the quadratic penalty, and gives each side
-its own penalty, infinite to fix it. The plans stay exact: sparse, with
-their dual certificate, and without entropic regularization.
+Version 2.0.0 gives the Python functions a new interface, which separates
+what the problem is from how it is solved, and adds to unbalanced transport
+the Kullback-Leibler and quadratic penalties, a penalty for each side and a
+penalty of your own. The plans stay exact: sparse, with their dual
+certificate, and without entropic regularization. The C++ interface keeps
+its names.
+
+### Breaking changes
+
+The Python functions took some thirty keywords, where the kind of problem
+(`m`, `unbalanced`, `unbalanced_type`) sat among the settings of the
+solver. Version 2 has three ways to state a problem and one object for the
+settings:
+
+- **Balanced and partial transport** are `deblais.solve`, `solve_grid`,
+  `solve_matrix`, `wasserstein2` and `tune`. The prescribed mass of a
+  partial plan is `mass=`, formerly `m=`.
+- **Unbalanced transport has its own module**, `deblais.unbalanced`, with
+  `solve`, `solve_grid`, `solve_matrix` and `tune`. The penalty comes after
+  the masses and is an object that holds its weight: `deblais.TV(weight)`,
+  the total variation of version 1, and the penalties that this version
+  adds, listed below.
+- **The settings of the solver are one object**, `deblais.Options`, passed
+  as `options=`: threads, method, flows, potentials and the settings of each
+  method. It is immutable, prints the fields that differ from the defaults,
+  and `replace` returns a changed copy. A dictionary of its fields is
+  accepted in its place.
+- **`tune` returns a `deblais.Tuning`**, with `options`, `seconds`,
+  `seconds_automatic`, `trials` and `plan`, and `recipe` returns the
+  `Options` of the automatic mode. Both go back to a solve as `options=`.
+- **A cost of your own is `cost=` of `deblais.solve`**, which replaces
+  `solve_jit`. Above `deblais.max_dim` dimensions the squared distance is
+  compiled on first use by the same call.
+- **Formulas are read from Symox alone.** The SymPy backend of the costs is
+  removed: a formula is a Symox expression, of Symox 0.1.2 or later. Code
+  that passed SymPy expressions since 1.2.1 has to build them with Symox.
+  `examples/jit_sympy.py` and `examples/jit_symox.py` become
+  `examples/jit_anisotropic.py` and `examples/jit_quartic.py`.
+
+| Version 1 | Version 2 |
+|---|---|
+| `solve(x, y, a, b, m=0.5)` | `solve(x, y, a, b, mass=0.5)` |
+| `solve(x, y, a, b, unbalanced=0.1)` | `unbalanced.solve(x, y, a, b, TV(0.1))` |
+| `solve(..., threads=8, method="simplex")` | `solve(..., options=Options(threads=8, method="simplex"))` |
+| `solve_jit(x, y, cost=c)` | `solve(x, y, cost=c)` |
+| `tune(x, y)["options"]` | `tune(x, y).options` |
+| `recipe(2, n, n)["method"]` | `recipe(2, n, n).method` |
+
+A call written for version 1 raises a `TypeError` that names the argument
+and gives the new spelling. See the
+[Python reference](https://keckj.github.io/deblais/python/#coming-from-version-1).
 
 ### Added
 
 - **Unbalanced transport with Kullback-Leibler and quadratic penalties.**
-  `unbalanced_type="KL"` and `unbalanced_type="L2"` in `deblais.solve`,
-  `solve_grid` and `tune`, or `Options::penalty` in C++, replace the total
-  variation of each marginal by `penalty * KL(r | a)` or
-  `penalty / 2 * |r - a|^2`. Under the first every mass is multiplied by a
-  factor and never vanishes, a growth or a decay; under the second it moves
-  in proportion to its price and can reach zero, a supply or a demand
-  curve. Both are solved exactly, without entropic regularization, by a
-  simplex on forests: the plan is sparse, its potentials are the dual
-  solution, and every pair is checked against them. `plan.cost` is
-  differentiable with respect to the positions, the masses and the
-  penalties. Any dimension and any exponent `p`; fastest for `p=2` in
-  dimension 1 to 3. `"TV"`, the total variation, stays the default.
-- **One penalty per side**, with the three penalties:
-  `unbalanced=(penalty_of_sources, penalty_of_targets)` in Python,
-  `Options::unbalanced_target` and `MatrixOptions::unbalanced_target` in
-  C++. An infinite penalty fixes the marginal of its side, as in balanced
-  transport, and a penalty of zero makes it free of charge.
+  `deblais.KL(weight)` and `deblais.L2(weight)` in Python, `Options::penalty`
+  in C++, replace the total variation of each marginal by
+  `weight * KL(r | a)` or `weight / 2 * |r - a|^2`. Under the first every
+  mass is multiplied by a factor and never vanishes, a growth or a decay;
+  under the second it moves in proportion to its price and can reach zero,
+  a supply or a demand curve. Both are solved exactly, without entropic
+  regularization, by a simplex on forests: the plan is sparse, its
+  potentials are the dual solution, and every pair is checked against them.
+  `plan.cost` is differentiable with respect to the positions, the masses
+  and the penalties. Any dimension and any exponent `p`; fastest for `p=2`
+  in dimension 1 to 3. A very light Kullback-Leibler penalty, under which
+  the simplex on forests loses precision, is solved as a penalty of your
+  own: the same optimum, checked by its marginals and its potentials. In
+  the plane, eight threads, clouds 0.05 apart, three draws: 3.3 to 3.5 s at
+  100,000 points a side, 7.7 to 8.5 s at 200,000 and 52 to 55 s at a
+  million.
+- **One penalty per side.** A second penalty is the penalty of the targets:
+  `deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.1), deblais.TV(0.5))`,
+  of two kinds if you wish; `Options::unbalanced_target` and
+  `MatrixOptions::unbalanced_target` in C++. `deblais.Fixed()` is a side that
+  keeps its masses, as in balanced transport, and a weight of zero makes a
+  side free of charge.
 - **A penalty for each side of the total variation**, for point clouds,
   grids, cost matrices and compiled costs, with every method and with
   integer flows. The side that pays more never holds more than its masses.
   The side that pays less may: a unit that the other side would lack is
   created on its nearest point when the cost to it plus the smaller penalty
-  is less than the larger one. With an infinite penalty every point of
-  that side is served in full. The problem is reduced exactly to the one of
-  a single penalty, on costs lowered point by point, and keeps its
+  is less than the larger one. With `deblais.Fixed()` every point of that
+  side is served in full. The problem is reduced exactly to the one of a
+  single penalty, on costs lowered point by point, and keeps its
   certificate. See [a penalty for each side](https://keckj.github.io/deblais/unbalanced-transport/#a-penalty-for-each-side).
-- **Experimental: a penalty of your own.** `deblais.solve(..., penalty=...)`
-  takes a convex divergence as a SymPy or Symox expression, a C++ lambda or
-  a Python function, and `Options::penalty_function` does in C++. The plan
-  is the fixed point of quadratic problems tangent to the divergence. This
-  interface is not documented outside the docstrings and may change.
-- **Two examples**: the growth of a population of cells between two
-  snapshots, with the Kullback-Leibler penalty and fixed targets
-  (`examples/population_growth.py`), and the prices of a grain between
-  farms and towns, with the quadratic penalty and one slope per side
-  (`examples/grain_markets.py`).
+- **A penalty of your own, still experimental.**
+  `deblais.Divergence(function, weight)` takes a convex divergence as a
+  Symox expression or as a Python function compiled by Numba, and
+  `Options::penalty_function` takes a C++ lambda. The divergence may have a
+  ceiling, reached with a finite or an infinite slope, also below the mass
+  of the point; a floor above zero; corners and linear pieces; and a minimum
+  elsewhere than at the mass of the point. Two sides that share no total
+  mass are refused before any computation. The plan is the fixed point of
+  quadratic problems tangent to the divergence, and a plan returned as
+  `optimal` is certified by the divergence itself: on 1728 cases, from
+  3 x 4 to 120 x 90 points, 16 shapes of penalty and weights from 0.007 to
+  7, no plan is wrongly called optimal. A formula is differentiated and
+  compiled into one kernel, as fast as a C++ lambda: an evaluation of the
+  Hellinger penalty takes 4.5 ns, of Kullback-Leibler 7.6 ns. Under Burg's
+  entropy and the Hellinger distance, eight threads, 100,000 points a side
+  with clouds 0 to 0.15 apart take 3.1 to 4.9 s, and a million points a side
+  under Burg's entropy take less than a minute. See
+  [a penalty of your own](https://keckj.github.io/deblais/unbalanced-transport/#a-penalty-of-your-own):
+  the three forms it takes, what it must satisfy, and how it is solved.
+- **Kullback-Leibler, quadratic and your own penalties on a cost matrix.**
+  `unbalanced.solve_matrix` takes `deblais.KL`, `deblais.L2` and
+  `deblais.Divergence`, for both sides or one for each, on a dense matrix
+  of nonnegative costs, which need come from no geometry; gradients by the
+  costs, the masses and the penalties follow as for `solve`. In C++,
+  `MatrixOptions` gains `penalty`, `penalty_function` and
+  `penalty_function_target`, read by `solveMatrix` on a `DenseMatrix`. A
+  sparse matrix and a compiled cost keep the total variation, and say so.
+  See [on a matrix of costs](https://keckj.github.io/deblais/unbalanced-transport/#on-a-matrix-of-costs).
+- **Seven examples**, each with its page and its figure: the growth of a
+  population of cells between two snapshots, with the Kullback-Leibler
+  penalty and fixed targets (`examples/population_growth.py`); the prices
+  of a grain between farms and towns, with the quadratic penalty and one
+  slope per side (`examples/grain_markets.py`); a zoo of eight divergences
+  on the same shapes (`examples/penalty_zoo.py`); the growth of cells with
+  a ceiling of one division (`examples/growth_ceiling.py`); a palette whose
+  colours are used within a range (`examples/palette_range.py`); queues at
+  counters with the price of anarchy (`examples/queue_anarchy.py`); and the
+  stocks of shops under a random demand (`examples/newsvendor_map.py`).
+- **An interactive example of unbalanced transport**:
+  [leaving the concert](https://keckj.github.io/deblais/concert-exit/). 14,000
+  people and 12,000 seats at seventeen stops, under the three built-in
+  penalties and eight weights each: 24 exact plans, computed by
+  `examples/concert_exit.py`.
+- **The tests of POT that apply to deblais** are ported in
+  `tests/python/test_pot_suite.py`: 62 cases from the tests of its exact,
+  partial and unbalanced solvers, each with the name of the test it comes
+  from. The tests left out are listed at the top of the file with the reason.
 
 ### Changed
 
-- A very light Kullback-Leibler penalty, under which the simplex on forests
-  loses precision, is solved by the method of the penalty functions: the
-  same optimum, checked by its marginals and its potentials.
+- **The tests, the examples and the Python module build under strict
+  warnings**, turned into errors by the continuous integration: `-Wall
+  -Wextra -Wpedantic -Wshadow -Wconversion -Wdouble-promotion -Wcast-qual
+  -Wcast-align -Wformat=2 -Wundef -Wimplicit-fallthrough
+  -Wmissing-declarations -Wredundant-decls` and others, with GCC 13 and 14,
+  with and without OpenMP. A program that includes the headers under these
+  flags compiles without a warning.
+- **The sources follow one format.** The C++ is formatted with clang-format
+  14 under the repository's `.clang-format`, the Python with black at 120
+  columns. `tools/format.sh` applies both, `tools/format.sh --check` is run
+  by the continuous integration.
+
+### Fixed
+
+- An optimal plan on a cost matrix was returned as `stalled` when its
+  potentials are far above its cost: a dear arc that carries little mass, or
+  a sparse matrix whose plan leaves parts that no shipment joins. The
+  rounding of the dual objective is now measured at the scale of the
+  potentials. The plan and its cost were right.
+
+### Performance
+
+- On a cost matrix, masses that span hundreds of orders of magnitude are
+  solved 2 to 4 times faster. A plan in double precision loses the smallest
+  of them, and the simplex that follows on exact flows now starts from that
+  plan instead of starting over.
+
+## 1.4.2 (2026-12-10)
+
+Version 1.4.2 fixes three defects found by a differential fuzz of the
+solver: 41,621 random problems, every method on each. No plan had a wrong
+cost; one problem never returned and two optimal plans were returned as
+`stalled`.
+
+### Fixed
+
+- **A partial plan that never returned.** With `method="simplex"`, points
+  without mass and tiny costs, the potentials of these points were lowered
+  one unit in the last place at a time from a bound rounded term by term,
+  for up to 1e14 steps. They now start from the exact difference: the
+  problem that did not end, 1237 by 1975 points on a line, takes 0.04 s.
+- **Optimal partial plans returned as `stalled`.** The dual test of a
+  partial plan measured its gap against the objective alone. When the
+  potential of the mass is far above the mean cost of a unit, the source
+  and target potentials cancel it in the dual and their roundoff exceeded
+  the tolerance. The potential of the mass now enters the scale of the
+  test. The plans and their costs are unchanged.
+- **Optimal balanced plans returned as `stalled` on aligned points.** For
+  an exponent other than 2, aligned points in dimension 2 or 3 and more
+  than a million pairs, a certified plan was replaced by the plan of the
+  projection on a line, cheaper within rounding only and without a
+  certificate. A certified plan is now left only for one cheaper by more
+  than 1e-12 of its cost.
+
+## 1.4.1 (2026-12-10)
+
+Version 1.4.1 fixes the automatic choice of the method for partial and
+unbalanced transport, which was slow on a line and on small clouds.
+
+### Fixed
+
+- **Partial and unbalanced transport on a line and under 4000 points.**
+  `method="auto"` took `"line"` in dimension 1 and `"simplex"` for small
+  clouds in the other dimensions. Both start such a plan from scratch, which
+  is slow when the mass has to travel. It now takes `"multiscale"` in
+  dimension 1 and under 4000 points, and `"decomposition"` above, as before.
+  A partial plan between 2000 points on a line, one cloud shifted by 0.3,
+  takes about 0.03 s in place of 12.6 s on 4 threads; between 2000 points
+  of the plane, about 0.09 s in place of 1.2 s. The plans and their costs are
+  the same, and balanced transport is unchanged. `"line"` and `"simplex"` can
+  still be asked for by name: they stay the fastest when the mass stays where
+  it is.
 
 ## 1.4.0 (2026-12-08)
 

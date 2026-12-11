@@ -15,7 +15,7 @@ moves:
 
 ```python
 for fraction in np.linspace(0.05, 0.95, 19):
-    plan = deblais.solve_grid(a, b, spacing=1 / size, m=fraction * most)
+    plan = deblais.solve_grid(a, b, spacing=1 / size, mass=fraction * most)
     plan.potential_mass  # the squared distance of the last unit moved
 ```
 
@@ -58,3 +58,4 @@ python examples/free_boundaries.py --video free-boundaries.mp4
 - L. A. Caffarelli, R. J. McCann. *Free boundaries in optimal transport and
   Monge-Ampère obstacle problems.* Annals of Mathematics 171(2),
   pp. 673-730, 2010.
+  [doi:10.4007/annals.2010.171.673](https://doi.org/10.4007/annals.2010.171.673).

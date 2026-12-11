@@ -1,7 +1,8 @@
-# JIT costs from a formula
+# Compiled costs from a formula
 
-Use `solve_jit` when you have a formula for the cost of moving one unit from
-one point to another. `u, v = deblais.symbols(d)` returns two NumPy
+Pass `cost` to `solve` when you have a formula for the cost of moving one unit
+from one point to another: deblais compiles it into a kernel, just in time.
+`u, v = deblais.symbols(d)` returns two NumPy
 object arrays of shape `(d,)` holding [Symox](https://github.com/keckj/symox) symbols. Use indexing, vector
 arithmetic and reductions to build one scalar cost and pass it directly as
 `cost=`. Functions such as `sqrt`, `log` or `Max` come from `import symox`,
@@ -9,11 +10,11 @@ which has the API of [SymPy](https://www.sympy.org/).
 
 Both examples need Linux, a C++17 compiler (`$CXX`, default `c++`) and
 Symox 0.1.2 or later: `python -m pip install symox`. Calling `symbols`
-without it raises `ImportError`. The built-in squared JIT cost and C++ lambda
-strings work without it.
+without it raises `ImportError`. The squared distance above
+`deblais.max_dim` dimensions and C++ lambda strings work without it.
 
 !!! note "SymPy expressions"
-    Up to deblais 1.5.0 the symbols were those of SymPy unless
+    Up to deblais 1.4 the symbols were those of SymPy unless
     `backend="symox"` was given. deblais now reads Symox expressions only,
     and an expression of SymPy raises an error that says so. Code written
     for SymPy changes in one line, `import symox` in place of
@@ -65,13 +66,13 @@ u, v = deblais.symbols(2)
 cost = 4*(u[0]-v[0])**2 + (u[1]-v[1])**4
 x = torch.tensor([[0., 0.], [2., 1.]], requires_grad=True)
 y = torch.tensor([[1., 0.], [3., 2.]], requires_grad=True)
-plan = deblais.solve_jit(x, y, cost=cost)
+plan = deblais.solve(x, y, cost=cost)
 plan.cost.backward()
 print(x.grad, y.grad)
 ```
 
-This also works with partial transport (`m=...`), on CPU or CUDA, and with
-`potentials=False` when no mass gradients are requested. Higher coordinate
+This also works with partial transport (`mass=...`), on CPU or CUDA, and with
+`options=deblais.Options(potentials=False)` when no mass gradients are requested. Higher coordinate
 derivatives keep the returned shipments fixed, as in the geometric solver;
 they apply locally while this coupling remains optimal. At nonsmooth points,
 the tensor evaluator uses PyTorch's derivative conventions. Piecewise branches
@@ -100,7 +101,7 @@ def cost_grad(x, y):
     derivative = 4*(x-y)**3
     return derivative, -derivative
 
-plan = deblais.solve_jit(x, y, cost=cost, cost_grad=cost_grad)
+plan = deblais.solve(x, y, cost=cost, cost_grad=cost_grad)
 plan.cost.backward()
 ```
 
@@ -112,17 +113,21 @@ for position gradients.
 
 ## Evaluation and cache
 
-`solve_jit(..., m=amount)` selects [partial transport](dense-costs.md#partial-transport)
-with fixed transported mass and marginal capacity bounds. It uses the same
-compiled cost kernel, evaluated only on original point pairs.
+`solve(..., cost=cost, mass=amount)` selects [partial transport](partial-transport.md)
+with fixed transported mass and marginal capacity bounds, and
+`deblais.unbalanced.solve(x, y, a, b, deblais.TV(weight), cost=cost)`
+[unbalanced transport](unbalanced-transport.md) under the total variation.
+Both use the same compiled cost kernel, evaluated only on original point
+pairs. The other penalties take point clouds, grids and dense cost matrices.
 
 The kernel sees the original coordinates as float64. It must return a finite,
 deterministic unit cost for each pair and support concurrent calls. Use
 trusted expressions because the generated code runs inside your Python process.
 The solver visits all pairs once to find a cost bound, then computes rows in
 blocks during pricing. This path uses neither W₂ centering nor the geometric
-float32 filter. Omitting `cost` selects squared Euclidean distance and also
-works above `deblais.max_dim`.
+float32 filter. Above `deblais.max_dim` dimensions, `solve(x, y)` without
+`cost` compiles the squared Euclidean distance the same way; another exponent
+`p` there needs its formula in `cost`.
 
 Changing the point values, numbers of points or masses reuses the compiled
 kernel. Changing the dimension or generated source compiles a separate
@@ -134,8 +139,8 @@ directory, so these kernels also distinguish working directories. With the
 same compilation settings, later Python processes reuse the library under
 `$XDG_CACHE_HOME/deblais/jit` (default `~/.cache/deblais/jit`).
 
-Clear the cache after changing an external header’s contents or other inputs
-at the same location, such as a compiler wrapper’s configuration or a linked
+Clear the cache after changing an external header's contents or other inputs
+at the same location, such as a compiler wrapper's configuration or a linked
 library. The cache checks the compiler identity and search paths on each solve;
 it does not read or hash external headers on a cache hit.
 

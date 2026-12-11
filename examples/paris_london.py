@@ -106,7 +106,7 @@ def main() -> None:
     x, y = paris[:: args.stride], london[:: args.stride]
     print(f"{len(x):,} grains per city, {deblais.openmp_info()['threads']} threads")
     t = time.perf_counter()
-    plan = deblais.solve(x, y, threads=args.threads)
+    plan = deblais.solve(x, y, options=deblais.Options(threads=args.threads))
     seconds = time.perf_counter() - t
     sigma = plan.assignment()
     print(f"{plan.status} in {seconds:.2f} s ({plan.method}), rms displacement " f"{np.sqrt(plan.cost) * METERS:.2f} m")

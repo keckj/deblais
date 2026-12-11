@@ -117,7 +117,7 @@ def main():
 
     # The limit of a large city: the transport of everybody into the rates of the counters.
     start = time.perf_counter()
-    limit = deblais.solve(x, y, a, rates, m=1.0, p=1, threads=args.threads)
+    limit = deblais.solve(x, y, a, rates, mass=1.0, p=1, options=deblais.Options(threads=args.threads))
     rent = float(-(rates * limit.g).sum())
     print(
         f"partial transport: way {limit.cost:.6f}, rent of the full counters {rent:.6f}, "
@@ -129,8 +129,15 @@ def main():
     for name, penalty in penalties().items():
         for weight in weights:
             start = time.perf_counter()
-            plan = deblais.solve(
-                x, y, a, built, unbalanced=(math.inf, weight), penalty=penalty, p=1, threads=args.threads
+            plan = deblais.unbalanced.solve(
+                x,
+                y,
+                a,
+                built,
+                deblais.Fixed(),
+                deblais.Divergence(penalty, weight),
+                p=1,
+                options=deblais.Options(threads=args.threads),
             )
             seconds = time.perf_counter() - start
             if plan.status != "optimal":

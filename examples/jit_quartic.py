@@ -10,7 +10,7 @@ weights = np.arange(1, dim + 1)
 
 u, v = deblais.symbols(dim)
 delta = u - v
-plan = deblais.solve_jit(x, y, cost=weights @ (delta**2 + delta**4 / 4))
+plan = deblais.solve(x, y, cost=weights @ (delta**2 + delta**4 / 4))
 
 delta_xy = x[:, None, :] - y[None, :, :]
 reference = deblais.solve_matrix(((delta_xy**2 + delta_xy**4 / 4) * weights).sum(-1))

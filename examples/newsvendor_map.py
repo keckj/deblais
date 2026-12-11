@@ -133,8 +133,15 @@ def main() -> None:
         held = stock.copy()
         held[hit] *= 1 - lost
         start = time.perf_counter()
-        plan = deblais.solve(
-            x, y, held, b, unbalanced=(math.inf, 1.0), penalty=cost, p=1, potentials=True, threads=args.threads
+        plan = deblais.unbalanced.solve(
+            x,
+            y,
+            held,
+            b,
+            deblais.Fixed(),
+            deblais.Divergence(cost, 1.0),
+            p=1,
+            options=deblais.Options(potentials=True, threads=args.threads),
         )
         seconds = time.perf_counter() - start
         if plan.status != "optimal":

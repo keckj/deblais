@@ -99,21 +99,26 @@ def main():
     def shipping(plan):
         return float(np.sum(plan.mass * np.sum((x[plan.source] - y[plan.target]) ** 2, axis=1)))
 
-    def timed(**options):
+    options = deblais.Options(threads=args.threads)
+
+    def timed(solve):
         start = time.perf_counter()
-        plan = deblais.solve(x, y, a, threads=args.threads, **options)
+        plan = solve()
         return plan, time.perf_counter() - start
 
-    balanced, seconds = timed(b=b)
+    balanced, seconds = timed(lambda: deblais.solve(x, y, a, b, options=options))
     print(f"  balanced               shipping {shipping(balanced):.6f}   {seconds:6.2f} s")
     # The limit of the range at temperature zero: all of the photograph into `most` times the palette.
-    capacity, seconds = timed(b=most * b, m=1.0)
+    capacity, seconds = timed(lambda: deblais.solve(x, y, a, most * b, mass=1.0, options=options))
     print(f"  capacity (partial)     shipping {capacity.cost:.6f}   {seconds:6.2f} s")
     entropy = range_entropy(most)
     temperatures = sorted({args.penalty, args.penalty / 10, args.penalty * 10}, reverse=True)
     ranged = {}
     for penalty in temperatures:
-        plan, seconds = timed(b=b, unbalanced=(math.inf, penalty), penalty=entropy)
+        ranged_side = deblais.Divergence(entropy, penalty)  # the photograph keeps its masses, the palette is ranged
+        plan, seconds = timed(
+            lambda: deblais.unbalanced.solve(x, y, a, b, deblais.Fixed(), ranged_side, options=options)
+        )
         ranged[penalty] = plan
         slack = penalty * most * math.log(max(most, most / (most - 1)))  # D / b at the ends of the range
         inside = capacity.cost - 1e-9 <= plan.cost <= capacity.cost + slack + 1e-9

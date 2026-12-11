@@ -2,8 +2,8 @@
 
 !!! warning "Experimental"
 
-    The penalties of this page go through `penalty=`, a part of the
-    interface that may change in a later version.
+    The penalties of this page are `deblais.Divergence` objects, a part of
+    the interface that may change in a later version.
 
 [`growth_ceiling.py`](https://github.com/keckj/deblais/blob/main/examples/growth_ceiling.py)
 reads the growth of a population of cells on two snapshots taken less than
@@ -32,17 +32,17 @@ the descendants:
 
 The second is the entropy of a mixture, or of Fermi-Dirac: no price lifts
 a cell above two descendants. The third makes the large families cheaper
-than the Kullback-Leibler divergence does. None of the two is a penalty of `unbalanced_type`: each
-is written as an expression, and solved exactly.
+than the Kullback-Leibler divergence does. Neither is `deblais.TV`, `deblais.KL` or `deblais.L2`:
+each is written as an expression, given in a `deblais.Divergence`, and solved exactly.
 
 ```python
 r, a = deblais.penalty_symbols()
 s = r / a
 ceiling = a * (s * symox.log(s) + (2 - s) * symox.log(2 - s))
 
-plan = deblais.solve(x, y, np.ones(len(x)), np.ones(len(y)),  # one unit per cell
-                     unbalanced=(0.1, np.inf),                # the sources pay, the targets are fixed
-                     penalty=ceiling)
+plan = deblais.unbalanced.solve(x, y, np.ones(len(x)), np.ones(len(y)),  # one unit per cell
+                                deblais.Divergence(ceiling, 0.1),         # the sources pay
+                                deblais.Fixed())                          # the targets are fixed
 descendants = np.bincount(plan.source, plan.mass, len(x))     # what each cell sends
 ```
 
@@ -74,9 +74,8 @@ on 20 000 cells). And the weight counts: at \(\lambda = 0.3\) the
 Kullback-Leibler penalty is slightly ahead (0.28 against 0.30).
 
 The plans are exact, with their dual certificates under their own
-penalties. None of the two new laws is a sum of polynomials times
-exponentials: each plan is reached through a
-[sequence of quadratic problems](unbalanced-transport.md#the-law-of-a-divergence),
+penalties. Each plan is reached through a
+[sequence of quadratic problems](unbalanced-transport.md#how-a-divergence-is-solved),
 in 8 to 15 seconds for 60 000 cells with 6 threads.
 
 The link between unbalanced transport and populations that branch is made

@@ -64,15 +64,17 @@ def main() -> None:
         f"{int(b.sum())} missing at {empty.sum()}"
     )
 
-    def move(m: float, **options):  # p=1: the work is bikes times kilometres
-        return deblais.solve(y_full, y_empty, a, b, m=m, p=1, threads=args.threads, **options)
+    options = deblais.Options(threads=args.threads)
+
+    def move(bikes: float, options=options):  # p=1: the work is bikes times kilometres
+        return deblais.solve(y_full, y_empty, a, b, mass=bikes, p=1, options=options)
 
     start = time.perf_counter()
-    plan = move(args.bikes, flows="integer")
+    plan = move(args.bikes, options.replace(flows="integer"))
     seconds = time.perf_counter() - start
     most = min(a.sum(), b.sum())
     amounts = np.linspace(0.05, 1, 20) * most
-    sweep = [move(m) for m in amounts]
+    sweep = [move(bikes) for bikes in amounts]
     total = time.perf_counter() - start
 
     served = np.bincount(plan.target, plan.mass, minlength=len(b))

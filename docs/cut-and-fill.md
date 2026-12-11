@@ -18,7 +18,7 @@ shorter than 400 m. The solver chooses the volume to haul and which earth
 moves, in one solve:
 
 ```python
-plan = deblais.solve_grid(cut, fill, spacing=10, unbalanced=400 / 2, p=1)
+plan = deblais.unbalanced.solve_grid(cut, fill, deblais.TV(400 / 2), spacing=10, p=1)
 plan.cost              # the price of the work: haul, spoil and borrow
 plan.transported_mass  # the volume hauled
 ```

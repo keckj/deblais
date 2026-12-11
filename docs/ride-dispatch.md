@@ -17,7 +17,7 @@ pickup is shorter than 3 km, and the plan earns the most, the margins less
 the pickups.
 
 ```python
-plan = deblais.solve(drivers, riders, a, b, unbalanced=3 / 2, p=1, flows="integer")
+plan = deblais.unbalanced.solve(drivers, riders, a, b, deblais.TV(3 / 2), p=1, options=deblais.Options(flows="integer"))
 ```
 
 ![Drivers sent to the requests of a city at rush hour, and the extra margin of the optimal dispatch over the nearest driver first](examples/ride-dispatch.png)

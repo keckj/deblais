@@ -61,15 +61,15 @@ def main():
     # The cost is the freight, in euros per tonne: the distance (p=1) in kilometres times the rate.
     # A tonne at the reference price for each farm and each household; the penalty of a side is
     # the price that takes one tonne off its curve.
-    plan = deblais.solve(
+    plan = deblais.unbalanced.solve(
         args.freight * x,
         args.freight * y,
         np.ones(n),
         np.ones(n),
+        deblais.L2(PRICE / args.supply),
+        deblais.L2(PRICE / args.demand),
         p=1,
-        unbalanced=(PRICE / args.supply, PRICE / args.demand),
-        unbalanced_type="L2",
-        threads=args.threads,
+        options=deblais.Options(threads=args.threads),
     )
     seconds = time.perf_counter() - began
     src, tgt, flow = plan.source, plan.target, plan.mass

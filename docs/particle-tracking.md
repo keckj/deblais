@@ -15,7 +15,7 @@ made while its squared displacement is below the square of the largest one,
 and the links minimize the total squared displacement:
 
 ```python
-plan = deblais.solve(x, y, a, b, unbalanced=reach**2 / 2, flows="integer")
+plan = deblais.unbalanced.solve(x, y, a, b, deblais.TV(reach**2 / 2), options=deblais.Options(flows="integer"))
 ```
 
 Trackers based on linear assignment give each particle a fixed cost to stay

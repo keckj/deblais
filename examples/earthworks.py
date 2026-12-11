@@ -68,7 +68,9 @@ def main() -> None:
     def haul(limit: float):
         # Cells without earth to move take no part in the solve. p=1: the work is volume times distance.
         # A cubic metre spoiled and one borrowed cost limit / 2 each: a haul is worth it below limit.
-        return deblais.solve_grid(cut, fill, spacing=cell, unbalanced=limit / 2, p=1, threads=args.threads)
+        return deblais.unbalanced.solve_grid(
+            cut, fill, deblais.TV(limit / 2), spacing=cell, p=1, options=deblais.Options(threads=args.threads)
+        )
 
     # The cost of an unbalanced plan is the price of the work: hauling, spoiling and borrowing.
     def work(p, limit: float):  # the haul alone: the price less the volumes spoiled and borrowed
@@ -77,7 +79,7 @@ def main() -> None:
     start = time.perf_counter()
     plan = haul(args.limit)
     seconds = time.perf_counter() - start
-    full = deblais.solve_grid(cut, fill, spacing=cell, m=most, p=1, threads=args.threads)
+    full = deblais.solve_grid(cut, fill, spacing=cell, mass=most, p=1, options=deblais.Options(threads=args.threads))
     limits = args.limit * np.linspace(0.1, 2.5, 25)
     sweep = [haul(limit) for limit in limits]
     hauled = plan.transported_mass

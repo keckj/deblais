@@ -66,7 +66,9 @@ def simulate(n: int, frames: int, step: float, noise: float, loss: float, rng: n
 def link(x: np.ndarray, y: np.ndarray, reach: float, threads: int):
     """Links of least total squared displacement, each shorter than reach."""
     a, b = np.ones(len(x)), np.ones(len(y))
-    plan = deblais.solve(x, y, a, b, unbalanced=reach**2 / 2, flows="integer", threads=threads)
+    plan = deblais.unbalanced.solve(
+        x, y, a, b, deblais.TV(reach**2 / 2), options=deblais.Options(flows="integer", threads=threads)
+    )
     return plan.source, plan.target
 
 

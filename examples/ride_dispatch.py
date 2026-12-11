@@ -41,15 +41,14 @@ def city(count: int, weights, rng: np.random.Generator) -> np.ndarray:
 
 def dispatch(drivers: np.ndarray, riders: np.ndarray, reach: float, threads: int):
     """Pairs of the plan of largest margin: pickups shorter than reach, in km."""
-    plan = deblais.solve(
+    plan = deblais.unbalanced.solve(
         drivers,
         riders,
         np.ones(len(drivers)),
         np.ones(len(riders)),
-        unbalanced=reach / 2,
+        deblais.TV(reach / 2),
         p=1,
-        flows="integer",
-        threads=threads,
+        options=deblais.Options(flows="integer", threads=threads),
     )
     return plan.source, plan.target
 

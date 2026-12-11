@@ -204,7 +204,7 @@ def main():
             continue
         x = path[-1]
         start = time.perf_counter()
-        plan = deblais.solve(x, points, threads=args.threads)
+        plan = deblais.solve(x, points, options=deblais.Options(threads=args.threads))
         seconds = time.perf_counter() - start
         assert plan.status == "optimal", plan.status
         sigma = np.asarray(plan.assignment())

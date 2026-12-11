@@ -2,8 +2,8 @@
 
 !!! warning "Experimental"
 
-    The penalties of this page go through `penalty=`, a part of the
-    interface that may change in a later version.
+    The penalties of this page are `deblais.Divergence` objects, a part of
+    the interface that may change in a later version.
 
 [`queue_anarchy.py`](https://github.com/keckj/deblais/blob/main/examples/queue_anarchy.py)
 sends the inhabitants of a city to a few counters, post offices or
@@ -53,8 +53,8 @@ rate = 1.25 * b
 queue = s / (rate - s)                    # the optimum: the customers that the counter holds
 wait = -symox.log(1 - s / rate)           # the equilibrium: the integral of the time at the counter
 
-best = deblais.solve(x, y, a, b, unbalanced=(math.inf, weight), penalty=queue, p=1)
-selfish = deblais.solve(x, y, a, b, unbalanced=(math.inf, weight), penalty=wait, p=1)
+best = deblais.unbalanced.solve(x, y, a, b, deblais.Fixed(), deblais.Divergence(queue, weight), p=1)
+selfish = deblais.unbalanced.solve(x, y, a, b, deblais.Fixed(), deblais.Divergence(wait, weight), p=1)
 ```
 
 ![Three maps of a city of 30 000 inhabitants and eight counters, each inhabitant in the color of their counter: at the closest counter, at the equilibrium and at the optimum; the load of each counter in both plans; the way and the queue of an inhabitant on average; and the price of anarchy against the time between two arrivals](examples/queue-anarchy.png)
@@ -95,7 +95,7 @@ the optimum tends to the transport of everybody into the rates of the
 counters, a [partial transport](partial-transport.md):
 
 ```python
-limit = deblais.solve(x, y, a, rates, m=1.0, p=1)
+limit = deblais.solve(x, y, a, rates, mass=1.0, p=1)
 ```
 
 The queues of the optimum cost nothing at the limit. Those of the
@@ -117,9 +117,9 @@ counts, at \(\varepsilon = 1\), where both plans fill the counters
 evenly, and 1.225 at its highest, near \(10^{-3}\).
 
 The plans are exact, with their dual certificates under their own penalty.
-Neither penalty has a
-[law of terms](unbalanced-transport.md#the-law-of-a-divergence): each plan
-is reached through a sequence of quadratic problems, which starts from the
+Each plan is reached through a
+[sequence of quadratic problems](unbalanced-transport.md#how-a-divergence-is-solved),
+which starts from the
 partial transport when \(\varepsilon\) is small. The 66 solves take
 between 0.2 and 1.8 seconds each on four threads.
 

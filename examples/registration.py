@@ -76,9 +76,15 @@ def register(model: np.ndarray, scan: np.ndarray, overlap, r, t, threads: int, i
     for _ in range(iterations):
         moved = model @ r.T + t
         if overlap is None:
-            plan = deblais.solve(moved, scan, threads=threads)
+            plan = deblais.solve(moved, scan, options=deblais.Options(threads=threads))
         else:
-            plan = deblais.solve(moved, scan, *ones, m=int(overlap * len(model)), flows="integer", threads=threads)
+            plan = deblais.solve(
+                moved,
+                scan,
+                *ones,
+                mass=int(overlap * len(model)),
+                options=deblais.Options(flows="integer", threads=threads),
+            )
         previous = r, t
         r, t = fit(model[plan.source], scan[plan.target], np.asarray(plan.mass, float))
         if np.allclose(r, previous[0], atol=1e-12) and np.allclose(t, previous[1], atol=1e-12):

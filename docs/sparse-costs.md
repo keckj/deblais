@@ -1,8 +1,10 @@
 # Sparse costs with SciPy
 
-For [partial transport](dense-costs.md#partial-transport), pass `m` to
+For [partial transport](dense-costs.md#partial-transport), pass `mass` to
 `solve_matrix`. Stored routes retain the same meaning, including free
 routes; the solver checks whether they can carry the prescribed amount.
+For [unbalanced transport](unbalanced-transport.md), a sparse matrix takes
+the total variation: `deblais.unbalanced.solve_matrix(C, a, b, deblais.TV(weight))`.
 
 Use a sparse cost matrix when only certain routes are allowed. Its row and
 column indices select routes. Its values give the price for moving one unit

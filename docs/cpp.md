@@ -115,6 +115,10 @@ Their potentials are not bounded by the penalty: the marginals of the plan
 follow them, as [the page on unbalanced transport](unbalanced-transport.md#kullback-leibler-and-quadratic-penalties)
 describes.
 
+A fourth value, `Penalty::custom`, takes a divergence of your own in
+`Options::penalty_function`. This part is experimental: see
+[a penalty of your own](unbalanced-transport.md#a-penalty-of-your-own).
+
 ## Precomputed transport costs
 
 ```cpp
@@ -186,6 +190,20 @@ auto plan = deblais::solveMatrix(dense, a, b, unbalanced);
 `MatrixOptions::unbalanced_target` gives the targets
 [a penalty of their own](unbalanced-transport.md#a-penalty-for-each-side),
 infinite to fix them.
+
+On a `DenseMatrix`, `MatrixOptions::penalty` takes the
+[Kullback-Leibler and quadratic penalties](unbalanced-transport.md#on-a-matrix-of-costs)
+as well, and `penalty_function` a divergence of your own,
+as the field of the same name in `Options`:
+
+```cpp
+deblais::MatrixOptions smooth;
+smooth.unbalanced = 5.0;
+smooth.penalty = deblais::Penalty::kullback_leibler;  // or Penalty::quadratic
+auto plan = deblais::solveMatrix(dense, a, b, smooth);  // real flows
+```
+
+A sparse matrix and a callable cost take the total variation only.
 
 ## Callable costs
 
@@ -396,7 +414,8 @@ checks only the marginal errors and the gap to the supplied potentials.
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `DEBLAIS_BUILD_TESTS` | ON at top level | build `deblais_tests` (run with `ctest`) |
+| `DEBLAIS_BUILD_TESTS` | ON at top level | build the tests, one program per test file (run with `ctest`) |
+| `DEBLAIS_TEST_SUITES` | OFF | compile the tests in three programs (`deblais_suite_core`, `deblais_suite_partial`, `deblais_suite_penalties`) instead of one per test file: the same tests under `ctest`, in about half the compile time |
 | `DEBLAIS_BUILD_EXAMPLES` | ON at top level | build `deblais_quickstart`, `deblais_certify`, `deblais_bench` |
 | `DEBLAIS_BUILD_PYTHON` | OFF | build the Python extension module (pybind11) |
 | `DEBLAIS_OPENMP` | ON | link OpenMP when it is found |

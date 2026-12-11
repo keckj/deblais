@@ -2,7 +2,7 @@
 
 !!! warning "Experimental"
 
-    The penalty of this page goes through `penalty=`, a part of the
+    The penalty of this page is a `deblais.Divergence`, a part of the
     interface that may change in a later version.
 
 [`newsvendor_map.py`](https://github.com/keckj/deblais/blob/main/examples/newsvendor_map.py)
@@ -66,8 +66,10 @@ s, b = deblais.penalty_symbols()
 sigma = 0.25 * symox.sqrt(b / shops)
 cost = (h + p) / 2 * (symox.sqrt(sigma**2 + (s - b) ** 2) + (s - b)) - p * (s - b)
 
-plan = deblais.solve(warehouses, shops_xy, stock, b, unbalanced=(math.inf, 1.0),
-                     penalty=cost, p=1, potentials=True)
+plan = deblais.unbalanced.solve(warehouses, shops_xy, stock, b,
+                                deblais.Fixed(),                # the stock of the warehouses is shipped whole
+                                deblais.Divergence(cost, 1.0),  # each shop pays for its unsold and its missed sales
+                                p=1)
 ```
 
 ![Two maps of 20 000 shops and five warehouses, each shop in the chance that it runs out of stock, before and after the largest warehouse loses half of its stock; that chance against the way from the warehouse, a line for each warehouse; what a unit is worth at each warehouse as the loss grows; and the expected cost by part](examples/newsvendor-map.png)
@@ -126,9 +128,9 @@ The plans are those of the problem as it is written, with no
 regularization, to the tolerances of their dual certificates: on both
 maps the potentials are feasible and tight to \(10^{-16}\), and the
 loads follow the slope of the penalty to the \(4 \cdot 10^{-11}\) of
-the lines above. The penalty has no
-[law of terms](unbalanced-transport.md#the-law-of-a-divergence), and each
-plan is reached through a sequence of quadratic problems. The slope of
+the lines above. Each plan is reached through a
+[sequence of quadratic problems](unbalanced-transport.md#how-a-divergence-is-solved).
+The slope of
 the penalty has a limit, \(h\), that no load reaches: a shop that takes
 the excess of a warehouse comes close to it, where the load that a price
 asks for grows without bound. The solve bounds it from the stock that

@@ -22,13 +22,11 @@ tail of that law, and the tail draws the picture:
   divergence of Itakura-Saito), with heavier and heavier tails.
 
 All are scaled to the same curvature at r = a: they agree on small changes of mass and differ by
-their tails alone. Every plan is exact, with its dual certificate. The laws that are sums of
-polynomials times exponentials (Pearson, the powers, Kullback-Leibler) are followed by one
-simplex; the others are reached through a sequence of quadratic problems.
+their tails alone. Every plan is exact, with its dual certificate, and is reached through a
+sequence of quadratic problems tangent to its divergence.
 
     python examples/penalty_zoo.py
     python examples/penalty_zoo.py --points 100000 --penalty 0.02
-    python examples/penalty_zoo.py --no-law        # quadratic problems for every divergence
 
 Needs NumPy, symox and Matplotlib, and a C++17 compiler for the penalties.
 """
@@ -90,14 +88,21 @@ def shapes(points, seed=0):
     return found[0][:points], found[1][:points]
 
 
-def kept(x, y, penalty, divergence, law, threads):
+def kept(x, y, penalty, divergence, threads):
     """The fraction of its mass that each point keeps, its price, and the plan."""
     a, b = np.full(len(x), 1 / len(x)), np.full(len(y), 1 / len(y))
     if divergence is None:
-        plan = deblais.solve(x, y, a, b, unbalanced=penalty, unbalanced_type="TV", potentials=True, threads=threads)
+        plan = deblais.unbalanced.solve(
+            x, y, a, b, deblais.TV(penalty), options=deblais.Options(potentials=True, threads=threads)
+        )
     else:
-        plan = deblais.solve(
-            x, y, a, b, unbalanced=penalty, penalty=divergence, penalty_law=law, potentials=True, threads=threads
+        plan = deblais.unbalanced.solve(
+            x,
+            y,
+            a,
+            b,
+            deblais.Divergence(divergence, penalty),
+            options=deblais.Options(potentials=True, threads=threads),
         )
     fraction = np.concatenate(
         [
@@ -114,7 +119,6 @@ def main():
     parser.add_argument(
         "--penalty", type=float, default=0.03, help="weight of the divergences, in the unit of the squared distances"
     )
-    parser.add_argument("--no-law", action="store_true", help="solve every divergence through quadratic problems")
     parser.add_argument("--threads", type=int, default=0)
     parser.add_argument("--out", default="penalty-zoo.png")
     args = parser.parse_args()
@@ -124,18 +128,10 @@ def main():
     found = {}
     for name, divergence, law, color in zoo():
         began = time.perf_counter()
-        fraction, price, plan = kept(x, y, args.penalty, divergence, False if args.no_law else None, args.threads)
+        fraction, price, plan = kept(x, y, args.penalty, divergence, args.threads)
         seconds = time.perf_counter() - began
         found[name] = fraction, price
-        how = (
-            "built in"
-            if divergence is None
-            else (
-                "its law, one simplex"
-                if plan.stats.get("penalty_law")
-                else f"{plan.stats['local_problems']} quadratic problems"
-            )
-        )
+        how = "built in" if divergence is None else f"{plan.stats['local_problems']} quadratic problems"
         print(
             f"{name:17s} {plan.status}, {seconds:5.1f} s ({how}), ships {plan.transported_mass:.3f}, "
             f"points left with nothing: {np.mean(fraction == 0):.0%}, most kept: x{fraction.max():.2f}"
