@@ -416,6 +416,24 @@ a hole of the same volume, the *remblais*, at the lowest cost: the founding
 problem of optimal transport. deblais is where the mass comes from, and
 [remblais](https://github.com/keckj/remblais) is where it ends up.
 
+## Citation
+
+If you use deblais in your research, please cite the paper,
+[arXiv:2612.10976](https://arxiv.org/abs/2612.10976):
+
+```bibtex
+@misc{keck2026deblais,
+  title         = {deblais: A Network Simplex for Exact Optimal Transport in Linear Memory},
+  author        = {Keck, Jean-Baptiste},
+  year          = {2026},
+  eprint        = {2612.10976},
+  archivePrefix = {arXiv},
+  primaryClass  = {math.OC},
+  doi           = {10.48550/arXiv.2612.10976},
+  url           = {https://arxiv.org/abs/2612.10976}
+}
+```
+
 ## License
 
 At your option, [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). deblais
