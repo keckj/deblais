@@ -7,11 +7,11 @@
 
 <p align="center">
   <a href="https://github.com/keckj/deblais/actions/workflows/tests.yml"><img alt="tests" src="https://github.com/keckj/deblais/actions/workflows/tests.yml/badge.svg"></a>
-  <a href="https://github.com/keckj/deblais/blob/main/tools/format.sh"><img alt="code style: clang-format, black" src="https://img.shields.io/badge/code%20style-clang--format%20%7C%20black-000000"></a>
   <a href="https://keckj.github.io/deblais/"><img alt="docs" src="https://github.com/keckj/deblais/actions/workflows/docs.yml/badge.svg"></a>
   <a href="https://pypi.org/project/deblais/"><img alt="PyPI" src="https://img.shields.io/pypi/v/deblais"></a>
   <img alt="C++17, header-only" src="https://img.shields.io/badge/C%2B%2B17-header--only-blue">
   <img alt="license: MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue">
+  <a href="https://github.com/keckj/deblais/blob/main/tools/format.sh"><img alt="code style: clang-format, black" src="https://img.shields.io/badge/code%20style-clang--format%20%7C%20black-000000"></a>
 </p>
 
 deblais solves **exact optimal transport** for point clouds, symbolic cost
