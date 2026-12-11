@@ -68,4 +68,5 @@ int main() {
   check(empty.size() == 0 && empty.cost == 0 && empty.transported_mass == 0 && !empty.potential_mass &&
             empty.potential_source.empty(),
         "empty partial transport");
+  return 0;
 }

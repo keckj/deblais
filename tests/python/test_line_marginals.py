@@ -12,7 +12,9 @@ def test_tiny_endpoint_shipment(orientation, method):
     small = 2.0**-60
     # In either coordinate order the far atom contributes one unit of cost.
     for y, b in (([0.0, 2.0**30], [1.0, small]), ([2.0**30, 0.0], [small, 1.0])):
-        p = deblais.solve([0.0], y, [1.0], b, orientation=orientation, method=method, threads=1)
+        p = deblais.solve(
+            [0.0], y, [1.0], b, options=deblais.Options(orientation=orientation, method=method, threads=1)
+        )
         assert p.status == "optimal" and p.cost == 1.0
         np.testing.assert_array_equal(p.dense()[0], b)
 
@@ -29,11 +31,7 @@ def test_nearly_equal_cumulative_masses(factor, orientation):
         [0.0, 2.0**30],
         [1.0, 1.0],
         b,
-        method="line",
-        orientation=orientation,
-        mass_tolerance=1.0,
-        flows="real",
-        threads=1,
+        options=deblais.Options(method="line", orientation=orientation, mass_tolerance=1.0, flows="real", threads=1),
     )
     assert p.status == "optimal"
     assert p.dense()[1, 1] == pytest.approx(float(crossing), rel=3e-15, abs=0)
@@ -53,10 +51,7 @@ def test_inaccurate_nonzero_subnormal_shipment(orientation, potentials):
             x,
             [t, 1.0],
             [t, np.nextafter(1.0, 2.0)],
-            method="line",
-            orientation=orientation,
-            potentials=potentials,
-            threads=1,
+            options=deblais.Options(method="line", orientation=orientation, potentials=potentials, threads=1),
         )
 
 
@@ -71,10 +66,7 @@ def test_exact_subnormal_shipment(orientation, distance):
         [0.0, distance],
         [1.0, h],
         [2.0, 2 * h],
-        method="line",
-        orientation=orientation,
-        mass_tolerance=1.0,
-        threads=1,
+        options=deblais.Options(method="line", orientation=orientation, mass_tolerance=1.0, threads=1),
     )
     assert p.status == "optimal"
     assert p.cost == distance * h

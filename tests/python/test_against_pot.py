@@ -3,6 +3,7 @@
 import deblais
 import numpy as np
 import pytest
+from penalties import sides
 
 ot = pytest.importorskip("ot")
 
@@ -41,7 +42,7 @@ def test_partial_clouds(dimension, p, fraction):
     amount = fraction * min(a.sum(), b.sum())
     costs = distances(x, y, p)
     expected, cost = reference(a, b, costs, amount)
-    plan = check_partial(deblais.solve(x, y, a, b, m=amount, p=p), a, b, amount, costs, cost)
+    plan = check_partial(deblais.solve(x, y, a, b, mass=amount, p=p), a, b, amount, costs, cost)
     # Real capacities and generic points: the optimal plan is unique, except for |x - y| on the line.
     if dimension > 1 or p > 1:
         assert np.allclose(plan, expected, rtol=0, atol=1e-9)
@@ -56,7 +57,9 @@ def test_partial_methods(method, fraction):
     a, b = rng.random(n) + 0.1, rng.random(q) + 0.1
     amount = fraction * min(a.sum(), b.sum())
     costs = distances(x, y, 2)
-    result = deblais.solve(x, y, a, b, m=amount, method=method, min_size=4, cell=4, sweeps=2, threads=2)
+    result = deblais.solve(
+        x, y, a, b, mass=amount, options=deblais.Options(method=method, min_size=4, cell=4, sweeps=2, threads=2)
+    )
     assert result.method == method
     check_partial(result, a, b, amount, costs, reference(a, b, costs, amount)[1])
 
@@ -68,7 +71,7 @@ def test_partial_line():
     amount = 0.6 * b.sum()
     for p in (1.0, 1.5, 2.0):
         costs = distances(x, y, p)
-        result = deblais.solve(x, y, a, b, m=amount, p=p, method="line")
+        result = deblais.solve(x, y, a, b, mass=amount, p=p, options=deblais.Options(method="line"))
         assert result.method == "line"
         check_partial(result, a, b, amount, costs, reference(a, b, costs, amount)[1])
 
@@ -82,7 +85,7 @@ def test_partial_uniform_clouds(fraction):
     costs = distances(x, y, 2)
     # The sums of the uniform masses are one up to rounding, which POT does not absorb.
     amount = min(fraction, a.sum(), b.sum())
-    check_partial(deblais.solve(x, y, m=fraction), a, b, amount, costs, reference(a, b, costs, amount)[1])
+    check_partial(deblais.solve(x, y, mass=fraction), a, b, amount, costs, reference(a, b, costs, amount)[1])
 
 
 @pytest.mark.parametrize("amount", [1, 20, 56])
@@ -94,7 +97,7 @@ def test_partial_integer_flows(amount):
     assert a.sum() == 56 and b.sum() == 84
     costs = distances(x, y, 2)
     cost = reference(a.astype(float), b.astype(float), costs, float(amount))[1]
-    result = deblais.solve(x, y, a, b, m=amount, flows="integer")
+    result = deblais.solve(x, y, a, b, mass=amount, options=deblais.Options(flows="integer"))
     plan = check_partial(result, a, b, amount, costs, cost)
     assert np.array_equal(plan, np.round(plan)) and plan.sum() == amount
 
@@ -107,7 +110,7 @@ def test_partial_matrix(fraction):
     a, b = rng.random(n) + 0.1, rng.random(q) + 0.1
     amount = fraction * min(a.sum(), b.sum())
     expected, cost = reference(a, b, costs, amount)
-    plan = check_partial(deblais.solve_matrix(costs, a, b, m=amount), a, b, amount, costs, cost)
+    plan = check_partial(deblais.solve_matrix(costs, a, b, mass=amount), a, b, amount, costs, cost)
     assert np.allclose(plan, expected, rtol=0, atol=1e-9)
 
 
@@ -119,8 +122,8 @@ def test_partial_grid():
     y = np.stack(np.meshgrid(np.arange(5.0), np.arange(8.0), indexing="ij"), -1).reshape(-1, 2)
     costs = distances(x, y, 2)
     cost = reference(a.ravel(), b.ravel(), costs, amount)[1]
-    check_partial(deblais.solve_grid(a, b, m=amount), a.ravel(), b.ravel(), amount, costs, cost)
-    assert deblais.wasserstein2(x, y, a.ravel(), b.ravel(), m=amount) == pytest.approx(cost, rel=1e-9)
+    check_partial(deblais.solve_grid(a, b, mass=amount), a.ravel(), b.ravel(), amount, costs, cost)
+    assert deblais.wasserstein2(x, y, a.ravel(), b.ravel(), mass=amount) == pytest.approx(cost, rel=1e-9)
 
 
 def penalized(plan, a, b, costs, penalty):
@@ -136,7 +139,7 @@ def test_unbalanced_matrix(penalty):
     a, b = rng.random(n) + 0.1, rng.random(q) + 0.1
     a, b = a / (1.3 * a.sum()), b / b.sum()
     expected = ot.partial.partial_wasserstein_lagrange(a, b, costs, reg_m=2 * penalty)
-    result = deblais.solve_matrix(costs, a, b, unbalanced=penalty)
+    result = deblais.unbalanced.solve_matrix(costs, a, b, *sides(penalty))
     assert result.status == "optimal"
     assert result.cost == pytest.approx(penalized(expected, a, b, costs, penalty), rel=1e-9)
     assert result.transported_mass == pytest.approx(expected.sum(), rel=1e-9)
@@ -154,7 +157,7 @@ def test_unbalanced_clouds(dimension, p):
     costs = distances(x, y, p)
     for penalty in np.quantile(costs, [0.02, 0.2, 0.6]) / 2:
         expected = ot.partial.partial_wasserstein_lagrange(a, b, costs, reg_m=2 * penalty)
-        result = deblais.solve(x, y, a, b, unbalanced=penalty, p=p)
+        result = deblais.unbalanced.solve(x, y, a, b, *sides(penalty), p=p)
         assert result.status == "optimal"
         assert result.cost == pytest.approx(penalized(expected, a, b, costs, penalty), rel=1e-9)
         assert result.transported_mass == pytest.approx(expected.sum(), rel=1e-9)
@@ -170,7 +173,7 @@ def test_unbalanced_convention_of_ot_solve():
         approximate = ot.solve(costs, a, b, unbalanced=penalty, unbalanced_type="TV")
         value = penalized(np.asarray(approximate.plan), a, b, costs, penalty)
         assert float(approximate.value) == pytest.approx(value, rel=1e-9)
-        exact = deblais.solve_matrix(costs, a, b, unbalanced=penalty, unbalanced_type="TV")
+        exact = deblais.unbalanced.solve_matrix(costs, a, b, *sides(penalty, "TV"))
         assert exact.cost <= value * (1 + 1e-9)
         assert exact.cost == pytest.approx(penalized(exact.dense(), a, b, costs, penalty), rel=1e-12)
 

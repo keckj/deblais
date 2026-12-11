@@ -195,7 +195,7 @@ Pricer makeCpuPricer(const RadialCost<D, H>& cost, bool float_filter = DEBLAIS_C
       }
       for (int i = 0; i < n1; ++i) M = std::max(M, std::abs(cost.xs[d][i]));
     }
-    const double float_limit = std::numeric_limits<float>::max() / 4.;
+    const double float_limit = (double)std::numeric_limits<float>::max() / 4.;
     bool float_range = M <= std::sqrt(float_limit / (4. * D));
     for (int j = 0; j < n2; ++j) {
       v0f[j] = (float)in.v0[j];

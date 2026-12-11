@@ -146,7 +146,7 @@ def _input_views(x, y, a, b, *, jit=False, settings=None):
     elif not 1 <= dim <= _core.max_dim:
         raise ValueError(
             f"deblais: solve supports dimensions 1 to {_core.max_dim}, got {dim}. "
-            "Use solve_jit for larger dimensions."
+            "Above it, give the cost yourself: solve(x, y, a, b, cost=...)."
         )
     if settings is not None:
         settings.check_dimension(dim)
@@ -324,7 +324,7 @@ class Plan:
     :ivar shape: ``(n, m)``, the numbers \(n\) and \(m\) of source and target points.
     :ivar stats: counters of the solve (``seconds``, ``pivots``, ``passes``,
         ``levels``, ``local_problems``, ``auction_bids``, ``threads``,
-        ``integer_flows``, ``swapped``, ``max_violation``, ``penalty_law``). The pricing residual
+        ``integer_flows``, ``swapped``, ``max_violation``). The pricing residual
         ``max_violation`` uses unit-cost units. A final geometric price check
         bounds positive dual violations on all routes and absolute slack on
         occupied routes. An unresolved bound is infinite. Use ``status`` to
@@ -501,19 +501,19 @@ def _penalty_type(unbalanced_type, clouds=True):
     if kind == "CUSTOM":
         if not clouds:
             raise ValueError(
-                "deblais: a penalty function applies to point clouds (solve); "
-                "a cost matrix or a custom cost takes the total variation, 'TV'"
+                "deblais: a Divergence applies to point clouds, grids and dense cost matrices; "
+                "a cost of your own takes the total variation, deblais.TV"
             )
         return "custom"
     if kind not in ("TV", "KL", "L2"):
         raise ValueError(
-            "deblais: unbalanced_type must be 'TV' (total variation), 'KL' (Kullback-Leibler) "
-            f"or 'L2' (quadratic), got {unbalanced_type!r}"
+            "deblais: a penalty is TV (total variation), KL (Kullback-Leibler), L2 (quadratic) "
+            f"or a Divergence, got {unbalanced_type!r}"
         )
     if kind != "TV" and not clouds:
         raise ValueError(
-            f"deblais: unbalanced_type={kind!r} applies to point clouds (solve, solve_grid); "
-            "a cost matrix or a custom cost takes the total variation, 'TV'"
+            f"deblais: the penalty {kind} applies to point clouds, grids and dense cost matrices; "
+            "a cost of your own takes the total variation, deblais.TV"
         )
     return kind
 
@@ -528,7 +528,7 @@ def _penalty_sides(unbalanced):
         shape = getattr(unbalanced, "shape", ())
         sides = (unbalanced[0], unbalanced[1]) if len(shape) == 1 and shape[0] == 2 else (unbalanced,)
     if len(sides) not in (1, 2) or any(v is None for v in sides):
-        raise ValueError("deblais: unbalanced takes one penalty, or a pair: the sources' and the targets'")
+        raise ValueError("deblais: unbalanced transport takes one penalty, or two: the sources' and the targets'")
     return sides
 
 
@@ -539,7 +539,7 @@ def _penalty(unbalanced, unbalanced_type, clouds=True):
     sides = _penalty_sides(unbalanced)
     if kind != "TV":
         if not sides:
-            raise ValueError(f"deblais: unbalanced_type={kind!r} needs its penalty, unbalanced")
+            raise ValueError(f"deblais: the penalty {kind} needs its weight")
         return None, None
     values = [float(_option_scalar(v)) for v in sides]
     return (values + [None, None])[:2]
@@ -616,10 +616,10 @@ def _solver_settings(
 ):
     if unknown:
         if any(name.startswith("penalty") for name in unknown):
-            raise TypeError("deblais: a penalty function (penalty, penalty_grad, penalty_hess) is for solve only")
+            raise TypeError("deblais: a Divergence is for solve, solve_grid and solve_matrix of deblais.unbalanced")
         raise TypeError(f"deblais: unknown options {sorted(unknown)}")
     if kernels is None and unbalanced is not None and _penalty_type(unbalanced_type) == "custom":
-        raise ValueError("deblais: unbalanced_type='custom' needs its function: solve(..., penalty=...)")
+        raise ValueError("deblais: a Divergence needs its function")
     return _core.SolverOptions(
         method,
         _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type, True),
@@ -637,6 +637,31 @@ def _solver_settings(
         _penalty_pair(unbalanced, unbalanced_type),
         None if kernels is None else tuple(kernel.address for kernel in kernels),
     )
+
+
+def _penalty_function(
+    a, b, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law, ground="the points"
+):
+    """A penalty given by its function: its compiled functions (kept loaded until the solve returns), its laws,
+    and the type of the solve, "custom"; without one, None, None and the type given."""
+    if penalty is None and penalty_law is not None:
+        raise ValueError("deblais: a law goes with the function of a Divergence")
+    if penalty is None:
+        if penalty_grad is not None or penalty_hess is not None:
+            raise ValueError("deblais: grad and hess go with the function of a Divergence")
+        return None, None, unbalanced_type
+    if unbalanced is None:
+        raise ValueError("deblais: a Divergence needs its weight")
+    if not isinstance(unbalanced_type, str) or unbalanced_type.upper() not in ("TV", "CUSTOM"):
+        raise ValueError("deblais: a Divergence is a penalty by itself, not one of TV, KL, L2")
+    if any(_is_torch(v) and v.requires_grad for v in (a, b, *_penalty_sides(unbalanced))):
+        raise ValueError(
+            f"deblais: with a penalty function the cost is differentiated with respect to {ground} "
+            "only, not the masses or the weight of the penalty"
+        )
+    from ._jit import _penalty_kernels, _penalty_laws
+
+    return _penalty_kernels(penalty, penalty_grad, penalty_hess), _penalty_laws(penalty, penalty_law), "custom"
 
 
 def _solve_prepared(x, y, a, b, settings, transported_mass=None, unbalanced=None, unbalanced_type="TV", laws=None):
@@ -814,11 +839,21 @@ def solve(
         the masses, for example ``{-1.0: [lambda a: a]}`` for
         \(a e^{-q}\) and ``{0.0: [lambda a: a, -1.0]}`` for \(a - q\); at
         most 8 rates and degree 10. A pair gives the sources and the targets
-        each their law, and both sides must have one (or be fixed).
+        each their law, and both sides must have one (or be fixed). The key
+        ``"approximate"``, when true, marks a law that follows the one of
+        ``penalty`` from near only (a sum of exponentials fitted to it): the
+        simplex of that law is then the start of the tangent problems.
         ``False`` uses no law. A law speeds up the solve and never changes
         the plan: the potentials it leads to are checked against
         ``penalty``, and a law that is not the one of ``penalty`` is given
         up (``stats["penalty_law"]`` tells whether the plan comes from it).
+        ``"exponentials"`` reads the laws as the default does and, for a
+        symbolic ``penalty`` whose marginal is \(a (1 + \kappa q)^{-s}\) with
+        \(s\) 1 or 2 (Burg's entropy, the squared Hellinger distance), which
+        is no such sum, takes four exponentials that follow it from near: the
+        simplex of that law is then the start of the tangent problems. It is
+        not the default because the solver's own start, the problem seen
+        from afar, is the faster one on every case measured.
     :param p: exponent of the cost, positive. The default, 2, is the squared
         Euclidean cost of the Wasserstein-2 distance, on which the automatic
         mode was tuned. Any other exponent is solved exactly, but the
@@ -866,26 +901,9 @@ def solve(
     :returns: the optimal `Plan`.
     :raises ValueError: on invalid shapes, masses or options.
     """
-    kernels = laws = None
-    if penalty is None and penalty_law is not None:
-        raise ValueError("deblais: penalty_law goes with penalty")
-    if penalty is not None:
-        if unbalanced is None:
-            raise ValueError("deblais: a penalty function needs its weight, unbalanced")
-        if not isinstance(unbalanced_type, str) or unbalanced_type.upper() not in ("TV", "CUSTOM"):
-            raise ValueError("deblais: a penalty function replaces unbalanced_type: leave it out")
-        if any(_is_torch(v) and v.requires_grad for v in (a, b, *_penalty_sides(unbalanced))):
-            raise ValueError(
-                "deblais: with a penalty function the cost is differentiated with respect to the points "
-                "only, not the masses or the weight of the penalty"
-            )
-        from ._jit import _penalty_kernels, _penalty_laws
-
-        kernels = _penalty_kernels(penalty, penalty_grad, penalty_hess)  # kept loaded until the solve returns
-        laws = _penalty_laws(penalty, penalty_law)
-        unbalanced_type = "custom"
-    elif penalty_grad is not None or penalty_hess is not None:
-        raise ValueError("deblais: penalty_grad and penalty_hess go with penalty")
+    kernels, laws, unbalanced_type = _penalty_function(
+        a, b, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law
+    )
     settings = _solver_settings(
         a,
         b,
@@ -946,6 +964,10 @@ def solve_matrix(
     threads: int = 0,
     potentials: bool = True,
     mass_tolerance: float = 1e-6,
+    penalty=None,
+    penalty_grad=None,
+    penalty_hess=None,
+    penalty_law=None,
 ) -> Plan:
     """Solve balanced, fixed-mass partial or unbalanced transport with a rectangular cost matrix.
 
@@ -981,11 +1003,40 @@ def solve_matrix(
         the targets)`` gives each side its own, as in `solve`, and
         ``math.inf`` fixes a side: each of its points with mass then needs a
         stored route.
-    :param unbalanced_type: the penalty of ``unbalanced``. A cost matrix takes
-        ``"TV"``, the total variation; ``"KL"`` and ``"L2"`` are for point
-        clouds, see `solve`.
+    :param unbalanced_type: the penalty of ``unbalanced``, as in `solve`:
+        ``"TV"``, the total variation, ``"KL"``, Kullback-Leibler, or
+        ``"L2"``, quadratic. The last two take a dense matrix, read every
+        pair of it, and return real flows.
+    :param penalty: a divergence of one's own in place of ``unbalanced_type``,
+        on a dense matrix, with ``penalty_grad``, ``penalty_hess`` and
+        ``penalty_law`` as in `solve`.
     """
-    settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type)
+    kernels, laws, unbalanced_type = _penalty_function(
+        a, b, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law, "the costs"
+    )
+    # A penalty other than the total variation goes through the options of a solve of clouds, which hold it.
+    smooth = None
+    if unbalanced is not None and _penalty_type(unbalanced_type) != "TV":
+        if hasattr(cost, "tocsr"):
+            raise ValueError(
+                f"deblais: the penalty {_penalty_type(unbalanced_type)} takes a dense cost matrix; "
+                "a sparse one takes the total variation, deblais.TV"
+            )
+        smooth = _solver_settings(
+            a,
+            b,
+            threads=threads,
+            potentials=potentials,
+            flows=flows,
+            mass_tolerance=mass_tolerance,
+            m=m,
+            unbalanced=unbalanced,
+            unbalanced_type=unbalanced_type,
+            kernels=kernels,
+        )
+    settings = _matrix_settings(
+        a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type, smooth is not None
+    )
     matrix = _with_shape(cost)
     if len(matrix.shape) != 2:
         raise ValueError("deblais: cost must be a two-dimensional real matrix")
@@ -1007,11 +1058,30 @@ def solve_matrix(
         values = matrix
     if unbalanced is not None and values.size and values.min() < 0:
         raise ValueError("deblais: unbalanced transport needs nonnegative costs")
+    if smooth is not None:
+        if laws is not None and any(law is not None for law in laws):
+            from ._jit import _law_values
+
+            smooth.set_penalty_laws(_law_values(laws[0], ma), _law_values(laws[1], mb))
+        settings.set_penalty(smooth)
     if sparse:
         r = _core.solve_csr(values, matrix.indptr, matrix.indices, n, cols, ma, mb, settings)
     else:
         r = _core.solve_dense(matrix, ma, mb, settings)
-    return _plan(r, cost, None, a, b, (n, cols), None, None, (ma, mb), transported_mass=m, unbalanced=unbalanced)
+    return _plan(
+        r,
+        cost,
+        None,
+        a,
+        b,
+        (n, cols),
+        None,
+        None,
+        (ma, mb),
+        transported_mass=m,
+        unbalanced=unbalanced,
+        unbalanced_type=unbalanced_type,
+    )
 
 
 def _grid_parameters(shape: tuple, spacing, origin, name: str):
@@ -1048,7 +1118,20 @@ def _grid_points(shape: tuple, spacing, origin) -> np.ndarray:
     return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, len(shape))
 
 
-def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_origin=None, **options) -> Plan:
+def solve_grid(
+    a,
+    b,
+    *,
+    spacing=1.0,
+    origin=0.0,
+    target_spacing=None,
+    target_origin=None,
+    penalty=None,
+    penalty_grad=None,
+    penalty_hess=None,
+    penalty_law=None,
+    **options,
+) -> Plan:
     r"""Exact optimal transport between two grids of masses: images, volumes.
 
     ``a`` and ``b`` hold one mass per cell, as arrays of the same number of
@@ -1080,6 +1163,19 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
     :returns: the optimal `Plan`, in the type of ``a`` and ``b``.
     :raises ValueError: on invalid shapes, masses or options.
     """
+    kernels, laws, kind = _penalty_function(
+        a,
+        b,
+        options.get("unbalanced"),
+        options.get("unbalanced_type", "TV"),
+        penalty,
+        penalty_grad,
+        penalty_hess,
+        penalty_law,
+        "the grids",
+    )
+    if kernels is not None:
+        options = dict(options, unbalanced_type=kind, kernels=kernels)
     settings = _solver_settings(a, b, **options)
     a, b = _with_shape(a), _with_shape(b)
     sa, sb = tuple(a.shape), tuple(b.shape)
@@ -1112,6 +1208,7 @@ def solve_grid(a, b, *, spacing=1.0, origin=0.0, target_spacing=None, target_ori
         options.get("m"),
         options.get("unbalanced"),
         options.get("unbalanced_type", "TV"),
+        laws,
     )
 
 

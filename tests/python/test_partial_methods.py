@@ -24,7 +24,13 @@ def test_partial_methods_against_independent_lp(method, p, full):
         b_eq=[amount],
     )
     result = deblais.solve(
-        x, y, a, b, m=amount, p=p, method=method, min_size=3, cell=2, sweeps=2, auction=False, threads=2
+        x,
+        y,
+        a,
+        b,
+        mass=amount,
+        p=p,
+        options=deblais.Options(method=method, min_size=3, cell=2, sweeps=2, auction=False, threads=2),
     )
     assert reference.success and result.status == "optimal"
     assert result.cost == pytest.approx(reference.fun, abs=1e-10)
@@ -53,18 +59,14 @@ def test_partial_hierarchy_fractional_power_unequal_sizes(dimension, method, ori
         y,
         a,
         b,
-        m=7.0,
+        mass=7.0,
         p=0.5,
-        method=method,
-        min_size=2,
-        cell=1,
-        orientation=orientation,
-        flows="integer",
-        auction=False,
-        threads=2,
+        options=deblais.Options(
+            method=method, min_size=2, cell=1, orientation=orientation, flows="integer", auction=False, threads=2
+        ),
     )
     C = np.linalg.norm(x[:, None] - y, axis=-1) ** 0.5
-    reference = deblais.solve_matrix(C, a, b, m=7.0, flows="integer")
+    reference = deblais.solve_matrix(C, a, b, mass=7.0, options=deblais.Options(flows="integer"))
     assert result.status == "optimal" and result.cost == pytest.approx(reference.cost, abs=1e-12)
     assert result.stats["integer_flows"] and result.stats["levels"] >= 2
     assert result.stats["swapped"] == (orientation == "swapped")
@@ -76,36 +78,39 @@ def test_partial_line_sorted_duplicates_and_unused_atoms(p):
     rng = np.random.default_rng(8)
     x, y = rng.integers(-10, 10, 35).astype(float), rng.integers(-10, 10, 23).astype(float)
     a, b = rng.integers(0, 6, 35), rng.integers(0, 6, 23)
-    result = deblais.solve(x, y, a, b, p=p, m=37.0, method="line")
-    reference = deblais.solve_matrix(abs(x[:, None] - y) ** p, a, b, m=37.0)
+    result = deblais.solve(x, y, a, b, p=p, mass=37.0, options=deblais.Options(method="line"))
+    reference = deblais.solve_matrix(abs(x[:, None] - y) ** p, a, b, mass=37.0)
     assert result.status == "optimal" and result.cost == reference.cost
     assert result.method == "line"
     assert list(zip(result.source, result.target)) == sorted(zip(result.source, result.target))
     with pytest.raises(ValueError, match="p >= 1"):
-        deblais.solve(x, y, a, b, p=0.5, m=1, method="line")
+        deblais.solve(x, y, a, b, p=0.5, mass=1, options=deblais.Options(method="line"))
 
 
 def test_partial_decomposition_sweeps_and_automatic_selection():
     rng = np.random.default_rng(3)
     x, y = rng.normal(size=(96, 2)), rng.normal(size=(80, 2))
-    coarse = deblais.solve(x, y, m=0.6, method="decomposition", min_size=4, cell=4, sweeps=0)
-    swept = deblais.solve(x, y, m=0.6, method="decomposition", min_size=4, cell=4, sweeps=3)
+    coarse = deblais.solve(
+        x, y, mass=0.6, options=deblais.Options(method="decomposition", min_size=4, cell=4, sweeps=0)
+    )
+    swept = deblais.solve(x, y, mass=0.6, options=deblais.Options(method="decomposition", min_size=4, cell=4, sweeps=3))
     assert coarse.method == "multiscale" and coarse.stats["levels"] > 1 and coarse.stats["local_problems"] == 0
     assert swept.method == "decomposition" and swept.stats["local_problems"] > 0
     assert coarse.cost == pytest.approx(swept.cost, abs=1e-12)
-    assert deblais.recipe(1, 100, 100, partial=True)["method"] == "multiscale"
-    assert deblais.recipe(1, 10**6, 10**6, partial=True)["method"] == "multiscale"
-    assert deblais.recipe(2, 600, 400, partial=True)["method"] == "multiscale"
-    assert deblais.recipe(2, 6000, 400, partial=True)["method"] == "decomposition"
+    assert deblais.recipe(1, 100, 100, partial=True).method == "multiscale"
+    assert deblais.recipe(1, 10**6, 10**6, partial=True).method == "multiscale"
+    assert deblais.recipe(2, 600, 400, partial=True).method == "multiscale"
+    assert deblais.recipe(2, 6000, 400, partial=True).method == "decomposition"
 
 
 def test_partial_ignores_auction_options():
     rng = np.random.default_rng(10)
     x, y = rng.normal(size=(128, 2)), rng.normal(size=(128, 2))
-    options = dict(a=np.ones(128), b=np.ones(128), m=96.0, method="decomposition", min_size=8, cell=8, threads=2)
-    plain = deblais.solve(x, y, **options, auction=False)
-    auction = deblais.solve(x, y, **options, auction=True, reverse_bids=True)
-    raced = deblais.solve(x, y, **options, race_auction=True)
+    a, b = np.ones(128), np.ones(128)
+    options = deblais.Options(method="decomposition", min_size=8, cell=8, threads=2)
+    plain = deblais.solve(x, y, a, b, mass=96.0, options=options.replace(auction=False))
+    auction = deblais.solve(x, y, a, b, mass=96.0, options=options.replace(auction=True, reverse_bids=True))
+    raced = deblais.solve(x, y, a, b, mass=96.0, options=options.replace(race_auction=True))
     assert auction.stats["auction_bids"] == 0 and raced.stats["auction_won"] is None
     for result in (plain, auction, raced):
         assert result.status == "optimal" and result.cost == pytest.approx(plain.cost, abs=1e-10)
@@ -119,7 +124,13 @@ def test_partial_methods_coordinate_gradients(method):
     x = torch.tensor([[0.2], [4.0], [7.0], [9.0]], dtype=torch.float64, requires_grad=True)
     y = torch.tensor([[1.0], [5.0], [8.0]], dtype=x.dtype, requires_grad=True)
     result = deblais.solve(
-        x, y, a=[1.0, 2.0, 1.0, 3.0], b=[2.0, 1.0, 1.0], m=2.5, method=method, p=3, min_size=1, cell=1, potentials=False
+        x,
+        y,
+        a=[1.0, 2.0, 1.0, 3.0],
+        b=[2.0, 1.0, 1.0],
+        mass=2.5,
+        p=3,
+        options=deblais.Options(method=method, min_size=1, cell=1, potentials=False),
     )
     reference = (result.mass * abs(x[result.source, 0] - y[result.target, 0]) ** 3).sum()
     actual = torch.autograd.grad(result.cost, (x, y), create_graph=True)
@@ -136,7 +147,12 @@ def test_partial_methods_coordinate_gradients(method):
 def test_partial_methods_recover_tiny_mass_after_large_reservoir_start(method):
     x, y = np.arange(8.0) * 10, np.arange(11.0) * 10 + 1
     result = deblais.solve(
-        x, y, np.full(8, 2.0**500), np.full(11, 2.0**500), m=2.0**-500, method=method, min_size=1, cell=1, auction=False
+        x,
+        y,
+        np.full(8, 2.0**500),
+        np.full(11, 2.0**500),
+        mass=2.0**-500,
+        options=deblais.Options(method=method, min_size=1, cell=1, auction=False),
     )
     assert result.status == "optimal" and result.cost == 2.0**-500
     assert result.mass.sum() == 2.0**-500

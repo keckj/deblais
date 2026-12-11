@@ -60,8 +60,11 @@ struct Problem {
   int n1 = 0, n2 = 0, dim = 0;
   int kind = 0;  // 0: quadratic, 1: Kullback-Leibler, 2: given by its function (curve), 3: by its laws of terms
   double p = 2;
-  const double* x = nullptr;               // n1 points of dim coordinates
-  const double* y = nullptr;               // n2 points
+  const double* x = nullptr;  // n1 points of dim coordinates
+  const double* y = nullptr;  // n2 points
+  // The costs of the pairs, n1 rows of n2, in place of the points: no geometry is then read, no
+  // start is predicted from one, and the simplex prices every pair. nullptr: |x - y|^p.
+  const double* dense = nullptr;
   const double* m = nullptr;               // n1 + n2 masses
   const double* c = nullptr;               // n1 + n2 compliances
   const PenaltyFunction* curve = nullptr;  // kind 2: the divergence of the sources, then of the targets
@@ -74,7 +77,11 @@ struct Problem {
   // and wall the potential from which it holds nothing (INF: none).
   const TermSide* law = nullptr;
   const double* wall = nullptr;
+  bool near = false;   // the laws follow the functions from near and are not theirs: a start, where it pays
   bool model = false;  // a quadratic model of a divergence given by its function (solveCurves)
+  // Potentials to start from, one a node, under the squared distance in dimension 3 at most:
+  // no other prediction is made. nullptr: none.
+  const double* hint = nullptr;
   int n() const { return n1 + n2; }
 };
 
@@ -296,8 +303,84 @@ inline double costOf(const double* x, const double* y, int dim, double p) {
   return power(d2, p);
 }
 
-/// Cost of the diagonal of the box of both clouds: the scale of the costs.
+/// Cost of the pair of the source i and the target j of a problem.
+inline double costOf(const Problem& P, int i, int j) {
+  if (P.dense) return P.dense[(std::size_t)i * P.n2 + j];
+  return costOf(P.x + (std::size_t)i * P.dim, P.y + (std::size_t)j * P.dim, P.dim, P.p);
+}
+
+/// For nodes of the side s (0: sources, 1: targets), the least over the nodes of the other side
+/// of the cost of the pair minus the value G of that node, and the node where it is found, if
+/// asked for. who: the nodes, counted in their side (nullptr: all of them, in order); G: one
+/// value per node of the other side. Without a node on the other side: INF, and -1.
+inline void leastOf(const Problem& P, int s, int count, const int* who, const double* G, double* out,
+                    int* arg = nullptr) {
+  const int others = s ? P.n1 : P.n2;
+  if (!P.dense) {
+    const double* points = s ? P.y : P.x;
+    std::vector<double> at;
+    if (who) {
+      at.resize((std::size_t)count * P.dim);
+      for (int k = 0; k < count; ++k)
+        for (int d = 0; d < P.dim; ++d) at[(std::size_t)k * P.dim + d] = points[(std::size_t)who[k] * P.dim + d];
+      points = at.data();
+    }
+    transform(count, points, others, s ? P.x : P.y, G, P.dim, P.p, out, arg);
+    return;
+  }
+  if (others == 0) {
+    for (int k = 0; k < count; ++k) {
+      out[k] = INF;
+      if (arg) arg[k] = -1;
+    }
+    return;
+  }
+  const std::size_t n2 = (std::size_t)P.n2;
+  if (s == 0) {  // a source reads its row
+    DEBLAIS_OMP(parallel for schedule(static) if ((std::size_t)count * n2 >= 65536))
+    for (int k = 0; k < count; ++k) {
+      const double* row = P.dense + (std::size_t)(who ? who[k] : k) * n2;
+      double best = INF;
+      int where = 0;
+      for (int j = 0; j < P.n2; ++j)
+        if (row[j] - G[j] < best) best = row[j] - G[j], where = j;
+      out[k] = best;
+      if (arg) arg[k] = where;
+    }
+    return;
+  }
+  // The targets read their columns: by blocks of them, each over the rows in order.
+  const int block = 256, blocks = (count + block - 1) / block;
+  DEBLAIS_OMP(parallel for schedule(static) if ((std::size_t)count * P.n1 >= 65536))
+  for (int b = 0; b < blocks; ++b) {
+    const int from = b * block, to = std::min(count, from + block);
+    for (int k = from; k < to; ++k) {
+      out[k] = INF;
+      if (arg) arg[k] = 0;
+    }
+    for (int i = 0; i < P.n1; ++i) {
+      const double* row = P.dense + (std::size_t)i * n2;
+      for (int k = from; k < to; ++k) {
+        const double v = row[who ? who[k] : k] - G[i];
+        if (v < out[k]) {
+          out[k] = v;
+          if (arg) arg[k] = i;
+        }
+      }
+    }
+  }
+}
+
+/// Cost of the diagonal of the box of both clouds, or the largest cost of a pair given: the
+/// scale of the costs.
 inline double scaleOf(const Problem& P) {
+  if (P.dense) {
+    double most = 0;
+    const std::size_t pairs = (std::size_t)P.n1 * P.n2;
+    DEBLAIS_OMP(parallel for schedule(static) reduction(max : most) if (pairs >= 65536))
+    for (std::size_t k = 0; k < pairs; ++k) most = std::max(most, std::abs(P.dense[k]));
+    return most > 0 && std::isfinite(most) ? most : 1.0;
+  }
   double d2 = 0;
   for (int k = 0; k < P.dim; ++k) {
     double lo = INF, hi = -INF;
@@ -733,8 +816,36 @@ inline bool smoothGuess(const Problem& P, std::vector<double>& guess, double& pi
           cosine.forward(values.data() + first, stride, scratch);
       });
   };
+  // The uniform equation is far from the true one where the coefficients vary: between a cell
+  // full of points and an empty one they differ by four orders of magnitude, and the conjugate
+  // gradient then takes hundreds of turns. Seen through the diagonals of the two equations
+  // (z = S M^-1 S r, S the root of the uniform diagonal over the true one), a cell that
+  // conducts little weighs little in the preconditioner too: ten times fewer turns.
+  std::vector<double> scale;
+  if (!free) {
+    scale = give;
+    for (int k = 0; k < dim; ++k)
+      grid.lines(k, [&](std::size_t first, std::ptrdiff_t stride) {
+        for (int j = 0; j + 1 < side; ++j) {
+          const std::size_t here = first + j * stride, next = here + stride;
+          scale[here] += links[k][here];
+          scale[next] += links[k][here];
+        }
+      });
+    double uniform = give_mean;
+    for (int k = 0; k < dim; ++k) uniform += 2 * links_mean[k];
+    DEBLAIS_OMP(parallel for schedule(static) if (cells >= 65536))
+    for (std::int64_t t = 0; t < (std::int64_t)cells; ++t)
+      scale[t] = scale[t] > 0 ? std::sqrt(uniform / scale[t]) : 1.0;
+  }
+  const auto scaled = [&](std::vector<double>& z) {
+    if (scale.empty()) return;
+    DEBLAIS_OMP(parallel for schedule(static) if (cells >= 65536))
+    for (std::int64_t t = 0; t < (std::int64_t)cells; ++t) z[t] *= scale[t];
+  };
   const auto smoothed = [&](const std::vector<double>& r, std::vector<double>& z) {
     z = r;
+    scaled(z);
     transform_all(z, false);
     DEBLAIS_OMP(parallel for schedule(static) if (cells >= 65536))
     for (std::int64_t t = 0; t < (std::int64_t)cells; ++t) {
@@ -747,6 +858,7 @@ inline bool smoothGuess(const Problem& P, std::vector<double>& guess, double& pi
       z[t] = t == 0 ? (free ? 0.0 : z[t] / give_mean) : z[t] / stiffness;
     }
     transform_all(z, true);
+    scaled(z);
   };
   if (free) {
     double mean = 0;
@@ -859,6 +971,7 @@ struct Solved {
   int passes = 0;       // pricing passes of the simplex, negative when it gave up
   int models = 0;       // quadratic problems solved for a divergence given by its function
   bool direct = false;  // the potentials are those of the simplex on the laws of terms
+  bool left = false;    // laws that are a start only were left: the forest is that of the start, no simplex ran
   double seconds_start = 0;
   // solveCurves: the masses of the plan, where the stop chose them itself; empty: those that
   // the potentials ask for.
@@ -958,6 +1071,8 @@ inline void gatherLaw(const Problem& P, bool targets, const std::vector<int>& ce
 template <int D>
 void solveSmall(const Problem& P, Small& small, int carried) {
   Problem Q = P;
+  Q.near = false;  // a small problem is solved under its laws, whatever they are worth to the whole one
+  Q.hint = nullptr;
   Q.n1 = small.k1;
   Q.n2 = small.k2;
   Q.x = small.xs.data();
@@ -996,14 +1111,14 @@ void solveSmall(const Problem& P, Small& small, int carried) {
   small.pot = std::move(out.pot);
 }
 
-/// The plan seen from afar: both clouds on one regular grid of about `cells` cells, solved
-/// exactly. One grid for both sides: two clouds one on the other then give twin points, and a
-/// plan that hardly moves. Dimension 3 at most.
+/// The problem seen from afar: both clouds on one regular grid of about `cells` cells, one
+/// point a cell and a side, not solved. One grid for both sides: two clouds one on the other
+/// then give twin points, and a plan that hardly moves. Dimension 3 at most.
 template <int D>
-Small smallProblem(const Problem& P, int cells, int carried) {
+Small cellsOf(const Problem& P, int cells) {
   const int dim = P.dim, n1 = P.n1, n2 = P.n2;
   const int side = std::max(2, (int)std::lround(std::pow((double)cells, 1.0 / dim)));
-  double low[D], width[D];
+  double low[D] = {}, width[D] = {};
   Small small;
   for (int k = 0; k < dim; ++k) {
     double lo = INF, hi = -INF;
@@ -1040,6 +1155,13 @@ Small smallProblem(const Problem& P, int cells, int carried) {
     for (int i = 0; i < n; ++i) small.group[(s ? n1 : 0) + i] = first + number[cell[i]];
     (s ? small.k2 : small.k1) = kept;
   }
+  return small;
+}
+
+/// The plan seen from afar: the small problem of cellsOf, solved exactly.
+template <int D>
+Small smallProblem(const Problem& P, int cells, int carried) {
+  Small small = cellsOf<D>(P, cells);
   solveSmall<D>(P, small, carried);
   return small;
 }
@@ -1142,6 +1264,12 @@ void bestGuess(const Problem& P, std::vector<double>& guess, int cells, const Sm
   if (carried > smooth) {
     Finer second = finer(cells);
     guess = second.points > coarse.points() && second.value > carried ? std::move(second.pot) : std::move(first);
+  } else if (P.kind == 3 && P.near) {
+    // Laws that follow their functions from near bend where the smooth prediction, made at
+    // the potential zero, sees a line: the finer small problem is solved under the laws
+    // themselves, and is taken when it is worth more.
+    Finer second = finer(cells);
+    if (second.points > coarse.points() && second.value > smooth) guess = std::move(second.pot);
   } else if (n >= fine_least && std::isfinite(smooth) && std::isfinite(carried)) {
     std::vector<double> pot = guess;
     level(P, pot.data());
@@ -1656,28 +1784,23 @@ bool balancedForest(const Problem& P, const std::vector<double>& guess, std::vec
 /// at every potential, and a law of terms has no place of rest for it. The sources first, then
 /// the targets that no source took.
 inline void hangLone(const Problem& P, const double* wall, std::vector<int>& parent, std::vector<double>& pot) {
-  const int n1 = P.n1, n2 = P.n2, n = n1 + n2, dim = P.dim;
+  const int n1 = P.n1, n2 = P.n2, n = n1 + n2;
   for (int s = 0; s < 2; ++s) {
     std::vector<char> linked(n, 0);
     for (int u = 0; u < n; ++u)
       if (parent[u] >= 0) linked[u] = linked[parent[u]] = 1;
     std::vector<int> who, to;
-    std::vector<double> at, value;
-    const double* points = s ? P.y : P.x;
+    std::vector<double> value;
     for (int u = s ? n1 : 0; u < (s ? n : n1); ++u)
-      if (!linked[u] && !(wall[u] < INF)) {
-        const std::size_t k = (std::size_t)(u - (s ? n1 : 0)) * dim;
-        who.push_back(u);
-        at.insert(at.end(), points + k, points + k + dim);
-      }
+      if (!linked[u] && !(wall[u] < INF)) who.push_back(u - (s ? n1 : 0));
     if (who.empty() || (s ? n1 : n2) == 0) continue;
     value.resize(who.size());
     to.resize(who.size());
-    transform((int)who.size(), at.data(), s ? n1 : n2, s ? P.x : P.y, pot.data() + (s ? 0 : n1), dim, P.p, value.data(),
-              to.data());
+    leastOf(P, s, (int)who.size(), who.data(), pot.data() + (s ? 0 : n1), value.data(), to.data());
     for (std::size_t k = 0; k < who.size(); ++k) {
-      pot[who[k]] = value[k];
-      parent[who[k]] = (s ? 0 : n1) + to[k];
+      const int u = (s ? n1 : 0) + who[k];
+      pot[u] = value[k];
+      parent[u] = (s ? 0 : n1) + to[k];
     }
   }
 }
@@ -1686,7 +1809,7 @@ inline void hangLone(const Problem& P, const double* wall, std::vector<int>& par
 /// closest node where a side cannot be left alone (a fixed marginal; every node under the
 /// Kullback-Leibler penalty). The arcs are tight and each tree balances its masses.
 inline void coldStart(const Problem& P, std::vector<int>& parent, std::vector<double>& pot) {
-  const int n1 = P.n1, n2 = P.n2, n = P.n(), dim = P.dim;
+  const int n1 = P.n1, n2 = P.n2, n = P.n();
   parent.assign(n, -1);
   const bool free1 = n1 > 0 && P.c[0] > 0, free2 = n2 > 0 && P.c[n1] > 0;
   // The sides whose nodes may not stay alone: a fixed one, any under the Kullback-Leibler
@@ -1699,8 +1822,8 @@ inline void coldStart(const Problem& P, std::vector<int>& parent, std::vector<do
   if ((must1 || must2) && n1 > 0 && n2 > 0) {
     std::vector<int> to_target(n1), to_source(n2);
     std::vector<double> zero(std::max(n1, n2), 0.0), out(std::max(n1, n2));
-    transform(n1, P.x, n2, P.y, zero.data(), dim, P.p, out.data(), to_target.data());
-    transform(n2, P.y, n1, P.x, zero.data(), dim, P.p, out.data(), to_source.data());
+    leastOf(P, 0, n1, nullptr, zero.data(), out.data(), to_target.data());
+    leastOf(P, 1, n2, nullptr, zero.data(), out.data(), to_source.data());
     if (must2 && !must1) {  // every target takes its mass from one source
       for (int j = 0; j < n2; ++j) parent[n1 + j] = to_source[j];
     } else {
@@ -1747,7 +1870,7 @@ inline void coldStart(const Problem& P, std::vector<int>& parent, std::vector<do
       root[u] = u;
     } else {
       const int i = u < n1 ? u : above, j = (u < n1 ? above : u) - n1;
-      pot[u] = costOf(P.x + (std::size_t)i * dim, P.y + (std::size_t)j * dim, dim, P.p) - pot[above];
+      pot[u] = costOf(P, i, j) - pot[above];
       root[u] = root[above];
     }
     for (int v = first[u]; v >= 0; v = next[v]) order.push_back(v);
@@ -1782,24 +1905,34 @@ Solved solveArrays(const Problem& P, int carried) {
   Start info;
   // Off the squared distance no grid predicts the potentials: from 2048 points a side, in
   // dimension 3 at most, those of a small problem on cells of equal counts are carried.
-  const bool cones = P.p != 2 && dim <= 3 && std::min(n1, n2) >= 2048;
-  if (cones) {
+  const bool cones = !P.dense && P.p != 2 && dim <= 3 && std::min(n1, n2) >= 2048;
+  if (P.dense) {
+    // Costs given pair by pair: no geometry predicts their potentials, and laws that are a
+    // start only have none to follow.
+    out.left = P.kind == 3 && P.near;
+  } else if (cones) {
     coneGuess<D>(P, guess, info);
+  } else if (P.hint && P.p == 2 && dim <= 3) {
+    guess.assign(P.hint, P.hint + n);
   } else if (P.p == 2 && dim <= 3) {
     if (carried < 0) carried = std::max(16384, n / 32);
     shiftedGuess<D>(P, guess, info);
+    out.left = P.kind == 3 && P.near && !info.has_small;
     if (carried > 0 && info.has_small && !info.empty && !info.scattered) bestGuess<D>(P, guess, carried, info.small);
   }
   // The start without the last simplex of the balanced solver when the plan is made of many
   // pieces: 0.4 of them for 200 000 points, and fewer for more points (the last simplex of
   // the balanced solver grows faster than the rest). With the cones no count of pieces is
   // predicted: the trees of the plan of the small problem are counted, four or more.
-  const bool early = cones ? info.cone_trees >= 4 : info.pieces >= 0.4 * std::sqrt(2e5 / n);
+  // Potentials given are those of a plan seen from afar, which no count of pieces describes:
+  // the start without the last simplex is the faster one there (3.1 to 4.9 s, against 4.8 to
+  // 7.2 s from the whole balanced plan, six problems of 100 000 points a side).
+  const bool early = P.hint ? true : cones ? info.cone_trees >= 4 : info.pieces >= 0.4 * std::sqrt(2e5 / n);
   // The plan of the small problem moves nothing: most likely this one does not either (clouds
   // too far apart for what the penalty lets through), and no transport is worth its time as a
   // start. The cold start is then the plan itself, or close to it. The same for a plan in
   // crumbs.
-  bool cold = info.empty || info.scattered;
+  bool cold = P.dense || info.empty || info.scattered;
   if (!cold) {
     bool have = early && earlyForest<D>(P, guess, out.parent);
     if (!have) have = balancedForest<D>(P, guess, out.parent);
@@ -1810,21 +1943,29 @@ Solved solveArrays(const Problem& P, int carried) {
   }
   if (cold) coldStart(P, out.parent, out.pot);
   out.seconds_start = now() - began;
+  if (out.left) {
+    if (cold) out.parent.clear();
+    return out;
+  }
   if (P.kind == 3) {
     // The simplex on the laws of terms, in 3 sums a node when they fit, in 11 otherwise. Its
     // forest is mended in any case: no closed form gives the levels of the trees of a start.
     if (!cold) hangLone(P, P.wall, out.parent, out.pot);
     double most = 0;
     for (int u = 0; u < n; ++u) most = std::max(most, P.m[u]);
+    bool open = true;  // no wall at all: the simplex sieves its keys by a sign
+    for (int u = 0; u < n && open; ++u) open = !(P.wall[u] < INF);
     const auto run = [&](auto& law) {
       if (!law.set(n1, P.law[0], P.law[1], P.wall, most)) return false;
-      out.passes = solveLaw(law, n1, n2, nullptr, P.x, P.y, dim, P.p, out.parent.data(), out.pot.data(), 16, 24, 128,
+      law.open = open;
+      out.passes = solveLaw(law, n1, n2, P.dense, P.x, P.y, dim, P.p, out.parent.data(), out.pot.data(), 16, 24, 128,
                             1.0, 0.05, 0.03, 1e-13 * scaleOf(P), 5000, 1, out.report);
       return true;
     };
     TermLaw<3> brief;
     TermLaw<11> many;
-    if (!run(brief) && !run(many)) throw Unstable{};
+    TermLaw<16> wide;  // eight exponentials a side
+    if (!run(brief) && !run(many) && !run(wide)) throw Unstable{};
     if (!allFinite(out.pot)) throw Unstable{};
     // A node without a wall holds some mass wherever it stands: alone, it has no place.
     std::vector<char> linked(n, 0);
@@ -1839,7 +1980,7 @@ Solved solveArrays(const Problem& P, int carried) {
   if (P.kind == 1)
     for (int u = 0; u < n; ++u)
       if (!(P.c[u] * std::abs(out.pot[u]) <= 600)) throw Unstable{};
-  out.passes = solve(n1, n2, P.kind, P.m, P.c, nullptr, P.x, P.y, dim, P.p, out.parent.data(), out.pot.data(), 16, 24,
+  out.passes = solve(n1, n2, P.kind, P.m, P.c, P.dense, P.x, P.y, dim, P.p, out.parent.data(), out.pot.data(), 16, 24,
                      128, 1.0, 0.05, 0.03, 1e-13 * scaleOf(P), 5000, cold ? 0 : 1, out.report);
   if (P.kind == 1 && !allFinite(out.pot)) throw Unstable{};
   return out;
@@ -2146,25 +2287,22 @@ inline double curveStep(const Problem& P, const double* pot, const double* direc
 /// its first arc. The sources first, then the targets against them: the potentials stay
 /// feasible, and none is lowered, so the dual value does not fall.
 inline void liftLone(const Problem& P, const std::vector<int>& parent, std::vector<double>& pot) {
-  const int n1 = P.n1, n2 = P.n2, n = n1 + n2, dim = P.dim;
+  const int n1 = P.n1, n = P.n();
   std::vector<char> linked(n, 0);
   for (int u = 0; u < n; ++u)
     if (parent[u] >= 0) linked[u] = linked[parent[u]] = 1;
   for (int s = 0; s < 2; ++s) {
     std::vector<int> who;
-    std::vector<double> at, value;
-    const double* points = s ? P.y : P.x;
+    std::vector<double> value;
     for (int u = s ? n1 : 0; u < (s ? n : n1); ++u)
-      if (!linked[u]) {
-        const std::size_t k = (std::size_t)(u - (s ? n1 : 0)) * dim;
-        who.push_back(u);
-        at.insert(at.end(), points + k, points + k + dim);
-      }
+      if (!linked[u]) who.push_back(u - (s ? n1 : 0));
     if (who.empty()) continue;
     value.resize(who.size());
-    transform((int)who.size(), at.data(), s ? n1 : n2, s ? P.x : P.y, pot.data() + (s ? 0 : n1), dim, P.p,
-              value.data());
-    for (std::size_t k = 0; k < who.size(); ++k) pot[who[k]] = std::max(pot[who[k]], value[k]);
+    leastOf(P, s, (int)who.size(), who.data(), pot.data() + (s ? 0 : n1), value.data());
+    for (std::size_t k = 0; k < who.size(); ++k) {
+      const int u = (s ? n1 : 0) + who[k];
+      pot[u] = std::max(pot[u], value[k]);
+    }
   }
 }
 
@@ -2433,6 +2571,120 @@ bool limitStart(const Problem& P, double scale, std::vector<double>& pot) {
   return true;
 }
 
+template <int D>
+Solved solveCurves(const Problem& given);
+
+/// Where the start of coarseStart is taken: from that many nodes on, with that many cells or
+/// one for `ratio` nodes if that is more.
+inline int coarse_start_least = 32768, coarse_start_cells = 4096, coarse_start_ratio = 16;
+
+/// From that many nodes on, a problem with a penalty takes its nodes along a Hilbert curve:
+/// neighbours in space are neighbours in memory, for the trees of the simplex as for the grids
+/// of its start. MEASURE: a million points a side in the plane under Burg's entropy, eight
+/// threads, three draws: 49.5 to 52.8 s, against 55.7 to 57.3 s in the order given; under the
+/// Kullback-Leibler penalty started from the balanced plan, as it was when this was measured,
+/// 372 s against 389 s. Nothing either way at 200 000 points a side
+/// (8.5 to 9.7 s under Burg's entropy in both orders) nor below, nor in space at a million
+/// (145 s in both orders).
+inline int ordered_least = 65536;
+
+/// The start of a large problem whose divergences are given by their functions, under the
+/// squared distance and in dimension 3 at most: its own potentials seen from afar.
+///
+/// The first quadratic problem is the tangent of the divergences at the potentials of the
+/// start. At the potential zero that is the tangent at the masses given, far from the plan
+/// when the plan lets go of much of them: six or seven quadratic problems follow, each of them
+/// a simplex on the whole problem (1 565 s for a million points a side under Burg's entropy,
+/// clouds 0.15 apart). The same problem with one point a cell (cellsOf) is solved first, by
+/// solveCurves itself, on the true functions; its potentials are carried to the points, the
+/// sources keep them and the targets take what the sources leave them. They are feasible and
+/// near the plan: the first quadratic problem is built there and its simplex starts from them
+/// (Problem::hint), and two or three quadratic problems end it (58 s for the problem above).
+///
+/// From coarse_start_least nodes on, with coarse_start_cells cells or one for
+/// coarse_start_ratio nodes if that is more. MEASURE: 100 000 points a side, eight threads,
+/// six problems under Burg's entropy and the distance of Hellinger, clouds 0 to 0.15 apart:
+/// 3.1 to 4.9 s, against 4.2 to 29.2 s from the potential zero.
+template <int D>
+bool coarseStart(const Problem& P, const std::vector<double>& wall, std::vector<double>& pot) {
+  const int n = P.n();
+  Small small = cellsOf<D>(P, std::max(coarse_start_cells, n / coarse_start_ratio));
+  if (4 * small.points() > n) return false;  // points that hardly share their cells: nothing is seen from afar
+  Problem R = P;
+  R.n1 = small.k1;
+  R.n2 = small.k2;
+  R.x = small.xs.data();
+  R.y = small.ys.data();
+  R.m = small.mass.data();
+  R.c = small.give.data();
+  R.law = nullptr;
+  R.wall = nullptr;
+  R.hint = nullptr;
+  R.near = false;
+  std::vector<double> ref;
+  if (P.ref) {
+    ref.assign(small.points(), 0.0);
+    for (int u = 0; u < n; ++u) ref[small.group[u]] += P.ref[u];
+    R.ref = ref.data();
+  }
+  Solved far;
+  try {
+    far = solveCurves<D>(R);
+  } catch (const Unstable&) {
+    return false;
+  } catch (const std::invalid_argument&) {
+    return false;
+  } catch (const std::runtime_error&) {
+    return false;
+  }
+  if (far.passes <= 0 || !allFinite(far.pot)) return false;
+  // A plan that ships nothing leaves its potentials free: they tell nothing of this one.
+  bool ships = false;
+  for (std::size_t u = 0; u < far.parent.size() && !ships; ++u) ships = far.parent[u] >= 0;
+  if (!ships) return false;
+  small.pot = std::move(far.pot);
+  std::vector<double> start = carry(P, small);
+  transform(P.n2, P.y, P.n1, P.x, start.data(), P.dim, P.p, start.data() + P.n1);
+  if (!allFinite(start)) return false;
+  for (int u = 0; u < n; ++u) start[u] = std::min(start[u], wall[u]);
+  // A potential past the end of its divergence (the pole of Burg's entropy) holds no mass: it
+  // is brought back halfway to zero, as many times as it takes. The sources first, and the
+  // targets take again what they leave; then the targets, and the sources give way to them.
+  // Read without the cap of the problem, as the first quadratic problem is built: under the
+  // cap a potential past the pole holds the cap, which is a number.
+  Problem uncapped = P;
+  uncapped.cap = INF;
+  const auto outside = [&](int u) {
+    double at[3];
+    return P.c[u] > 0 && start[u] < wall[u] && !(curveMass(uncapped, u, start[u], P.m[u], at) < INF);
+  };
+  const auto pull = [&](int from, int to) {
+    bool pulled = false;
+    DEBLAIS_OMP(parallel for schedule(static) reduction(|| : pulled) if (n >= 16384))
+    for (int u = from; u < to; ++u) {
+      if (!outside(u)) continue;
+      pulled = true;
+      for (int k = 0; k < 64 && outside(u); ++k) start[u] *= 0.5;
+    }
+    return pulled;
+  };
+  if (pull(0, P.n1)) {
+    transform(P.n2, P.y, P.n1, P.x, start.data(), P.dim, P.p, start.data() + P.n1);
+    for (int u = P.n1; u < n; ++u) start[u] = std::min(start[u], wall[u]);
+  }
+  if (pull(P.n1, n)) {
+    std::vector<double> left(P.n1);
+    transform(P.n1, P.x, P.n2, P.y, start.data() + P.n1, P.dim, P.p, left.data());
+    for (int u = 0; u < P.n1; ++u) start[u] = std::min(start[u], left[u]);
+  }
+  bool inside = allFinite(start);
+  DEBLAIS_OMP(parallel for schedule(static) reduction(&& : inside) if (n >= 16384))
+  for (int u = 0; u < n; ++u) inside = inside && !outside(u);
+  if (!inside) return false;
+  pot = std::move(start);
+  return true;
+}
+
 /// Solves a problem whose penalties are divergences given by their functions (kind 2).
 ///
 /// At potentials pot, the node u holds the mass r where the slope of its divergence is -c pot.
@@ -2494,8 +2746,10 @@ Solved solveCurves(const Problem& given) {
   }
   // One side fixed and a ceiling on the other one: from the potentials of the limit at a
   // weight of zero, when the weight is small. A limit that cannot be solved starts from zero.
-  if (!P.law) {
-    bool from_limit = false;
+  // A large problem otherwise starts from its own potentials seen from afar (coarseStart), and
+  // so does the simplex of its laws when it has some.
+  bool afar = false, from_limit = false;
+  if (!P.law && !P.dense) {
     try {
       from_limit = limitStart<D>(P, scale, pot);
     } catch (const std::invalid_argument&) {
@@ -2504,6 +2758,7 @@ Solved solveCurves(const Problem& given) {
     if (from_limit)
       for (int u = 0; u < n; ++u) pot[u] = std::min(pot[u], wall[u]);
   }
+  if (!from_limit && !P.dense && P.p == 2 && P.dim <= 3 && n >= coarse_start_least) afar = coarseStart<D>(P, wall, pot);
   Problem Q = P;
   Q.kind = 0;
   Q.m = m.data();
@@ -2591,7 +2846,7 @@ Solved solveCurves(const Problem& given) {
       // Divergences that have their laws of terms: one simplex follows their true masses, from
       // a start made for them. What it gives is judged as the potentials of a quadratic problem
       // are, by the functions, and the loop goes on from there if they refuse it.
-      bool direct = false;
+      bool direct = false, started = false;
       if (P.law) {
         std::vector<double> held(P.m, P.m + n);
         for (int u = 0; u < n; ++u)
@@ -2601,18 +2856,29 @@ Solved solveCurves(const Problem& given) {
         L.curve = nullptr;
         L.m = held.data();
         L.wall = wall.data();
+        if (afar) L.hint = pot.data();
         try {
           Solved first = solveArrays<D>(L);
           if (first.passes > 0) {
             seconds_start = first.seconds_start;
             out = std::move(first);
             direct = true;
+          } else if (first.left && !first.parent.empty()) {
+            // Laws that are a start only, and a plan near the masses of the potential zero: the
+            // quadratic problems get there sooner. The start is the one they would have made.
+            seconds_start = first.seconds_start;
+            out = std::move(first);
+            out.passes = solve(n1, n2, 0, m.data(), c.data(), P.dense, P.x, P.y, P.dim, P.p, out.parent.data(),
+                               out.pot.data(), 16, 24, 128, 1.0, 0.05, 0.03, 1e-13 * scale, 5000, 1, out.report);
+            started = true;
           }
         } catch (const Unstable&) {
         }
       }
-      if (!direct) {
+      if (!direct && !started) {
+        if (afar) Q.hint = pot.data();
         Solved first = solveArrays<D>(Q);
+        Q.hint = nullptr;
         seconds_start = first.seconds_start;
         out = std::move(first);
       }
@@ -2627,7 +2893,7 @@ Solved solveCurves(const Problem& given) {
       // to 0.5).
       const bool tried = stride > 0.05;
       Report report;
-      out.passes = solve(n1, n2, 0, m.data(), c.data(), nullptr, P.x, P.y, P.dim, P.p, out.parent.data(),
+      out.passes = solve(n1, n2, 0, m.data(), c.data(), P.dense, P.x, P.y, P.dim, P.p, out.parent.data(),
                          out.pot.data(), 16, 24, 128, 1.0, 0.05, 0.03, 1e-13 * scale, tried ? 16 : 5000, 1, report);
       out.report = report;
       if (tried && out.passes <= 0) {
@@ -2640,7 +2906,7 @@ Solved solveCurves(const Problem& given) {
           out = std::move(again);
         } else {
           Report rest;
-          out.passes = solve(n1, n2, 0, m.data(), c.data(), nullptr, P.x, P.y, P.dim, P.p, out.parent.data(),
+          out.passes = solve(n1, n2, 0, m.data(), c.data(), P.dense, P.x, P.y, P.dim, P.p, out.parent.data(),
                              out.pot.data(), 16, 24, 128, 1.0, 0.05, 0.03, 1e-13 * scale, 5000, 1, rest);
           out.report = rest;
         }
@@ -2768,9 +3034,10 @@ Solved solveCurves(const Problem& given) {
       }
     };
     judge();
-    if (round == 0 && out.direct && !verdict) {
-      // The functions refuse the plan of the laws (laws that are not theirs, say): the
-      // quadratic problems start over, as without laws.
+    if (round == 0 && out.direct && !verdict && !P.near) {
+      // The functions refuse the plan of their own laws: sums that the rounding took out of
+      // the range of the numbers (the exponentials of a penalty that is light for the costs),
+      // whose potentials are no start. The quadratic problems start over, as without laws.
       const double spent = seconds_start;
       const int models = out.models;
       out = solveArrays<D>(Q);
@@ -2779,6 +3046,24 @@ Solved solveCurves(const Problem& given) {
       out.models = models + 1;
       if (out.passes <= 0) break;
       judge();
+    } else if (round == 0 && out.direct && !verdict) {
+      // The functions refuse the plan of the laws: laws that are not theirs. Laws that follow
+      // them from near (a sum of exponentials in the place of a power, say) leave little to
+      // do: the quadratic problems go on from their potentials and their forest. A law has
+      // not the poles of its function, though, and may leave a node where the function holds
+      // no mass that is a number: its potentials are then a direction, as those of a quadratic
+      // problem are, and the step below stops short of the poles.
+      bool inside = true;
+      DEBLAIS_OMP(parallel for schedule(static) reduction(&& : inside) if (n >= 16384))
+      for (int u = 0; u < n; ++u) {
+        double at[3];
+        inside = inside && (!(P.c[u] > 0) || out.pot[u] >= wall[u] || curveMass(P, u, out.pot[u], mass[u], at) < INF);
+      }
+      out.direct = false;
+      if (inside) {
+        for (int u = 0; u < n; ++u) pot[u] = std::min(out.pot[u], wall[u]);
+        continue;
+      }
     }
     if (round == 0) out.direct = out.direct && verdict;
     if (verdict) {
@@ -2952,9 +3237,102 @@ Solved solveCurves(const Problem& given) {
 
 namespace deblais::detail {
 
-/// solve() with Penalty::kullback_leibler or Penalty::quadratic.
+/// What the solve of the penalties other than the total variation reads of its ground: here
+/// two clouds under |x - y|^p. A side is 0 for the sources, 1 for the targets.
 template <int D>
-Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options& options) {
+struct CloudGround {
+  const Cloud* clouds[2] = {nullptr, nullptr};
+  double p = 2;
+  std::vector<double> points[2];             // the nodes kept, where they are not the points given
+  const double* at[2] = {nullptr, nullptr};  // the nodes kept
+
+  std::size_t size(int s) const { return clouds[s]->size; }
+  const double* masses(int s) const { return clouds[s]->masses; }
+  double exponent() const { return p; }
+  void check() const {
+    checkPoints(*clouds[0], D, "source");
+    checkPoints(*clouds[1], D, "target");
+  }
+  /// A large problem takes the nodes of each side along a Hilbert curve of the box of the two
+  /// clouds: what is read of a node (its mass, its potential, its place in the forest) is then
+  /// next to what is read of its neighbours, and stays in the caches when the clouds are given
+  /// in any order. index: the points kept, and m their masses, both moved. True if they were.
+  bool order(std::vector<int> index[2], std::vector<double>& m) const {
+    if (index[0].size() + index[1].size() < (std::size_t)forest::ordered_least) return false;
+    double lo[D], hi[D], width = 0;
+    for (int d = 0; d < D; ++d) lo[d] = forest::INF, hi[d] = -forest::INF;
+    for (int s = 0; s < 2; ++s)
+      for (int i : index[s])
+        for (int d = 0; d < D; ++d) {
+          const double v = clouds[s]->points[(std::size_t)i * D + d];
+          lo[d] = std::min(lo[d], v);
+          hi[d] = std::max(hi[d], v);
+        }
+    for (int d = 0; d < D; ++d) width = std::max(width, hi[d] - lo[d]);
+    std::size_t from = 0;
+    // A box whose width is no number has no curve: its points keep their order.
+    for (int s = 0; s < 2 && width < forest::INF; ++s) {
+      const std::size_t count = index[s].size();
+      std::vector<double> kept(count * D), mass(count);
+      for (std::size_t k = 0; k < count; ++k)
+        for (int d = 0; d < D; ++d) kept[k * D + d] = clouds[s]->points[(std::size_t)index[s][k] * D + d];
+      std::vector<int> ranks, moved(count);
+      hilbertOrder<D>(kept.data(), (int)count, lo, width, ranks);
+      for (std::size_t k = 0; k < count; ++k) {
+        moved[k] = index[s][ranks[k]];
+        mass[k] = m[from + ranks[k]];
+      }
+      index[s].swap(moved);
+      std::copy(mass.begin(), mass.end(), m.begin() + from);
+      from += count;
+    }
+    return true;
+  }
+  /// Holds the nodes kept, in their order.
+  void keep(const std::vector<int> index[2], bool moved) {
+    for (int s = 0; s < 2; ++s) {
+      const Cloud& cloud = *clouds[s];
+      at[s] = cloud.points;
+      if (!moved && index[s].size() == cloud.size) continue;
+      points[s].resize(index[s].size() * D);
+      for (std::size_t k = 0; k < index[s].size(); ++k)
+        for (int d = 0; d < D; ++d) points[s][k * D + d] = cloud.points[(std::size_t)index[s][k] * D + d];
+      at[s] = points[s].data();
+    }
+  }
+  void set(forest::Problem& P) const {
+    P.dim = D;
+    P.p = p;
+    P.x = at[0];
+    P.y = at[1];
+  }
+  /// For points of the side s, the least over points of the other side of the cost of the pair
+  /// minus the value G of that point. who, others: the points of each, as given (nullptr: all
+  /// of them); G: one value per point of `others`, in its order.
+  void least(int s, const std::vector<int>* who, const std::vector<int>* others, const double* G, double* out) const {
+    std::vector<double> held[2];
+    const double* from[2];
+    std::size_t count[2];
+    const std::vector<int>* list[2] = {who, others};
+    for (int k = 0; k < 2; ++k) {
+      const Cloud& cloud = *clouds[k ? 1 - s : s];
+      from[k] = cloud.points;
+      count[k] = cloud.size;
+      if (!list[k]) continue;
+      count[k] = list[k]->size();
+      held[k].resize(count[k] * D);
+      for (std::size_t i = 0; i < count[k]; ++i)
+        for (int d = 0; d < D; ++d) held[k][i * D + d] = cloud.points[(std::size_t)(*list[k])[i] * D + d];
+      from[k] = held[k].data();
+    }
+    forest::transform((int)count[0], from[0], (int)count[1], from[1], G, D, p, out);
+  }
+};
+
+/// Unbalanced transport under a penalty other than the total variation, on a ground: two
+/// clouds (CloudGround) or a matrix of costs (matrix.hpp). D: the dimension of the clouds.
+template <int D, class Ground>
+Plan smoothPenaltyPlan(Ground& ground, const Options& options) {
   const auto t0 = Clock::now();
   if (!(options.p > 0) || !std::isfinite(options.p))
     throw std::invalid_argument("deblais: the exponent p of the cost must be positive and finite");
@@ -2980,8 +3358,7 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
   if (options.method != Method::automatic)
     throw std::invalid_argument(
         "deblais: the penalties other than the total variation have one method: leave it automatic");
-  checkPoints(source, D, "source");
-  checkPoints(target, D, "target");
+  ground.check();
   const int kind = options.penalty == Penalty::quadratic ? 0 : options.penalty == Penalty::custom ? 2 : 1;
   // The divergence of each side, for a penalty given by its function.
   const PenaltyFunction curve[2] = {options.penalty_function, options.penalty_function_target.evaluate
@@ -2989,7 +3366,8 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
                                                                   : options.penalty_function};
   if (kind == 2 && !curve[0].evaluate)
     throw std::invalid_argument("deblais: the custom penalty needs its function (penalty_function)");
-  const Cloud* clouds[2] = {&source, &target};
+  const std::size_t sizes[2] = {ground.size(0), ground.size(1)};
+  const double* const given[2] = {ground.masses(0), ground.masses(1)};
   const char* names[2] = {"source", "target"};
   // The nodes of the problem. A point without mass takes no part under the Kullback-Leibler
   // penalty or a divergence given by its function, nor on a fixed side; under the quadratic
@@ -2998,9 +3376,8 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
   std::vector<double> points[2], m, c;
   long double totals[2] = {0, 0}, squares[2] = {0, 0};
   for (int s = 0; s < 2; ++s) {
-    const Cloud& cloud = *clouds[s];
-    for (std::size_t i = 0; i < cloud.size; ++i) {
-      const double mass = cloud.masses ? cloud.masses[i] : 1.0 / (double)cloud.size;
+    for (std::size_t i = 0; i < sizes[s]; ++i) {
+      const double mass = given[s] ? given[s][i] : 1.0 / (double)sizes[s];
       if (!(mass >= 0) || !std::isfinite(mass))
         throw std::invalid_argument(std::string("deblais: the ") + names[s] +
                                     " masses must be finite and non negative");
@@ -3013,36 +3390,26 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
     }
     if (!std::isfinite((double)totals[s]))
       throw std::invalid_argument(std::string("deblais: the ") + names[s] + " total mass exceeds the numeric range");
-    if (index[s].size() != cloud.size) {
-      points[s].resize(index[s].size() * D);
-      for (std::size_t k = 0; k < index[s].size(); ++k)
-        for (int d = 0; d < D; ++d) points[s][k * D + d] = cloud.points[(std::size_t)index[s][k] * D + d];
-    }
   }
+  // The nodes in the order of the solve (CloudGround::order). The plan and the potentials are
+  // returned in the order given (index).
+  const bool along = ground.order(index, m);
+  ground.keep(index, along);
   const int n1 = (int)index[0].size(), n2 = (int)index[1].size();
-  const double* x = index[0].size() == source.size ? source.points : points[0].data();
-  const double* y = index[1].size() == target.size ? target.points : points[1].data();
 
   Plan plan;
   plan.method = Method::simplex;
-  plan.p = options.p;
+  plan.p = ground.exponent();
   plan.stats.threads = maxThreads();
   plan.transported_mass = 0.0;
   if (options.potentials) {
-    plan.potential_source.assign(source.size, 0.0);
-    plan.potential_target.assign(target.size, 0.0);
+    plan.potential_source.assign(sizes[0], 0.0);
+    plan.potential_target.assign(sizes[1], 0.0);
   }
   if (free[0] && free[1]) {  // nothing is worth its transport: the empty plan, at no cost
     plan.stats.seconds = seconds(t0);
     return plan;
   }
-  // The largest potential that a cloud with its potentials leaves to each point of the other one.
-  auto leftTo = [&](const Cloud& cloud, const Cloud& priced, const std::vector<double>& potential) {
-    std::vector<double> value(cloud.size);
-    forest::transform((int)cloud.size, cloud.points, (int)priced.size, priced.points, potential.data(), D, options.p,
-                      value.data());
-    return value;
-  };
   if (n1 == 0 || n2 == 0) {
     // A side takes no part: nothing is shipped, and the other side pays for all of its masses.
     long double cost = 0;
@@ -3077,10 +3444,9 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
       } else {
         // Under the quadratic one a mass is destroyed from the price penalty times mass, and
         // under a divergence given by its function from the penalty times its slope at zero.
-        const Cloud& cloud = *clouds[s];
         if (!free[s])
-          for (std::size_t i = 0; i < cloud.size; ++i) {
-            const double mass = cloud.masses ? cloud.masses[i] : 1.0 / (double)cloud.size;
+          for (std::size_t i = 0; i < sizes[s]; ++i) {
+            const double mass = given[s] ? given[s][i] : 1.0 / (double)sizes[s];
             mine[i] = weight[s] * mass;
             if (kind == 2 && mass > 0) {
               double at[3];
@@ -3090,7 +3456,8 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
               mine[i] = 0;
             }
           }
-        other = leftTo(*clouds[1 - s], cloud, mine);
+        // The largest potential that this side with its potentials leaves to each point of the other one.
+        ground.least(1 - s, nullptr, nullptr, mine.data(), other.data());
       }
     }
     plan.stats.seconds = seconds(t0);
@@ -3105,14 +3472,11 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
   forest::Problem P;
   P.n1 = n1;
   P.n2 = n2;
-  P.dim = D;
   P.kind = kind;
-  P.p = options.p;
-  P.x = x;
-  P.y = y;
   P.m = m.data();
   P.c = c.data();
   P.curve = curve;
+  ground.set(P);
   // A divergence that has no value at the mass of its point (a pole or a wall under it, a
   // range that starts above it) is followed from a mass that it holds, close to that one.
   std::vector<double> anchors;
@@ -3177,9 +3541,11 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
   forest::TermSide terms[2];
   std::vector<double> coefficients[2];
   bool lawful = kind == 2 && !free[0] && !free[1];
+  bool near = false;  // a law that follows its function from near, and is not its law
   for (int s = 0; s < 2 && lawful; ++s) {
     const std::size_t count = index[s].size(), from = s ? (std::size_t)n1 : 0;
     const PenaltyLaw& law = s ? options.penalty_law_target : options.penalty_law;
+    near = near || (!fixed[s] && law.approximate);
     if (fixed[s]) {
       terms[s].terms = 1;
       coefficients[s].assign(m.begin() + from, m.begin() + from + count);
@@ -3192,7 +3558,7 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
         sound = law.degrees[j] >= 0 && law.degrees[j] <= 10 && std::isfinite(law.rates[j]);
         width += (std::size_t)law.degrees[j] + 1;
       }
-      if (!sound || law.coefficients.size() != width * clouds[s]->size)
+      if (!sound || law.coefficients.size() != width * sizes[s])
         throw std::invalid_argument(std::string("deblais: the law of the ") + names[s] +
                                     " penalty needs one rate and one degree per term, 8 terms at most, and the "
                                     "coefficients of its polynomials for every point");
@@ -3213,7 +3579,14 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
     }
     terms[s].coef = coefficients[s].data();
   }
+  if (lawful) {
+    // Laws that the simplex has no room for (16 sums a node, an exponential of the sources and
+    // one of the targets apart) are no laws: the functions go alone.
+    forest::TermLaw<16> room;
+    lawful = room.set(n1, terms[0], terms[1], nullptr, 1.0);
+  }
   if (lawful) P.law = terms;
+  P.near = lawful && near;
   // The mass that a node holds at a potential, and its divergence there if asked for.
   auto massOf = [&](int u, double potential, double* value = nullptr) {
     if (kind != 2) return forest::massAt(kind, m[u], c[u], potential);
@@ -3231,7 +3604,7 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
     const int s = free[0] ? 1 : 0, count = s ? n2 : n1, others = s ? n1 : n2;
     std::vector<double> zero(others, 0.0), price(count);
     std::vector<int> closest(count);
-    forest::transform(count, s ? y : x, others, s ? x : y, zero.data(), D, options.p, price.data(), closest.data());
+    forest::leastOf(P, s, count, nullptr, zero.data(), price.data(), closest.data());
     pot.assign(n1 + n2, 0.0);
     for (int k = 0; k < count; ++k) {
       const int u = s ? n1 + k : k;
@@ -3253,8 +3626,30 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
     forest::Solved out;
     bool curves = kind == 2;
     if (!curves) {
+      // A large problem under the Kullback-Leibler penalty in the plane starts from afar as
+      // well (forest::coarseStart): the forest of its simplex is that of the potentials of the
+      // same problem with one point a cell, solved on the divergence given by its function,
+      // and not that of the balanced plan, which is far from the plan when the penalty lets
+      // go of much mass. The simplex is the same and its plan is exact. MEASURE: eight threads,
+      // clouds 0.05 apart, three draws: 3.3 to 3.5 s against 9.0 to 9.1 s at 100 000 points a
+      // side; 7.7 to 8.5 s against 22.6 to 23.0 s at 200 000 (38 000 pivots against 922 000);
+      // 52 to 55 s at a million, against 372 s for the one draw that was measured. Where
+      // the balanced plan is a good start it loses a little (clouds one on the other: 7.3 to
+      // 7.6 s against 6.4 to 6.7 s; 0.3 apart: 12.6 to 13.0 s against 11.0 to 11.7 s). In
+      // dimension 3 it gains or loses with the clouds (15.3 s against 17.8 s, 16.6 s against
+      // 12.2 s): the plane only.
+      forest::Problem H = P;
+      std::vector<double> afar;
+      if (kind == 1 && D == 2 && !P.dense && options.p == 2 && !fixed[0] && !fixed[1] &&
+          n1 + n2 >= forest::coarse_start_least) {
+        forest::Problem C = P;
+        C.kind = 2;
+        C.curve = logs;
+        afar.assign(n1 + n2, 0.0);
+        if (forest::coarseStart<D>(C, std::vector<double>(n1 + n2, forest::INF), afar)) H.hint = afar.data();
+      }
       try {
-        out = forest::solveArrays<D>(P);
+        out = forest::solveArrays<D>(H);
         forest::arcsOf(P, out.parent.data(), out.pot.data(), src, tgt, flow);
         // The last word of the certificate, which the pivots give when their sums are numbers:
         // the arcs bring each point the mass that its potential asks for, none backwards and
@@ -3314,6 +3709,15 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
           bend[u] = asked[u] > 0 && at[2] > 0 ? c[u] / at[2] : 0.0;
         }
         forest::settle(Q, out.parent.data(), asked.data(), bend.data());
+      } else {
+        // Masses judged at both ends of the shift of the potentials: a tree may still be out
+        // of balance by the share that the judge lets through, which the arcs would bring to
+        // its root, a light node for which it is a lot. Its nodes share it in proportion to
+        // what each holds: no slope is asked, a mass on a corner or on a flat piece has none
+        // that tells.
+        std::vector<double> part(n1 + n2);
+        for (int u = 0; u < n1 + n2; ++u) part[u] = c[u] > 0 && asked[u] < forest::INF ? asked[u] : 0.0;
+        forest::settle(Q, out.parent.data(), asked.data(), part.data());
       }
       forest::arcsOf(Q, out.parent.data(), out.pot.data(), src, tgt, flow, asked.data());
       certified = std::move(asked);
@@ -3331,8 +3735,10 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
   std::vector<int> order;
   for (std::size_t a = 0; a < flow.size(); ++a)
     if (flow[a] > 0) order.push_back((int)a);
-  std::sort(order.begin(), order.end(),
-            [&](int a, int b) { return src[a] != src[b] ? src[a] < src[b] : tgt[a] < tgt[b]; });
+  std::sort(order.begin(), order.end(), [&](int a, int b) {
+    const int i = index[0][src[a]], j = index[0][src[b]];
+    return i != j ? i < j : index[1][tgt[a]] < index[1][tgt[b]];
+  });
   std::vector<double> held(n1 + n2, 0.0);
   long double shipped = 0, cost = 0;
   plan.source.reserve(order.size());
@@ -3345,8 +3751,7 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
     held[src[a]] += flow[a];
     held[n1 + tgt[a]] += flow[a];
     shipped += flow[a];
-    cost +=
-        (long double)flow[a] * forest::costOf(x + (std::size_t)src[a] * D, y + (std::size_t)tgt[a] * D, D, options.p);
+    cost += (long double)flow[a] * forest::costOf(P, src[a], tgt[a]);
   }
   // The penalties of the marginals of the plan; a fixed side and a free one pay none, and the
   // points left out hold no mass. Under a heavy penalty a marginal differs from its mass in
@@ -3399,21 +3804,16 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
     // against the targets of the problem, then the targets against every source, those sources
     // included, so that a pair of points left out is feasible too.
     for (int s = 0; s < 2; ++s) {
-      const Cloud& cloud = *clouds[s];
-      if (index[s].size() == cloud.size) continue;
-      std::vector<double> lone, value;
+      if (index[s].size() == sizes[s]) continue;
+      std::vector<double> value;
       std::vector<int> where;
-      for (std::size_t i = 0; i < cloud.size; ++i)
-        if (cloud.masses[i] == 0) {
-          where.push_back((int)i);
-          lone.insert(lone.end(), cloud.points + i * D, cloud.points + (i + 1) * D);
-        }
+      for (std::size_t i = 0; i < sizes[s]; ++i)
+        if (given[s][i] == 0) where.push_back((int)i);
       value.resize(where.size());
       if (s)
-        forest::transform((int)where.size(), lone.data(), (int)source.size, source.points, plan.potential_source.data(),
-                          D, options.p, value.data());
+        ground.least(1, &where, nullptr, plan.potential_source.data(), value.data());
       else
-        forest::transform((int)where.size(), lone.data(), n2, y, pot.data() + n1, D, options.p, value.data());
+        ground.least(0, &where, &index[1], pot.data() + n1, value.data());
       std::vector<double>& potential = s ? plan.potential_target : plan.potential_source;
       for (std::size_t k = 0; k < where.size(); ++k) potential[where[k]] = value[k];
     }
@@ -3426,6 +3826,19 @@ Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options&
   return plan;
 }
 
+/// solve() with a penalty other than the total variation.
+template <int D>
+Plan solveSmoothPenalty(const Cloud& source, const Cloud& target, const Options& options) {
+  CloudGround<D> ground;
+  ground.clouds[0] = &source;
+  ground.clouds[1] = &target;
+  ground.p = options.p;
+  return smoothPenaltyPlan<D>(ground, options);
+}
+
 }  // namespace deblais::detail
+
+// The same solve on a matrix of costs: it reads what is above, and comes last.
+#include "matrix_penalty.hpp"
 
 #endif

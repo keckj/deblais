@@ -144,4 +144,5 @@ int main() {
   g.unbalanced = 1;
   g.transported_mass = 1;
   check(rejects([&] { deblais::solve<1>({x, 2, xa}, {y, 2, yb}, g); }), "amount with a penalty accepted for clouds");
+  return 0;
 }

@@ -106,6 +106,70 @@ struct PartialCloudCost {
   }
 };
 
+// The walk of a scan over the boxes of the targets, which does not depend
+// on the dimension: the supers, then the groups of those that the limit
+// keeps, then their leaves, whose costs are read by blocks.
+template <class Scan, class Limit, class Visit>
+void partialCloudRow(const Scan& scan, int i, const Limit& limit, const Visit& visit) {
+  using Cost = typename Scan::Cost;
+  const Cost& cost = scan.cost;
+  const double inf = std::numeric_limits<double>::infinity();
+  const int S = cost.supers(), G = cost.groups(), L = cost.leaves();
+  static thread_local std::vector<double> super_lb;
+  super_lb.resize(S);
+  scan.bounds(i, 2, 0, S, super_lb.data());
+  // The nearest boxes come first: they lower the limit for the others.
+  int first_super = 0;
+  double least = inf;
+  for (int s = 0; s < S; ++s)
+    if (super_lb[s] < least) {
+      least = super_lb[s];
+      first_super = s;
+    }
+  const auto visitSuper = [&](int s) {
+    if (super_lb[s] > limit()) return;
+    const int g0 = s * Cost::SUPER, g1 = std::min(G, g0 + Cost::SUPER);
+    double group_lb[Cost::SUPER] = {};  // all of it, for a compiler that cannot see that g stays in the group
+    scan.bounds(i, 1, g0, g1 - g0, group_lb);
+    int first_group = g0;
+    double closest = inf;
+    for (int g = g0; g < g1; ++g)
+      if (group_lb[g - g0] < closest) {
+        closest = group_lb[g - g0];
+        first_group = g;
+      }
+    const auto visitGroup = [&](int g) {
+      if (group_lb[g - g0] > limit()) return;
+      const int l0 = g * Cost::GROUP, l1 = std::min(L, l0 + Cost::GROUP);
+      double lb[Cost::GROUP] = {};
+      scan.bounds(i, 0, l0, l1 - l0, lb);
+      int first_leaf = l0;
+      double nearest = inf;
+      for (int l = l0; l < l1; ++l)
+        if (lb[l - l0] < nearest) {
+          nearest = lb[l - l0];
+          first_leaf = l;
+        }
+      const auto visitLeaf = [&](int l) {
+        if (lb[l - l0] > limit()) return;
+        double block[Cost::LEAF];
+        const int j0 = l * Cost::LEAF, count = std::min<int>(Cost::LEAF, cost.n2 - j0);
+        cost.fill(i, j0, count, block);
+        for (int k = 0; k < count; ++k) visit(j0 + k, block[k]);
+      };
+      visitLeaf(first_leaf);
+      for (int l = l0; l < l1; ++l)
+        if (l != first_leaf) visitLeaf(l);
+    };
+    visitGroup(first_group);
+    for (int g = g0; g < g1; ++g)
+      if (g != first_group) visitGroup(g);
+  };
+  visitSuper(first_super);
+  for (int s = 0; s < S; ++s)
+    if (s != first_super) visitSuper(s);
+}
+
 // The pairs (i, j) with c_ij - g_j <= limit, by blocks of targets. A block
 // is skipped when a lower bound of c - g over its box exceeds the limit.
 //
@@ -233,8 +297,10 @@ struct MatrixScan<PartialCloudCost<D>> {
     return std::isfinite(quarter) && explained > total / 2;
   }
 
-  template <class Limit, class Visit>
-  void row(int i, const Limit& limit, const Visit& visit) const {
+  // Lower bounds of c - g over the boxes first to first + count of a level
+  // (0 the leaves, 1 the groups, 2 the supers), from the source i. Rounded
+  // down: a skipped block has c - g > limit exactly.
+  void bounds(int i, int level, int first, int count, double* out) const {
     const double inf = std::numeric_limits<double>::infinity();
     const double eps = std::numeric_limits<double>::epsilon();
     const double* xi = cost.x + (std::size_t)i * D;
@@ -246,82 +312,104 @@ struct MatrixScan<PartialCloudCost<D>> {
         constant -= w[d] * xi[d];
         size += std::abs(w[d] * xi[d]);
       }
-    // A lower bound of c - g over a box, rounded down: a skipped block
-    // has c - g > limit exactly.
-    const auto bound = [&](const double* lo, const double* hi, double g, double t, double e) {
-      const double lb = cost.lower(xi, lo, hi);
-      double value = (lb - g) - 4 * eps * (lb + std::abs(g));
-      if (!tilted || !(e < inf)) return value;
-      // The rounding of the moved source counts with the gap it enters.
-      double square = 0, slip = 0;
-      for (int d = 0; d < D; ++d) {
-        const double gap = std::max(0., std::max(lo[d] - moved[d], moved[d] - hi[d]));
-        square += gap * gap;
-        slip += gap * std::abs(moved[d]);
+    const double* lo = (level == 2 ? cost.super_lo : level == 1 ? cost.group_lo : cost.leaf_lo).data();
+    const double* hi = (level == 2 ? cost.super_hi : level == 1 ? cost.group_hi : cost.leaf_hi).data();
+    const double* g = (level == 2 ? super_g : level == 1 ? group_g : leaf_g).data();
+    const double* t = (level == 2 ? super_t : level == 1 ? group_t : leaf_t).data();
+    const double* e = (level == 2 ? super_e : level == 1 ? group_e : leaf_e).data();
+    for (int k = 0; k < count; ++k) {
+      const std::size_t box = (std::size_t)(first + k);
+      const double* low = lo + box * D;
+      const double* high = hi + box * D;
+      const double lb = cost.lower(xi, low, high);
+      double value = (lb - g[box]) - 4 * eps * (lb + std::abs(g[box]));
+      if (tilted && e[box] < inf) {
+        // The rounding of the moved source counts with the gap it enters.
+        double square = 0, slip = 0;
+        for (int d = 0; d < D; ++d) {
+          const double gap = std::max(0., std::max(low[d] - moved[d], moved[d] - high[d]));
+          square += gap * gap;
+          slip += gap * std::abs(moved[d]);
+        }
+        const double other = ((square + constant) - t[box]) - 8 * (D + 4) * eps * (square + slip + size + e[box]);
+        if (other > value) value = other;
       }
-      const double other = ((square + constant) - t) - 8 * (D + 4) * eps * (square + slip + size + e);
-      return other > value ? other : value;
-    };
-    const int S = cost.supers(), G = cost.groups(), L = cost.leaves();
-    static thread_local std::vector<double> super_lb;
-    super_lb.resize(S);
-    // The nearest boxes come first: they lower the limit for the others.
-    int first_super = 0;
-    double least = inf;
-    for (int s = 0; s < S; ++s) {
-      super_lb[s] = bound(cost.super_lo.data() + (std::size_t)s * D, cost.super_hi.data() + (std::size_t)s * D,
-                          super_g[s], tilted ? super_t[s] : 0, tilted ? super_e[s] : 0);
-      if (super_lb[s] < least) {
-        least = super_lb[s];
-        first_super = s;
-      }
+      out[k] = value;
     }
-    const auto visitSuper = [&](int s) {
-      if (super_lb[s] > limit()) return;
-      const int g0 = s * Cost::SUPER, g1 = std::min(G, g0 + Cost::SUPER);
-      double group_lb[Cost::SUPER] = {};  // all of it, for a compiler that cannot see that g stays in the group
-      int first_group = g0;
-      double closest = inf;
-      for (int g = g0; g < g1; ++g) {
-        group_lb[g - g0] = bound(cost.group_lo.data() + (std::size_t)g * D, cost.group_hi.data() + (std::size_t)g * D,
-                                 group_g[g], tilted ? group_t[g] : 0, tilted ? group_e[g] : 0);
-        if (group_lb[g - g0] < closest) {
-          closest = group_lb[g - g0];
-          first_group = g;
-        }
-      }
-      const auto visitGroup = [&](int g) {
-        if (group_lb[g - g0] > limit()) return;
-        const int l0 = g * Cost::GROUP, l1 = std::min(L, l0 + Cost::GROUP);
-        double lb[Cost::GROUP];
-        int first_leaf = l0;
-        double nearest = inf;
-        for (int l = l0; l < l1; ++l) {
-          lb[l - l0] = bound(cost.leaf_lo.data() + (std::size_t)l * D, cost.leaf_hi.data() + (std::size_t)l * D,
-                             leaf_g[l], tilted ? leaf_t[l] : 0, tilted ? leaf_e[l] : 0);
-          if (lb[l - l0] < nearest) {
-            nearest = lb[l - l0];
-            first_leaf = l;
-          }
-        }
-        const auto visitLeaf = [&](int l) {
-          if (lb[l - l0] > limit()) return;
-          double block[Cost::LEAF];
-          const int j0 = l * Cost::LEAF, count = std::min<int>(Cost::LEAF, cost.n2 - j0);
-          cost.fill(i, j0, count, block);
-          for (int k = 0; k < count; ++k) visit(j0 + k, block[k]);
-        };
-        visitLeaf(first_leaf);
-        for (int l = l0; l < l1; ++l)
-          if (l != first_leaf) visitLeaf(l);
-      };
-      visitGroup(first_group);
-      for (int g = g0; g < g1; ++g)
-        if (g != first_group) visitGroup(g);
-    };
-    visitSuper(first_super);
-    for (int s = 0; s < S; ++s)
-      if (s != first_super) visitSuper(s);
+  }
+
+  template <class Limit, class Visit>
+  void row(int i, const Limit& limit, const Visit& visit) const {
+    partialCloudRow(*this, i, limit, visit);
+  }
+};
+
+// The costs of the clouds of any dimension behind one type. The matrix
+// simplex is compiled once per type of costs: with the dimension in the
+// type, each of its variants came once per dimension, for a code that
+// only differs by the two kernels below. Those stay compiled per
+// dimension, and are reached by a pointer once per block of targets.
+struct PartialCloud {
+  enum { LEAF = 64, GROUP = 32, SUPER = 32 };
+  int n1, n2;
+  double bound;
+  const void* typed;  // the PartialCloudCost<D>, which outlives this view
+  void (*fill_)(const void*, int, int, int, double*);
+  std::shared_ptr<const void> (*scan_)(const void*, int, const double*);
+  void (*bounds_)(const void*, int, int, int, int, double*);
+
+  template <int D>
+  explicit PartialCloud(const PartialCloudCost<D>& c)
+      : n1(c.n1),
+        n2(c.n2),
+        bound(c.bound),
+        typed(&c),
+        fill_([](const void* cloud, int i, int j, int count, double* out) {
+          static_cast<const PartialCloudCost<D>*>(cloud)->fill(i, j, count, out);
+        }),
+        scan_([](const void* cloud, int m, const double* g) -> std::shared_ptr<const void> {
+          return std::make_shared<const MatrixScan<PartialCloudCost<D>>>(
+              *static_cast<const PartialCloudCost<D>*>(cloud), m, g);
+        }),
+        bounds_([](const void* scan, int i, int level, int first, int count, double* out) {
+          static_cast<const MatrixScan<PartialCloudCost<D>>*>(scan)->bounds(i, level, first, count, out);
+        }) {
+    static_assert((int)LEAF == (int)PartialCloudCost<D>::LEAF && (int)GROUP == (int)PartialCloudCost<D>::GROUP &&
+                      (int)SUPER == (int)PartialCloudCost<D>::SUPER,
+                  "the two block sizes must agree");
+  }
+
+  int leaves() const { return (n2 + LEAF - 1) / LEAF; }
+  int groups() const { return (leaves() + GROUP - 1) / GROUP; }
+  int supers() const { return (groups() + SUPER - 1) / SUPER; }
+  double maxCost() const { return bound; }
+  void fill(int i, int j, int count, double* out) const { fill_(typed, i, j, count, out); }
+  double cost(int i, int j) const {
+    double value;
+    fill(i, j, 1, &value);
+    return value;
+  }
+  const double* rowCostsRange(int i, int j, int end, double* out) const {
+    fill(i, j, end - j, out);
+    return out;
+  }
+};
+
+template <>
+struct MatrixScan<PartialCloud> {
+  static constexpr bool pruning = true;
+  using Cost = PartialCloud;
+  const Cost& cost;
+  std::shared_ptr<const void> typed;  // the scan of the dimension
+
+  MatrixScan(const Cost& c, int m, const double* g) : cost(c), typed(c.scan_(c.typed, m, g)) {}
+
+  void bounds(int i, int level, int first, int count, double* out) const {
+    cost.bounds_(typed.get(), i, level, first, count, out);
+  }
+  template <class Limit, class Visit>
+  void row(int i, const Limit& limit, const Visit& visit) const {
+    partialCloudRow(*this, i, limit, visit);
   }
 };
 
@@ -550,16 +638,16 @@ Plan solvePartialGeometric(const Cloud& source, const Cloud& target, const Optio
     return offsets ? loweredCost(value, offsets[j]) : value;
   };
   const double ordering_seconds = seconds(t0);
-  const MatrixOptions common{options.flows,
-                             options.threads,
-                             options.potentials,
-                             options.mass_tolerance,
-                             options.transported_mass,
-                             options.pool,
-                             options.helpers,
-                             options.mass_sum_epsilon,
-                             options.unbalanced,
-                             std::nullopt};  // the two penalties are handled here, by the lowered costs
+  MatrixOptions common;
+  common.flows = options.flows;
+  common.threads = options.threads;
+  common.potentials = options.potentials;
+  common.mass_tolerance = options.mass_tolerance;
+  common.transported_mass = options.transported_mass;
+  common.pool = options.pool;
+  common.helpers = options.helpers;
+  common.mass_sum_epsilon = options.mass_sum_epsilon;
+  common.unbalanced = options.unbalanced;  // the two penalties are handled here, by the lowered costs
   const std::function<void(int, int, int, double*)> fill = [&](int i, int j, int count, double* out) {
     for (int k = 0; k < count; ++k) out[k] = price(i, j + k);
   };
@@ -575,7 +663,8 @@ Plan solvePartialGeometric(const Cloud& source, const Cloud& target, const Optio
       levels = [&](const PartialLevel& level, const MatrixStart& seed, const SimplexOptions& so,
                    std::vector<PlanArc>& arcs, std::vector<double>* duals) {
         const int rows = level.rows(), cols = level.cols();
-        const PartialCloudCost<D> cost(level.x.data(), rows, level.y.data(), cols, level.p, level.bound);
+        const PartialCloudCost<D> cloud(level.x.data(), rows, level.y.data(), cols, level.p, level.bound);
+        const PartialCloud cost(cloud);
         const Pricer real = partialCloudPricer<D>(level.x.data(), rows, level.y.data(), cols, level.p);
         return partialSplitFlows(
             cost, rows, cols, level.bound, real, level.a.data(), level.b.data(), seed, so,
@@ -603,13 +692,14 @@ Plan solvePartialGeometric(const Cloud& source, const Cloud& target, const Optio
   if (bound >= 0) {
     const auto start = Clock::now();
     checkMatrixShape(n, m);
-    const PartialCloudCost<D> cost(x.data(), n, y.data(), m, options.p, bound);
+    const PartialCloudCost<D> cloud(x.data(), n, y.data(), m, options.p, bound);
+    const PartialCloud cost(cloud);
     if (!strategy.pricer) {
       strategy.pricer = partialCloudPricer<D>(x.data(), n, y.data(), m, options.p);
       if (sided) strategy.pricer = offsetPricer(strategy.pricer, n, m, nullptr, offsets);
     }
     if (sided) {
-      const OffsetCost<PartialCloudCost<D>> lowered{cost, nullptr, offsets};
+      const OffsetCost<PartialCloud> lowered{cost, nullptr, offsets};
       plan = matrixPlan(n, m, lowered, Pricer{}, masses_a, masses_b, common, start, &strategy);
     } else {
       plan = matrixPlan(n, m, cost, Pricer{}, masses_a, masses_b, common, start, &strategy);

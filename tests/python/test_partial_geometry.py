@@ -3,6 +3,7 @@ import deblais
 import numpy as np
 import pytest
 from scipy.optimize import linprog
+from calls import solve_compiled
 
 
 @pytest.mark.parametrize("dim", [1, 3])
@@ -22,7 +23,7 @@ def test_partial_geometry_against_lp(dim, p, orientation, fraction):
         A_eq=np.ones((1, 20)),
         b_eq=[amount],
     )
-    plan = deblais.solve(x, y, a, b, m=amount, p=p, orientation=orientation, threads=2)
+    plan = deblais.solve(x, y, a, b, mass=amount, p=p, options=deblais.Options(orientation=orientation, threads=2))
     assert ref.success and plan.status == "optimal"
     assert plan.cost == pytest.approx(ref.fun, rel=1e-11, abs=1e-12)
     assert plan.method == "multiscale"
@@ -42,48 +43,48 @@ def test_partial_geometry_against_lp(dim, p, orientation, fraction):
 def test_partial_geometry_preserves_physical_coordinates(monkeypatch):
     monkeypatch.setenv("CXX", "/nonexistent/partial-transport-compiler")
     # Independent centering makes 0 -> 9 look optimal; physical costs prefer 10 -> 9.
-    plan = deblais.solve([0.0, 10.0], [9.0, 100.0], [1.0, 1.0], [1.0, 1.0], m=1.0)
+    plan = deblais.solve([0.0, 10.0], [9.0, 100.0], [1.0, 1.0], [1.0, 1.0], mass=1.0)
     np.testing.assert_array_equal(plan.dense(), [[0.0, 0.0], [1.0, 0.0]])
     assert plan.cost == 1
     # Neither a C++ compiler nor the JIT module is used by solve().
-    plan = deblais.solve([0.0, 10.0], [9.0], m=0.5, p=1)
+    plan = deblais.solve([0.0, 10.0], [9.0], mass=0.5, p=1)
     assert plan.cost == 0.5
 
 
 @pytest.mark.parametrize("a,b", [(None, None), (None, [1.0, 2.0]), ([2.0, 1.0, 3.0], None)])
 def test_partial_geometry_uniform_capacities(a, b):
     x, y = np.array([0.0, 2.0, 4.0]), np.array([1.0, 3.0])
-    plan = deblais.solve(x, y, a, b, m=1.0)
-    ref = deblais.solve_matrix((x[:, None] - y) ** 2, a, b, m=1.0)
+    plan = deblais.solve(x, y, a, b, mass=1.0)
+    ref = deblais.solve_matrix((x[:, None] - y) ** 2, a, b, mass=1.0)
     assert plan.status == "optimal" and plan.cost == pytest.approx(ref.cost)
     assert plan.mass.sum() == pytest.approx(1.0)
 
 
 def test_partial_geometry_zero_transport_and_integer_validation():
-    plan = deblais.solve([1.0, 2.0], [3.0], a=[0.0, 0.0], b=[0.0], m=0, potentials=False)
+    plan = deblais.solve([1.0, 2.0], [3.0], a=[0.0, 0.0], b=[0.0], mass=0, options=deblais.Options(potentials=False))
     assert plan.cost == 0 and len(plan) == 0 and plan.transported_mass == 0
     assert plan.potential_source is None and plan.potential_mass is None
-    p = deblais.solve([0.0], [2.0], [3.0], [2.0], m=2.0, flows="integer")
+    p = deblais.solve([0.0], [2.0], [3.0], [2.0], mass=2.0, options=deblais.Options(flows="integer"))
     assert p.cost == 8 and p.stats["integer_flows"]
     with pytest.raises(ValueError, match="integer"):
-        deblais.solve([0.0], [1.0], [3.0], [2.0], m=0.5, flows="integer")
+        deblais.solve([0.0], [1.0], [3.0], [2.0], mass=0.5, options=deblais.Options(flows="integer"))
     for amount in (-1.0, float("nan"), float("inf"), np.nextafter(1.0, 2.0)):
         with pytest.raises(ValueError):
-            deblais.solve([0.0], [1.0], m=amount)
+            deblais.solve([0.0], [1.0], mass=amount)
     for a in ([-1.0], [float("nan")], [float("inf")]):
         with pytest.raises(ValueError):
-            deblais.solve([0.0], [1.0], a, m=0.0)
+            deblais.solve([0.0], [1.0], a, mass=0.0)
     with pytest.raises(ValueError):
-        deblais.solve([float("nan")], [1.0], m=0.0)
+        deblais.solve([float("nan")], [1.0], mass=0.0)
     with pytest.raises(ValueError, match="balanced"):
         deblais.solve([0.0], [1.0], [1.0], [2.0])
 
 
 @pytest.mark.parametrize("method", ["line", "multiscale", "decomposition"])
 def test_partial_geometry_accepts_every_method(method):
-    result = deblais.solve([0.0], [1.0], m=0.5, method=method)
+    result = deblais.solve([0.0], [1.0], mass=0.5, options=deblais.Options(method=method))
     assert result.cost == 0.5 and result.method == method and result.status == "optimal"
-    assert deblais.solve([0.0], [1.0], m=0.5, race_auction=True).cost == 0.5
+    assert deblais.solve([0.0], [1.0], mass=0.5, options=deblais.Options(race_auction=True)).cost == 0.5
 
 
 @pytest.mark.parametrize("p", [1.0, 2.0, 3.0])
@@ -97,7 +98,7 @@ def test_partial_geometry_coordinate_and_mass_gradients(p, device):
     a = torch.tensor([1.0, 3.0], dtype=x.dtype, device=device, requires_grad=True)
     b = torch.tensor([0.5, 4.0], dtype=x.dtype, device=device, requires_grad=True)
     m = torch.tensor(2.0, dtype=x.dtype, device=device, requires_grad=True)
-    plan = deblais.solve(x, y, a, b, m=m, p=p)
+    plan = deblais.solve(x, y, a, b, mass=m, p=p)
     actual = torch.autograd.grad(plan.cost, (x, y, a, b, m), create_graph=True)
     reference = (plan.mass * (x[plan.source] - y[plan.target]).abs().pow(p).flatten()).sum()
     expected = torch.autograd.grad(reference, (x, y), create_graph=True)
@@ -116,42 +117,42 @@ def test_partial_geometry_coordinate_and_mass_gradients(p, device):
         for k in range(gradient.numel()):
             inputs = [v.copy() for v in base]
             inputs[side].reshape(-1)[k] += 1e-6
-            other = deblais.solve(x.detach(), y.detach(), *inputs[:2], m=inputs[2], p=p)
+            other = deblais.solve(x.detach(), y.detach(), *inputs[:2], mass=inputs[2], p=p)
             assert (other.cost.item() - plan.cost.item()) / 1e-6 == pytest.approx(
                 gradient.flatten()[k].item(), abs=2e-6
             )
     with pytest.raises(ValueError, match="potentials"):
-        deblais.solve(x, y, m=m, potentials=False)
+        deblais.solve(x, y, mass=m, options=deblais.Options(potentials=False))
 
 
 def test_partial_geometry_wrappers_and_empty_gradient():
     torch = pytest.importorskip("torch")
     amount = torch.tensor(0.5, dtype=torch.float64, requires_grad=True)
-    loss = deblais.wasserstein2([0.0], [2.0], m=amount)
+    loss = deblais.wasserstein2([0.0], [2.0], mass=amount)
     loss.backward()
     assert amount.grad.item() == 4
     amount.grad = None
-    grid = deblais.solve_grid(np.array([2.0, 0.0]), np.array([0.0, 1.0]), m=amount)
+    grid = deblais.solve_grid(np.array([2.0, 0.0]), np.array([0.0, 1.0]), mass=amount)
     grid.cost.backward()
     assert grid.cost.item() == 0.5 and amount.grad.item() == 1
     for power in (1.0, 2.0, 3.0):
         x = torch.tensor([0.0], requires_grad=True)
-        result = deblais.solve(x, [2.0], a=[0.0], b=[0.0], m=0.0, p=power)
+        result = deblais.solve(x, [2.0], a=[0.0], b=[0.0], mass=0.0, p=power)
         result.cost.backward()
         assert x.grad.item() == 0
-    result = deblais.tune([0.0, 2.0], [1.0, 3.0], m=0.5, threads=1, max_seconds=1e-6)
-    assert result["options"]["m"] == 0.5 and result["options"]["method"] == "multiscale"
-    assert deblais.solve([0.0, 2.0], [1.0, 3.0], **result["options"]).cost == result["plan"].cost
-    assert deblais.recipe(1, 2, 2, partial=True)["method"] == "multiscale"
-    assert deblais.recipe(3, 100000, 100000, partial=True)["method"] == "decomposition"
+    result = deblais.tune([0.0, 2.0], [1.0, 3.0], mass=0.5, max_seconds=1e-6, options=deblais.Options(threads=1))
+    assert result.options.method == "multiscale" and result.options.threads == 1
+    assert deblais.solve([0.0, 2.0], [1.0, 3.0], mass=0.5, options=result).cost == result.plan.cost
+    assert deblais.recipe(1, 2, 2, partial=True).method == "multiscale"
+    assert deblais.recipe(3, 100000, 100000, partial=True).method == "decomposition"
 
 
 def test_partial_tuning_exercises_multiscale_methods():
     # This size normally makes tune() try multiscale/decomposition starts.
     points = np.zeros((251, 2))
-    result = deblais.tune(points, points, m=0.25, threads=1)
-    assert result["plan"].cost == 0 and result["plan"].mass.sum() == pytest.approx(0.25)
-    assert {trial["options"]["method"] for trial in result["trials"]} >= {"simplex", "multiscale", "decomposition"}
+    result = deblais.tune(points, points, mass=0.25, options=deblais.Options(threads=1))
+    assert result.plan.cost == 0 and result.plan.mass.sum() == pytest.approx(0.25)
+    assert {options.method for options, seconds in result.trials} >= {"simplex", "multiscale", "decomposition"}
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
@@ -164,33 +165,48 @@ def test_rounded_capacity_sum_fills_every_target(dtype, solver):
         x, y = np.arange(8.0), np.arange(6.0)
         amount = b.sum()
         if solver == "matrix":
-            plan = deblais.solve_matrix((x[:, None] - y) ** 2, a, b, m=amount)
+            plan = deblais.solve_matrix((x[:, None] - y) ** 2, a, b, mass=amount)
         elif solver == "jit":
-            plan = deblais.solve_jit(x, y, a, b, m=amount)
+            plan = solve_compiled(x, y, a, b, mass=amount)
         else:
-            plan = deblais.solve(x, y, a, b, m=amount)
+            plan = deblais.solve(x, y, a, b, mass=amount)
         assert plan.status == "optimal"
         np.testing.assert_allclose(plan.dense().sum(0), b, rtol=0, atol=1e-15)
         assert np.all(plan.dense().sum(1) <= a.astype(float) + 1e-15)
         with pytest.raises(ValueError, match="exceeds"):
-            deblais.solve(x, y, a, b, m=float(amount) + 0.01)
+            deblais.solve(x, y, a, b, mass=float(amount) + 0.01)
 
 
 def test_torch_rounded_capacity_sum_and_gradient():
     torch = pytest.importorskip("torch")
     b = torch.tensor([0.1, 0.2, 0.3, 0.4, 0.5, 0.6], dtype=torch.float32, requires_grad=True)
     a = torch.ones(8)
-    plan = deblais.solve(torch.zeros(8), torch.full((6,), 2.0), a, b, m=b.sum())
+    plan = deblais.solve(torch.zeros(8), torch.full((6,), 2.0), a, b, mass=b.sum())
     plan.cost.backward()
     torch.testing.assert_close(plan.dense().sum(0), b)
     torch.testing.assert_close(b.grad, torch.full_like(b, 4.0))
     tuned = deblais.tune(
-        torch.zeros(8), torch.full((6,), 2.0), a, b.detach(), m=b.detach().sum(), threads=1, max_seconds=1e-6
+        torch.zeros(8),
+        torch.full((6,), 2.0),
+        a,
+        b.detach(),
+        mass=b.detach().sum(),
+        max_seconds=1e-6,
+        options=deblais.Options(threads=1),
     )
-    repeated = deblais.solve(torch.zeros(8), torch.full((6,), 2.0), a, b.detach(), **tuned["options"])
-    torch.testing.assert_close(repeated.cost, tuned["plan"].cost)
+    repeated = deblais.solve(
+        torch.zeros(8), torch.full((6,), 2.0), a, b.detach(), mass=b.detach().sum(), options=tuned.options
+    )
+    torch.testing.assert_close(repeated.cost, tuned.plan.cost)
     with pytest.raises(ValueError, match="integer"):
-        deblais.solve([0.0, 1.0], [2.0, 3.0], [1.0, 1.0], [1.0, 1.0], m=np.nextafter(2.0, 0.0), flows="integer")
+        deblais.solve(
+            [0.0, 1.0],
+            [2.0, 3.0],
+            [1.0, 1.0],
+            [1.0, 1.0],
+            mass=np.nextafter(2.0, 0.0),
+            options=deblais.Options(flows="integer"),
+        )
 
 
 @pytest.mark.parametrize("method", ["auto", "multiscale"])
@@ -200,10 +216,12 @@ def test_partial_grid_leaves_empty_cells_out(method):
     height = np.sin(0.37 * i + 1) * np.cos(0.29 * j) + 0.3 * np.sin(0.11 * i * j)
     cut, fill = np.maximum(height, 0), np.maximum(-height, 0)
     amount = 0.8 * min(cut.sum(), fill.sum())
-    plan = deblais.solve_grid(cut, fill, m=amount, method=method, threads=2)
+    plan = deblais.solve_grid(cut, fill, mass=amount, options=deblais.Options(method=method, threads=2))
     points = np.stack((i, j), -1).reshape(-1, 2)
     a, b = cut.ravel(), fill.ravel()
-    kept = deblais.solve(points[a > 0], points[b > 0], a[a > 0], b[b > 0], m=amount, method=method, threads=2)
+    kept = deblais.solve(
+        points[a > 0], points[b > 0], a[a > 0], b[b > 0], mass=amount, options=deblais.Options(method=method, threads=2)
+    )
     assert plan.status == kept.status == "optimal" and plan.method == kept.method
     assert plan.cost == pytest.approx(kept.cost, rel=1e-12)
     # The empty cells leave the solve, which costs what the occupied cells cost alone.
@@ -231,12 +249,15 @@ def test_partial_geometry_potentials_between_clouds_apart(dim, p, uniform, shift
     x, y = rng.random((n, dim)), 1.5 * rng.random((m, dim)) + np.r_[shift, [0.2] * (dim - 1)]
     a, b = (np.ones(n), np.ones(m)) if uniform else (rng.random(n) + 0.1, rng.random(m) + 0.1)
     C = np.linalg.norm(x[:, None] - y, axis=-1) ** p
+    options = deblais.Options(method="decomposition", cell=128, min_size=100, threads=2)
     if mode == "partial":
-        options = dict(m=0.6 * min(a.sum(), b.sum()))
+        amount = 0.6 * min(a.sum(), b.sum())
+        plan = deblais.solve(x, y, a, b, mass=amount, p=p, options=options)
+        ref = deblais.solve_matrix(C, a, b, mass=amount)
     else:
-        options = dict(unbalanced=float(np.quantile(C.min(1), 0.7)) / 2)
-    plan = deblais.solve(x, y, a, b, p=p, method="decomposition", cell=128, min_size=100, threads=2, **options)
-    ref = deblais.solve_matrix(C, a, b, **options)
+        penalty = deblais.TV(float(np.quantile(C.min(1), 0.7)) / 2)
+        plan = deblais.unbalanced.solve(x, y, a, b, penalty, p=p, options=options)
+        ref = deblais.unbalanced.solve_matrix(C, a, b, penalty)
     assert plan.status == "optimal" and ref.status == "optimal"
     assert plan.cost == pytest.approx(ref.cost, rel=1e-11)
     offset = plan.potential_mass if mode == "partial" else 0.0

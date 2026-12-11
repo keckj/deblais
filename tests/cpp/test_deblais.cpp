@@ -704,8 +704,8 @@ void certificateCostScale() {
     p.potential_target.assign(n, 0);
     for (std::size_t i = 0; i < n; ++i) {
       y[2 * i + 1] = h;
-      p.source.push_back(i);
-      p.target.push_back(i);
+      p.source.push_back((int)i);
+      p.target.push_back((int)i);
     }
     const Cloud a(x.data(), n, p.mass.data()), b(y.data(), n, p.mass.data());
     CHECK(deblais::certify<2>(a, b, p).optimal(0));

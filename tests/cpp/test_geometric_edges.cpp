@@ -93,7 +93,7 @@ void lineDualRounding(std::size_t n) {
   a.back() -= surplus;
   double expected = 0;
   for (std::size_t i = 0; i < n; ++i) {
-    x[i] = i + (i % 7) * 0.07;
+    x[i] = (double)i + (double)(i % 7) * 0.07;
     if (i > 0) {
       const double dx = x[i] - x[i - 1];
       expected += surplus * dx * dx;
@@ -702,9 +702,9 @@ void verticalAuction() {
   std::vector<double> x(2 * n), y(2 * n), xs(n), ys(n);
   double expected = 0;
   for (int i = 0; i < n; ++i) {
-    xs[i] = x[2 * i + 1] = gen() % 200;
-    y[2 * i] = gen() % 200;
-    ys[i] = y[2 * i + 1] = gen() % 200;
+    xs[i] = x[2 * i + 1] = (double)(gen() % 200);
+    y[2 * i] = (double)(gen() % 200);
+    ys[i] = y[2 * i + 1] = (double)(gen() % 200);
     expected += y[2 * i] * y[2 * i];
   }
   std::sort(xs.begin(), xs.end());
@@ -771,4 +771,5 @@ int main() {
   relayShipments();
   terminalPricingResidual();
   verticalAuction();
+  return 0;
 }

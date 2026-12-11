@@ -325,7 +325,7 @@ SimplexScale<D> prepareSimplexGeometry(const Cloud& S, const Cloud& T, Side& s, 
   // also loses pricing increments. Change units before entering auctions
   // or pricing when this arithmetic cannot resolve the supplied prices.
   const double bound = geometricCost<D>(extent, zero, p);
-  const bool too_large = !std::isfinite(2. * (s.index.size() + t.index.size()) * bound);
+  const bool too_large = !std::isfinite(2. * (double)(s.index.size() + t.index.size()) * bound);
   const bool too_small = width > 0 && bound < std::numeric_limits<double>::min();
   if (too_large || too_small) {
     long double radius = 0;
@@ -659,7 +659,7 @@ void runLine(const std::vector<double>& x, const Side& s, const std::vector<doub
   if constexpr (!std::is_integral_v<Fl>) {
     const Side& adjusted = transposed ? s : t;
     auto weight = [&](std::size_t k) {
-      return original_target.masses ? original_target.masses[adjusted.index[k]] : 1. / original_target.size;
+      return original_target.masses ? original_target.masses[adjusted.index[k]] : 1. / (double)original_target.size;
     };
     for (std::size_t k = 0; k < adjusted.mass.size(); ++k) {
       if (weight(k) == adjusted.mass[k]) continue;
@@ -746,7 +746,7 @@ inline bool restoreGeometricFlows(Raw& raw, const Side& s, const Side& t, const 
   if (!require_forest && local && ((error + roundoff) * raw.price_bound <= 1e-9L * raw.mean_transport_cost))
     return true;
   const auto targetMass = [&](int index) {
-    return original_target.masses ? original_target.masses[index] : 1.0 / original_target.size;
+    return original_target.masses ? original_target.masses[index] : 1.0 / (double)original_target.size;
   };
   const auto a = [&](std::size_t i) { return transposed ? targetMass(s.index[i]) : s.mass[i]; };
   const auto b = [&](std::size_t j) { return transposed ? t.mass[j] : targetMass(t.index[j]); };
@@ -893,7 +893,7 @@ bool recoverRangeForest(const Cloud& source, const Side& s, const Cloud& target,
                         bool* resolved = nullptr) {
   const auto x = gather<D>(source, s.index), y = gather<D>(target, t.index);
   const Cloud& adjusted = transposed ? source : target;
-  const auto unscaled = [&](int k) { return adjusted.masses ? adjusted.masses[k] : 1. / adjusted.size; };
+  const auto unscaled = [&](int k) { return adjusted.masses ? adjusted.masses[k] : 1. / (double)adjusted.size; };
   Raw candidate;
   SmallPowerDual dual;
   auto rows = raw.i, cols = raw.j;

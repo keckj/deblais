@@ -327,7 +327,7 @@ class LineTransport {
     }
     const int nbuck = std::min(4 * T, n / 4096), over = 32;
     std::vector<Key> sample((size_t)nbuck * over);
-    for (size_t q = 0; q < sample.size(); ++q) sample[q] = s[(size_t)((double)q * n / sample.size())];
+    for (size_t q = 0; q < sample.size(); ++q) sample[q] = s[(size_t)((double)q * n / (double)sample.size())];
     std::sort(sample.begin(), sample.end());
     std::vector<Key> split(nbuck - 1);
     for (int b = 1; b < nbuck; ++b) split[b - 1] = sample[(size_t)b * over];

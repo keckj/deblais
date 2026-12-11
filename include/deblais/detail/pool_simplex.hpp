@@ -648,7 +648,7 @@ class PoolSimplex {
       // simplex follow the cascades of small violations without a full pass.
       const bool large = _n1 >= 20000;
       const double oslack = opt.slack >= 0 ? opt.slack : (large ? 0.5 : 1.0);
-      const double slack = oslack > 0 && _viol_cnt > 0 ? oslack * (_viol_sum / _viol_cnt) : 0;
+      const double slack = oslack > 0 && _viol_cnt > 0 ? oslack * (_viol_sum / (double)_viol_cnt) : 0;
       _viol_sum = 0;
       _viol_cnt = 0;
       in.tol = slack > _tol ? -slack : _tol;

@@ -720,7 +720,7 @@ void ddSweep(const double* x, int n1, const double* y, int /*n2*/, std::vector<P
           st_build += std::chrono::duration<double>(q1 - q0).count();
           st_full += solver.stats().t_full;
           st_inner += solver.stats().t_inner;
-          st_passes += solver.stats().passes;
+          st_passes += (double)solver.stats().passes;
           st_other += std::chrono::duration<double>(q2 - q1).count() - solver.stats().t_full - solver.stats().t_inner;
           pivots += solver.stats().pivots;
           cycles += fb.cycles;
@@ -786,9 +786,9 @@ void ddCascade(const double* x, int n1, const double* y, int n2, std::vector<Pla
   for (long cell = std::max(1, mo.cell), lvl = 0;;
        cell *= (cell < 8192 ? mo.cell_growth : std::max(2, mo.cell_growth_large)), ++lvl) {
     // a local problem: 2^Dd basic cells, 4 cell sources in all
-    const double per_dir = Dd == 3   ? std::cbrt((double)n1 / (cell / 2.0))
-                           : Dd == 2 ? std::sqrt((double)n1 / cell)
-                                     : (double)n1 / cell;
+    const double per_dir = Dd == 3   ? std::cbrt((double)n1 / ((double)cell / 2.0))
+                           : Dd == 2 ? std::sqrt((double)n1 / (double)cell)
+                                     : (double)n1 / (double)cell;
     const int G = std::max(2, (int)std::floor(per_dir + 0.5));
     if (lvl > 0 && (cell > cell_max || G < mo.grid_min)) break;
     for (int s = 0; s < mo.sweeps; ++s) {

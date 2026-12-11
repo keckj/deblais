@@ -7,7 +7,9 @@ small ones to an independent minimization as well.
 import deblais
 import numpy as np
 import pytest
+from scipy import sparse
 from scipy.optimize import LinearConstraint, minimize
+from penalties import sides
 
 KINDS = ("KL", "L2")
 
@@ -144,7 +146,7 @@ def test_smooth_penalty_against_a_minimization(kind, seed):
     a, b = a * n, b * m
     penalty = (0.05, 0.5, 5.0)[seed % 3]
     C = costs(x, y)
-    plan = deblais.solve(x, y, a, b, unbalanced=penalty, unbalanced_type=kind)
+    plan = deblais.unbalanced.solve(x, y, a, b, *sides(penalty, kind))
     check_plan(plan, C, a, b, kind, penalty)
     assert plan.cost == pytest.approx(reference(C, a, b, kind, penalty), rel=2e-6, abs=1e-9)
 
@@ -190,7 +192,7 @@ def test_smooth_penalty_sides_against_a_minimization(kind, seed):
     a, b = a * n, b * m
     pair = PAIRS[seed % len(PAIRS)]
     C = costs(x, y)
-    plan = deblais.solve(x, y, a, b, unbalanced=pair, unbalanced_type=kind)
+    plan = deblais.unbalanced.solve(x, y, a, b, *sides(pair, kind))
     r, s = check_plan(plan, C, a, b, kind, pair)
     assert plan.cost == pytest.approx(dual_reference(C, a, b, kind, pair), rel=2e-6, abs=1e-9)
     # A fixed side ships or receives its masses, to the rounding of a sum.
@@ -209,41 +211,36 @@ def test_smooth_penalty_sides(kind):
                 if n == 40:
                     a[[3, 17]], b[5] = 0, 0  # points without mass, on a fixed side too
                 C = costs(x, y, p)
-                plan = deblais.solve(x, y, a, b, unbalanced=pair, unbalanced_type=kind, p=p)
+                plan = deblais.unbalanced.solve(x, y, a, b, *sides(pair, kind), p=p)
                 check_plan(plan, C, a, b, kind, pair)
                 # The same problem read the other way.
-                back = deblais.solve(y, x, b, a, unbalanced=pair[::-1], unbalanced_type=kind, p=p)
+                back = deblais.unbalanced.solve(y, x, b, a, *sides(pair[::-1], kind), p=p)
                 assert back.cost == pytest.approx(plan.cost, rel=1e-10)
-    # A list, an array and a pair of equal penalties.
+    # A pair of equal penalties is one penalty.
     x, y, a, b = problem(9, 80, 70, 2)
-    one = deblais.solve(x, y, a, b, unbalanced=(0.3, 4.0), unbalanced_type=kind)
-    assert deblais.solve(x, y, a, b, unbalanced=[0.3, 4.0], unbalanced_type=kind).cost == one.cost
-    assert deblais.solve(x, y, a, b, unbalanced=np.array([0.3, 4.0]), unbalanced_type=kind).cost == one.cost
+    one = deblais.unbalanced.solve(x, y, a, b, *sides((0.3, 4.0), kind))
     assert (
-        deblais.solve(x, y, a, b, unbalanced=(0.3, 0.3), unbalanced_type=kind).cost
-        == deblais.solve(x, y, a, b, unbalanced=0.3, unbalanced_type=kind).cost
-    )
-    assert (
-        deblais.solve(x, y, a, b, unbalanced=(0.3,), unbalanced_type=kind).cost
-        == deblais.solve(x, y, a, b, unbalanced=0.3, unbalanced_type=kind).cost
+        deblais.unbalanced.solve(x, y, a, b, *sides((0.3, 0.3), kind)).cost
+        == deblais.unbalanced.solve(x, y, a, b, *sides(0.3, kind)).cost
     )
     # A side free of charge: every point of the other one deals with its closest point.
     C = costs(x, y)
-    free = deblais.solve(x, y, a, b, unbalanced=(0.0, 0.7), unbalanced_type=kind)
+    free = deblais.unbalanced.solve(x, y, a, b, *sides((0.0, 0.7), kind))
     np.testing.assert_array_equal(free.source, np.sort(C.argmin(0)[np.unique(free.target)]))
     np.testing.assert_allclose(free.g, C.min(0), rtol=1e-12)
     # A fixed side with nothing to take from, and one with nothing to receive.
     if kind == "KL":
         with pytest.raises(ValueError, match="fixed"):
-            deblais.solve(x, y, 0 * a, b, unbalanced=(1.0, np.inf), unbalanced_type=kind)
-    lone = deblais.solve(x, y, a, 0 * b, unbalanced=(3.0, np.inf), unbalanced_type=kind)
+            deblais.unbalanced.solve(x, y, 0 * a, b, *sides((1.0, np.inf), kind))
+    lone = deblais.unbalanced.solve(x, y, a, 0 * b, *sides((3.0, np.inf), kind))
     assert len(lone.mass) == 0
     assert lone.cost == pytest.approx(3 * a.sum() if kind == "KL" else 1.5 * (a**2).sum(), rel=1e-12)
     # Tuning and grids carry the pair.
-    tuned = deblais.tune(x, y, a, b, unbalanced=(0.3, 4.0), unbalanced_type=kind)
-    assert tuned["options"]["unbalanced"] == (0.3, 4.0)
-    assert deblais.solve(x, y, a, b, **tuned["options"]).cost == pytest.approx(one.cost, rel=1e-12)
-    grid = deblais.solve_grid(np.ones((6, 5)), np.ones((4, 7)), unbalanced=(0.3, np.inf), unbalanced_type=kind)
+    tuned = deblais.unbalanced.tune(x, y, a, b, *sides((0.3, 4.0), kind))
+    assert tuned.plan.cost == pytest.approx(one.cost, rel=1e-12)
+    again = deblais.unbalanced.solve(x, y, a, b, *sides((0.3, 4.0), kind), options=tuned)
+    assert again.cost == pytest.approx(one.cost, rel=1e-12)
+    grid = deblais.unbalanced.solve_grid(np.ones((6, 5)), np.ones((4, 7)), *sides((0.3, np.inf), kind))
     assert grid.transported_mass == pytest.approx(28, rel=1e-12)
 
 
@@ -254,7 +251,7 @@ def test_smooth_penalty_growth():
     parent = np.repeat(np.arange(len(x)), rng.poisson(0.3 + 2.7 / (1 + np.exp(-4 * x[:, 0]))))
     y = x[parent] + [0.0, 0.15] + 0.08 * rng.normal(size=(len(parent), 2))
     a, b = np.ones(len(x)), np.ones(len(y))
-    plan = deblais.solve(x, y, a, b, unbalanced=(0.1, np.inf), unbalanced_type="KL")
+    plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.1), deblais.Fixed())
     assert plan.status == "optimal" and plan.transported_mass == pytest.approx(len(y), rel=1e-12)
     r = np.bincount(plan.source, weights=plan.mass, minlength=len(x))
     s = np.bincount(plan.target, weights=plan.mass, minlength=len(y))
@@ -274,7 +271,7 @@ def test_smooth_penalty_optimality(kind, dim, p):
     for seed, (n, m) in enumerate([(1, 1), (1, 7), (8, 1), (40, 55), (300, 260)]):
         for penalty in (0.02, 1.0, 50.0):
             x, y, a, b = problem(seed, n, m, dim, moved=0.25 * (seed % 2))
-            plan = deblais.solve(x, y, a, b, unbalanced=penalty, unbalanced_type=kind, p=p)
+            plan = deblais.unbalanced.solve(x, y, a, b, *sides(penalty, kind), p=p)
             check_plan(plan, costs(x, y, p), a, b, kind, penalty)
 
 
@@ -284,7 +281,7 @@ def test_smooth_penalty_on_large_clouds(kind):
     x, y, a, b = problem(7, 21000, 23000, 2, moved=0.1)
     rows = np.arange(0, len(x), 97)
     for penalty in (0.05, 4.0):
-        plan = deblais.solve(x, y, a, b, unbalanced=penalty, unbalanced_type=kind)
+        plan = deblais.unbalanced.solve(x, y, a, b, *sides(penalty, kind))
         assert plan.status == "optimal"
         f, g = plan.f, plan.g
         assert np.all(f[rows, None] + g[None] <= costs(x[rows], y) + 1e-9)
@@ -294,7 +291,7 @@ def test_smooth_penalty_on_large_clouds(kind):
         np.testing.assert_allclose(s, asked(kind, penalty, g, b), atol=1e-8 * b.max())
         assert plan.cost == pytest.approx(dual_of(kind, penalty, f, a) + dual_of(kind, penalty, g, b), rel=1e-9)
         # The same problem read the other way.
-        back = deblais.solve(y, x, b, a, unbalanced=penalty, unbalanced_type=kind)
+        back = deblais.unbalanced.solve(y, x, b, a, *sides(penalty, kind))
         assert back.cost == pytest.approx(plan.cost, rel=1e-10)
 
 
@@ -306,19 +303,19 @@ def test_smooth_penalty_limits(kind):
     previous = 0.0
     # The cost grows with the penalty, up to the cost of balanced transport.
     for penalty in (1e-3, 1e-1, 10.0, 1e3, 1e7):
-        plan = deblais.solve(x, y, a, b, unbalanced=penalty, unbalanced_type=kind)
+        plan = deblais.unbalanced.solve(x, y, a, b, *sides(penalty, kind))
         check_plan(plan, costs(x, y), a, b, kind, penalty)
         assert previous <= plan.cost <= balanced * (1 + 1e-9)
         previous = plan.cost
     assert previous == pytest.approx(balanced, rel=1e-4)
-    free = deblais.solve(x, y, a, b, unbalanced=0.0, unbalanced_type=kind)
+    free = deblais.unbalanced.solve(x, y, a, b, *sides(0.0, kind))
     assert free.status == "optimal" and free.cost == 0 and free.transported_mass == 0 and len(free.mass) == 0
     # Without masses, each side is the uniform probability.
-    uniform = deblais.solve(x, y, unbalanced=0.5, unbalanced_type=kind)
+    uniform = deblais.unbalanced.solve(x, y, None, None, *sides(0.5, kind))
     check_plan(uniform, costs(x, y), np.full(200, 1 / 200), np.full(240, 1 / 240), kind, 0.5)
     # Lower case, and the three penalties are three problems.
-    assert deblais.solve(x, y, unbalanced=0.5, unbalanced_type=kind.lower()).cost == uniform.cost
-    assert deblais.solve(x, y, unbalanced=0.5).cost != uniform.cost
+    assert deblais.unbalanced.solve(x, y, None, None, *sides(0.5, kind.lower())).cost == uniform.cost
+    assert deblais.unbalanced.solve(x, y, None, None, deblais.TV(0.5)).cost != uniform.cost
 
 
 def test_smooth_penalty_points_without_mass():
@@ -327,22 +324,22 @@ def test_smooth_penalty_points_without_mass():
     b[1::4] = 0
     C = costs(x, y)
     # Kullback-Leibler: a point without mass ships nothing, and its potential is the largest left to it.
-    plan = deblais.solve(x, y, a, b, unbalanced=0.3, unbalanced_type="KL")
+    plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.3))
     r, s = check_plan(plan, C, a, b, "KL", 0.3)
     assert np.all(r[a == 0] == 0) and np.all(s[b == 0] == 0)
     np.testing.assert_allclose(plan.f[a == 0], (C[a == 0][:, b > 0] - plan.g[b > 0]).min(1), rtol=1e-12)
-    kept = deblais.solve(x[a > 0], y[b > 0], a[a > 0], b[b > 0], unbalanced=0.3, unbalanced_type="KL")
+    kept = deblais.unbalanced.solve(x[a > 0], y[b > 0], a[a > 0], b[b > 0], deblais.KL(0.3))
     assert kept.cost == pytest.approx(plan.cost, rel=1e-12)
     # Quadratic: it may ship what it does not hold.
-    plan = deblais.solve(x, y, a, b, unbalanced=0.3, unbalanced_type="L2")
+    plan = deblais.unbalanced.solve(x, y, a, b, deblais.L2(0.3))
     r, s = check_plan(plan, C, a, b, "L2", 0.3)
     assert r[a == 0].sum() > 0 or s[b == 0].sum() > 0
     # A side without mass: the other pays for all it holds, as with the total variation.
     for kind in ("KL", "TV"):
-        empty = deblais.solve(x, y, 0 * a, b, unbalanced=2.0, unbalanced_type=kind)
+        empty = deblais.unbalanced.solve(x, y, 0 * a, b, *sides(2.0, kind))
         assert empty.status == "optimal" and len(empty.mass) == 0 and empty.cost == pytest.approx(2 * b.sum())
-    assert deblais.solve(x, y, 0 * a, 0 * b, unbalanced=2.0, unbalanced_type="KL").cost == 0
-    assert deblais.solve(x, y, 0 * a, 0 * b, unbalanced=2.0, unbalanced_type="L2").cost == 0
+    assert deblais.unbalanced.solve(x, y, 0 * a, 0 * b, deblais.KL(2.0)).cost == 0
+    assert deblais.unbalanced.solve(x, y, 0 * a, 0 * b, deblais.L2(2.0)).cost == 0
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -354,11 +351,9 @@ def test_smooth_penalty_degenerate_clouds(kind):
     twins = np.repeat(rng.random((45, 2)), 2, axis=0), np.repeat(rng.random((35, 2)), 2, axis=0)
     for x, y in (same, line, twins, (twins[0], twins[0][:70])):
         for penalty in (0.05, 3.0):
-            check_plan(
-                deblais.solve(x, y, a, b, unbalanced=penalty, unbalanced_type=kind), costs(x, y), a, b, kind, penalty
-            )
+            check_plan(deblais.unbalanced.solve(x, y, a, b, *sides(penalty, kind)), costs(x, y), a, b, kind, penalty)
     # One place: the problem of two numbers, whatever the cost between the others.
-    plan = deblais.solve(*same, a, b, unbalanced=1.0, unbalanced_type=kind)
+    plan = deblais.unbalanced.solve(*same, a, b, *sides(1.0, kind))
     A, B = a.sum(), b.sum()
     if kind == "KL":
         assert plan.transported_mass == pytest.approx(np.sqrt(A * B))
@@ -368,55 +363,67 @@ def test_smooth_penalty_degenerate_clouds(kind):
 def test_smooth_penalty_grids_and_tuning(kind):
     rng = np.random.default_rng(2)
     a, b = rng.random((12, 9)), 1.4 * rng.random((10, 11))
-    plan = deblais.solve_grid(a, b, unbalanced=0.4, unbalanced_type=kind)
+    plan = deblais.unbalanced.solve_grid(a, b, *sides(0.4, kind))
     x = np.stack(np.meshgrid(np.arange(12.0), np.arange(9.0), indexing="ij"), -1).reshape(-1, 2)
     y = np.stack(np.meshgrid(np.arange(10.0), np.arange(11.0), indexing="ij"), -1).reshape(-1, 2)
-    same = deblais.solve(x, y, a.ravel(), b.ravel(), unbalanced=0.4, unbalanced_type=kind)
+    same = deblais.unbalanced.solve(x, y, a.ravel(), b.ravel(), *sides(0.4, kind))
     assert plan.cost == pytest.approx(same.cost, rel=1e-12)
     check_plan(same, costs(x, y), a.ravel(), b.ravel(), kind, 0.4)
-    # Nothing to tune: one method, and the options come back with their penalty.
-    tuned = deblais.tune(x, y, a.ravel(), b.ravel(), unbalanced=0.4, unbalanced_type=kind)
-    assert tuned["options"]["unbalanced_type"] == kind and tuned["options"]["unbalanced"] == 0.4
-    assert len(tuned["trials"]) == 1
-    assert deblais.solve(x, y, a.ravel(), b.ravel(), **tuned["options"]).cost == pytest.approx(same.cost, rel=1e-12)
+    # Nothing to tune: one method, and the options solve the same problem again.
+    tuned = deblais.unbalanced.tune(x, y, a.ravel(), b.ravel(), *sides(0.4, kind))
+    assert len(tuned.trials) == 1 and tuned.plan.cost == pytest.approx(same.cost, rel=1e-12)
+    again = deblais.unbalanced.solve(x, y, a.ravel(), b.ravel(), *sides(0.4, kind), options=tuned)
+    assert again.cost == pytest.approx(same.cost, rel=1e-12)
 
 
 def test_smooth_penalty_validation():
     x, y, a, b = problem(0, 6, 5, 2)
     for kind in KINDS:
-        for penalty in (-1.0, np.inf, np.nan):
+        penalty = {"KL": deblais.KL, "L2": deblais.L2}[kind]
+        for weight in (-1.0, np.inf, np.nan):
             with pytest.raises(ValueError, match="penalty"):
-                deblais.solve(x, y, a, b, unbalanced=penalty, unbalanced_type=kind)
-        with pytest.raises(ValueError, match="transported mass"):
-            deblais.solve(x, y, a, b, m=0.1, unbalanced=1.0, unbalanced_type=kind)
+                deblais.unbalanced.solve(x, y, a, b, penalty(weight))
+        with pytest.raises(TypeError, match="partial transport"):
+            deblais.unbalanced.solve(x, y, a, b, penalty(1.0), mass=0.1)
         with pytest.raises(ValueError, match="real flows"):
-            deblais.solve(x, y, a, b, unbalanced=1.0, unbalanced_type=kind, flows="integer")
+            deblais.unbalanced.solve(x, y, a, b, *sides(1.0, kind), options=deblais.Options(flows="integer"))
         with pytest.raises(ValueError, match="one method"):
-            deblais.solve(x, y, a, b, unbalanced=1.0, unbalanced_type=kind, method="multiscale")
-        with pytest.raises(ValueError, match="needs its penalty"):
-            deblais.solve(x, y, a, b, unbalanced_type=kind)
-        for pair in ((np.inf, np.inf), (1.0, -1.0), (np.nan, 1.0)):
+            deblais.unbalanced.solve(x, y, a, b, *sides(1.0, kind), options=deblais.Options(method="multiscale"))
+        for wrong in (None, (1.0, 2.0), [1.0], "1", penalty(1.0)):
+            with pytest.raises(TypeError, match="is a number"):
+                penalty(wrong)
+        for wrong in (kind, 1.0, (penalty(1.0), penalty(2.0))):  # the penalty is an object, one a side
+            with pytest.raises(TypeError, match="penalty is"):
+                deblais.unbalanced.solve(x, y, a, b, wrong)
+        with pytest.raises(TypeError, match="positional"):
+            deblais.unbalanced.solve(x, y, a, b, penalty(1.0), penalty(2.0), penalty(3.0))
+        for pair in ((1.0, -1.0), (np.nan, 1.0)):
             with pytest.raises(ValueError, match="penalty"):
-                deblais.solve(x, y, a, b, unbalanced=pair, unbalanced_type=kind)
-        for pair in ((1.0, 2.0, 3.0), (), (1.0, None), np.ones(3)):
-            with pytest.raises(ValueError):
-                deblais.solve(x, y, a, b, unbalanced=pair, unbalanced_type=kind)
-        with pytest.raises(ValueError, match="point clouds"):
-            deblais.solve_matrix(costs(x, y), a, b, unbalanced=1.0, unbalanced_type=kind)
-        with pytest.raises(ValueError, match="point clouds"):
-            deblais.solve_jit(x, y, a, b, cost=lambda u, v: abs(u - v).sum(), unbalanced=1.0, unbalanced_type=kind)
-        with pytest.raises(ValueError, match="non negative"):
-            deblais.solve(x, y, -a, b, unbalanced=1.0, unbalanced_type=kind)
+                deblais.unbalanced.solve(x, y, a, b, *sides(pair, kind))
+        for fixed in ((deblais.Fixed(),), (deblais.Fixed(), deblais.Fixed()), (penalty(np.inf), deblais.Fixed())):
+            with pytest.raises(ValueError, match="two fixed sides|must be finite"):
+                deblais.unbalanced.solve(x, y, a, b, *fixed)
         with pytest.raises(ValueError):
-            deblais.solve(x, y, a, b, unbalanced=1.0, unbalanced_type=kind, p=0)
+            deblais.unbalanced.solve(x, y, a, b, penalty(np.ones(3)))
+        # A dense matrix of costs takes them (test_matrix_penalty.py), a sparse one does not.
+        with pytest.raises(ValueError, match="dense cost matrix"):
+            deblais.unbalanced.solve_matrix(sparse.csr_array(costs(x, y)), a, b, *sides(1.0, kind))
+        with pytest.raises(ValueError, match="cost of your own"):
+            deblais.unbalanced.solve(x, y, a, b, *sides(1.0, kind), cost="[](auto u, auto v) { return u[0] - v[0]; }")
+        with pytest.raises(ValueError, match="non negative"):
+            deblais.unbalanced.solve(x, y, -a, b, *sides(1.0, kind))
+        with pytest.raises(ValueError):
+            deblais.unbalanced.solve(x, y, a, b, *sides(1.0, kind), p=0)
+    with pytest.raises(TypeError, match="needs the penalty"):
+        deblais.unbalanced.solve(x, y, a, b)
     # The total variation takes a pair as well (test_sided_penalty.py), never two infinite penalties.
-    assert deblais.solve(x, y, a, b, unbalanced=(1.0, 2.0)).status == "optimal"
-    assert deblais.solve_matrix(costs(x, y), a, b, unbalanced=(1.0, 2.0)).status == "optimal"
-    with pytest.raises(ValueError, match="penalt"):
-        deblais.solve(x, y, a, b, unbalanced=(np.inf, np.inf))
-    for kind in ("", "tv2", None, 2):
-        with pytest.raises(ValueError, match="unbalanced_type"):
-            deblais.solve(x, y, a, b, unbalanced=1.0, unbalanced_type=kind)
+    assert deblais.unbalanced.solve(x, y, a, b, deblais.TV(1.0), deblais.TV(2.0)).status == "optimal"
+    assert deblais.unbalanced.solve_matrix(costs(x, y), a, b, deblais.TV(1.0), deblais.TV(2.0)).status == "optimal"
+    with pytest.raises(ValueError, match="two fixed sides"):
+        deblais.unbalanced.solve(x, y, a, b, deblais.Fixed(), deblais.Fixed())
+    for wrong in ("", "tv2", 2):
+        with pytest.raises(TypeError, match="penalty is"):
+            deblais.unbalanced.solve(x, y, a, b, wrong)
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -429,11 +436,11 @@ def test_smooth_penalty_gradients(kind):
     x, y = torch.tensor(x0, **double), torch.tensor(y0, **double)
     a, b = torch.tensor(a0, **double), torch.tensor(b0, **double)
     penalty = torch.tensor(0.7, **double)
-    plan = deblais.solve(x, y, a, b, unbalanced=penalty, unbalanced_type=kind)
+    plan = deblais.unbalanced.solve(x, y, a, b, *sides(penalty, kind))
     plan.cost.backward()
 
     def value(x_=x0, y_=y0, a_=a0, b_=b0, penalty_=0.7):
-        return deblais.solve(x_, y_, a_, b_, unbalanced=penalty_, unbalanced_type=kind).cost
+        return deblais.unbalanced.solve(x_, y_, a_, b_, *sides(penalty_, kind)).cost
 
     assert plan.cost.item() == pytest.approx(value(), rel=1e-14)
     eps = 1e-6
@@ -458,19 +465,14 @@ def test_smooth_penalty_gradients(kind):
     torch.testing.assert_close(x.grad, expected)
     # The gradient of the penalty needs no potentials, the ones of the masses do.
     lone = torch.tensor(0.7, **double)
-    q = deblais.solve(x0, y0, a0, b0, unbalanced=lone, unbalanced_type=kind, potentials=False)
+    q = deblais.unbalanced.solve(x0, y0, a0, b0, *sides(lone, kind), options=deblais.Options(potentials=False))
     q.cost.backward()
     assert q.f is None and lone.grad.item() == pytest.approx(penalty.grad.item(), rel=1e-9)
     with pytest.raises(ValueError, match="potentials"):
-        deblais.solve(x0, y0, a, b, unbalanced=1.0, unbalanced_type=kind, potentials=False)
+        deblais.unbalanced.solve(x0, y0, a, b, *sides(1.0, kind), options=deblais.Options(potentials=False))
     # Single precision in, single precision out.
-    single = deblais.solve(
-        x.detach().float(),
-        y.detach().float(),
-        a.detach().float(),
-        b.detach().float(),
-        unbalanced=0.7,
-        unbalanced_type=kind,
+    single = deblais.unbalanced.solve(
+        x.detach().float(), y.detach().float(), a.detach().float(), b.detach().float(), *sides(0.7, kind)
     )
     assert single.cost.dtype == torch.float32 and single.cost.item() == pytest.approx(plan.cost.item(), rel=1e-5)
 
@@ -484,11 +486,11 @@ def test_smooth_penalty_gradients_of_sides(kind, pair):
     a0, b0 = 8 * a0, 7 * b0
     a, b = torch.tensor(a0, **double), torch.tensor(b0, **double)
     weights = [torch.tensor(v, **double) for v in pair]
-    plan = deblais.solve(x0, y0, a, b, unbalanced=tuple(weights), unbalanced_type=kind)
+    plan = deblais.unbalanced.solve(x0, y0, a, b, *sides(tuple(weights), kind))
     plan.cost.backward()
 
     def value(a_=a0, b_=b0, pair_=pair):
-        return deblais.solve(x0, y0, a_, b_, unbalanced=pair_, unbalanced_type=kind).cost
+        return deblais.unbalanced.solve(x0, y0, a_, b_, *sides(pair_, kind)).cost
 
     assert plan.cost.item() == pytest.approx(value(), rel=1e-14)
     eps = 1e-6
@@ -514,6 +516,6 @@ def test_smooth_penalty_gradients_of_sides(kind, pair):
     # One tensor of two penalties.
     if np.inf not in pair:
         tensor = torch.tensor(pair, **double)
-        q = deblais.solve(x0, y0, a0, b0, unbalanced=tensor, unbalanced_type=kind)
+        q = deblais.unbalanced.solve(x0, y0, a0, b0, *sides(tensor, kind))
         q.cost.backward()
         assert tensor.grad.tolist() == pytest.approx([w.grad.item() for w in weights], rel=1e-12)

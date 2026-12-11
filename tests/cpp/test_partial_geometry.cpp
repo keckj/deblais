@@ -160,15 +160,15 @@ int main() {
     std::vector<PlanArc> arcs;
     double amount = 0;
     for (int k = 0; k < 100; ++k) {
-      const int i = rng() % (n - 2), j = rng() % (m - 2);
-      const double mass = (rng() % 7 + 1) / 8.;
+      const int i = (int)(rng() % (unsigned)(n - 2)), j = (int)(rng() % (unsigned)(m - 2));
+      const double mass = (double)(rng() % 7 + 1) / 8.;
       arcs.push_back({i, j, mass});
       level.a[i] += mass;
       level.b[j] -= mass;
       amount += mass;
     }
-    for (int i = 0; i < n; ++i) level.a[i] += (rng() % 9) / 4.;
-    for (int j = 0; j < m; ++j) level.b[j] -= (rng() % 9) / 4.;
+    for (int i = 0; i < n; ++i) level.a[i] += (double)(rng() % 9) / 4.;
+    for (int j = 0; j < m; ++j) level.b[j] -= (double)(rng() % 9) / 4.;
     for (int i = 0; i < n; ++i) level.b[m] -= level.a[i];
     for (int j = 0; j < m; ++j) level.a[n] -= level.b[j];
     level.a[n] -= amount;
@@ -340,4 +340,5 @@ int main() {
     check(plan.status == deblais::Status::optimal && plan.cost == 0, "partial warm-start optimum");
     check(plan.stats.pivots <= 4 && plan.stats.passes <= 3, "partial warm start was discarded");
   }
+  return 0;
 }

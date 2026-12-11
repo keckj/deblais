@@ -129,6 +129,7 @@ struct alignas(64) NodeOf {
 /// L2 or KL on both sides: two sums.
 struct PairLaw {
   static constexpr bool walls = false;
+  static constexpr bool sieves = false;  // its zeros are closed forms: nothing to spare
   struct Sums {
     double A, B;
     void operator+=(const Sums& o) {
@@ -265,10 +266,21 @@ struct TermLaw {
   struct Shift {
     double d = 0, e[K];
   };
+  static constexpr bool sieves = true;
   int n1 = 0, blocks = 0, used = 0;
   int form = 0;  // 1: one line, 2: one parabola, 3: two exponentials, 0: anything else
   double rho[K] = {};
   int start[K] = {}, deg[K] = {};
+  bool open = false;  // no node has a wall: the function of a subtree increases at every level
+  bool flat = false;  // three blocks or more, each of them one exponential (or a constant: a fixed side)
+  // A flat law whose rates of each sign (the negative ones are those of the sources, the
+  // positive ones those of the targets) are whole multiples of one of them, unit[sign]: the
+  // exponential of the block b is the power[b] of exp(unit t), and one exponential a sign gives
+  // them all. The two units are free of each other, as the weights of the two sides are.
+  bool chain = false;
+  double unit[2] = {};  // of the negative rates, of the positive ones
+  int bits[2] = {};     // the squares of exp(unit t) that the powers take
+  int power[K] = {};
   TermSide side[2];
   int width[2] = {0, 0};
   int slot[2][TermSide::most] = {};
@@ -311,6 +323,37 @@ struct TermLaw {
       used += deg[b] + 1;
     }
     if (used > K || blocks == 0) return false;
+    flat = blocks > 2;
+    for (int b = 0; b < blocks; ++b) flat = flat && deg[b] == 0;
+    chain = flat;
+    for (int sign = 0; sign < 2 && chain; ++sign) {
+      double least = INF;
+      for (int b = 0; b < blocks; ++b) {
+        if (rho[b] == 0) power[b] = 0;
+        if (rho[b] != 0 && (rho[b] > 0) == (sign == 1)) least = std::min(least, std::abs(rho[b]));
+      }
+      unit[sign] = 0;
+      bits[sign] = 0;
+      if (!(least < INF)) continue;  // no rate of this sign
+      bool found = false;
+      for (int part = 1; part <= 8 && !found; ++part) {  // the unit is the least rate, or a small part of it
+        int top = 1;
+        found = true;
+        for (int b = 0; b < blocks && found; ++b) {
+          if (rho[b] == 0 || (rho[b] > 0) != (sign == 1)) continue;
+          const double m = part * std::abs(rho[b]) / least, whole = std::nearbyint(m);
+          found = whole >= 1 && whole <= 1023 && std::abs(m - whole) <= 1e-12 * whole;
+          if (!found) break;  // a ratio that no int may hold is not cast
+          power[b] = (int)whole;
+          top = std::max(top, (int)whole);
+        }
+        if (found) {
+          unit[sign] = (sign ? least : -least) / part;
+          while ((2 << bits[sign]) <= top) ++bits[sign];
+        }
+      }
+      chain = found;
+    }
     form = 0;
     if (blocks == 1 && rho[0] == 0 && deg[0] == 1) form = 1;
     if (blocks == 1 && rho[0] == 0 && deg[0] == 2) form = 2;
@@ -383,11 +426,64 @@ struct TermLaw {
     }
     return t;
   }
+  // The zero of a flat law. The function is P - N, the sums of its positive and of its negative
+  // terms, and h = log P - log N has the same zero: a line when each part is one exponential,
+  // and close to one otherwise, where the function itself bends as its exponentials do. So the
+  // zero is sought on h, by Halley's method (Newton's where h bends too much for it). The step
+  // taken at a small h leaves an error below the rounding, the cube of h (its square for a step
+  // of Newton): the zero is then named without another evaluation, and two or three of them are
+  // the usual cost. Not a number: the search is left to the one below.
+  double seekFlat(const double* q, double near) const {
+    bool up = false, down = false;  // the sign of a term is the one of its sum, at every level
+    for (int b = 0; b < blocks; ++b) {
+      up = up || q[b] > 0;
+      down = down || q[b] < 0;
+    }
+    if (up != down) return up ? -INF : INF;
+    double t = near, last = INF;
+    for (int it = 0; it < 40; ++it) {
+      double e[K], P = 0, P1 = 0, P2 = 0, N = 0, N1 = 0, N2 = 0;
+      exps(t, e);
+      for (int b = 0; b < blocks; ++b) {
+        const double v = q[b] * e[b], r = rho[b];
+        const double p = std::max(v, 0.0), m = std::max(-v, 0.0);
+        P += p;
+        P1 += r * p;
+        P2 += r * r * p;
+        N += m;
+        N1 += r * m;
+        N2 += r * r * m;
+      }
+      if (!(P > 0) || !(N > 0) || !std::isfinite(P) || !std::isfinite(N)) return NAN;
+      const double a = P1 / P, c = N1 / N, h1 = a - c;
+      if (!(h1 > 0)) return NAN;
+      // log(P / N) by its series in (P - N) / (P + N) near the zero: no logarithm there
+      const double r = (P - N) / (P + N), r2 = r * r;
+      const double h = std::abs(r) < 0.25
+                           ? 2 * r * (1 + r2 * (1. / 3 + r2 * (1. / 5 + r2 * (1. / 7 + r2 * (1. / 9 + r2 / 11)))))
+                           : std::log(P / N);
+      if (h == 0) return t;
+      const double h2 = P2 / P - a * a - (N2 / N - c * c);
+      const double turn = 1 - 0.5 * h * h2 / (h1 * h1);  // what Halley makes of the step of Newton
+      const bool halley = turn > 0.5 && turn < 2;
+      const double step = halley ? -h / (h1 * turn) : -h / h1;
+      if (!std::isfinite(step)) return NAN;
+      if (std::abs(h) <= (halley ? 2e-6 : 1e-8)) return t + step;
+      if (it > 2 && std::abs(step) >= last) return std::abs(h) <= 1e-10 ? t : std::numeric_limits<double>::quiet_NaN();
+      last = std::abs(step);
+      t += step;
+    }
+    return NAN;
+  }
   // The zero nearest to `near`, on the side where the function, which increases, leads: Newton,
   // until it converges or steps over the zero. Beyond the level where a node of the subtree
   // meets its wall the function is no longer the true one, and may not increase: no zero is
   // named there. An arc under it cancels first, and the sums of this one are then made again.
   double seek(const double* q, double near) const {
+    if (flat) {
+      const double t = seekFlat(q, near);
+      if (t == t) return t;
+    }
     double t = near, f, df;
     eval(q, t, f, df);
     if (f == 0) return t;
@@ -449,10 +545,30 @@ struct TermLaw {
   bool beyond(int v, double pot) const { return pot - wall[v] > 1e-9 * (1 + std::abs(wall[v])); }
   // A node without a wall never lets go of all its mass: it cannot rest alone.
   bool endless(int v) const { return !(wall[v] < INF); }
+  // The exponentials of the blocks at the level t.
+  void exps(double t, double* e) const {
+    if (!chain) {
+      for (int b = 0; b < blocks; ++b) e[b] = rho[b] != 0 ? std::exp(rho[b] * t) : 1.;
+      return;
+    }
+    double squared[2][10];
+    for (int sign = 0; sign < 2; ++sign) {
+      double* z = squared[sign];
+      z[0] = unit[sign] != 0 ? std::exp(unit[sign] * t) : 1.;
+      for (int j = 1; j <= bits[sign]; ++j) z[j] = z[j - 1] * z[j - 1];
+    }
+    for (int b = 0; b < blocks; ++b) {
+      const double* z = squared[rho[b] > 0];
+      double v = 1;
+      for (int m = power[b], j = 0; m; ++j, m >>= 1)
+        if (m & 1) v *= z[j];
+      e[b] = v;
+    }
+  }
   Shift shift(double d) const {
     Shift g;
     g.d = d;
-    for (int b = 0; b < blocks; ++b) g.e[b] = rho[b] != 0 ? std::exp(rho[b] * d) : 1.;
+    exps(d, g.e);
     return g;
   }
   void move(Sums& s, const Shift& g) const {
@@ -476,6 +592,24 @@ struct TermLaw {
     return f;
   }
   double value(const Sums& s, double t) const { return at(s, shift(t)); }
+  // Without walls the function of a subtree increases at every level, and its sign at a level
+  // tells on which side of it the zero is, at the cost of no search: a key that the simplex
+  // would only compare with a bound and drop is not sought at all.
+  bool sieve() const { return open && form == 0; }
+  // +1: the zero is below the level of the shift, -1: above, 0: the rounding of the sum hides
+  // its sign, and the zero has to be sought.
+  int sign(const Sums& s, const Shift& g) const {
+    double f = 0, size = 0;
+    for (int b = 0; b < blocks; ++b) {
+      const double* c = s.q + start[b];
+      double p = c[deg[b]];
+      for (int r = deg[b] - 1; r >= 0; --r) p = p * g.d + c[r];
+      const double v = g.e[b] * p;
+      f += v;
+      size += std::abs(v);
+    }
+    return f > 1e-12 * size ? 1 : f < -1e-12 * size ? -1 : 0;
+  }
   TermLaw reordered(const int* from, int n, std::vector<double>& store) const {
     const int n2 = n - n1;
     store.resize((std::size_t)n1 * width[0] + (std::size_t)n2 * width[1] + n);
@@ -522,6 +656,9 @@ struct ForestOf {
   // those of the sources down to bot. The arcs of a large tree carry flows far from zero, most
   // of all the ones near the root, whose sums change at every pivot.
   std::vector<double> top, bot;
+  // The shifts of the last bounds that a sign was read at (see Law::sieve): a bound serves many
+  // keys in a row, and its exponentials are made once.
+  typename Law::Shift sieveUp[256], sieveDown[256], probe;
   // per tree
   std::vector<std::vector<int>> blocks;
   std::vector<int> rootOf, freeTrees;
@@ -698,6 +835,17 @@ struct ForestOf {
   }
   void push(int v) {
     const Node& x = nd[v];
+    if constexpr (Law::sieves)
+      if (law.sieve() && x.cnt != 1) {
+        // A zero outside the window of its block has no entry: the sign at the bound tells.
+        const bool source = v < n1;
+        const double bound = source ? bot[x.id] : top[x.id];
+        if (std::isfinite(bound)) {
+          auto& g = (source ? sieveDown : sieveUp)[x.id & 255];
+          if (!(g.d == bound)) g = law.shift(bound);
+          if (law.sign(x.q, g) == (source ? 1 : -1)) return;
+        }
+      }
     const double k = zeroOf(v, x);
     if (k != k) throw Unstable{};  // see build
     if (v < n1) {
@@ -726,6 +874,11 @@ struct ForestOf {
     u.clear();
     d.clear();
     nodesOf(s);
+    if constexpr (Law::sieves)
+      if (law.sieve() && order.size() >= 1024) {
+        sievedBuild(s, high, low);
+        return;
+      }
     for (const int v : order) {
       const Node& x = nd[v];
       if (x.parent < 0) continue;
@@ -752,6 +905,75 @@ struct ForestOf {
       const double bound = bot[s] = std::min(d[k].key, low);
       d.erase(std::partition(d.begin(), d.end(), [bound](const Entry& e) { return e.key >= bound; }), d.end());
     }
+    std::make_heap(u.begin(), u.end(), above);
+    std::make_heap(d.begin(), d.end(), below);
+    hasHeap[s] = 1;
+    builds += (std::int64_t)order.size();
+  }
+  // The same heaps at the cost of fewer zeros: those of one node in eight give the bounds of the
+  // windows (wider than those of all the nodes would be, by little), a sign at these bounds
+  // tells which of the other nodes are inside, and only these get their zero.
+  void sievedBuild(int s, double high, double low) {
+    auto& u = up[s];
+    auto& d = down[s];
+    std::size_t targets = 0, sources = 0;
+    const std::size_t count = order.size();
+    for (std::size_t i = 0; i < count; ++i) {
+      const int v = order[i];
+      const Node& x = nd[v];
+      if (x.parent < 0) continue;
+      ++(v < n1 ? sources : targets);
+      if (i % 8) continue;
+      const double key = zeroOf(v, x);
+      if (key != key) throw Unstable{};  // see build
+      if (v < n1) {
+        if (key != -INF) d.push_back({key, v, x.ver});
+      } else if (key != INF) {
+        u.push_back({key, v, x.ver});
+      }
+    }
+    double high_bound = INF, low_bound = -INF;
+    if (targets > (std::size_t)least) {
+      const std::size_t k = std::max((std::size_t)least, targets / share) / 8;
+      if (u.size() > k) {
+        std::nth_element(u.begin(), u.begin() + k, u.end(), below);
+        high_bound = std::max(u[k].key, high);
+      }
+    }
+    if (sources > (std::size_t)least) {
+      const std::size_t k = std::max((std::size_t)least, sources / share) / 8;
+      if (d.size() > k) {
+        std::nth_element(d.begin(), d.begin() + k, d.end(), above);
+        low_bound = std::min(d[k].key, low);
+      }
+    }
+    typename Law::Shift at_high, at_low;
+    if (high_bound < INF) at_high = law.shift(high_bound);
+    if (low_bound > -INF) at_low = law.shift(low_bound);
+    for (std::size_t i = 0; i < count; ++i) {
+      if (i % 8 == 0) continue;
+      const int v = order[i];
+      const Node& x = nd[v];
+      if (x.parent < 0) continue;
+      if (v < n1) {
+        if (low_bound > -INF && x.cnt != 1 && law.sign(x.q, at_low) > 0) continue;
+        const double key = zeroOf(v, x);
+        if (key != key) throw Unstable{};
+        if (key != -INF && key >= low_bound) d.push_back({key, v, x.ver});
+      } else {
+        if (high_bound < INF && x.cnt != 1 && law.sign(x.q, at_high) < 0) continue;
+        const double key = zeroOf(v, x);
+        if (key != key) throw Unstable{};
+        if (key != INF && key <= high_bound) u.push_back({key, v, x.ver});
+      }
+    }
+    top[s] = high_bound;
+    bot[s] = low_bound;
+    if (high_bound < INF)
+      u.erase(std::partition(u.begin(), u.end(), [high_bound](const Entry& e) { return e.key <= high_bound; }),
+              u.end());
+    if (low_bound > -INF)
+      d.erase(std::partition(d.begin(), d.end(), [low_bound](const Entry& e) { return e.key >= low_bound; }), d.end());
     std::make_heap(u.begin(), u.end(), above);
     std::make_heap(d.begin(), d.end(), below);
     hasHeap[s] = 1;
@@ -803,6 +1025,14 @@ struct ForestOf {
       for (const int v : order) {
         const Node& x = nd[v];
         if (v < n1 || x.parent < 0 || x.mark == stamp) continue;
+        if constexpr (Law::sieves)
+          if (law.sieve() && x.cnt != 1) {  // a zero past the best one, or past the limit, is of no use
+            const double bound = std::min(key, limit);
+            if (std::isfinite(bound)) {
+              if (!(probe.d == bound)) probe = law.shift(bound);
+              if (law.sign(x.q, probe) < 0) continue;
+            }
+          }
         const double z = zeroOf(v, x);
         if (z < key) {
           key = z;
@@ -841,6 +1071,14 @@ struct ForestOf {
       for (const int v : order) {
         const Node& x = nd[v];
         if (v >= n1 || x.parent < 0 || x.mark == stamp) continue;
+        if constexpr (Law::sieves)
+          if (law.sieve() && x.cnt != 1) {
+            const double bound = std::max(key, limit);
+            if (std::isfinite(bound)) {
+              if (!(probe.d == bound)) probe = law.shift(bound);
+              if (law.sign(x.q, probe) > 0) continue;
+            }
+          }
         const double z = zeroOf(v, x);
         if (z > key) {
           key = z;
@@ -1101,6 +1339,12 @@ struct ForestOf {
             q = nd[ra].q;
             q -= part;
           }
+          if constexpr (Law::sieves)
+            if (law.sieve() && !lone) {  // a zero past the best one, or past the level of rest, is of no use
+              const double bound = std::min(ka, la + x + margin);
+              if (!(probe.d == bound)) probe = law.shift(bound);
+              if (law.sign(q, probe) < 0) continue;
+            }
           const double z = law.key(q, lone, ra, nd[ra].base, la);
           if (z < ka) {
             ka = z;
@@ -1119,6 +1363,12 @@ struct ForestOf {
             q = nd[rb].q;
             q -= part;
           }
+          if constexpr (Law::sieves)
+            if (law.sieve() && !lone) {
+              const double bound = std::max(kb, lb - y - margin);
+              if (!(probe.d == bound)) probe = law.shift(bound);
+              if (law.sign(q, probe) > 0) continue;
+            }
           const double z = law.key(q, lone, rb, nd[rb].base, lb);
           if (z > kb) {
             kb = z;
@@ -1199,6 +1449,11 @@ struct ForestOf {
     unseen.assign(n, 1);
     top.assign(n, INF);
     bot.assign(n, -INF);
+    if constexpr (Law::sieves) {
+      probe.d = NAN;
+      for (auto& g : sieveUp) g.d = NAN;
+      for (auto& g : sieveDown) g.d = NAN;
+    }
     topOf.assign(n, -1);
     size.assign(n, 0);
     group.assign(n, -1);
@@ -1457,14 +1712,10 @@ struct Boxes {
     std::nth_element(perm.begin() + lo[b], perm.begin() + mid, perm.begin() + hi[b],
                      [&](int p, int q) { return pts[(std::size_t)p * dim + wide] < pts[(std::size_t)q * dim + wide]; });
     const int left = kid[b];
-    if (hi[b] - lo[b] > 32768) {
-      DEBLAIS_OMP(task)
-      halve(pts, left);
-      halve(pts, left + 1);
-    } else {
-      halve(pts, left);
-      halve(pts, left + 1);
-    }
+    // A task of its own for a large half only.
+    DEBLAIS_OMP(task if (hi[b] - lo[b] > 32768))
+    halve(pts, left);
+    halve(pts, left + 1);
   }
   // The coordinates of the slots, for the searches: not needed when the order alone is wanted.
   void settle(const double* pts) {

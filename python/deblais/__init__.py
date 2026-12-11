@@ -6,6 +6,9 @@
     plan.cost                           # squared Wasserstein-2 distance
     plan.source, plan.target, plan.mass  # sparse optimal plan
 
+    deblais.solve(x, y, a, b, mass=0.5)                     # partial transport
+    deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.1))   # unbalanced transport
+
 The solver is a header-only C++ library (network simplex with column
 generation, multiscale starts and domain decomposition), which can be used
 without Python. Its twin project, remblais, computes the entropic (Sinkhorn)
@@ -26,22 +29,31 @@ except ImportError as error:  # pragma: no cover
         ) from error
     raise
 
-from ._api import Plan, openmp_info, recipe, solve, solve_grid, solve_matrix, tune, wasserstein2  # noqa: E402
-
-from ._jit import clear_jit_cache, penalty_symbols, solve_jit, symbols  # noqa: E402
+from . import unbalanced  # noqa: E402
+from ._api import Plan, openmp_info  # noqa: E402
+from ._jit import clear_jit_cache, penalty_symbols, symbols  # noqa: E402
+from ._options import KL, L2, TV, Divergence, Fixed, Options, Tuning  # noqa: E402
+from ._public import recipe, solve, solve_grid, solve_jit, solve_matrix, tune, wasserstein2  # noqa: E402
 
 __all__ = [
-    "Plan",
     "solve",
     "solve_grid",
-    "solve_jit",
+    "solve_matrix",
+    "wasserstein2",
+    "unbalanced",
+    "TV",
+    "KL",
+    "L2",
+    "Divergence",
+    "Fixed",
+    "Plan",
+    "Options",
+    "tune",
+    "Tuning",
+    "recipe",
     "symbols",
     "penalty_symbols",
     "clear_jit_cache",
-    "solve_matrix",
-    "wasserstein2",
-    "tune",
-    "recipe",
     "openmp_info",
     "max_dim",
     "__version__",

@@ -393,13 +393,13 @@ def _penalty_sources(penalty, grad, hess) -> tuple:
         return _kept(_SOURCES, _SOURCES_KEPT, penalty, lambda: _symbolic_penalty(penalty, backend))
     if not isinstance(penalty, str):
         raise ValueError(
-            "deblais: penalty must be a symox expression of deblais.penalty_symbols(), "
+            "deblais: the function of a divergence must be a symox expression of deblais.penalty_symbols(), "
             "a C++ lambda string, or a Python function compiled by Numba"
         )
     if not isinstance(grad, str):
-        raise ValueError("deblais: a C++ penalty needs penalty_grad, the C++ lambda of its derivative in r")
+        raise ValueError("deblais: a divergence in C++ needs grad, the C++ lambda of its derivative in r")
     if hess is not None and not isinstance(hess, str):
-        raise ValueError("deblais: penalty_hess must be a C++ lambda string, as the penalty")
+        raise ValueError("deblais: hess must be a C++ lambda string, as the function of the divergence")
     for source in (penalty, grad, hess):
         if source is not None and not source.strip():
             raise ValueError("deblais: a C++ penalty lambda must be nonempty")
@@ -454,9 +454,9 @@ class _NumbaKernel:
                 "python -m pip install numba, or give a symbolic expression or C++ lambdas"
             ) from error
         if not callable(grad):
-            raise ValueError("deblais: a Python penalty needs penalty_grad, the function of its derivative in r")
+            raise ValueError("deblais: a divergence in Python needs grad, the function of its derivative in r")
         if hess is not None and not callable(hess):
-            raise ValueError("deblais: penalty_hess must be a Python function, as the penalty")
+            raise ValueError("deblais: hess must be a Python function, as the function of the divergence")
 
         def compiled(function):
             # The model of NumPy: a division by zero gives an infinity, not an exception.
@@ -579,6 +579,43 @@ def _symbolic_law(penalty):
     return law
 
 
+class _InversePower:
+    """The marginal a (1 + scale q)^(-power), power 1 or 2: no sum of terms, and four exponentials that follow it from near."""
+
+    __slots__ = ("power", "scale")
+
+    def __init__(self, power, scale):
+        self.power, self.scale = int(power), float(scale)
+
+
+def _inverse_power(backend, held, slope, marginal, mass, price):
+    """The marginal `held` as a (1 + scale q)^(-power), or None when it is no such thing.
+
+    The entropy of Burg, a log(a/r) + r - a, holds a / (1 + q); the squared distance of
+    Hellinger, (sqrt(r) - sqrt(a))^2, holds a / (1 + q)^2. Neither is a sum of terms.
+    """
+    try:
+        poly = backend.Poly(backend.expand(backend.simplify(mass / held)), price)
+        row = [poly.nth(k) for k in range(poly.degree() + 1)]
+    except Exception:  # no polynomial of the price
+        return None
+    if len(row) not in (2, 3) or any(c.free_symbols for c in row) or row[0] != 1:
+        return None
+    if len(row) == 3 and backend.simplify(row[1] ** 2 - 4 * row[2]) != 0:
+        return None
+    power, scale = len(row) - 1, float(row[1]) / (len(row) - 1)
+    if not (scale > 0 and np.isfinite(scale)):
+        return None
+    # Checked as a law of terms is, where the marginal is one: 1 + scale q positive.
+    for given in (0.3, 1.0, 2.5):
+        for at in (-0.6 / scale, -0.2 / scale, 0.05 / scale, 0.4 / scale, 3.0 / scale):
+            value = given / (1 + scale * at) ** power
+            back = complex(slope.subs({mass: given, marginal: value}).evalf())
+            if abs(back + at) > 1e-9 * (1 + abs(at)):
+                return None
+    return _InversePower(power, scale)
+
+
 def _law_of_terms(penalty):
     """The search of _symbolic_law, which bounds its time and takes any failure for a penalty without a law."""
     backend = _expression_backend(penalty)
@@ -598,6 +635,9 @@ def _law_of_terms(penalty):
     found = backend.solve(slope + price, marginal)
     if len(found) != 1 or found[0].has(marginal):
         return None
+    near = _inverse_power(backend, found[0], slope, marginal, mass, price)
+    if near is not None:
+        return near
     # A power of the price that the solver has no term for is seen before it is expanded:
     # (1 + q / n)^n has n + 1 terms, however large n.
     for power in found[0].atoms(backend.Pow):
@@ -654,11 +694,15 @@ def _law_of_terms(penalty):
 
 
 def _law_values(law, masses):
-    """The law of one side for the binding: (rates, degrees, coefficients of each point)."""
+    """The law of one side for the binding: (rates, degrees, coefficients of each point, approximate)."""
     if law is None:
         return None
-    rates, degrees, coefficients = law
     masses = np.asarray(masses, dtype=np.float64)
+    if isinstance(law, _InversePower):
+        from . import _core
+
+        return _core.inverse_power_law(law.power, law.scale, np.ascontiguousarray(masses))
+    rates, degrees, coefficients, *approximate = law
     held = masses > 0
     safe = np.where(held, masses, 1.0)
     with np.errstate(all="ignore"):
@@ -671,13 +715,26 @@ def _law_values(law, masses):
     values = np.ascontiguousarray(np.stack(columns, axis=1))
     if values.shape != (masses.size, sum(degrees) + len(degrees)) or not np.isfinite(values).all():
         return None
-    return [float(rate) for rate in rates], [int(degree) for degree in degrees], values
+    return (
+        [float(rate) for rate in rates],
+        [int(degree) for degree in degrees],
+        values,
+        bool(approximate and approximate[0]),
+    )
 
 
 def _given_law(law):
-    """A law of terms given by hand: {rate: coefficients by degree}, each a number, an array or a function of the masses."""
+    """A law of terms given by hand: {rate: coefficients by degree}, each a number, an array or a function of the masses.
+
+    The key "approximate", when true, says that the law follows the one of the penalty from near
+    only: it is then the start of the tangent problems, and no more.
+    """
     if not isinstance(law, dict) or not law:
         raise ValueError("deblais: a penalty law is a dictionary {rate: coefficients by degree, lowest first}")
+    approximate = bool(law.get("approximate", False))
+    law = {rate: row for rate, row in law.items() if not (isinstance(rate, str) and rate == "approximate")}
+    if not law or any(isinstance(rate, str) for rate in law):
+        raise ValueError('deblais: the keys of a penalty law are its rates, and "approximate" at most beside them')
     rates, degrees, coefficients = [], [], []
     for rate, row in law.items():
         row = list(row) if isinstance(row, (tuple, list)) else [row]
@@ -688,30 +745,55 @@ def _given_law(law):
         coefficients.extend(row)
     if len(rates) > 8 or not np.isfinite(rates).all():
         raise ValueError("deblais: a penalty law takes 8 terms at most, of finite rates")
-    return rates, degrees, coefficients
+    return rates, degrees, coefficients, approximate
+
+
+class _NativePenalty:
+    """A penalty of the package, "TV", "KL" or "L2", as the function of one side: for a plan whose sides differ.
+
+    It stands where a compiled kernel does, with the function of the core in place of a compiled one.
+    """
+
+    _LAWS = {"KL": {-1.0: [lambda a: a]}, "L2": {0.0: [lambda a: a, -1.0]}}  # a exp(-q), and a - q
+
+    def __init__(self, name: str):
+        from . import _core
+
+        self.name = name
+        self.address = _core.penalty_kernel(name)
+        self.law = _given_law(self._LAWS[name]) if name in self._LAWS else None  # the total variation has none
 
 
 def _penalty_laws(penalty, given) -> tuple:
     """The laws of terms of the penalties of the sources and of the targets, None for a side without one.
 
-    given: None to read them from symbolic penalties, False for none, or the laws themselves,
-    one for both sides or a pair.
+    given, for both sides or as a pair: None to read the law of a symbolic penalty, "exponentials"
+    to read it and take four exponentials for a marginal that is an inverse power (_InversePower),
+    False for none, or the law itself.
     """
 
     def pair(value):
         return tuple(value) if isinstance(value, (tuple, list)) and len(value) == 2 else (value, value)
 
-    if given is False:
-        return None, None
-    if given is not None:
-        return tuple(None if law is None or law is False else _given_law(law) for law in pair(given))
-    laws = []
-    for side in pair(penalty):
-        if laws and side is pair(penalty)[0]:
-            laws.append(laws[0])
-            continue
-        laws.append(None if _expression_backend(side) is None else _symbolic_law(side))
-    return tuple(laws)
+    def law_of(function, given):
+        if given is False:
+            return None
+        if isinstance(given, str):
+            if given != "exponentials":
+                raise ValueError('deblais: the law of a penalty is a dictionary, False, or "exponentials"')
+        elif given is not None:
+            return _given_law(given)
+        if isinstance(function, _NativePenalty):
+            return function.law
+        law = None if _expression_backend(function) is None else _symbolic_law(function)
+        # Exponentials that follow a marginal from near are a start that the solver has no need
+        # of (it starts from the problem seen from afar, which is faster): on request only.
+        return None if isinstance(law, _InversePower) and given is None else law
+
+    functions, givens = pair(penalty), pair(given)
+    first = law_of(functions[0], givens[0])
+    same = functions[1] is functions[0] and givens[1] is givens[0]
+    return first, first if same else law_of(functions[1], givens[1])
 
 
 def _penalty_kernels(penalty, grad, hess) -> tuple:
@@ -733,6 +815,8 @@ def _penalty_kernels(penalty, grad, hess) -> tuple:
     for side in sides:
         if kernels and side[0] is sides[0][0] and side[1] is sides[0][1] and side[2] is sides[0][2]:
             kernels.append(kernels[0])
+        elif isinstance(side[0], _NativePenalty):
+            kernels.append(side[0])
         elif _expression_backend(side[0]) is None and callable(side[0]):
             kernels.append(_NumbaKernel.of(*side))
         else:

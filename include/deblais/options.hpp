@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <limits>
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 namespace deblais {
@@ -152,6 +153,9 @@ struct PenaltyFunction {
  * @brief The marginal that a divergence leaves on its points at a price, when it is a sum of
  *        polynomials times exponentials.
  *
+ * Not part of the released interface: kept for measurements, it may change or go in any
+ * version. The solver does without, and was the faster of the two on every case measured.
+ *
  * With @f$D'@f$ the derivative of the divergence in @f$r@f$, the marginal of a point of mass
  * @f$a@f$ at the price @f$q@f$ solves @f$D'(r \mid a) + q = 0@f$ (@f$q@f$ is the potential over
  * the weight of the side). A law writes it
@@ -165,17 +169,79 @@ struct PenaltyFunction {
  * A law does not replace the function of the divergence, which still gives the cost and the
  * last word on the plan: it lets one simplex follow the true marginals, where the function
  * alone is followed through a sequence of quadratic problems. A law that is not the one of
- * the function costs time, not the plan.
+ * the function costs time, not the plan: the quadratic problems go on from what its simplex
+ * leaves, a few of them when the law follows the marginal from near, and start over when it
+ * does not.
+ *
+ * A divergence that has no law may so be given one that follows its marginal from near: a
+ * few exponentials follow @f$a/(1 + q)@f$ to a part in ten thousand, and their simplex leaves
+ * little to the quadratic problems (PenaltyLaw::inverse_power, PenaltyLaw::approximate). The
+ * solver does without: it starts a large problem from the same problem seen from afar, one
+ * point a cell, solved on the function itself, which was the faster start on every case
+ * measured (100 000 points a side in the plane, clouds 0 to 0.15 apart: 3.1 to 4.9 s, against
+ * 5.4 to 9.6 s from the four exponentials). Such a law is used when it is given, and no other
+ * time.
  */
 struct PenaltyLaw {
   /** @brief The rates @f$\mu_j@f$, 8 terms at most. Empty: no law. */
   std::vector<double> rates;
-  /** @brief The degrees of the polynomials, one per term; 11 coefficients at most for the two
-   * sides together, the terms of the same exponential counted once at their highest degree. */
+  /** @brief The degrees of the polynomials, one per term; 16 coefficients at most for the two
+   * sides together, the terms of the same exponential counted once at their highest degree.
+   * An exponential of the sources and one of the targets are the same when their rates are
+   * opposite: two sides under one law of 8 exponentials fill the 16. Laws that ask for more
+   * are left aside, and the penalty functions solve the problem. */
   std::vector<int> degrees;
   /** @brief The coefficients of the polynomials: for each point, term after term, the lowest
    * degree first. */
   std::vector<double> coefficients;
+  /** @brief The law follows the marginal from near and is not it. Such a law is a start for
+   * the quadratic problems and no more: its simplex is not asked to end the solve, and what
+   * it leaves is finished on the function. */
+  bool approximate = false;
+
+  /**
+   * @brief A law of four exponentials that follows @f$r = a\,(1 + \kappa q)^{-s}@f$ from near,
+   *        for @f$s@f$ = 1 or 2.
+   *
+   * These marginals are those of the divergences of powers that have no law of their own:
+   * @f$s = 1@f$ for the entropy of Burg, @f$a\log(a/r) + r - a@f$ (@f$\kappa = 1@f$), which is
+   * the divergence of Kullback and Leibler read the other way; @f$s = 2@f$ for the squared
+   * distance of Hellinger, @f$(\sqrt r - \sqrt a)^2@f$ (@f$\kappa = 1@f$; @f$\kappa = 1/2@f$
+   * for twice that). The rates are whole multiples of one rate (half the first one for
+   * @f$s = 1@f$), which lets one exponential give the four. For @f$1 + \kappa q@f$ between 1/2
+   * and 2 the law is within 0.01 % of the marginal and its slope within 0.05 % for @f$s = 1@f$
+   * (0.04 % and 0.2 % for @f$s = 2@f$); between 0.3 and 3 the law is within 0.6 % (4 %), and
+   * it falls short of the marginal near its pole, @f$1 + \kappa q = 0@f$. The law is marked
+   * PenaltyLaw::approximate.
+   *
+   * @param power  @f$s@f$, 1 or 2.
+   * @param scale  @f$\kappa > 0@f$.
+   * @param masses The masses @f$a@f$ of the points of the side.
+   * @param count  Their number.
+   */
+  static PenaltyLaw inverse_power(int power, double scale, const double* masses, std::size_t count) {
+    // Fitted with the weights that sum to one (the law is the marginal at the price zero).
+    // Four exponentials leave half as many pivots to the quadratic problems as three do; five
+    // fit no better with rates that are multiples of one.
+    static constexpr int terms = 4;
+    static constexpr double first[2] = {0.26686450316421484, 0.24643725436593072};
+    static constexpr double multiple[2][terms] = {{1, 5.5, 15, 35}, {1, 6, 17, 40}};
+    static constexpr double weight[2][terms] = {
+        {0.5292864587875213, 0.40580369428954, 0.06421025530499606, 0.000699591617942679},
+        {0.13427433650324908, 0.6201891202242643, 0.2412719966045468, 0.004264546667939789}};
+    if ((power != 1 && power != 2) || !(scale > 0) || !(scale < std::numeric_limits<double>::infinity()))
+      throw std::invalid_argument("deblais: an inverse power law takes the power 1 or 2 and a positive scale");
+    PenaltyLaw law;
+    law.approximate = true;
+    for (int k = 0; k < terms; ++k) {
+      law.rates.push_back(-scale * first[power - 1] * multiple[power - 1][k]);
+      law.degrees.push_back(0);
+    }
+    law.coefficients.resize(terms * count);
+    for (std::size_t i = 0; i < count; ++i)
+      for (int k = 0; k < terms; ++k) law.coefficients[terms * i + k] = masses[i] * weight[power - 1][k];
+    return law;
+  }
 };
 
 /** @brief Outcome of a solve. */
@@ -281,12 +347,13 @@ struct Options {
   /** @brief The divergence of the targets under Penalty::custom, when it is not the one of the sources. */
   PenaltyFunction penalty_function_target;
 
-  /** @brief Experimental, may change in a later version. The law of the divergence of the
-   * sources under Penalty::custom, if it has one. Used when each side has its law, or is fixed. */
+  /** @brief Not part of the released interface, may change or go in any version. The law of
+   * the divergence of the sources under Penalty::custom, if it has one. Used when each side has
+   * its law, or is fixed. */
   PenaltyLaw penalty_law;
 
-  /** @brief The law of the divergence of the targets (its own coefficients, even when the
-   * function is the one of the sources). */
+  /** @brief Not part of the released interface. The law of the divergence of the targets (its
+   * own coefficients, even when the function is the one of the sources). */
   PenaltyLaw penalty_law_target;
 
   /**

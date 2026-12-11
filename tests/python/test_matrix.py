@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from scipy import sparse
 from scipy.optimize import linprog
+from calls import solve_compiled
 
 
 @pytest.mark.parametrize("restricted", [False, True])
@@ -19,7 +20,7 @@ def test_matrix_against_lp(restricted):
     b = np.bincount(j, initial, minlength=m)
     c = costs[i, j]
     matrix = sparse.coo_array((c, (i, j)), shape=(n, m)) if restricted else costs
-    plan = deblais.solve_matrix(matrix, a, b, threads=2)
+    plan = deblais.solve_matrix(matrix, a, b, options=deblais.Options(threads=2))
     ref = linprog(c, A_eq=np.vstack((np.eye(n)[i].T, np.eye(m)[j].T)), b_eq=np.r_[a, b])
     assert ref.success and plan.status == "optimal" and plan.method == "simplex"
     assert plan.cost == pytest.approx(ref.fun)
@@ -84,15 +85,15 @@ def test_matrix_validation():
     with pytest.raises(ValueError):
         deblais.solve_matrix([[1]], [1, 2])
     with pytest.raises(ValueError):
-        deblais.solve_matrix([[1]], mass_tolerance=np.nan)
-    p = deblais.solve_matrix([[-2]], potentials=False)
+        deblais.solve_matrix([[1]], options=deblais.Options(mass_tolerance=np.nan))
+    p = deblais.solve_matrix([[-2]], options=deblais.Options(potentials=False))
     assert p.p is None and p.f is None and p.g is None and p.cost == -2
 
 
 def test_sparse_diagonal():
     n = 10000
     c = sparse.eye_array(n, format="csr")
-    plan = deblais.solve_matrix(c, threads=2)
+    plan = deblais.solve_matrix(c, options=deblais.Options(threads=2))
     assert plan.stats["integer_flows"] and plan.cost == pytest.approx(1)
     np.testing.assert_array_equal(plan.assignment(), np.arange(n))
 
@@ -101,7 +102,7 @@ def test_many_sources_one_target():
     # Subtracting 1/n repeatedly can leave artificial flow on a balanced cut.
     n = 10000
     c = sparse.csr_array((np.ones(n), np.zeros(n, dtype=int), np.arange(n + 1)), shape=(n, 1))
-    p = deblais.solve_matrix(c, threads=2)
+    p = deblais.solve_matrix(c, options=deblais.Options(threads=2))
     assert p.cost == pytest.approx(1)
     np.testing.assert_allclose(p.mass, np.full(n, 1 / n))
 
@@ -202,7 +203,7 @@ def test_dual_gauge_on_low_price_arc():
 def test_normalized_marginals_outside_double_ratio(exponent):
     a = np.ldexp([1.0, 2.0], exponent)
     b = np.ldexp([1.0, 2.0], -exponent)
-    p = deblais.solve_matrix(np.zeros((2, 2)), a, b, mass_tolerance=1)
+    p = deblais.solve_matrix(np.zeros((2, 2)), a, b, options=deblais.Options(mass_tolerance=1))
     assert p.status == "optimal"
     np.testing.assert_array_equal(p.dense().sum(axis=0), a)
     np.testing.assert_array_equal(p.dense().sum(axis=1), a)
@@ -214,7 +215,7 @@ def test_mass_gradient_outside_double_ratio(exponent):
     a = torch.from_numpy(np.ldexp([1.0, 2.0], exponent))
     b = torch.from_numpy(np.ldexp([1.0, 2.0], -exponent)).requires_grad_()
     price = np.ldexp(1.0, -exponent)
-    plan = deblais.solve_matrix([[0.0, price], [0.0, price]], a, b, mass_tolerance=1)
+    plan = deblais.solve_matrix([[0.0, price], [0.0, price]], a, b, options=deblais.Options(mass_tolerance=1))
     plan.cost.backward()
     assert plan.cost.item() == pytest.approx(2)
     np.testing.assert_allclose(b.grad.numpy(), np.ldexp([-2 / 3, 1 / 3], exponent), rtol=2e-15, atol=0)
@@ -222,7 +223,9 @@ def test_mass_gradient_outside_double_ratio(exponent):
 
 def test_unrepresentable_positive_normalized_target_mass():
     with pytest.raises(ValueError, match="positive normalized target mass"):
-        deblais.solve_matrix(np.zeros((2, 2)), [1e-250, 2e-250], [1e-250, 1e250], mass_tolerance=1)
+        deblais.solve_matrix(
+            np.zeros((2, 2)), [1e-250, 2e-250], [1e-250, 1e250], options=deblais.Options(mass_tolerance=1)
+        )
 
 
 def test_invalid_matrix_dimensions_before_copy_or_csr(monkeypatch):
@@ -286,6 +289,6 @@ def test_mismatched_marginals_before_materializing_any_input(monkeypatch):
             with pytest.raises(ValueError, match="one mass per point"):
                 deblais.solve_matrix(cost, a, b)
         x, y = (np.broadcast_to(np.float32(0.0), (size, 1)) for size in shape)
-        for method in (deblais.solve, deblais.solve_jit, deblais.tune):
+        for method in (deblais.solve, solve_compiled, deblais.tune):
             with pytest.raises(ValueError, match="one mass per point"):
                 method(x, y, a, b)

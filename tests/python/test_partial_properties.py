@@ -66,15 +66,17 @@ def test_random_partial_strategies_against_lp(method, seed):
         y,
         a,
         b,
-        m=amount,
+        mass=amount,
         p=power,
-        method=method,
-        min_size=2,
-        cell=1,
-        sweeps=3,
-        orientation="swapped" if seed % 2 else "as_given",
-        auction=False,
-        threads=2,
+        options=deblais.Options(
+            method=method,
+            min_size=2,
+            cell=1,
+            sweeps=3,
+            orientation="swapped" if seed % 2 else "as_given",
+            auction=False,
+            threads=2,
+        ),
     )
     check_plan(plan, C, a, b, amount, ref.fun)
     if amount and method in ("multiscale", "decomposition"):
@@ -89,14 +91,14 @@ def test_partial_permutation_transpose_translation_and_scaling(method, exponent)
     x, y = rng.normal(size=(19, dim)), rng.normal(size=(27, dim))
     a, b = rng.integers(1, 9, 19) / 4.0, rng.integers(1, 9, 27) / 4.0
     amount = min(a.sum(), b.sum()) * 0.375
-    options = dict(method=method, min_size=2, cell=1, auction=False, threads=2)
+    options = deblais.Options(method=method, min_size=2, cell=1, auction=False, threads=2)
     C = np.linalg.norm(x[:, None] - y, axis=-1) ** 2
     ref = reference(C, a, b, amount)
     assert ref.success
     si, tj = rng.permutation(len(a)), rng.permutation(len(b))
     scale = 2.0**exponent
     # Swap the sides, permute both, translate both and scale all capacities.
-    plan = deblais.solve(y[tj] + 8, x[si] + 8, b[tj] * scale, a[si] * scale, m=amount * scale, **options)
+    plan = deblais.solve(y[tj] + 8, x[si] + 8, b[tj] * scale, a[si] * scale, mass=amount * scale, options=options)
     check_plan(plan, C[np.ix_(si, tj)].T, b[tj] * scale, a[si] * scale, amount * scale, ref.fun * scale)
 
 
@@ -106,15 +108,15 @@ def test_partial_full_mass_recovers_balanced_and_mass_value_is_convex(method):
     dim = 1 if method == "line" else 2
     x, y = rng.normal(size=(32, dim)), rng.normal(size=(24, dim))
     a, b = np.ones(32) * 3, np.ones(24) * 4
-    options = dict(method=method, min_size=3, cell=2, threads=2, auction=False)
+    options = deblais.Options(method=method, min_size=3, cell=2, threads=2, auction=False)
     amounts = np.linspace(0, a.sum(), 9)
-    plans = [deblais.solve(x, y, a, b, m=m, **options) for m in amounts]
+    plans = [deblais.solve(x, y, a, b, mass=m, options=options) for m in amounts]
     costs = np.array([p.cost for p in plans])
     assert np.all(np.diff(costs) >= -1e-12)
     assert np.all(np.diff(costs, n=2) >= -1e-10)
     for mass, plan in zip(amounts, plans):
         assert np.all(costs >= plan.cost + plan.potential_mass * (amounts - mass) - 1e-9)
-    balanced = deblais.solve(x, y, a, b, **options)
+    balanced = deblais.solve(x, y, a, b, options=options)
     assert plans[-1].cost == pytest.approx(balanced.cost, rel=1e-11, abs=1e-11)
     np.testing.assert_allclose(plans[-1].dense().sum(1), a, atol=1e-12)
     np.testing.assert_allclose(plans[-1].dense().sum(0), b, atol=1e-12)
@@ -134,10 +136,18 @@ def test_random_sparse_partial_feasibility_and_negative_costs(seed):
     csr = sparse.coo_array((C[i, j], (i, j)), shape=(n, m)).tocsr()
     if ref.status == 2:
         with pytest.raises(ValueError, match="infeasible"):
-            deblais.solve_matrix(csr, a, b, m=amount, threads=2)
+            deblais.solve_matrix(csr, a, b, mass=amount, options=deblais.Options(threads=2))
     else:
         assert ref.success
-        check_plan(deblais.solve_matrix(csr, a, b, m=amount, threads=2), C, a, b, amount, ref.fun, allowed)
+        check_plan(
+            deblais.solve_matrix(csr, a, b, mass=amount, options=deblais.Options(threads=2)),
+            C,
+            a,
+            b,
+            amount,
+            ref.fun,
+            allowed,
+        )
 
 
 @pytest.mark.parametrize("method", ["line", "multiscale", "decomposition"])
@@ -152,6 +162,8 @@ def test_partial_value_gradcheck_all_inputs(method):
     m = torch.tensor(2.7, dtype=x.dtype, requires_grad=True)
 
     def value(x, y, a, b, m):
-        return deblais.solve(x, y, a, b, m=m, method=method, min_size=1, cell=1, threads=1).cost
+        return deblais.solve(
+            x, y, a, b, mass=m, options=deblais.Options(method=method, min_size=1, cell=1, threads=1)
+        ).cost
 
     assert torch.autograd.gradcheck(value, (x, y, a, b, m), atol=1e-5, rtol=1e-4)

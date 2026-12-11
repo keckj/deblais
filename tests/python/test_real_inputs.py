@@ -4,11 +4,12 @@ import numpy as np
 import pytest
 
 import deblais
+from calls import keywords, solve_compiled
 
 
 def check_rejected(v, plan):
     matrix = v.reshape(1, 1)
-    for solve in (deblais.solve, deblais.solve_jit, deblais.tune):
+    for solve in (deblais.solve, solve_compiled, deblais.tune):
         for inputs in ((v, [0.0]), ([0.0], v), ([0.0], [1.0], v, [1.0]), ([0.0], [1.0], [1.0], v)):
             with pytest.raises(ValueError, match="real numeric"):
                 solve(*inputs)
@@ -135,7 +136,7 @@ def test_cross_input_dtypes_precede_materialization(monkeypatch):
 
     monkeypatch.setattr(_api, "_numpy_data", unexpected)
     monkeypatch.setattr(sparse.coo_matrix, "tocsr", unexpected)
-    for fn in (deblais.solve, deblais.solve_jit, deblais.tune):
+    for fn in (deblais.solve, solve_compiled, deblais.tune):
         for args in (
             (x, [[1j]]),
             (x, [[0.0]], a, box(record(1j, "c16", True)[0])),
@@ -177,14 +178,14 @@ def test_numeric_options_reject_complex_before_solving(value, monkeypatch):
     ):
         for solve in (deblais.solve, deblais.tune):
             with pytest.raises(ValueError, match="real numeric"):
-                solve([0.0], [2.0], **{name: value})
+                solve([0.0], [2.0], **keywords({name: value}))
     for name in ("max_seconds", "margin"):
         with pytest.raises(ValueError, match="real numeric"):
             deblais.tune([0.0], [2.0], **{name: value})
     for name in ("threads", "potentials", "mass_tolerance"):
-        for solve, args in ((deblais.solve_jit, ([0.0], [2.0])), (deblais.solve_matrix, ([[2.0]],))):
+        for solve, args in ((solve_compiled, ([0.0], [2.0])), (deblais.solve_matrix, ([[2.0]],))):
             with pytest.raises(ValueError, match="real numeric"):
-                solve(*args, **{name: value})
+                solve(*args, options={name: value})
     for index in range(4):
         args = [1, 2, 2, 2]
         args[index] = value
@@ -192,7 +193,7 @@ def test_numeric_options_reject_complex_before_solving(value, monkeypatch):
             deblais.recipe(*args)
     with pytest.raises(ValueError, match="real numeric"):
         deblais.symbols(value)
-    with pytest.raises(ValueError, match="real numeric"):
+    with pytest.raises(TypeError):  # the squared distance only
         deblais.wasserstein2([0.0], [2.0], p=value)
 
 
@@ -200,10 +201,10 @@ def test_real_scalar_settings_preserve_normal_results():
     from decimal import Decimal
 
     base = dict(threads=np.int64(1), mass_tolerance=Decimal("1e-6"), potentials=np.bool_(False))
-    assert deblais.solve([0.0], [2.0], p=np.array(3.0), **base).cost == 8.0
-    assert deblais.solve_jit([0.0], [2.0], **base).cost == 4.0
-    assert deblais.solve_matrix([[2.0]], **base).cost == 2.0
-    assert deblais.tune([0.0], [2.0], max_seconds=np.float32(0.001), p=Decimal(3), **base)["plan"].cost == 8.0
+    assert deblais.solve([0.0], [2.0], p=np.array(3.0), options=base).cost == 8.0
+    assert deblais.solve([0.0], [2.0], options=deblais.Options(**base)).cost == 4.0
+    assert deblais.solve_matrix([[2.0]], options=base).cost == 2.0
+    assert deblais.tune([0.0], [2.0], max_seconds=np.float32(0.001), p=Decimal(3), options=base).plan.cost == 8.0
     assert deblais.recipe(np.int64(1), np.array(2), np.uint64(3), Decimal(2)) == deblais.recipe(1, 2, 3, 2)
     torch = pytest.importorskip("torch")
     for device in ["cpu"] + (["cuda"] if torch.cuda.is_available() else []):

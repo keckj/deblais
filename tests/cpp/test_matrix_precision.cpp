@@ -7,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 void check(bool pass, const char* message) {
@@ -58,10 +59,44 @@ void massToleranceRange() {
   }
 }
 
+// The potentials of an optimal plan can be far above its cost: the roundoff of the dual then has
+// their scale, and the plan is optimal all the same.
+void potentialsAboveTheCost() {
+  deblais::MatrixOptions o;
+  o.flows = deblais::Flows::real;
+  o.threads = 1;
+  // Dear arcs that carry little: the potentials have their prices, 550 and 1000, for a cost of 0.004.
+  const double e = 0x1p-20, big = 500, small = 0.001;
+  const double chain[] = {small, 2 * big, 2 * big, big, 0.7 * small, 2 * big, 2 * big, 1.1 * big, 1.3 * small};
+  const double a[] = {1, 1, 1}, b[] = {1 + e, 1 + e, 1 - 2 * e};
+  const auto dear = deblais::solveMatrix(deblais::DenseMatrix{chain, 3, 3}, a, b, o);
+  check(dear.status == deblais::Status::optimal && dear.size() == 5 && flow(dear, 2, 0) == e && flow(dear, 2, 1) == e &&
+            dear.potential_target[0] - dear.potential_target[2] > big,
+        "a dear arc of small flow leaves the plan optimal");
+
+  // Two blocks that only arcs of price 1e8 join: the simplex leaves this price between their
+  // potentials.
+  const int rows[] = {2, 98}, cols[] = {3, 147}, n = 100, m = 150;
+  std::vector<double> prices((std::size_t)n * m, 1e8), supply(n), demand(m);
+  for (int block = 0, i0 = 0, j0 = 0; block < 2; i0 += rows[block], j0 += cols[block], ++block) {
+    for (int i = i0; i < i0 + rows[block]; ++i) {
+      supply[i] = 0.375 * cols[block];
+      for (int j = j0; j < j0 + cols[block]; ++j) prices[(std::size_t)i * m + j] = ((i * 7 + j * 13) % 17 + 1) / 17.;
+    }
+    for (int j = j0; j < j0 + cols[block]; ++j) demand[j] = 0.375 * rows[block];
+  }
+  const auto blocks = deblais::solveMatrix(deblais::DenseMatrix{prices.data(), n, m}, supply.data(), demand.data(), o);
+  double dual = 0;
+  for (int i = 0; i < n; ++i) dual += supply[i] * blocks.potential_source[i];
+  for (int j = 0; j < m; ++j) dual += demand[j] * blocks.potential_target[j];
+  check(blocks.status == deblais::Status::optimal && blocks.cost < 400 && std::abs(dual - blocks.cost) < 1e-3,
+        "two blocks apart leave the plan optimal");
+}
 }  // namespace
 
 int main() {
   massToleranceRange();
+  potentialsAboveTheCost();
   deblais::MatrixOptions o;
   o.mass_tolerance = 1;
   o.threads = 1;
@@ -133,4 +168,5 @@ int main() {
   const auto normalized = deblais::solveMatrix(deblais::DenseMatrix{C, 2, 2}, nullptr, raw, o);
   check(normalized.status == deblais::Status::optimal && flow(normalized, 0, 0) == 0.5 && flow(normalized, 1, 1) == 0.5,
         "subnormal target normalization");
+  return 0;
 }

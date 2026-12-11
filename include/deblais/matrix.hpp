@@ -49,6 +49,14 @@ struct MatrixOptions {
   /// <C,P> + unbalanced * |P1 - a|_1 + unbalanced_target * |P^T1 - b|_1. Either one may be
   /// infinite: that side keeps its masses. The side that pays less may hold more than its masses.
   std::optional<double> unbalanced_target;
+  /// Unbalanced transport: the penalty that `unbalanced` weighs, as Options::penalty does for
+  /// two clouds. The penalties other than the total variation take a dense matrix, and give
+  /// real flows.
+  Penalty penalty = Penalty::total_variation;
+  PenaltyFunction penalty_function;         ///< Penalty::custom: the divergence, as Options::penalty_function.
+  PenaltyFunction penalty_function_target;  ///< The divergence of the targets, when it is another one.
+  PenaltyLaw penalty_law;                   ///< Penalty::custom: its law of terms, as Options::penalty_law.
+  PenaltyLaw penalty_law_target;            ///< The law of the targets.
 };
 
 namespace detail {
@@ -959,6 +967,42 @@ Plan partialSplitSimplex(const PartialMatrixCost<Cost>& cost, const Pricer& real
   return plan;
 }
 
+// Arcs of a forest by leaf elimination: the simplex ships as much as it
+// can on each arc of a start in turn, here the remainder of a leaf.
+// Other lists are left as they are.
+inline void leafEliminationOrder(int n, int m, std::vector<int>& source, std::vector<int>& target) {
+  const std::size_t count = source.size();
+  // A node with one arc left finds it in the xor of the arcs it had.
+  std::vector<int> degree(n + m, 0), queue;
+  std::vector<std::size_t> arcs(n + m, 0);
+  for (std::size_t k = 0; k < count; ++k) {
+    const int i = source[k], j = n + target[k];
+    ++degree[i];
+    ++degree[j];
+    arcs[i] ^= k;
+    arcs[j] ^= k;
+  }
+  for (int u = 0; u < n + m; ++u)
+    if (degree[u] == 1) queue.push_back(u);
+  std::vector<int> si, tj;
+  si.reserve(count);
+  tj.reserve(count);
+  for (std::size_t head = 0; head < queue.size(); ++head) {
+    const int u = queue[head];
+    if (degree[u] != 1) continue;
+    const std::size_t k = arcs[u];
+    const int other = u < n ? n + target[k] : source[k];
+    si.push_back(source[k]);
+    tj.push_back(target[k]);
+    degree[u] = 0;
+    arcs[other] ^= k;
+    if (--degree[other] == 1) queue.push_back(other);
+  }
+  if (si.size() != count) return;
+  source = std::move(si);
+  target = std::move(tj);
+}
+
 template <class Cost, class Flow, class OriginalCost, class Sum>
 Plan matrixSimplexWithMarginals(const Cost& cost, const Pricer& pricer, const std::vector<double>& supply,
                                 const std::vector<double>& demand, const MatrixMarginals<Sum>& marginals,
@@ -982,8 +1026,16 @@ Plan matrixSimplexWithMarginals(const Cost& cost, const Pricer& pricer, const st
   auto plan = matrixSimplex<Cost, Flow>(cost, pricer, supply, demand, marginals, settings, start);
   if (!marginals.restore(plan, original_cost, scaled_primal)) {
     const MatrixFallbackCost original{[&](int i, int j) { return cost.cost(i, j); }, cost.maxCost()};
+    // The first plan is optimal up to the masses that its rounding
+    // lost. Its support is a far better basis than the original start,
+    // and a pivot on exact flows costs sums of many terms.
+    MatrixStart warm;
+    warm.source = plan.source;
+    warm.target = plan.target;
+    leafEliminationOrder((int)supply.size(), (int)demand.size(), warm.source, warm.target);
+    if (start) warm.stop = start->stop;
     auto retry = matrixSimplex<MatrixFallbackCost, MatrixFlow<Sum>>(original, pricer, supply, demand, marginals,
-                                                                    settings, start);
+                                                                    settings, &warm);
     if (!marginals.restore(retry, original_cost, scaled_primal))
       throw std::runtime_error("deblais: matrix simplex could not recover both marginal masses");
     retry.stats.pivots += plan.stats.pivots;
@@ -1318,24 +1370,28 @@ MatrixCheck checkMatrixPlan(const Cost& cost, const MatrixMarginals<Sum>& margin
                                                std::abs((long double)g[j]) + (long double)reach[i]);
       tight = tight && slack >= 0 && slack <= rounding;
     }
+    // An arc of negative price can cancel the objective, not the
+    // roundoff of the potentials: the margin restores its scale.
+    Sum base = scaled_primal;
+    if (margin) base.addScaled(*margin, 1);
+    // The dual is a sum of rounded potentials on the masses, and its
+    // roundoff has their scale. A dear arc that carries little, or a
+    // part of the support that no shipment ties to the rest, sets them
+    // far above the objective.
+    Sum scale;
+    scale.addScaled(base, matrixSign(base) < 0 ? -1 : 1);
     Sum difference = scaled_primal;
     for (int i = 0; i < n; ++i) {
       checkMatrixExponent<Sum>(f[i]);
       difference.addScaled(marginals.capacity(i), -f[i]);
+      scale.addScaled(marginals.capacity(i), std::abs(f[i]));
     }
     for (int j = 0; j < m; ++j) {
       checkMatrixExponent<Sum>(g[j]);
       difference.addScaled(marginals.capacity(n + j), g[j]);
+      scale.addScaled(marginals.capacity(n + j), -std::abs(g[j]));
     }
-    // An arc of negative price can cancel the objective, not the
-    // roundoff of the potentials: the margin restores its scale.
-    if (margin) {
-      Sum scale = scaled_primal;
-      scale.addScaled(*margin, 1);
-      gap_ok = matrixWithinTolerance(difference, scale);
-    } else {
-      gap_ok = matrixWithinTolerance(difference, scaled_primal);
-    }
+    gap_ok = matrixWithinTolerance(difference, scale);
   };
   tighten();
   measure();
@@ -1431,42 +1487,6 @@ Pricer makeReducedMatrixPricer(const ReducedMatrixCost<Cost>& residual, int n, i
     }
     appendCandidates(best, count, K, out);
   };
-}
-
-// Arcs of a forest by leaf elimination: the simplex ships as much as it
-// can on each arc of a start in turn, here the remainder of a leaf.
-// Other lists are left as they are.
-inline void leafEliminationOrder(int n, int m, std::vector<int>& source, std::vector<int>& target) {
-  const std::size_t count = source.size();
-  // A node with one arc left finds it in the xor of the arcs it had.
-  std::vector<int> degree(n + m, 0), queue;
-  std::vector<std::size_t> arcs(n + m, 0);
-  for (std::size_t k = 0; k < count; ++k) {
-    const int i = source[k], j = n + target[k];
-    ++degree[i];
-    ++degree[j];
-    arcs[i] ^= k;
-    arcs[j] ^= k;
-  }
-  for (int u = 0; u < n + m; ++u)
-    if (degree[u] == 1) queue.push_back(u);
-  std::vector<int> si, tj;
-  si.reserve(count);
-  tj.reserve(count);
-  for (std::size_t head = 0; head < queue.size(); ++head) {
-    const int u = queue[head];
-    if (degree[u] != 1) continue;
-    const std::size_t k = arcs[u];
-    const int other = u < n ? n + target[k] : source[k];
-    si.push_back(source[k]);
-    tj.push_back(target[k]);
-    degree[u] = 0;
-    arcs[other] ^= k;
-    if (--degree[other] == 1) queue.push_back(other);
-  }
-  if (si.size() != count) return;
-  source = std::move(si);
-  target = std::move(tj);
 }
 
 template <class Cost, class Flow, class Sum>
@@ -1960,6 +1980,21 @@ Plan matrixPlan(int rows, int cols, const Cost& cost, const Pricer& pricer, cons
 }
 }  // namespace detail
 
+namespace detail {
+
+/// solveMatrix() under a penalty other than the total variation (detail/matrix_penalty.hpp).
+inline Plan smoothMatrixPlan(DenseMatrix matrix, const double* a, const double* b, const MatrixOptions& options,
+                             Clock::time_point start);
+
+/// The penalties other than the total variation read every pair of a dense matrix.
+inline void needTotalVariation(const MatrixOptions& options) {
+  if (options.unbalanced && options.penalty != Penalty::total_variation)
+    throw std::invalid_argument(
+        "deblais: the penalties other than the total variation take two clouds or a dense "
+        "matrix of costs");
+}
+}  // namespace detail
+
 /// Solve balanced, fixed-mass partial or unbalanced transport. Omitted marginals are uniform probabilities.
 /// The simplex checks the original objective and complementary slackness on all shipments.
 /// Unresolved roundoff on mixed price scales yields Status::stalled, also for the CSR and callable overloads.
@@ -1975,6 +2010,8 @@ inline Plan solveMatrix(DenseMatrix matrix, const double* a = nullptr, const dou
   detail::checkMatrixShape(matrix.rows, matrix.cols);
   const double bound =
       detail::matrixCostBound(matrix.values, (std::size_t)matrix.rows * matrix.cols, matrix.rows + matrix.cols);
+  if (options.unbalanced && options.penalty != Penalty::total_variation)
+    return detail::smoothMatrixPlan(matrix, a, b, options, start);
   const detail::DenseMatrixCost cost{matrix, matrix.rows, matrix.cols, bound};
   return detail::matrixPlan(matrix.rows, matrix.cols, cost, detail::makeCpuPricer(cost), a, b, options, start);
 }
@@ -1989,6 +2026,7 @@ inline Plan solveMatrix(DenseMatrix matrix, const double* a = nullptr, const dou
 inline Plan solveMatrix(CsrMatrix matrix, const double* a = nullptr, const double* b = nullptr,
                         const MatrixOptions& options = {}) {
   const auto start = detail::Clock::now();
+  detail::needTotalVariation(options);
   detail::checkMatrixShape(matrix.rows, matrix.cols);
   if (!matrix.offsets || matrix.offsets[0] != 0 || matrix.offsets[matrix.rows] < 0 ||
       (std::size_t)matrix.offsets[matrix.rows] != matrix.nnz || (matrix.nnz && !matrix.indices))
@@ -2009,5 +2047,9 @@ inline Plan solveMatrix(CsrMatrix matrix, const double* a = nullptr, const doubl
 }
 
 }  // namespace deblais
+
+// The penalties other than the total variation are solved by solve.hpp, which reads this file and
+// custom_cost.hpp: they come last, one after the other, and end with detail/matrix_penalty.hpp.
+#include "custom_cost.hpp"
 
 #endif

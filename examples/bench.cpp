@@ -27,27 +27,28 @@ int main(int argc, char** argv) {
       const std::string prefix = std::string("--") + key + "=";
       return arg.compare(0, prefix.size(), prefix) == 0 ? arg.c_str() + prefix.size() : nullptr;
     };
-    if (const char* v = value("dim"))
+    const char* v = nullptr;
+    if ((v = value("dim")))
       dim = std::atoi(v);
-    else if (const char* v = value("n"))
+    else if ((v = value("n")))
       n = (std::size_t)std::atof(v);
-    else if (const char* v = value("m"))
+    else if ((v = value("m")))
       m = (std::size_t)std::atof(v);
-    else if (const char* v = value("threads"))
+    else if ((v = value("threads")))
       threads = std::atoi(v);
-    else if (const char* v = value("seed"))
+    else if ((v = value("seed")))
       seed = (unsigned)std::atoi(v);
-    else if (const char* v = value("runs"))
+    else if ((v = value("runs")))
       runs = std::atoi(v);
-    else if (const char* v = value("masses"))
+    else if ((v = value("masses")))
       masses = v;
-    else if (const char* v = value("method"))
+    else if ((v = value("method")))
       method = v;
-    else if (const char* v = value("flows"))
+    else if ((v = value("flows")))
       flows = v;
-    else if (const char* v = value("auction"))
+    else if ((v = value("auction")))
       auction = std::atoi(v) != 0;
-    else if (const char* v = value("race-auction"))
+    else if ((v = value("race-auction")))
       race_auction = std::atoi(v) != 0;
     else {
       std::fprintf(stderr, "unknown argument %s\n", arg.c_str());

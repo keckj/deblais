@@ -50,6 +50,7 @@ template <class Fill>
 Plan solveCostRows(int rows, int cols, const Fill& fill, const double* a, const double* b, const MatrixOptions& options,
                    const PartialStrategy* strategy = nullptr) {
   const auto start = Clock::now();
+  needTotalVariation(options);
   checkMatrixShape(rows, cols);
   const ImplicitCost<Fill> cost{rows, cols, fill};
   return matrixPlan(rows, cols, cost, makeCpuPricer(cost), a, b, options, start, strategy);
@@ -98,5 +99,8 @@ Plan solveCost(const Cloud& x, const Cloud& y, const Cost& cost, const MatrixOpt
                    x.masses, y.masses, options);
 }
 }  // namespace deblais
+
+// solve.hpp reads this file, and solveMatrix() ends in it (matrix.hpp): it comes last.
+#include "solve.hpp"
 
 #endif

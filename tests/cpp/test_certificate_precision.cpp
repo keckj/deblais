@@ -391,8 +391,6 @@ void localMarginals() {
   const auto inactive = deblais::certify<1>({points, 2, zero}, {points, 2, zero}, p);
   check(std::isinf(inactive.local_marginal_error) && !inactive.optimal(), "flow into a zero-mass target");
 }
-}  // namespace
-
 void costlyMarginalRepair() {
   const double t = 0x1p-54, far = 0x1p27;
   const double x[] = {0, 0, far}, y[] = {0, far, far}, a[] = {t, 1, 1}, b[] = {1, t, 1};
@@ -517,6 +515,8 @@ void smallPowerObjectives() {
         "small-power second difference lost after first-order cancellation");
 }
 
+}  // namespace
+
 int main() {
   costlyMarginalRepair();
   gaugeInvariance();
@@ -530,4 +530,5 @@ int main() {
   normalizedMarginalRange();
   pairCostRange();
   rootResidualRange();
+  return 0;
 }

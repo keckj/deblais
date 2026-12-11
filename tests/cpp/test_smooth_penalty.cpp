@@ -449,6 +449,20 @@ int main() {
                                    std::to_string(shape) + " " + std::to_string(lambda);
           verify(P, Penalty::kullback_leibler, lambda, solve(P, Penalty::kullback_leibler, lambda), name);
         }
+  // The same light penalty under the distance itself, on a line and in the plane, twelve draws
+  // each: on one in six or so, the forest of its law ends on sums that are not numbers, and the
+  // potentials that it leaves are no start for the quadratic problems, which start over.
+  for (int dim : {1, 2})
+    for (int draw = 0; draw < 12; ++draw)
+      for (double lambda : {1e-3, 1e-4}) {
+        std::mt19937_64 own(draw);
+        Problem P = cloud(own, dim, 1.0, 150, 170, 0);
+        for (double& v : P.x) v *= 3;
+        for (double& v : P.y) v *= 3;
+        const std::string name = "light KL under the distance d" + std::to_string(dim) + " draw " +
+                                 std::to_string(draw) + " " + std::to_string(lambda);
+        verify(P, Penalty::kullback_leibler, lambda, solve(P, Penalty::kullback_leibler, lambda), name);
+      }
 
   return 0;
 }

@@ -131,7 +131,7 @@ inline double roundedQuotient(const Expansion<long double>& numerator, const Exp
     residual.addScaled(denominator, -rounded);
     const long double r = residual.value();
     if (r == 0) return positive_tail && rounded == 0 ? 0. : rounded;
-    const double direction = std::copysign(std::numeric_limits<double>::infinity(), r);
+    const double direction = r < 0 ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
     const double other = std::nextafter(rounded, direction);
     const long double step = std::isfinite(other) ? std::abs((long double)other - rounded)
                                                   : std::abs((long double)rounded - std::nextafter(rounded, 0.));

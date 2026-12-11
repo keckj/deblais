@@ -14,6 +14,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  format:
+    name: Formatting (clang-format, black)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install clang-format==14.0.6 black==25.1.0
+      - run: tools/format.sh --check
+
   cpp:
     name: C++ (${{ matrix.compiler }}, OpenMP ${{ matrix.openmp }})
     runs-on: ubuntu-24.04
@@ -23,11 +34,14 @@ jobs:
         compiler: [g++-13, g++-14]
         openmp: ["ON", "OFF"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: >
           cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
           -DDEBLAIS_OPENMP=${{ matrix.openmp }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
-      - run: cmake --build build -j 4
+          -DDEBLAIS_TEST_SUITES=ON
+      # The three suites of tests one after the other: a compiler takes up to 12 GB on one of them.
+      - run: cmake --build build --target deblais_suite_core deblais_suite_partial deblais_suite_penalties
+      - run: cmake --build build -j 2
       - run: ctest --test-dir build --output-on-failure
       - name: Installed package (find_package)
         run: |
@@ -42,7 +56,7 @@ jobs:
     name: Transport and certificate precision (Apple Silicon)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # On Apple Silicon, long double has the same exponent range as double.
       - run: cmake -S . -B build -DDEBLAIS_OPENMP=OFF -DDEBLAIS_BUILD_EXAMPLES=OFF
       - run: cmake --build build --target deblais_certificate_precision deblais_geometric_edges deblais_matrix_precision
@@ -59,8 +73,8 @@ jobs:
           - {python: "3.13", torch: true}
           - {python: "3.12", torch: false}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - if: matrix.torch

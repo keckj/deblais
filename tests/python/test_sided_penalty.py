@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from scipy import sparse
 from scipy.optimize import linprog
+from penalties import sides
 
 INF = math.inf
 
@@ -111,13 +112,13 @@ def test_sided_matrix_against_lp(seed):
     top = cost.max() if cost.max() > 0 else 1.0
     for sources, targets in pairs(top, rng):
         expected = reference(cost, a, b, sources, targets)
-        plan = deblais.solve_matrix(cost, a, b, unbalanced=(sources, targets))
+        plan = deblais.unbalanced.solve_matrix(cost, a, b, deblais.TV(sources), deblais.TV(targets))
         check_plan(plan, cost, a, b, sources, targets, expected)
-        transposed = deblais.solve_matrix(cost.T.copy(), b, a, unbalanced=[targets, sources], unbalanced_type="tv")
+        transposed = deblais.unbalanced.solve_matrix(cost.T.copy(), b, a, *sides([targets, sources], "tv"))
         check_plan(transposed, cost.T, b, a, targets, sources, expected)
     # The same penalty twice is the problem of one penalty.
-    one = deblais.solve_matrix(cost, a, b, unbalanced=0.31 * top)
-    two = deblais.solve_matrix(cost, a, b, unbalanced=(0.31 * top, 0.31 * top))
+    one = deblais.unbalanced.solve_matrix(cost, a, b, deblais.TV(0.31 * top))
+    two = deblais.unbalanced.solve_matrix(cost, a, b, deblais.TV(0.31 * top), deblais.TV(0.31 * top))
     assert one.cost == two.cost and np.array_equal(one.dense(), two.dense())
     assert np.array_equal(one.f, two.f) and np.array_equal(one.g, two.g)
 
@@ -134,10 +135,10 @@ def test_sided_sparse_against_lp(seed):
         # A fixed side needs a route to each of its masses.
         if (sources == INF and np.any(a[~allowed.any(1)] > 0)) or (targets == INF and np.any(b[~allowed.any(0)] > 0)):
             with pytest.raises(ValueError, match="route"):
-                deblais.solve_matrix(stored, a, b, unbalanced=(sources, targets))
+                deblais.unbalanced.solve_matrix(stored, a, b, deblais.TV(sources), deblais.TV(targets))
             continue
         expected = reference(cost, a, b, sources, targets, allowed)
-        plan = deblais.solve_matrix(stored, a, b, unbalanced=(sources, targets))
+        plan = deblais.unbalanced.solve_matrix(stored, a, b, deblais.TV(sources), deblais.TV(targets))
         check_plan(plan, cost, a, b, sources, targets, expected, allowed)
 
 
@@ -145,20 +146,20 @@ def test_sided_reads_like_the_example_of_the_documentation():
     # Two depots with a unit each, a site at 1 that asks for three.
     x, y = np.array([0.0, 10.0]), np.array([1.0])
     a, b = np.ones(2), np.array([3.0])
-    plan = deblais.solve(x, y, a, b, unbalanced=2.0)
+    plan = deblais.unbalanced.solve(x, y, a, b, deblais.TV(2.0))
     assert plan.cost == 7 and plan.transported_mass == 1  # 1 + 2 * (1 + 2)
     # Dearer targets: a missing unit costs 4, or 1 + 2 once created on the near depot.
-    plan = deblais.solve(x, y, a, b, unbalanced=(2.0, 4.0))
+    plan = deblais.unbalanced.solve(x, y, a, b, deblais.TV(2.0), deblais.TV(4.0))
     assert plan.cost == 9 and plan.transported_mass == 3 and list(plan.source) == [0] and list(plan.mass) == [3.0]
     assert plan.f[0] == -2 and plan.g[0] == 3
     # Fixed targets: the same plan whatever their penalty would be.
-    plan = deblais.solve(x, y, a, b, unbalanced=(2.0, INF))
+    plan = deblais.unbalanced.solve(x, y, a, b, deblais.TV(2.0), deblais.Fixed())
     assert plan.cost == 9 and list(plan.mass) == [3.0]
     # Fixed sources: the far depot ships its unit, 81.
-    plan = deblais.solve(x, y, a, b, unbalanced=(INF, 2.0))
+    plan = deblais.unbalanced.solve(x, y, a, b, deblais.Fixed(), deblais.TV(2.0))
     assert plan.cost == 84 and plan.transported_mass == 2
     # A depot without mass is still a place where mass is created.
-    plan = deblais.solve(x, y, np.array([0.0, 1.0]), b, unbalanced=(2.0, 4.0))
+    plan = deblais.unbalanced.solve(x, y, np.array([0.0, 1.0]), b, deblais.TV(2.0), deblais.TV(4.0))
     assert plan.cost == 11 and list(plan.source) == [0] and list(plan.mass) == [3.0]
 
 
@@ -175,14 +176,34 @@ def test_sided_geometry_against_lp(dim, p, method):
     cost = np.linalg.norm(x[:, None] - y, axis=-1) ** p
     for sources, targets in pairs(float(np.median(cost))):
         expected = reference(cost, a, b, sources, targets)
-        plan = deblais.solve(x, y, a, b, p=p, method=method, unbalanced=(sources, targets))
+        plan = deblais.unbalanced.solve(
+            x, y, a, b, deblais.TV(sources), deblais.TV(targets), p=p, options=deblais.Options(method=method)
+        )
         check_plan(plan, cost, a, b, sources, targets, expected)
         assert plan.p == p
         auto = "multiscale"
         assert plan.method == (auto if method == "auto" else method)
-        swapped = deblais.solve(y, x, b, a, p=p, method=method, unbalanced=(targets, sources), orientation="swapped")
+        swapped = deblais.unbalanced.solve(
+            y,
+            x,
+            b,
+            a,
+            deblais.TV(targets),
+            deblais.TV(sources),
+            p=p,
+            options=deblais.Options(method=method, orientation="swapped"),
+        )
         check_plan(swapped, cost.T, b, a, targets, sources, expected)
-        kept = deblais.solve(x, y, a, b, p=p, method=method, unbalanced=(sources, targets), orientation="swapped")
+        kept = deblais.unbalanced.solve(
+            x,
+            y,
+            a,
+            b,
+            deblais.TV(sources),
+            deblais.TV(targets),
+            p=p,
+            options=deblais.Options(method=method, orientation="swapped"),
+        )
         check_plan(kept, cost, a, b, sources, targets, expected)
 
 
@@ -194,10 +215,14 @@ def test_sided_hierarchy_matches_the_simplex(seed):
     x, y = rng.random((n, dim)), rng.random((m, dim)) * 1.2
     a, b = rng.random(n) * (rng.random(n) > 0.1), rng.random(m) * (rng.random(m) > 0.1)
     sources, targets = [(0.004, 0.02), (0.03, 0.001), (0.01, INF), (INF, 0.02)][seed % 4]
-    plain = deblais.solve(x, y, a, b, method="simplex", unbalanced=(sources, targets))
+    plain = deblais.unbalanced.solve(
+        x, y, a, b, deblais.TV(sources), deblais.TV(targets), options=deblais.Options(method="simplex")
+    )
     assert plain.status == "optimal"
     for method in ("multiscale", "decomposition"):
-        plan = deblais.solve(x, y, a, b, method=method, unbalanced=(sources, targets), threads=2)
+        plan = deblais.unbalanced.solve(
+            x, y, a, b, deblais.TV(sources), deblais.TV(targets), options=deblais.Options(method=method, threads=2)
+        )
         assert plan.status == "optimal" and plan.method == method
         assert plan.cost == pytest.approx(plain.cost, rel=1e-11)
         assert plan.transported_mass == pytest.approx(plain.transported_mass, rel=1e-9)
@@ -213,22 +238,22 @@ def test_sided_wrappers_grid_and_implicit_masses():
     cost = ((x[:, None] - y) ** 2).sum(-1)
     for sources, targets in ((0.5, 4.0), (4.0, 0.5), (1.0, INF), (INF, 1.0)):
         expected = reference(cost, a.ravel(), b.ravel(), sources, targets)
-        plan = deblais.solve_grid(a, b, unbalanced=(sources, targets))
+        plan = deblais.unbalanced.solve_grid(a, b, deblais.TV(sources), deblais.TV(targets))
         check_plan(plan, cost, a.ravel(), b.ravel(), sources, targets, expected)
-        assert deblais.wasserstein2(x, y, a.ravel(), b.ravel(), unbalanced=(sources, targets)) == pytest.approx(
-            expected, rel=1e-9
-        )
+        cloud = deblais.unbalanced.solve(x, y, a.ravel(), b.ravel(), deblais.TV(sources), deblais.TV(targets))
+        assert cloud.cost == pytest.approx(expected, rel=1e-9)
     # On the same grid every mass can be created in place, at the smaller penalty: the plan of that
     # penalty alone, and what the dearer side still lacks, created where it is.
     other = rng.random((6, 7))
-    same, one = deblais.solve_grid(a, other, unbalanced=(0.5, 4.0)), deblais.solve_grid(a, other, unbalanced=0.5)
+    same = deblais.unbalanced.solve_grid(a, other, deblais.TV(0.5), deblais.TV(4.0))
+    one = deblais.unbalanced.solve_grid(a, other, deblais.TV(0.5))
     assert same.cost == pytest.approx(one.cost, rel=1e-12)
     np.testing.assert_allclose(same.dense().sum(0), other.ravel(), rtol=1e-12)
     created = same.dense() - one.dense()
     assert np.all(created >= -1e-15) and np.count_nonzero(created - np.diag(np.diag(created))) == 0
     # Omitted masses are uniform probabilities on each side.
     cost = rng.random((4, 6))
-    plan = deblais.solve_matrix(cost, unbalanced=(0.2, 0.5))
+    plan = deblais.unbalanced.solve_matrix(cost, None, None, deblais.TV(0.2), deblais.TV(0.5))
     check_plan(
         plan,
         cost,
@@ -238,8 +263,8 @@ def test_sided_wrappers_grid_and_implicit_masses():
         0.5,
         reference(cost, np.full(4, 0.25), np.full(6, 1 / 6), 0.2, 0.5),
     )
-    tuned = deblais.tune(x, y, a.ravel(), b.ravel(), unbalanced=(0.5, 2.0), max_seconds=1)
-    assert tuned["plan"].cost == pytest.approx(
+    tuned = deblais.unbalanced.tune(x, y, a.ravel(), b.ravel(), deblais.TV(0.5), deblais.TV(2.0), max_seconds=1)
+    assert tuned.plan.cost == pytest.approx(
         reference(((x[:, None] - y) ** 2).sum(-1), a.ravel(), b.ravel(), 0.5, 2.0), rel=1e-9
     )
 
@@ -253,8 +278,8 @@ def test_sided_jit():
     cost = 4 * (x[:, None, 0] - y[:, 0]) ** 2 + abs(x[:, None, 1] - y[:, 1])
     for sources, targets in ((0.1, 0.4), (0.4, 0.1), (0.2, INF), (INF, 0.2)):
         try:
-            plan = deblais.solve_jit(
-                x, y, a, b, cost=4 * (u[0] - v[0]) ** 2 + abs(u[1] - v[1]), unbalanced=(sources, targets)
+            plan = deblais.unbalanced.solve(
+                x, y, a, b, deblais.TV(sources), deblais.TV(targets), cost=4 * (u[0] - v[0]) ** 2 + abs(u[1] - v[1])
             )
         except RuntimeError as error:  # no compiler
             pytest.skip(str(error))
@@ -266,17 +291,21 @@ def test_sided_degenerate_sides_and_integer_flows():
     # Without sources the targets stay; with fixed targets the sources create all of it.
     a, b = np.zeros(2), np.array([1.0, 2.0, 3.0])
     for sources, targets in ((10.0, 20.0), (20.0, 10.0), (1.0, INF), (0.5, 3.0)):
-        plan = deblais.solve_matrix(cost, a, b, unbalanced=(sources, targets))
+        plan = deblais.unbalanced.solve_matrix(cost, a, b, deblais.TV(sources), deblais.TV(targets))
         check_plan(plan, cost, a, b, sources, targets, reference(cost, a, b, sources, targets))
     for sources, targets in ((10.0, 20.0), (INF, 5.0), (5.0, INF)):
-        plan = deblais.solve_matrix(cost, np.zeros(2), np.zeros(3), unbalanced=(sources, targets))
+        plan = deblais.unbalanced.solve_matrix(cost, np.zeros(2), np.zeros(3), deblais.TV(sources), deblais.TV(targets))
         assert plan.status == "optimal" and len(plan.mass) == 0 and plan.cost == 0
     a, b = np.array([3.0, 4.0]), np.array([2.0, 2.0, 5.0])
     for sources, targets in ((1.6, 2.5), (2.5, 1.6), (1.0, INF), (INF, 1.0)):
-        plan = deblais.solve_matrix(cost, a, b, unbalanced=(sources, targets), flows="integer")
+        plan = deblais.unbalanced.solve_matrix(
+            cost, a, b, deblais.TV(sources), deblais.TV(targets), options=deblais.Options(flows="integer")
+        )
         check_plan(plan, cost, a, b, sources, targets, reference(cost, a, b, sources, targets))
         assert plan.stats["integer_flows"] and np.all(plan.mass == np.round(plan.mass))
-        without = deblais.solve_matrix(cost, a, b, unbalanced=(sources, targets), potentials=False)
+        without = deblais.unbalanced.solve_matrix(
+            cost, a, b, deblais.TV(sources), deblais.TV(targets), options=deblais.Options(potentials=False)
+        )
         assert without.f is None and without.g is None and without.cost == plan.cost
 
 
@@ -284,19 +313,19 @@ def test_sided_validation():
     cost = np.array([[1.0, 2.0], [3.0, 4.0]])
     x, y = np.zeros((2, 2)), np.ones((2, 2))
     for pair in ((-1.0, 1.0), (1.0, -1.0), (INF, INF), (math.nan, 1.0), (1.0, math.nan), (INF, -1.0)):
-        with pytest.raises(ValueError, match="penalt"):
-            deblais.solve_matrix(cost, unbalanced=pair)
-        with pytest.raises(ValueError, match="penalt"):
-            deblais.solve(x, y, unbalanced=pair)
-    with pytest.raises(ValueError, match="pair"):
-        deblais.solve_matrix(cost, unbalanced=(1.0, 2.0, 3.0))
-    with pytest.raises(ValueError, match="transported mass"):
-        deblais.solve_matrix(cost, m=0.5, unbalanced=(1.0, 2.0))
+        with pytest.raises(ValueError, match="penalt|two fixed sides"):
+            deblais.unbalanced.solve_matrix(cost, None, None, *sides(pair))
+        with pytest.raises(ValueError, match="penalt|two fixed sides"):
+            deblais.unbalanced.solve(x, y, None, None, *sides(pair))
+    with pytest.raises(TypeError, match="positional"):
+        deblais.unbalanced.solve_matrix(cost, None, None, deblais.TV(1.0), deblais.TV(2.0), deblais.TV(3.0))
+    with pytest.raises(TypeError, match="partial transport"):
+        deblais.unbalanced.solve_matrix(cost, None, None, deblais.TV(1.0), deblais.TV(2.0), mass=0.5)
     with pytest.raises(ValueError, match="nonnegative costs"):
-        deblais.solve_matrix(cost - 2, unbalanced=(1.0, 2.0))
+        deblais.unbalanced.solve_matrix(cost - 2, None, None, deblais.TV(1.0), deblais.TV(2.0))
     # One infinite penalty alone would be for both sides: a balanced problem, asked otherwise.
-    with pytest.raises(ValueError, match="penalty"):
-        deblais.solve_matrix(cost, unbalanced=INF)
+    with pytest.raises(ValueError, match="two fixed sides"):
+        deblais.unbalanced.solve_matrix(cost, None, None, *sides(INF))
 
 
 def test_sided_gradients():
@@ -308,7 +337,7 @@ def test_sided_gradients():
         for tensor in (C, a, b):
             tensor.grad = None
         sources, targets = torch.tensor(pair[0], **double), torch.tensor(pair[1], **double)
-        plan = deblais.solve_matrix(C, a, b, unbalanced=(sources, targets))
+        plan = deblais.unbalanced.solve_matrix(C, a, b, deblais.TV(sources), deblais.TV(targets))
         plan.cost.backward()
         dense = plan.dense().detach()
         torch.testing.assert_close(C.grad, dense)
@@ -322,20 +351,22 @@ def test_sided_gradients():
             for index in range(values[slot].size):
                 moved = [v.copy() for v in values]
                 moved[slot].reshape(-1)[index] += eps
-                q = deblais.solve_matrix(
-                    C.detach().numpy(), moved[0], moved[1], unbalanced=(float(moved[2]), float(moved[3]))
+                q = deblais.unbalanced.solve_matrix(
+                    C.detach().numpy(), moved[0], moved[1], deblais.TV(float(moved[2])), deblais.TV(float(moved[3]))
                 )
                 assert (q.cost - plan.cost.item()) / eps == pytest.approx(gradient.flatten()[index].item(), abs=1e-6)
     # A fixed side has no derivative in its penalty; the other one keeps its own.
     lone = torch.tensor(2.0, **double)
-    plan = deblais.solve_matrix(C.detach(), a.detach(), b.detach(), unbalanced=(lone, INF))
+    plan = deblais.unbalanced.solve_matrix(C.detach(), a.detach(), b.detach(), deblais.TV(lone), deblais.Fixed())
     plan.cost.backward()
     assert lone.grad.item() == pytest.approx(abs(plan.dense().sum(1) - a.detach()).sum().item())
 
     x = torch.tensor([[0.0, 0.0], [1.0, 0.2], [5.0, 5.0]], **double)
     y = torch.tensor([[0.1, 0.1], [1.2, 0.0]], dtype=torch.float64)
     weights = torch.tensor([1.0, 2.0, 1.0], **double)
-    plan = deblais.solve(x, y, weights, torch.tensor([1.5, 4.0], dtype=torch.float64), unbalanced=(0.5, 3.0))
+    plan = deblais.unbalanced.solve(
+        x, y, weights, torch.tensor([1.5, 4.0], dtype=torch.float64), deblais.TV(0.5), deblais.TV(3.0)
+    )
     plan.cost.backward()
     dense = plan.dense().detach()
     expected = 2 * (dense[:, :, None] * (x.detach()[:, None] - y)).sum(1)

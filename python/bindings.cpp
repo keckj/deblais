@@ -7,6 +7,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -109,13 +110,39 @@ deblais::Penalty penalty(const std::string& s) {
   for (deblais::Penalty v : {deblais::Penalty::total_variation, deblais::Penalty::kullback_leibler,
                              deblais::Penalty::quadratic, deblais::Penalty::custom})
     if (s == name(v)) return v;
-  throw py::value_error("deblais: unknown unbalanced_type '" + s + "' (TV, KL, L2, custom)");
+  throw py::value_error("deblais: unknown penalty '" + s + "' (TV, KL, L2, custom)");
 }
 
 // A penalty function compiled by the Python side: the address of
 // void kernel(double r, double a, double* out), which writes the divergence, its slope and its curvature.
 void penaltyKernel(double r, double a, double* out, const void* context) {
   reinterpret_cast<void (*)(double, double, double*)>(reinterpret_cast<std::uintptr_t>(context))(r, a, out);
+}
+
+// The penalties of the package as the functions of one side, for a plan whose two sides differ:
+// total variation (any slope of [-1, 1] at its corner), Kullback-Leibler, quadratic.
+void totalVariationKernel(double r, double a, double* out) {
+  out[0] = std::abs(r - a);
+  out[1] = r > a ? 1 : r < a ? -1 : 0;
+  out[2] = 0;
+}
+void kullbackLeiblerKernel(double r, double a, double* out) {
+  out[0] = r > 0 ? r * std::log(r / a) - r + a : a;
+  out[1] = std::log(r / a);
+  out[2] = 1 / r;
+}
+void quadraticKernel(double r, double a, double* out) {
+  out[0] = (r - a) * (r - a) / 2;
+  out[1] = r - a;
+  out[2] = 1;
+}
+std::uintptr_t nativeKernel(const std::string& kind) {
+  void (*kernel)(double, double, double*) = kind == "TV"   ? &totalVariationKernel
+                                            : kind == "KL" ? &kullbackLeiblerKernel
+                                            : kind == "L2" ? &quadraticKernel
+                                                           : nullptr;
+  if (!kernel) throw py::value_error("deblais: the penalties of the package are 'TV', 'KL' and 'L2'");
+  return reinterpret_cast<std::uintptr_t>(kernel);
 }
 
 const double* marginal(const py::object& masses, std::size_t n, Array& keep, const char* who) {
@@ -137,8 +164,7 @@ deblais::MatrixOptions matrixOptions(const std::string& flow_mode, int threads, 
                                      std::optional<double> unbalanced, std::optional<double> unbalanced_target) {
   if (mass_tolerance < 0 || !std::isfinite(mass_tolerance))
     throw py::value_error("deblais: mass_tolerance must be finite and nonnegative");
-  if (unbalanced && transported_mass)
-    throw py::value_error("deblais: unbalanced transport takes no transported mass m");
+  if (unbalanced && transported_mass) throw py::value_error("deblais: unbalanced transport takes no transported mass");
   if (unbalanced_target && !unbalanced)
     throw py::value_error("deblais: the penalty of the targets needs the one of the sources");
   if (unbalanced_target && *unbalanced_target == *unbalanced) unbalanced_target.reset();
@@ -148,21 +174,41 @@ deblais::MatrixOptions matrixOptions(const std::string& flow_mode, int threads, 
   if (unbalanced_target &&
       (!(*unbalanced >= 0 && *unbalanced_target >= 0) || !std::isfinite(2 * std::min(*unbalanced, *unbalanced_target))))
     throw py::value_error("deblais: the unbalanced penalties must be nonnegative, and one of them finite");
-  return {flows(flow_mode), threads,    potentials,       mass_tolerance, transported_mass, 0, -1,
-          mass_sum_epsilon, unbalanced, unbalanced_target};
+  deblais::MatrixOptions o;
+  o.flows = flows(flow_mode);
+  o.threads = threads;
+  o.potentials = potentials;
+  o.mass_tolerance = mass_tolerance;
+  o.transported_mass = transported_mass;
+  o.mass_sum_epsilon = mass_sum_epsilon;
+  o.unbalanced = unbalanced;
+  o.unbalanced_target = unbalanced_target;
+  return o;
 }
 
-/// The law of terms of the penalty of one side: None, or (rates, degrees, coefficients per point).
+/// The law of terms of the penalty of one side: None, or (rates, degrees, coefficients per
+/// point), and whether the law follows the marginal from near without being it.
 deblais::PenaltyLaw penaltyLaw(const py::object& given) {
   deblais::PenaltyLaw law;
   if (given.is_none()) return law;
-  const auto parts = given.cast<std::tuple<std::vector<double>, std::vector<int>,
-                                           py::array_t<double, py::array::c_style | py::array::forcecast>>>();
-  law.rates = std::get<0>(parts);
-  law.degrees = std::get<1>(parts);
-  const auto& values = std::get<2>(parts);
+  const py::tuple parts = given.cast<py::tuple>();
+  if (parts.size() < 3) throw py::value_error("deblais: a penalty law is (rates, degrees, coefficients)");
+  law.rates = parts[0].cast<std::vector<double>>();
+  law.degrees = parts[1].cast<std::vector<int>>();
+  const auto values = parts[2].cast<py::array_t<double, py::array::c_style | py::array::forcecast>>();
   law.coefficients.assign(values.data(), values.data() + values.size());
+  law.approximate = parts.size() > 3 && parts[3].cast<bool>();
   return law;
+}
+
+/// PenaltyLaw::inverse_power for the masses of one side, as penaltyLaw reads a law.
+py::tuple inversePowerLaw(int power, double scale,
+                          const py::array_t<double, py::array::c_style | py::array::forcecast>& masses) {
+  const deblais::PenaltyLaw law =
+      deblais::PenaltyLaw::inverse_power(power, scale, masses.data(), (std::size_t)masses.size());
+  py::array_t<double> values({masses.size(), (py::ssize_t)law.rates.size()});
+  std::copy(law.coefficients.begin(), law.coefficients.end(), values.mutable_data());
+  return py::make_tuple(law.rates, law.degrees, values, law.approximate);
 }
 
 deblais::Options options(const std::string& method_, const deblais::MatrixOptions& common, int sweeps, int cell,
@@ -406,16 +452,29 @@ PYBIND11_MODULE(_core, m) {
   m.def("check_grid_axis", &checkGridAxis);
   m.def("grid_axis", &gridAxis);
   m.def("solve_jit", &solveJit);
+  m.def("penalty_kernel", &nativeKernel, py::arg("kind"));
   m.def("powered_arc_slopes", &poweredArcSlopes);
   m.def("sensitive_power", &deblais::detail::sensitivePower);
   m.def("solve_dense", &solveDense);
   m.def("solve_csr", &solveCsr);
+  m.def("inverse_power_law", &inversePowerLaw);
   py::class_<deblais::MatrixOptions>(m, "MatrixOptions")
       .def(py::init(&matrixOptions), py::arg("flows"), py::arg("threads"), py::arg("potentials"),
            py::arg("mass_tolerance"), py::arg("transported_mass") = py::none(),
            py::arg("mass_sum_epsilon") = std::numeric_limits<double>::epsilon(), py::arg("unbalanced") = py::none(),
            py::arg("unbalanced_target") = py::none())
-      .def_readonly("potentials", &deblais::MatrixOptions::potentials);
+      .def_readonly("potentials", &deblais::MatrixOptions::potentials)
+      // A penalty other than the total variation, with its weights, its functions and its laws,
+      // as the options of a solve of clouds hold them.
+      .def("set_penalty", [](deblais::MatrixOptions& o, const deblais::Options& from) {
+        o.unbalanced = from.unbalanced;
+        o.unbalanced_target = from.unbalanced_target;
+        o.penalty = from.penalty;
+        o.penalty_function = from.penalty_function;
+        o.penalty_function_target = from.penalty_function_target;
+        o.penalty_law = from.penalty_law;
+        o.penalty_law_target = from.penalty_law_target;
+      });
   py::class_<deblais::Options>(m, "SolverOptions")
       .def(py::init(&options), py::arg("method"), py::arg("common"), py::arg("sweeps"), py::arg("cell"),
            py::arg("auction"), py::arg("reverse_bids"), py::arg("pool"), py::arg("helpers"), py::arg("min_size"),
