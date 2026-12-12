@@ -5,6 +5,68 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## Unreleased
+
+### Added
+
+- Divergences given by their law, a sum of exponentials times polynomials:
+  `deblais.KLMixture(weight, shares, rates, shift)`, a mixture of
+  Kullback-Leibler divergences of different stiffness, shifted or not, and
+  `deblais.ExpSumDivergence(law, weight, offset=...)`, any law of up to 8
+  rates. The simplex follows the law in one pass and the function that the
+  law gives certifies the plan: exact, with no compiler, on clouds, grids,
+  cost matrices and costs of your own, with the gradients of the masses and
+  of the weights. In C++, `deblais::ExpSumDivergence` and its `function()`.
+- A plan to start from, for every unbalanced penalty but the total
+  variation: `deblais.unbalanced.solve(..., start=plan)`, and `solve_grid`
+  and `solve_matrix`. The forest simplex starts from the forest of the
+  arcs of a plan of a near problem, and the returned plan is the same
+  exact one. On 50,000 points per side in the plane, masses that move by 1%
+  are solved 4 to 9 times faster, a weight changed by 1% 3 to 6 times
+  faster. Under `KL` the solver drops a plan whose mended forest is far
+  from its own coarse prediction, and solves as alone: a weight changed by
+  a fifth or more then costs about 5% more than alone, instead of up to
+  three times more. In C++, `Options::start_source` and
+  `Options::start_target`.
+
+### Changed
+
+- The potentials of the points without mass of two clouds come from a
+  search by boxes instead of a pass over every pair, with the same values.
+  With 30,000 points per side in the plane, a solve whose points are 90%
+  without mass takes 0.10 s instead of 0.84 s.
+- The automatic method reads the intrinsic dimension of the clouds (a
+  Levina-Bickel estimate on 2,048 points). Clouds spread out in a high
+  dimension (a Gaussian from dimension 6, a uniform cube from dimension 7),
+  cost `|x - y|^2`, up to 100,000 points (16,000 for an assignment), go to
+  the plain simplex instead of the decomposition: 1.4 to 2.8 times faster
+  from dimension 8 to 32, 1.15 to 1.9 times for a Gaussian in dimension 6.
+  Clouds that lie near a surface keep the decomposition, which wins there.
+- In C++, from dimension 20 a row of costs `|x - y|^p` is summed one axis
+  at a time over a block of targets, in the pricing of the simplex and in
+  the auction: 1.6 to 2 times faster in dimensions 24 to 128, with the
+  same plans. Each cost of a row now equals the cost of the same pair
+  bit for bit, whatever the compiler fuses.
+- On a cost matrix, masses that span hundreds of orders of magnitude are
+  solved 2.6 times faster again, with the same pivots: the exact flows add
+  their sums by one linear merge and compare two of them without forming
+  their difference. On five pairs of Gaussian masses of 500 points, 9 s
+  instead of 24 s.
+- In Python, the default cost `|x - y|^2` above `deblais.max_dim` is
+  priced by boxes of targets, and guided by the plan of coarse clusters
+  where they are small next to the moves of the mass once the barycenters
+  meet. Two samples of a surface, 20,000 points: 3.4 s instead of 319 s in
+  dimension 9, 6.0 s instead of 572 s in dimension 16; one cube sampled
+  twice in dimension 9, 4.6 s instead of 6.9 s; other spread out clouds in
+  the same time. A formula of your own that grows with the gaps takes the
+  same test of the guide: a cube and its shift in dimension 9 are solved
+  1.7 times faster.
+- In C++, `deblais::certify` of a plan between two clouds under `|x - y|^2`
+  bounds the dual constraints by blocks of targets, as on a grid, and finds
+  the largest cost by a search that skips the boxes no farther than the
+  farthest target found: 2.2 to 4.6 times faster on 20,000 sources and
+  40,000 targets in dimensions 2 and 3, with every field equal bit for bit.
+
 ## 2.1.0 (2026-12-12)
 
 Version 2.1.0 makes a cost of your own, written as a formula, as fast and

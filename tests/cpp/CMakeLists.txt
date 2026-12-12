@@ -3,13 +3,14 @@
 # Every test is one file with a main of its own: test_<name>.cpp gives the test deblais_<name>,
 # and test_deblais.cpp gives deblais_tests.
 set(deblais_test_names tests geometric_edges certificate_precision matrix_precision partial partial_geometry
-  unbalanced sided_penalty smooth_penalty matrix_penalty custom_penalty penalty_law coarse_start)
+  unbalanced sided_penalty smooth_penalty matrix_penalty custom_penalty penalty_law exp_sum_divergence start_plan
+  coarse_start)
 
 # The suites of DEBLAIS_TEST_SUITES: the tests that one translation unit holds together. The peak
 # memory of a compiler stays under 12 GB for each of them.
 set(deblais_suite_core tests certificate_precision geometric_edges)
 set(deblais_suite_partial partial partial_geometry unbalanced matrix_precision matrix_penalty)
-set(deblais_suite_penalties sided_penalty smooth_penalty custom_penalty penalty_law coarse_start)
+set(deblais_suite_penalties sided_penalty smooth_penalty custom_penalty penalty_law exp_sum_divergence start_plan coarse_start)
 
 if(DEBLAIS_TEST_SUITES)
   # A suite is one translation unit that holds several tests, each in a namespace of its own, so
@@ -81,7 +82,7 @@ set_tests_properties(deblais_certificate_precision PROPERTIES ENVIRONMENT "OMP_N
 set_tests_properties(deblais_partial_geometry PROPERTIES TIMEOUT 300)
 set_tests_properties(deblais_sided_penalty PROPERTIES TIMEOUT 600)
 set_tests_properties(deblais_smooth_penalty deblais_matrix_penalty deblais_custom_penalty deblais_penalty_law
-  deblais_coarse_start PROPERTIES TIMEOUT 900)
+  deblais_exp_sum_divergence deblais_start_plan deblais_coarse_start PROPERTIES TIMEOUT 900)
 
 # The headers must compile alone, in two translation units of one program
 add_executable(deblais_odr odr_a.cpp odr_b.cpp)

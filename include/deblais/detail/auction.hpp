@@ -276,9 +276,16 @@ struct Auction {
       const int b1 = std::min(nb, (g + 1) * SB);
       for (int b = g * SB; b < b1; ++b) {
         if (boxBound(xi, x2, blo, bhi, bv, bg, bc, b) >= lim) continue;
-        const int j1 = std::min(n, (b + 1) * FB);
-        for (int j = b * FB; j < j1; ++j) {
-          const double w = radialValue<DIM>(cost.h, [&](int d) { return xi[d] - yp[d][j]; }) - vload(j);
+        const int j0 = b * FB, j1 = std::min(n, (b + 1) * FB);
+        double row[DIM >= wide_dimension ? FB : 1];
+        if constexpr (DIM >= wide_dimension) cost.rowCostsRange(i, j0, j1, row);
+        for (int j = j0; j < j1; ++j) {
+          double c_ij;
+          if constexpr (DIM >= wide_dimension)
+            c_ij = row[j - j0];
+          else
+            c_ij = radialValue<DIM>(cost.h, [&](int d) { return xi[d] - yp[d][j]; });
+          const double w = c_ij - vload(j);
           if (w >= lim) continue;
           int k = c < K ? c++ : K - 1;
           for (; k > 0 && wk[k - 1] > w; --k) wk[k] = wk[k - 1], jk[k] = jk[k - 1];

@@ -599,6 +599,25 @@ Certificate detail::measureCertificate(const Cloud& source, const Cloud& target,
         return finish();
       }
     }
+  if (plan.p == 2 && (double)n1 * (double)n2 > 64.0 * D * (double)(n1 + n2)) {
+    // Two clouds: the same blocks over a median split of the targets, and the
+    // largest cost by a search of the farthest target from each source that
+    // skips the boxes no farther than the farthest one found.
+    // MEASURE: one thread, 20 000 sources and 40 000 targets, uniform cubes and two Gaussians apart,
+    // the same plan: 1.6 to 1.8 s instead of 3.6 to 4.4 s for cubes, 0.75 to 1.1 s instead of 2.8 to
+    // 3.4 s for Gaussians in dimension 2 and 3; every field of the certificate equal bit for bit.
+    const detail::CertificateBlocks<D> blocks(target, plan.potential_target);
+    DEBLAIS_OMP(parallel for schedule(static) reduction(max : worst, largest))
+    for (long i = 0; i < (long)n1; ++i) {
+      const double* x = source.points + i * D;
+      const long double v = checkRow(i, [&](const auto& consider) {
+        blocks.largestViolation(x, plan.potential_source[i], [&](std::size_t j) { return consider(j, cost(i, j)); });
+      });
+      worst = std::max(worst, v);
+      largest = blocks.largestCost(x, largest, [&](std::size_t j) { return cost(i, j); });
+    }
+    return finish();
+  }
   const long rows = (long)n1;
   DEBLAIS_OMP(parallel for schedule(static) reduction(max : worst, largest))
   for (long i = 0; i < rows; ++i) {

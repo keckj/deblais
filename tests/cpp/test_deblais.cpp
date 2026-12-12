@@ -225,6 +225,28 @@ void cancelledPricing() {
   CHECK(solver.run(interrupted, options) == Solver::CANCELLED);
 }
 
+void wideRows() {
+  // From wide_dimension on, a row of costs is summed one axis at a time: each value is still cost(i, j).
+  constexpr int D = deblais::detail::wide_dimension + 4, n = 300;
+  std::mt19937_64 rng(5);
+  std::uniform_real_distribution<double> u(-1, 1);
+  std::vector<double> x(n * D), y(n * D);
+  for (double& v : x) v = u(rng);
+  for (double& v : y) v = u(rng);
+  for (int d = 0; d < D; ++d) y[7 * D + d] = x[3 * D + d];  // a pair at distance zero
+  const auto check = [&](const auto& cost) {
+    std::vector<double> row(n);
+    for (int i = 0; i < n; i += 3) {
+      cost.rowCostsRange(i, 5, n, row.data());
+      for (int j = 5; j < n; ++j) CHECK(row[j - 5] == cost.cost(i, j));
+    }
+  };
+  using namespace deblais::detail;
+  check(RadialCost<D, Squared>(x.data(), n, y.data(), n));
+  check(RadialCost<D, Distance>(x.data(), n, y.data(), n));
+  check(RadialCost<D, Power>(x.data(), n, y.data(), n, Power{1.5}));
+}
+
 void finestAuction() {
   // An abort history closes the gate at every level. Only the finest trial may override it.
   constexpr int n = 4096;
@@ -366,6 +388,33 @@ void automaticMode() {
   o = Options();
   o.method = Method::simplex;
   CHECK_NEAR(solveChecked(p, o).cost, solveChecked(p).cost, 1e-11);
+
+  // Points that fill dimension 8 leave the multiscale start little to coarsen: the simplex alone,
+  // for the same cost. Points near a plane of dimension 8 keep the decomposition.
+  std::mt19937_64 rng(3);
+  std::uniform_real_distribution<double> u(0, 1);
+  const int n = 2500;
+  std::vector<double> x(n * 8), y(n * 8), flat(n * 8), level(n * 8), a(n), b(n);
+  for (auto& v : x) v = u(rng);
+  for (auto& v : y) v = u(rng);
+  for (auto* c : {&flat, &level})
+    for (int i = 0; i < n; ++i)
+      for (int d = 0; d < 8; ++d) (*c)[i * 8 + d] = d < 2 ? u(rng) : 1e-3 * u(rng);
+  for (auto* m : {&a, &b}) {
+    double s = 0;
+    for (auto& v : *m) s += v = 0.5 + u(rng);
+    for (auto& v : *m) v /= s;
+  }
+  const Cloud spread(x.data(), n, a.data()), other(y.data(), n, b.data());
+  const Cloud plane(flat.data(), n, a.data()), parallel(level.data(), n, b.data());
+  CHECK(deblais::detail::intrinsicDimension<8>(spread) > 6);
+  CHECK(deblais::detail::intrinsicDimension<8>(plane) < 3);
+  const Plan alone = deblais::solve<8>(spread, other);
+  CHECK(alone.method == Method::simplex);
+  o = Options();
+  o.method = Method::decomposition;
+  CHECK_NEAR(alone.cost, deblais::solve<8>(spread, other, o).cost, 1e-12);
+  CHECK(deblais::solve<8>(plane, parallel).method == Method::decomposition);
 }
 
 void tuning() {
@@ -1345,6 +1394,7 @@ int main() {
       {"weighted local auction", weightedLocalAuction},
       {"auction race", auctionRace},
       {"cancelled pricing", cancelledPricing},
+      {"wide rows", wideRows},
       {"finest auction", finestAuction},
 #ifdef _OPENMP
       {"restricted team", restrictedTeamSweep},

@@ -257,6 +257,8 @@ inline Options smoothOptions(const MatrixOptions& options) {
   o.penalty_function_target = options.penalty_function_target;
   o.penalty_law = options.penalty_law;
   o.penalty_law_target = options.penalty_law_target;
+  o.start_source = options.start_source;
+  o.start_target = options.start_target;
   o.transported_mass = options.transported_mass;
   o.flows = options.flows;
   o.potentials = options.potentials;
@@ -452,6 +454,28 @@ Plan symbolicMatrixPlan(int rows, int cols, const Cost& cost, const Pricer& pric
 /// of the spatial order, down to FORMULA_COARSE_MIN points a side.
 constexpr int FORMULA_COARSE_GROUP = 4, FORMULA_COARSE_MIN = 1024, FORMULA_COARSE_DEPTH = 12;
 
+/// The largest ratio of the mean cost from a point to its cluster to the mean cost of the coarse
+/// plan at which the coarse plan guides the fine one. Clusters nearly as wide as the moves of the
+/// mass say little of where it goes: the plan they give then takes up to 5 times as many pivots
+/// as the start of the simplex. MEASURE: |x - y|^2, 5000 and 20 000 points a side, two threads,
+/// time with the guide against without. Below the ratio: 0.26 to 0.34 in the plane, 2.5 to 2.8
+/// times faster at 20 000 points; 0.32 to 0.49 for two samples of one cube in dimension 3, 1.5 to
+/// 1.7; 0.0002 to 0.1 for clouds apart, 2 to 44; 0.001 for two surfaces apart in dimension 9 and
+/// 16, 5 to 7. Above: 0.56 to 1.05 for cubes from dimension 3 to 16, 1.5 to 4.5 times slower; 0.59
+/// to 0.70 for one cube sampled twice in dimension 9 and 16, 1.1 to 1.4. One case falls on the
+/// wrong side: one cube sampled twice in dimension 5 at 20 000 points (0.62, 1.35 times faster with
+/// it). A cube and its shift in dimension 9 (0.42 to 0.53) is left to formula_coarse_centered.
+inline double formula_coarse_spread = 0.55;
+/// The same ratio against the cost of the plan less the cost between the barycenters of the clouds:
+/// a cloud and its shift spread out in dimension 9 or more read far below formula_coarse_spread
+/// while the guide makes them slower. MEASURE: see formula_coarse_spread; centred, the shifted
+/// cubes read as the cubes: 0.56 to 0.83 in dimension 3 to 5 (the guide 1.6 to 9 times faster),
+/// 0.91 to 1.1 in dimension 9 and 16 (1.7 to 2.7 times slower). With this test, a shift of half a
+/// width in dimension 9: 1.3 s instead of 2.2 s at 5000 points, 19.5 s instead of 32.7 s at 20 000;
+/// a shift of three widths in dimension 16, 35 s instead of 97 s; cubes, Gaussian mixtures and
+/// surfaces, and every shift in dimension 3 and 5, take the same pivots as without it.
+inline double formula_coarse_centered = 0.87;
+
 inline Plan boxedSymbolicPlan(const SymbolicCost& cost, const Cloud& x, const Cloud& y, const MatrixOptions& options,
                               Clock::time_point start, const Plan* stated, int depth);
 
@@ -515,6 +539,44 @@ inline bool coarseSymbolicGuide(const SymbolicCost& cost, const Cloud& x, const 
     return false;
   }
   if (coarse.status != Status::optimal) return false;
+  {
+    // The coarse plan guides only where the clusters are small next to the moves of the mass.
+    long double spread = 0;
+    for (int s = 0; s < 2; ++s) {
+      const Cloud& c = *clouds[s];
+      for (int k = 0; k < (int)c.size; ++k) {
+        const double* point = c.points + (std::size_t)(*orders[s])[k] * dim;
+        const double* centre = points[s].data() + (std::size_t)(k / G) * dim;
+        double there, back;
+        cost.kernel(point, centre, 1, &there);
+        cost.kernel(centre, point, 1, &back);
+        spread += mass[s][k] * 0.5L * ((long double)there + back);
+      }
+    }
+    // The mean over both sides against the mean of the plan, which carries the mass of one.
+    if (!(spread <= formula_coarse_spread * (long double)coarse.cost * 2)) return false;
+    // A shift of the whole cloud moves every cluster alike: what the guide can tell is what is left
+    // of the plan once the barycenters meet.
+    long double total[2] = {0, 0};
+    std::vector<long double> mean[2];
+    std::vector<double> centre[2];
+    for (int s = 0; s < 2; ++s) {
+      mean[s].assign(dim, 0);
+      for (std::size_t q = 0; q < weights[s].size(); ++q) {
+        total[s] += weights[s][q];
+        for (int d = 0; d < dim; ++d) mean[s][d] += weights[s][q] * (long double)points[s][q * dim + d];
+      }
+      centre[s].resize(dim);
+      for (int d = 0; d < dim; ++d) centre[s][d] = total[s] > 0 ? (double)(mean[s][d] / total[s]) : 0.0;
+    }
+    double there, back;
+    cost.kernel(centre[0].data(), centre[1].data(), 1, &there);
+    cost.kernel(centre[1].data(), centre[0].data(), 1, &back);
+    const long double shift = 0.5L * ((long double)there + back) * total[0];
+    if (std::isfinite((double)shift) &&
+        !(spread <= formula_coarse_centered * ((long double)coarse.cost - std::max(shift, 0.0L)) * 2))
+      return false;
+  }
   // The arcs of the coarse plan as a forest from its leaves, then within each the pairs of its
   // clusters by increasing cost, each given what the arc and both points still hold.
   std::vector<int> cs(coarse.source), ct(coarse.target);

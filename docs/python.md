@@ -115,6 +115,10 @@ meaning of its weight, and worked examples.
 
 ::: deblais.Divergence
 
+::: deblais.KLMixture
+
+::: deblais.ExpSumDivergence
+
 ::: deblais.penalty_symbols
 
 ## Options

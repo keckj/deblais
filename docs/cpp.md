@@ -126,6 +126,22 @@ describes.
 A fourth value, `Penalty::custom`, takes a divergence of your own in
 `Options::penalty_function`: see
 [a penalty of your own](unbalanced-transport.md#a-penalty-of-your-own).
+A divergence whose law is a sum of exponentials is an `ExpSumDivergence`,
+solved exactly in one simplex: see
+[a divergence given by its law](unbalanced-transport.md#a-divergence-given-by-its-law).
+`Options::start_source` and `Options::start_target` start these penalties
+from the arcs of the plan of a near problem: see
+[starting from a plan](unbalanced-transport.md#starting-from-a-plan).
+
+```cpp
+// A mixture of Kullback-Leibler divergences: nine tenths of the mass held, a tenth ten times softer.
+const auto mixture = deblais::ExpSumDivergence::kl_mixture({0.9, 0.1}, {1, 10});
+deblais::Options options;
+options.penalty = deblais::Penalty::custom;
+options.penalty_function = mixture.function();  // mixture outlives the solve
+options.unbalanced = 0.1;
+auto plan = deblais::solve<2>(source, target, options);
+```
 
 ## Precomputed transport costs
 

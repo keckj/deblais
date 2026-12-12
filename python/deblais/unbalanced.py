@@ -16,7 +16,9 @@ An unbalanced plan \(P \ge 0\) minimizes
 
 where each side has its penalty: the total variation `TV`, the
 Kullback-Leibler divergence `KL`, the quadratic penalty `L2`, a
-`Divergence` of your own, or `Fixed` for a side that keeps its masses. The
+mixture of Kullback-Leibler divergences `KLMixture`, an `ExpSumDivergence`
+given by its law, a `Divergence` of your own, or `Fixed` for a side that
+keeps its masses. The
 masses are not normalized and their totals need not agree. Every plan is
 exact, with its dual certificate.
 """
@@ -33,6 +35,8 @@ from ._options import (
     TV,
     Divergence,
     Fixed,
+    KLMixture,
+    ExpSumDivergence,
     Options,
     Penalty,
     Tuning,
@@ -42,7 +46,20 @@ from ._options import (
 )
 from ._public import cloud_solve, tuning
 
-__all__ = ["solve", "solve_grid", "solve_matrix", "tune", "TV", "KL", "L2", "Divergence", "Fixed", "Penalty"]
+__all__ = [
+    "solve",
+    "solve_grid",
+    "solve_matrix",
+    "tune",
+    "TV",
+    "KL",
+    "L2",
+    "KLMixture",
+    "ExpSumDivergence",
+    "Divergence",
+    "Fixed",
+    "Penalty",
+]
 
 _PARTIAL = "a prescribed mass is partial transport, without penalty: deblais.{}(..., mass=...)"
 
@@ -65,7 +82,7 @@ def _engine(penalty, penalty_target, call: str) -> dict:
         raise ValueError("deblais: two fixed sides are balanced transport: deblais.solve")
     weights = source.weight if target is source else (source.weight, target.weight)
     kinds = {type(side) for side in free}
-    if len(kinds) == 1 and Divergence not in kinds:  # one penalty of the package: its own solver
+    if len(kinds) == 1 and not issubclass(next(iter(kinds)), Divergence):  # one penalty of the package: its solver
         return dict(unbalanced=weights, unbalanced_type=free[0].name)
     if target is source or len(free) == 1:  # one divergence
         side = free[0]
@@ -109,7 +126,18 @@ def _misplaced(call: str, **values):
     never={"mass": _PARTIAL.format("solve")},
 )
 def solve(
-    x, y, a=None, b=None, penalty=None, penalty_target=None, *, p: float = 2, cost=None, cost_grad=None, options=None
+    x,
+    y,
+    a=None,
+    b=None,
+    penalty=None,
+    penalty_target=None,
+    *,
+    p: float = 2,
+    cost=None,
+    cost_grad=None,
+    start=None,
+    options=None,
 ) -> Plan:
     r"""Exact unbalanced transport between two weighted point clouds, cost \(|x - y|^p\).
 
@@ -148,10 +176,15 @@ def solve(
         - `KL`, the Kullback-Leibler divergence: every point with mass
           ships some.
         - `L2`, the quadratic penalty: a point may ship more than it holds.
+        - `KLMixture`, a mixture of Kullback-Leibler divergences of
+          different rates, and `ExpSumDivergence`, a divergence given by the
+          marginal it leaves at each price: solved exactly, without
+          compilation.
         - `Divergence`, a function of your own.
         - `Fixed`, for a side that keeps its masses.
 
-        `KL`, `L2` and `Divergence` are solved by a simplex on forests,
+        `KL`, `L2`, `KLMixture`, `ExpSumDivergence` and `Divergence` are
+        solved by a simplex on forests,
         with real flows and the automatic method; they are fastest for
         ``p=2`` in dimension 1 to 3. A weight of 0 frees a side of charge.
     :param penalty_target: the penalty of the targets, when it differs: by
@@ -167,11 +200,19 @@ def solve(
         computed again at each full pricing pass of the solver, a few to a
         few tens per solve, without a matrix.
     :param cost_grad: derivative of ``cost`` for PyTorch, as in `deblais.solve`.
+    :param start: a `Plan` to start from, usually that of a near problem:
+        another weight, masses or points that moved a little. The solver
+        starts from the forest of its arcs in place of its own prediction,
+        and returns the same exact plan: sooner when the problems differ by
+        a few percent, slower when they are far apart, such as a weight
+        changed by a fifth. Under `KL` in the plane a plan far from the
+        solver's own prediction is dropped. Arcs to a point without mass
+        are left out. For every penalty but `TV`.
     :param options: the settings of the solve, an `Options`.
     :returns: the optimal `Plan`. With PyTorch, its cost is differentiated
         with respect to the points, the masses and the weights for `TV`,
-        `KL` and `L2` on both sides, and with respect to the points for a
-        `Divergence` or two sides of different kinds.
+        `KL`, `L2`, `KLMixture` and `ExpSumDivergence`, and for a `Divergence`
+        whose derivative in the masses is known (symbolic, or ``grad_a``).
     :raises ValueError: on invalid shapes, masses, penalties or options, and
         when the ranges of two divergences hold no total mass in common.
     """
@@ -186,6 +227,7 @@ def solve(
         cost,
         cost_grad,
         as_options(options),
+        start=start,
         **_engine(penalty, penalty_target, "unbalanced.solve"),
     )
 
@@ -206,6 +248,7 @@ def solve_grid(
     target_spacing=None,
     target_origin=None,
     p: float = 2,
+    start=None,
     options=None,
 ) -> Plan:
     """Exact unbalanced transport between two grids of masses: images, volumes.
@@ -227,6 +270,8 @@ def solve_grid(
     :param target_spacing: spacing of ``b``, by default that of ``a``.
     :param target_origin: origin of ``b``, by default that of ``a``.
     :param p: exponent of the cost, as in `deblais.solve`.
+    :param start: a `Plan` to start from, as in `solve`: its arcs index the
+        cells by their row-major flat index.
     :param options: the settings of the solve, an `Options`.
     :returns: the optimal `Plan`, in the type of ``a`` and ``b``.
     """
@@ -238,6 +283,7 @@ def solve_grid(
         target_spacing=target_spacing,
         target_origin=target_origin,
         p=p,
+        start=start,
         **as_options(options)._all(),
         **_engine(penalty, penalty_target, "unbalanced.solve_grid"),
     )
@@ -248,7 +294,7 @@ def solve_grid(
     moved("deblais.unbalanced.solve_matrix", None, _PARTIAL.format("solve_matrix")),
     never={"mass": _PARTIAL.format("solve_matrix")},
 )
-def solve_matrix(cost, a=None, b=None, penalty=None, penalty_target=None, *, options=None) -> Plan:
+def solve_matrix(cost, a=None, b=None, penalty=None, penalty_target=None, *, start=None, options=None) -> Plan:
     """Exact unbalanced transport for a matrix of costs.
 
     The costs must be nonnegative. A dense matrix takes every penalty of
@@ -266,6 +312,7 @@ def solve_matrix(cost, a=None, b=None, penalty=None, penalty_target=None, *, opt
     :param b: masses of the columns.
     :param penalty: the penalty of the marginals, as in `solve`.
     :param penalty_target: the penalty of the columns, when it differs.
+    :param start: a `Plan` to start from, as in `solve`.
     :param options: the settings of the solve, an `Options`: a matrix takes
         ``threads``, ``flows``, ``potentials`` and ``mass_tolerance``.
     :returns: the optimal `Plan`, with ``p=None``. For a dense PyTorch cost,
@@ -276,6 +323,7 @@ def solve_matrix(cost, a=None, b=None, penalty=None, penalty_target=None, *, opt
         cost,
         a,
         b,
+        start=start,
         **as_options(options)._only(COMMON, "unbalanced.solve_matrix"),
         **_engine(penalty, penalty_target, "unbalanced.solve_matrix"),
     )

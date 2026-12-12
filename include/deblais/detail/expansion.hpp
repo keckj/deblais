@@ -84,8 +84,74 @@ class Expansion {
     if (std::isfinite(hi)) add(productTail(a, b, hi));
   }
 
+ private:
+  // The terms of a + sign b in one pass over their terms merged by magnitude (Shewchuk's
+  // Linear-Expansion-Sum): emit gets the tails by increasing magnitude, zeros included, and the
+  // largest term is returned. Nonoverlapping for nonoverlapping terms, under any rounding tie.
+  // Only for finite terms: the result is not finite where the sum overflows.
+  template <class Emit>
+  static T linearSum(const Expansion& a, const Expansion& b, T sign, Emit emit) {
+    const std::size_t n = a.tails_.size() + 1, m = b.tails_.size() + 1;
+    const auto mine = [&](std::size_t k) { return k + 1 < n ? a.tails_[k] : a.leading_; };
+    const auto theirs = [&](std::size_t k) { return sign * (k + 1 < m ? b.tails_[k] : b.leading_); };
+    std::size_t i = 0, j = 0;
+    const auto next = [&]() {
+      if (i < n && (j >= m || std::abs(mine(i)) <= std::abs(theirs(j)))) return mine(i++);
+      return theirs(j++);
+    };
+    T q = next(), big = next();
+    q = merge(big, q);
+    while (i < n || j < m) {
+      T r = next();
+      emit(merge(r, q));
+      q = merge(big, r);
+    }
+    emit(q);
+    return big;
+  }
+
+  // MEASURE: the simplex on exact flows of a cost matrix, five pairs of Gaussian masses of 500
+  // points (the emd2_multi series of POT): 23.3 to 24.2 s with one sum per term, 8.9 to 9.2 s with
+  // the linear merge and differenceSign, same pivots, cost and plan.
+  bool addLinear(const Expansion& other, T sign) {
+    if (!std::isfinite(leading_) || !std::isfinite(other.leading_)) return false;
+    thread_local std::vector<T> sum;
+    sum.clear();
+    T big = linearSum(*this, other, sign, [&](T low) {
+      if (low != 0) sum.push_back(low);
+    });
+    if (!std::isfinite(big)) return false;
+    if (big == 0 && !sum.empty()) {
+      big = sum.back();
+      sum.pop_back();
+    }
+    tails_.assign(sum.begin(), sum.end());
+    leading_ = big;
+    return true;
+  }
+
+ public:
+  // The sign of a - b, without forming it.
+  static int differenceSign(const Expansion& a, const Expansion& b) {
+    if (std::isfinite(a.leading_) && std::isfinite(b.leading_)) {
+      T last = 0;
+      const T big = linearSum(a, b, -1, [&](T low) {
+        if (low != 0) last = low;
+      });
+      if (std::isfinite(big)) {
+        const T top = big != 0 ? big : last;
+        return (top > 0) - (top < 0);
+      }
+    }
+    Expansion d = a;
+    d.addScaled(b, -1);
+    const T v = d.value();
+    return (v > 0) - (v < 0);
+  }
+
   void addScaled(const Expansion& other, T scale) {
     if (scale == 1 || scale == -1) {
+      if (!other.tails_.empty() && !tails_.empty() && addLinear(other, scale)) return;
       for (T x : other.tails_) add(scale * x);
       add(scale * other.leading_);
     } else {

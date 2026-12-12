@@ -27,6 +27,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -62,6 +63,8 @@ struct Native {
   double p = 2;
 };
 
+struct Small;
+
 /// A node of mass m and compliance c at the potential pi holds m - c pi (quadratic penalty
 /// (x - m)^2 / (2 c)) or m exp(-c pi) (Kullback-Leibler penalty KL(x | m) / c).
 struct Problem {
@@ -95,6 +98,16 @@ struct Problem {
   // Potentials to start from, one a node, under the squared distance in dimension 3 at most:
   // no other prediction is made. nullptr: none.
   const double* hint = nullptr;
+  // The arcs of a plan to start from (Options::start_source): a source in [0, n1) and a target
+  // in [n1, n) each. solveArrays starts from the forest of their support, at the potentials
+  // zero, in place of any prediction; a problem of other nodes leaves them. nullptr: none.
+  const int* start_u = nullptr;
+  const int* start_v = nullptr;
+  int start_arcs = 0;
+  // With the arcs of a plan, kind 1: the same problem with one point a cell, solved
+  // (coarseSmall). The forest of the plan is given up when it is far from what it predicts
+  // (nearStart): the solve then returns Report::given_up. nullptr: the forest is kept.
+  const Small* afar = nullptr;
   int n() const { return n1 + n2; }
 };
 
@@ -1158,6 +1171,7 @@ void solveSmall(const Problem& P, Small& small, int carried) {
   Problem Q = P;
   Q.near = false;  // a small problem is solved under its laws, whatever they are worth to the whole one
   Q.hint = nullptr;
+  Q.start_u = Q.start_v = nullptr;
   Q.n1 = small.k1;
   Q.n2 = small.k2;
   Q.x = small.xs.data();
@@ -1262,6 +1276,41 @@ inline std::vector<double> carry(const Problem& P, const Small& small) {
   return guess;
 }
 
+/// How far a plan given may be from the prediction of the cells (nearStart): on average over
+/// the sources, its potentials, mended, differ by that share of the penalty from those that
+/// the cells predict, and so the masses that they hold by about that share.
+inline double start_far = 0.033;
+
+/// The number of cells of the problem that judges a plan given (nearStart), fewer than those
+/// of coarseStart: the plans kept pay for the judgement too. MEASURE: 50 000 points a side,
+/// four threads: 0.04 s with 1024 cells, 0.2 s with the 4096 of coarseStart.
+inline int start_judge_cells = 1024;
+
+/// Whether the forest of a plan given is near this problem: its potentials once mended, read
+/// through `at`, against those of the problem of the cells (Problem::afar, start_judge_cells
+/// of them) carried to the points, on one source in every few. MEASURE: 50 000 points a side
+/// in the plane under the Kullback-Leibler penalty, four threads, the plan of a problem of
+/// other masses or another weight: 0.012 to 0.027 where the forest is 1.3 to 6.4 times as
+/// fast as the prediction, 0.032 where it is 1.15 to 1.4 times as fast, 0.035 to 0.11 where
+/// it is 1.4 to 2.9 times slower.
+inline bool nearStart(const Problem& P, const Small& small, const std::function<double(int)>& at) {
+  const int dim = P.dim, every = std::max(1, P.n1 / 4096), count = (P.n1 + every - 1) / every;
+  std::vector<double> points((std::size_t)count * dim), carried(count);
+  for (int k = 0; k < count; ++k)
+    std::copy_n(P.x + (std::size_t)k * every * dim, dim, points.data() + (std::size_t)k * dim);
+  transform(count, points.data(), small.k2, small.ys.data(), small.pot.data() + small.k1, dim, P.p, carried.data());
+  long double off = 0;
+  int seen = 0;
+  for (int k = 0; k < count; ++k) {
+    const int u = k * every;
+    const double pot = at(u);
+    if (!(P.c[u] > 0) || !std::isfinite(carried[k]) || !std::isfinite(pot)) continue;
+    off += P.c[u] * std::abs(pot - carried[k]);
+    ++seen;
+  }
+  return seen == 0 || off <= start_far * seen;
+}
+
 /// What a prediction is worth: the dual value of the potentials it becomes once feasible.
 /// The sources are kept, the targets take what the sources leave them, and both sides are
 /// levelled: a lower bound of the optimum, the larger the nearer. Above 2 `most` targets, one
@@ -1272,6 +1321,7 @@ inline double worth(const Problem& P, const std::vector<double>& guess, int most
   const int n1 = P.n1, dim = P.dim;
   const int every = P.n2 >= 2 * most ? P.n2 / most : 1;
   Problem Q = P;
+  Q.start_u = Q.start_v = nullptr;
   std::vector<double> y, m, c, coef, walls;
   TermSide sides[2];
   if (every > 1) {
@@ -1654,6 +1704,7 @@ void formulaGuess(const Problem& P, std::vector<double>& guess) {
   Problem Q = P;
   Q.near = false;
   Q.hint = nullptr;
+  Q.start_u = Q.start_v = nullptr;
   Q.ref = nullptr;
   Q.native = nullptr;
   Q.n1 = small.k1;
@@ -2124,8 +2175,15 @@ Solved solveArrays(const Problem& P, int carried) {
   // another on a busy machine: one thread for 4096 points.
   const ThreadScope few(std::min(maxThreads(), 1 + n / 4096));
   Solved out;
-  bool cold;
-  if (P.dense && P.native && P.native->dim >= 1 && P.native->dim <= 3) {
+  bool cold = false;
+  if (P.start_u) {
+    // A plan given: the forest of its support, which the simplex mends.
+    out.parent.resize(n);
+    forestOf(n, P.start_arcs, P.start_u, P.start_v, out.parent.data());
+    out.pot.assign(n, 0.0);
+    if (P.afar) out.report.keep = [&](const std::function<double(int)>& at) { return nearStart(P, *P.afar, at); };
+    out.left = P.kind == 3 && P.near;  // laws that are a start only: the quadratic problems go on from it
+  } else if (P.dense && P.native && P.native->dim >= 1 && P.native->dim <= 3) {
     // A formula that is |x - y|^p between other points starts as those clouds do.
     Problem G = P;
     G.dense = nullptr;
@@ -2181,6 +2239,8 @@ Solved solveArrays(const Problem& P, int carried) {
       if (!(P.c[u] * std::abs(out.pot[u]) <= 600)) throw Unstable{};
   out.passes = solve(n1, n2, P.kind, P.m, P.c, P.dense, P.x, P.y, dim, P.p, out.parent.data(), out.pot.data(), 16, 24,
                      128, 1.0, 0.05, 0.03, 1e-13 * scaleOf(P), 5000, cold ? 0 : 1, out.report);
+  out.report.keep = nullptr;
+  if (out.report.given_up) return out;
   if (P.kind == 1 && !allFinite(out.pot)) throw Unstable{};
   return out;
 }
@@ -2805,11 +2865,25 @@ inline int ordered_least = 65536;
 /// six problems under Burg's entropy and the distance of Hellinger, clouds 0 to 0.15 apart:
 /// 3.1 to 4.9 s, against 4.2 to 29.2 s from the potential zero.
 template <int D>
+bool coarseSmall(const Problem& P, Small& small, int cells = 0);
+inline bool coarseCarry(const Problem& P, const std::vector<double>& wall, const Small& small,
+                        std::vector<double>& pot);
+
+template <int D>
 bool coarseStart(const Problem& P, const std::vector<double>& wall, std::vector<double>& pot) {
+  Small small;
+  return coarseSmall<D>(P, small) && coarseCarry(P, wall, small, pot);
+}
+
+/// The first half of coarseStart: the problem of the cells, solved, its potentials in small.pot.
+/// With that many cells, or 0 for those of coarseStart.
+template <int D>
+bool coarseSmall(const Problem& P, Small& small, int cells) {
   const int n = P.n();
-  Small small = cellsOf<D>(P, std::max(coarse_start_cells, n / coarse_start_ratio));
+  small = cellsOf<D>(P, cells > 0 ? cells : std::max(coarse_start_cells, n / coarse_start_ratio));
   if (4 * small.points() > n) return false;  // points that hardly share their cells: nothing is seen from afar
   Problem R = P;
+  R.start_u = R.start_v = nullptr;
   R.n1 = small.k1;
   R.n2 = small.k2;
   R.x = small.xs.data();
@@ -2842,6 +2916,14 @@ bool coarseStart(const Problem& P, const std::vector<double>& wall, std::vector<
   for (std::size_t u = 0; u < far.parent.size() && !ships; ++u) ships = far.parent[u] >= 0;
   if (!ships) return false;
   small.pot = std::move(far.pot);
+  return true;
+}
+
+/// The second half of coarseStart: the potentials of the cells (coarseSmall) carried to the
+/// points of P, feasible and inside the range of each divergence.
+inline bool coarseCarry(const Problem& P, const std::vector<double>& wall, const Small& small,
+                        std::vector<double>& pot) {
+  const int n = P.n();
   std::vector<double> start = carry(P, small);
   transform(P.n2, P.y, P.n1, P.x, start.data(), P.dim, P.p, start.data() + P.n1);
   if (!allFinite(start)) return false;
@@ -2957,7 +3039,8 @@ Solved solveCurves(const Problem& given) {
     if (from_limit)
       for (int u = 0; u < n; ++u) pot[u] = std::min(pot[u], wall[u]);
   }
-  if (!from_limit && !P.dense && P.p == 2 && P.dim <= 3 && n >= coarse_start_least) afar = coarseStart<D>(P, wall, pot);
+  if (!from_limit && !P.start_u && !P.dense && P.p == 2 && P.dim <= 3 && n >= coarse_start_least)
+    afar = coarseStart<D>(P, wall, pot);
   Problem Q = P;
   Q.kind = 0;
   Q.m = m.data();
@@ -3083,6 +3166,7 @@ Solved solveCurves(const Problem& given) {
       }
       out.direct = direct;
     } else {
+      Q.start_u = Q.start_v = nullptr;  // the plan given starts the first model only
       // A long step may leave a forest that the new problem has little use for: its pivots are
       // local, where a start from nothing goes through the scales (at 80,000 nodes, after the
       // first step of the distance of Hellinger: 33 s from the forest, 4 s from nothing). It may
@@ -3595,6 +3679,26 @@ Plan smoothPenaltyPlan(Ground& ground, const Options& options) {
   const bool along = ground.order(index, m);
   ground.keep(index, along);
   const int n1 = (int)index[0].size(), n2 = (int)index[1].size();
+  // A plan to start from, in the nodes of the solve: its arcs between two points that take part.
+  std::vector<int> start_u, start_v;
+  if (options.start_source.size() != options.start_target.size())
+    throw std::invalid_argument("deblais: a plan to start from needs as many targets as sources, one for each arc");
+  if (!options.start_source.empty()) {
+    std::vector<int> node[2];
+    for (int s = 0; s < 2; ++s) {
+      node[s].assign(sizes[s], -1);
+      for (std::size_t k = 0; k < index[s].size(); ++k) node[s][(std::size_t)index[s][k]] = (int)k;
+    }
+    for (std::size_t k = 0; k < options.start_source.size(); ++k) {
+      const std::int32_t i = options.start_source[k], j = options.start_target[k];
+      if (i < 0 || (std::size_t)i >= sizes[0] || j < 0 || (std::size_t)j >= sizes[1])
+        throw std::invalid_argument(
+            "deblais: the arcs of a plan to start from join a source and a target of the problem, by their index");
+      if (node[0][(std::size_t)i] < 0 || node[1][(std::size_t)j] < 0) continue;
+      start_u.push_back(node[0][(std::size_t)i]);
+      start_v.push_back(n1 + node[1][(std::size_t)j]);
+    }
+  }
 
   Plan plan;
   plan.method = Method::simplex;
@@ -3675,6 +3779,11 @@ Plan smoothPenaltyPlan(Ground& ground, const Options& options) {
   P.m = m.data();
   P.c = c.data();
   P.curve = curve;
+  if (!options.start_source.empty()) {
+    P.start_u = start_u.data();
+    P.start_v = start_v.data();
+    P.start_arcs = (int)start_u.size();
+  }
   ground.set(P);
   // A divergence that has no value at the mass of its point (a pole or a wall under it, a
   // range that starts above it) is followed from a mass that it holds, close to that one.
@@ -3743,7 +3852,17 @@ Plan smoothPenaltyPlan(Ground& ground, const Options& options) {
   bool near = false;  // a law that follows its function from near, and is not its law
   for (int s = 0; s < 2 && lawful; ++s) {
     const std::size_t count = index[s].size(), from = s ? (std::size_t)n1 : 0;
-    const PenaltyLaw& law = s ? options.penalty_law_target : options.penalty_law;
+    const PenaltyLaw* chosen = s ? &options.penalty_law_target : &options.penalty_law;
+    PenaltyLaw own;  // the law of a divergence given by its law, for the masses of its side
+    if (!fixed[s] && chosen->rates.empty() && curve[s].evaluate == &ExpSumDivergence::kernel) {
+      const ExpSumDivergence& divergence = *static_cast<const ExpSumDivergence*>(curve[s].context);
+      divergence.check();
+      std::vector<double> masses(sizes[s], 0.0);
+      for (std::size_t k = 0; k < count; ++k) masses[(std::size_t)index[s][k]] = m[from + k];
+      own = divergence.law(masses.data(), masses.size());
+      chosen = &own;
+    }
+    const PenaltyLaw& law = *chosen;
     near = near || (!fixed[s] && law.approximate);
     if (fixed[s]) {
       terms[s].terms = 1;
@@ -3837,18 +3956,39 @@ Plan smoothPenaltyPlan(Ground& ground, const Options& options) {
       // 7.6 s against 6.4 to 6.7 s; 0.3 apart: 12.6 to 13.0 s against 11.0 to 11.7 s). In
       // dimension 3 it gains or loses with the clouds (15.3 s against 17.8 s, 16.6 s against
       // 12.2 s): the plane only.
+      //
+      // A plan given is the start in its place, unless its forest is far from this problem
+      // (forest::nearStart): the potentials of fewer cells judge it once it is mended, and when
+      // it is given up the solve starts again as it would have alone. MEASURE: 50 000 points a
+      // side, four threads, three draws, clouds 0.3 apart, from the plan of a weight 1.2 or 1.5
+      // times smaller: 2.0 to 2.4 s, against 3.8 to 6.3 s without the judgement and 1.9 to
+      // 2.3 s alone; a plan kept loses 0.04 s to it.
       forest::Problem H = P;
       std::vector<double> afar;
-      if (kind == 1 && D == 2 && !P.dense && options.p == 2 && !fixed[0] && !fixed[1] &&
-          n1 + n2 >= forest::coarse_start_least) {
-        forest::Problem C = P;
-        C.kind = 2;
-        C.curve = logs;
+      forest::Small cells;
+      forest::Problem C = P;
+      C.kind = 2;
+      C.curve = logs;
+      const bool seen = kind == 1 && D == 2 && !P.dense && options.p == 2 && !fixed[0] && !fixed[1] &&
+                        n1 + n2 >= forest::coarse_start_least;
+      const auto predict = [&] {
         afar.assign(n1 + n2, 0.0);
-        if (forest::coarseStart<D>(C, std::vector<double>(n1 + n2, forest::INF), afar)) H.hint = afar.data();
-      }
+        if (forest::coarseSmall<D>(C, cells) &&
+            forest::coarseCarry(C, std::vector<double>(n1 + n2, forest::INF), cells, afar))
+          H.hint = afar.data();
+      };
+      forest::Small judge;
+      if (seen && P.start_u && forest::coarseSmall<D>(C, judge, forest::start_judge_cells)) H.afar = &judge;
+      if (seen && !P.start_u) predict();
       try {
         out = forest::solveArrays<D>(H);
+        if (out.report.given_up) {
+          H.start_u = H.start_v = nullptr;
+          H.start_arcs = 0;
+          H.afar = nullptr;
+          predict();
+          out = forest::solveArrays<D>(H);
+        }
         forest::arcsOf(P, out.parent.data(), out.pot.data(), src, tgt, flow);
         // The last word of the certificate, which the pivots give when their sums are numbers:
         // the arcs bring each point the mass that its potential asks for, none backwards and

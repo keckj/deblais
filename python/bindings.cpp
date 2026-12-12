@@ -215,7 +215,7 @@ deblais::Options options(const std::string& method_, const deblais::MatrixOption
                          bool auction, bool reverse_bids, int pool, int helpers, int min_size,
                          const std::string& orientation_, double p, bool race_auction, const std::string& penalty_,
                          std::optional<std::pair<double, double>> penalties,
-                         std::optional<std::pair<std::uintptr_t, std::uintptr_t>> kernels) {
+                         std::optional<std::pair<py::object, py::object>> kernels) {
   if (!(p > 0) || !std::isfinite(p))
     throw py::value_error("deblais: the exponent p of the cost must be positive and finite");
   deblais::Options o;
@@ -233,11 +233,19 @@ deblais::Options options(const std::string& method_, const deblais::MatrixOption
     o.unbalanced = penalties->first;
     o.unbalanced_target = penalties->second;
   }
-  if ((o.penalty == deblais::Penalty::custom) != (bool)kernels || (kernels && !(kernels->first && kernels->second)))
+  if ((o.penalty == deblais::Penalty::custom) != (bool)kernels)
     throw py::value_error("deblais: the custom penalty goes with its two compiled functions");
-  if (kernels) {  // the caller keeps the compiled functions loaded for as long as these options live
-    o.penalty_function = {&penaltyKernel, reinterpret_cast<const void*>(kernels->first)};
-    o.penalty_function_target = {&penaltyKernel, reinterpret_cast<const void*>(kernels->second)};
+  if (kernels) {  // the caller keeps the compiled functions and the laws alive for as long as these options live
+    // The address of a compiled function, or a divergence given by its law.
+    auto function = [](const py::object& kernel) -> deblais::PenaltyFunction {
+      if (py::isinstance<deblais::ExpSumDivergence>(kernel))
+        return kernel.cast<const deblais::ExpSumDivergence&>().function();
+      const auto address = kernel.cast<std::uintptr_t>();
+      if (!address) throw py::value_error("deblais: the custom penalty goes with its two compiled functions");
+      return {&penaltyKernel, reinterpret_cast<const void*>(address)};
+    };
+    o.penalty_function = function(kernels->first);
+    o.penalty_function_target = function(kernels->second);
   }
   o.mass_sum_epsilon = common.mass_sum_epsilon;
   o.sweeps = sweeps;
@@ -462,6 +470,41 @@ PYBIND11_MODULE(_core, m) {
   m.def("solve_dense", &solveDense);
   m.def("solve_csr", &solveCsr);
   m.def("inverse_power_law", &inversePowerLaw);
+  py::class_<deblais::ExpSumDivergence>(m, "ExpSumDivergence")
+      .def(py::init([](std::vector<double> rates, std::vector<int> degrees, std::vector<double> scaled,
+                       std::vector<double> fixed) {
+             deblais::ExpSumDivergence law{std::move(rates), std::move(degrees), std::move(scaled), std::move(fixed)};
+             law.check();
+             return law;
+           }),
+           py::arg("rates"), py::arg("degrees"), py::arg("scaled"), py::arg("fixed"))
+      .def_static(
+          "kl_mixture",
+          [](const std::vector<double>& shares, const std::vector<double>& rates, double shift) {
+            deblais::ExpSumDivergence law = deblais::ExpSumDivergence::kl_mixture(shares, rates, shift);
+            law.check();
+            return law;
+          },
+          py::arg("shares"), py::arg("rates"), py::arg("shift"))
+      .def_readonly("rates", &deblais::ExpSumDivergence::rates)
+      .def_readonly("degrees", &deblais::ExpSumDivergence::degrees)
+      .def_readonly("scaled", &deblais::ExpSumDivergence::scaled)
+      .def_readonly("fixed", &deblais::ExpSumDivergence::fixed)
+      // D(r | a), its derivatives in r and its derivative in a, at points: an array of shape (n, 4).
+      .def("values", [](const deblais::ExpSumDivergence& law,
+                        const py::array_t<double, py::array::c_style | py::array::forcecast>& r,
+                        const py::array_t<double, py::array::c_style | py::array::forcecast>& a) {
+        if (r.ndim() != 1 || a.ndim() != 1 || r.size() != a.size())
+          throw py::value_error("deblais: the marginals and the masses are two arrays of one size");
+        py::array_t<double> out({r.size(), (py::ssize_t)4});
+        double* to = out.mutable_data();
+        const double *u = r.data(), *v = a.data();
+        {
+          py::gil_scoped_release free;
+          for (py::ssize_t i = 0; i < r.size(); ++i) law.evaluate(u[i], v[i], to + 4 * i);
+        }
+        return out;
+      });
   py::class_<deblais::MatrixOptions>(m, "MatrixOptions")
       .def(py::init(&matrixOptions), py::arg("flows"), py::arg("threads"), py::arg("potentials"),
            py::arg("mass_tolerance"), py::arg("transported_mass") = py::none(),
@@ -478,6 +521,8 @@ PYBIND11_MODULE(_core, m) {
         o.penalty_function_target = from.penalty_function_target;
         o.penalty_law = from.penalty_law;
         o.penalty_law_target = from.penalty_law_target;
+        o.start_source = from.start_source;
+        o.start_target = from.start_target;
       });
   py::class_<deblais::Options>(m, "SolverOptions")
       .def(py::init(&options), py::arg("method"), py::arg("common"), py::arg("sweeps"), py::arg("cell"),
@@ -489,6 +534,12 @@ PYBIND11_MODULE(_core, m) {
            [](deblais::Options& o, const py::object& sources, const py::object& targets) {
              o.penalty_law = penaltyLaw(sources);
              o.penalty_law_target = penaltyLaw(targets);
+           })
+      .def("set_start",
+           [](deblais::Options& o, const py::array_t<std::int32_t, py::array::c_style | py::array::forcecast>& source,
+              const py::array_t<std::int32_t, py::array::c_style | py::array::forcecast>& target) {
+             o.start_source.assign(source.data(), source.data() + source.size());
+             o.start_target.assign(target.data(), target.data() + target.size());
            })
       .def("check_dimension", [](const deblais::Options& o, int dim) {
         if (o.method == deblais::Method::line && dim != 1)

@@ -39,6 +39,17 @@ A few more decisions do not depend on the method:
   sample, is below 0.8 times that of the targets). The plan is returned from
   `source` to `target` either way, and `Stats::swapped` tells which way it
   ran. `Options::orientation` forces either direction.
+- **Spread out clouds**: from dimension 6, for the cost \(|x - y|^2\), balanced,
+  up to 100,000 points on the larger side (16,000 for an assignment problem),
+  the solver estimates the intrinsic dimension of each cloud from the
+  distances to the 24 nearest neighbours of 2,048 of its points ([Levina and
+  Bickel, 2004](https://proceedings.neurips.cc/paper/2004/hash/74934548253bcab8490ebd74afed7031-Abstract.html)).
+  When both read 5.5 or more, the multiscale start has little to coarsen and
+  the plain simplex runs instead of `decomposition`: 1.4 to 2.8 times faster
+  from dimension 8 to 32. A Gaussian in dimension 6 reads 5.6, a uniform cube
+  5.0 in dimension 6 and 5.8 in dimension 7, and clouds near a surface read 2
+  to 4 even in dimension 16: they keep `decomposition`, which wins there.
+  `recipe()` does not read the points and does not show this choice.
 - **Grids**: when both clouds fill a grid (an image, a volume) and the cost is
   the squared distance, the potentials of the empty cells are completed by a
   separable \(c\)-transform, linear in the number of cells, and the last

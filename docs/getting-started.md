@@ -298,8 +298,9 @@ const deblais::Plan plan = deblais::solveGrid<2>(A, B);  // arcs index the cells
 ```
 
 `A.points()` returns the coordinates of the cells, for `certify` or other
-uses. For two grids and the squared distance, `certify` uses bounds on groups
-of target cells to skip pairs that cannot increase the measured violation.
+uses. Under the squared distance, `certify` uses bounds on groups of target
+cells, or of target points split at their medians for two clouds, to skip
+pairs that cannot increase the measured violation.
 
 The [examples](https://github.com/keckj/deblais/tree/main/examples) folder has complete programs, and the
 [C++ API reference](cpp.md) lists everything.

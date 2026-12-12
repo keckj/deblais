@@ -310,7 +310,130 @@ class Divergence(Penalty):
         return f"Divergence({self.function!r}, {self.weight!r})"
 
 
-PENALTIES = "deblais.TV(weight), deblais.KL(weight), deblais.L2(weight) or deblais.Divergence(function, weight)"
+def _law_terms(name: str, law) -> dict:
+    """{rate: [coefficients by degree, lowest first]} as floats, from a dictionary of numbers or lists."""
+    if not isinstance(law, dict) or not law:
+        raise ValueError(f"deblais: {name} is a dictionary {{rate: coefficients by degree, lowest first}}")
+    terms = {}
+    for rate, row in law.items():
+        row = list(row) if isinstance(row, (tuple, list)) else [row]
+        if isinstance(rate, (str, bool)) or not row or len(row) > 11:
+            raise ValueError(
+                f"deblais: {name} maps each rate, a number, to 1 to 11 coefficients by degree, lowest first"
+            )
+        rate = float(rate)
+        if rate in terms:
+            raise ValueError(f"deblais: {name} gives the rate {rate} twice")
+        terms[rate] = [float(value) for value in row]
+    return terms
+
+
+class ExpSumDivergence(Divergence):
+    r"""A divergence given by its law: the marginal that a point holds at a price.
+
+    A point of mass \(a\) holds, at the price \(q\) (its potential over the
+    weight of its side),
+    \[ r(q) = a\,S(q) + F(q), \qquad S(q) = \sum_j P_j(q)\, e^{\mu_j q},
+       \quad F(q) = \sum_j Q_j(q)\, e^{\mu_j q}, \]
+    as long as this is positive, and nothing beyond. ``law`` gives \(S\) and
+    ``offset`` gives \(F\), each as a dictionary ``{rate: coefficients by
+    degree, lowest first}``: 8 rates at most between the two, degrees 10 at
+    most. \(S(0) = 1\) and \(F(0) = 0\), so that a point holds its mass at the
+    price zero, and \(r\) decreases in \(q\) while it is positive, for every
+    mass (checked on a grid of prices and masses). The divergence is
+    \[ D(r \mid a) = \int_0^{q} \big(r(t) - r\big)\, dt \]
+    at the price \(q\) where the point holds \(r\): convex, zero at \(r = a\),
+    of derivative \(-q\) in \(r\).
+
+    ``{-1: [1]}`` is `KL`; ``{0: [1]}`` with the offset ``{0: [0, -1]}``
+    (\(a - q\)) is `L2`; `KLMixture` writes the mixtures of Kullback-Leibler
+    divergences. The plan is exact and the solve needs no compiler: the
+    simplex on forests follows the law itself, and the function that the
+    law gives, evaluated natively, has the last word.
+
+    :param law: \(S\), ``{rate: coefficients}``.
+    :param weight: what multiplies the divergence, nonnegative. A PyTorch
+        scalar is differentiated, and so are the masses.
+    :param offset: \(F\), ``{rate: coefficients}``, or None for \(F = 0\).
+    """
+
+    __slots__ = ()
+
+    def __init__(self, law, weight=1.0, *, offset=None):
+        from . import _core
+        from ._jit import _LawPenalty
+
+        scaled = _law_terms("the law of an ExpSumDivergence", law)
+        fixed = {} if offset is None else _law_terms("the offset of an ExpSumDivergence", offset)
+        rates = list(scaled) + [rate for rate in fixed if rate not in scaled]
+        degrees = [max(len(scaled.get(rate, [])), len(fixed.get(rate, []))) - 1 for rate in rates]
+
+        def row(terms, rate, degree):
+            values = terms.get(rate, [])
+            return values + [0.0] * (degree + 1 - len(values))
+
+        core = _core.ExpSumDivergence(
+            rates,
+            degrees,
+            [value for rate, degree in zip(rates, degrees) for value in row(scaled, rate, degree)],
+            [value for rate, degree in zip(rates, degrees) for value in row(fixed, rate, degree)] if fixed else [],
+        )
+        Penalty.__init__(self, weight)
+        self.function, self.grad, self.hess, self.grad_a, self._law = _LawPenalty(core), None, None, None, False
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({self.function!r}, {self.weight!r})"
+
+
+class KLMixture(ExpSumDivergence):
+    r"""A mixture of Kullback-Leibler divergences, shifted by \(\delta\).
+
+    A point of mass \(a\) holds at the price \(q\) (its potential over the
+    weight)
+    \[ r(q) = (a + \delta) \sum_k w_k\, e^{-c_k q} - \delta, \]
+    while this is positive. Without a shift the divergence is
+    \(\min \sum_k \mathrm{KL}(r_k \mid a w_k) / c_k\) over the \(r_k\) that
+    add up to \(r\): the mass is split between divergences of different
+    stiffness, cheap to move at first and dear further. One rate \(c\) is
+    `KL` over \(c\). A shift \(\delta > 0\) makes one rate
+    \(\mathrm{KL}(r + \delta \mid a + \delta)\): a divergence of finite slope
+    at zero, which a point leaves entirely at the potential
+    \(\mathrm{weight} \cdot \log(1 + a / \delta)\).
+
+    Solved exactly by the simplex on forests, which follows the law, for
+    point clouds, grids, dense cost matrices and costs of your own; no
+    compiler is needed. An `ExpSumDivergence` like the others.
+
+    :param weight: weight of the divergence, nonnegative. A PyTorch scalar
+        is differentiated, and so are the masses.
+    :param shares: the shares \(w_k\), positive; divided by their sum.
+    :param rates: the rates \(c_k\), positive, one per share: 8 at most, 7
+        with a shift.
+    :param shift: \(\delta \geq 0\).
+    """
+
+    __slots__ = ("shares", "rates", "shift")
+
+    def __init__(self, weight, shares=(1.0,), rates=(1.0,), shift=0.0):
+        from . import _core
+        from ._jit import _LawPenalty
+
+        shares = [float(share) for share in (shares if isinstance(shares, (tuple, list)) else [shares])]
+        rates = [float(rate) for rate in (rates if isinstance(rates, (tuple, list)) else [rates])]
+        core = _core.ExpSumDivergence.kl_mixture(shares, rates, float(shift))
+        Penalty.__init__(self, weight)
+        self.function, self.grad, self.hess, self.grad_a, self._law = _LawPenalty(core), None, None, None, False
+        self.shares, self.rates, self.shift = tuple(shares), tuple(rates), float(shift)
+
+    def __repr__(self) -> str:
+        shift = f", shift={self.shift!r}" if self.shift else ""
+        return f"KLMixture({self.weight!r}, shares={self.shares!r}, rates={self.rates!r}{shift})"
+
+
+PENALTIES = (
+    "deblais.TV(weight), deblais.KL(weight), deblais.L2(weight), deblais.KLMixture(weight, shares, rates), "
+    "deblais.ExpSumDivergence(law, weight) or deblais.Divergence(function, weight)"
+)
 
 
 def renamed(function_name: str, table: dict, never: dict | None = None):

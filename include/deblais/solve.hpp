@@ -38,6 +38,7 @@
 #include "detail/input.hpp"
 #include "detail/partial_geometric.hpp"
 #include "detail/curve.hpp"
+#include "detail/forest_simplex.hpp"
 #include "detail/geometric_dual.hpp"
 #include "detail/geometric_objective.hpp"
 #include "detail/quadratic_objective.hpp"
@@ -107,6 +108,29 @@ struct AutoThresholds {
   static constexpr std::size_t decomposition = 2000;
   /** @brief The same threshold in dimension 2, where the start pays off sooner. */
   static constexpr std::size_t decomposition_plane = 500;
+  /**
+   * @brief Intrinsic dimension from which the simplex alone replaces
+   *        Method::decomposition, up to AutoThresholds::spread_simplex
+   *        points.
+   *
+   * solve() estimates the dimension of each cloud from the distances to
+   * the 24 nearest neighbours in a sample of 2048 of its points (Levina
+   * and Bickel). Points that fill dimension 8 read 6.4, points that fill
+   * dimension 6 read 5.0, points near a surface read 2 to 4 even in
+   * dimension 16. Spread out points leave the multiscale start little to
+   * coarsen: the simplex alone is 1.4 to 2.8 times faster from dimension
+   * 8 to 32, between 10 000 and 80 000 points. A Gaussian in dimension 6
+   * reads 5.6: 1.6 to 1.9 times faster at 20 000 and 40 000 points, 1.15
+   * at 80 000. A cube in dimension 6 reads 5.0 and keeps the decomposition,
+   * 1.3 times faster than the simplex alone at 80 000 points.
+   */
+  static constexpr double spread_dimension = 5.5;
+  /** @brief Points of the larger cloud up to which spread out clouds (see AutoThresholds::spread_dimension) use the
+   * simplex alone. */
+  static constexpr std::size_t spread_simplex = 100000;
+  /** @brief The same bound for an assignment problem (equal masses, as many sources as targets), whose start is an
+   * auction. */
+  static constexpr std::size_t spread_assignment = 16000;
   /**
    * @brief Points of the larger cloud per point of the coarsest level.
    *
@@ -187,6 +211,11 @@ struct AutoThresholds {
  * - otherwise: multiscale start and domain decomposition, 2 sweeps per
  *   level, with a coarsest level of AutoThresholds::minSize() points
  *   (from 100 to 3000, a sixth of the points at most).
+ *
+ * recipe() sees only the sizes. From the points, solve() also keeps the
+ * plain simplex for clouds spread out in dimension 6 and above, up to
+ * AutoThresholds::spread_simplex points (see
+ * AutoThresholds::spread_dimension).
  *
  * A partial or unbalanced plan (Options::transported_mass,
  * Options::unbalanced) has no closed form on the line, and its simplex
@@ -1140,6 +1169,13 @@ bool gridPotentials(const Cloud& S, const Cloud& T, const Lattice<D>& A, const L
   return true;
 }
 
+/// The pairs of points from which completePotentials() prices the points of zero mass by boxes
+/// (forest::transform), whose bounds skip the far ones, instead of one by one. The values are the
+/// same. MEASURE: 30 000 points a side in the unit cube, four threads, a solve whose points are
+/// half, 90% and 99% without mass: 1.10, 0.84 and 0.73 s down to 0.39, 0.10 and 0.036 s in the
+/// plane, 3.0, 1.7 and 1.4 s down to 1.7, 0.38 and 0.26 s in dimension 5.
+inline double transform_pairs = 1e6;
+
 /// Potentials of the points of zero mass, which the solvers do not see:
 /// the largest values that keep the dual feasible (c-transforms). The
 /// sources come first, against the targets that carry mass; the targets
@@ -1165,6 +1201,22 @@ void completePotentials(const Cloud& S, const Cloud& T, const Side& s, const Sid
     std::vector<char> seen(A.size, 0);
     for (int i : a.index) seen[i] = 1;
     const int n = (int)A.size, m = (int)others.size();
+    if ((double)(n - (int)a.index.size()) * m > transform_pairs) {
+      // Many pairs: the c-transform by boxes of the other side skips the far ones.
+      std::vector<int> zero;
+      for (int i = 0; i < n; ++i)
+        if (!seen[i]) zero.push_back(i);
+      std::vector<double> x(zero.size() * D), y((std::size_t)m * D), g(m), out(zero.size());
+      for (std::size_t k = 0; k < zero.size(); ++k)
+        std::copy_n(A.points + (std::size_t)zero[k] * D, D, x.data() + k * D);
+      for (int k = 0; k < m; ++k) {
+        std::copy_n(B.points + (std::size_t)others[k] * D, D, y.data() + (std::size_t)k * D);
+        g[k] = fb[others[k]];
+      }
+      forest::transform((int)zero.size(), x.data(), m, y.data(), g.data(), D, p, out.data());
+      for (std::size_t k = 0; k < zero.size(); ++k) fa[zero[k]] = out[k];
+      return;
+    }
     DEBLAIS_OMP(parallel for schedule(dynamic, 16))
     for (int i = 0; i < n; ++i) {
       if (seen[i]) continue;
@@ -1189,6 +1241,63 @@ inline bool uniformMasses(const Cloud& c) {
   for (std::size_t i = 1; i < c.size; ++i)
     if (c.masses[i] != c.masses[0]) return false;
   return true;
+}
+
+/// The dimension of a cloud at the scale of the 24 nearest neighbours in a strided sample of
+/// 2048 of its points: the estimate of Levina and Bickel, averaged over the sample as MacKay and
+/// Ghahramani do. D for a smaller cloud.
+template <int D>
+double intrinsicDimension(const Cloud& c) {
+  constexpr std::size_t sample = 2048;
+  constexpr int K = 24;
+  const std::size_t k = std::min(sample, c.size);
+  if (k <= (std::size_t)K) return D;
+  std::vector<double> p(k * D);
+  for (std::size_t a = 0; a < k; ++a)
+    for (int d = 0; d < D; ++d) p[a * D + d] = c.points[(a * c.size / k) * D + d];
+  double sum = 0;
+  DEBLAIS_OMP(parallel reduction(+ : sum))
+  {
+    std::vector<double> e2(k);
+    DEBLAIS_OMP(for schedule(static))
+    for (long long a = 0; a < (long long)k; ++a) {
+      for (std::size_t b = 0; b < k; ++b) {
+        double v = 0;
+        for (int d = 0; d < D; ++d) {
+          const double e = p[a * D + d] - p[b * D + d];
+          v += e * e;
+        }
+        e2[b] = std::max(v, 1e-300);
+      }
+      e2[a] = std::numeric_limits<double>::infinity();
+      std::nth_element(e2.begin(), e2.begin() + (K - 1), e2.end());
+      const double far = std::log(e2[K - 1]);
+      double logs = 0;
+      for (int j = 0; j < K - 1; ++j) logs += far - std::log(e2[j]);
+      sum += 0.5 * logs / (K - 1);
+    }
+  }
+  return sum > 0 ? (double)(K - 2) / (K - 1) * (double)k / sum : D;
+}
+
+/// Whether the automatic mode solves with the simplex alone two clouds spread out in a
+/// dimension higher than the multiscale start coarsens well, see AutoThresholds::spread_dimension.
+template <int D>
+bool spreadSimplex(const Cloud& source, const Cloud& target, const Options& options) {
+  if constexpr (D < 6) {
+    return false;
+  } else {
+    if (options.method != Method::automatic || options.transported_mass || options.unbalanced || options.p != 2 ||
+        !source.points || !target.points)
+      return false;
+    if (recipe(D, source.size, target.size, options).method != Method::decomposition) return false;
+    const bool assignment = source.size == target.size && uniformMasses(source) && uniformMasses(target);
+    if (std::max(source.size, target.size) >
+        (assignment ? AutoThresholds::spread_assignment : AutoThresholds::spread_simplex))
+      return false;
+    return intrinsicDimension<D>(source) >= AutoThresholds::spread_dimension &&
+           intrinsicDimension<D>(target) >= AutoThresholds::spread_dimension;
+  }
 }
 
 /// Geometric mean of the distance to the nearest neighbour inside a
@@ -1382,18 +1491,21 @@ Plan solve(const Cloud& source, const Cloud& target, const Options& options = Op
     throw std::invalid_argument("deblais: unbalanced_target needs unbalanced, the penalty of the sources");
   if (options.unbalanced && options.penalty != Penalty::total_variation)
     return detail::solveSmoothPenalty<D>(source, target, options);
+  detail::refuseStart(options);
   auto run = [&](const Options& o, const std::atomic<bool>* stop) {
     return detail::solveOriented<D>(source, target, o, stop);
   };
+  Options chosen = options;
+  if (detail::spreadSimplex<D>(source, target, options)) chosen.method = Method::simplex;
   Plan plan;
 #ifdef _OPENMP
   const int budget = std::min(detail::maxThreads(), omp_get_thread_limit());
-  if (options.race_auction && options.auction && budget >= 2 && !omp_in_parallel() &&
-      detail::auctionRaceApplies<D>(source, target, options)) {
-    plan = detail::raceAuction(run, options, budget);
+  if (chosen.race_auction && chosen.auction && budget >= 2 && !omp_in_parallel() &&
+      detail::auctionRaceApplies<D>(source, target, chosen)) {
+    plan = detail::raceAuction(run, chosen, budget);
   } else
 #endif
-    plan = run(options, nullptr);
+    plan = run(chosen, nullptr);
   plan.stats.seconds = detail::seconds(t0);
   return plan;
 }

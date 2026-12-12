@@ -113,7 +113,8 @@ def test_large_certified(dim, n, m):
     a, b = rng.random(n) + 0.01, rng.random(m) + 0.01
     a, b = a / a.sum(), b / b.sum()
     plan = deblais.solve(x, y, a, b)
-    assert plan.method == "decomposition"
+    # clouds that fill dimension 6 go to the plain simplex (AutoThresholds::spread_dimension)
+    assert plan.method == ("simplex" if dim == 6 else "decomposition")
     check(plan, x, y, a, b)
     assert deblais.solve(x, y, a, b, options=deblais.Options(method="simplex", threads=1)).cost == pytest.approx(
         plan.cost, rel=1e-10

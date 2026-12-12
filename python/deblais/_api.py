@@ -612,6 +612,7 @@ def _solver_settings(
     unbalanced=None,
     unbalanced_type="TV",
     kernels=None,
+    start=None,
     **unknown,
 ):
     if unknown:
@@ -620,7 +621,7 @@ def _solver_settings(
         raise TypeError(f"deblais: unknown options {sorted(unknown)}")
     if kernels is None and unbalanced is not None and _penalty_type(unbalanced_type) == "custom":
         raise ValueError("deblais: a Divergence needs its function")
-    return _core.SolverOptions(
+    settings = _core.SolverOptions(
         method,
         _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type, True),
         int(_option_scalar(sweeps)),
@@ -637,6 +638,31 @@ def _solver_settings(
         _penalty_pair(unbalanced, unbalanced_type),
         None if kernels is None else tuple(kernel.address for kernel in kernels),
     )
+    if start is not None:
+        if unbalanced is None or _penalty_type(unbalanced_type) == "TV":
+            raise ValueError(
+                "deblais: start is a plan for the unbalanced penalties other than the total variation: KL, L2, "
+                "KLMixture, ExpSumDivergence, Divergence"
+            )
+        settings.set_start(*_start_arcs(start))
+    return settings
+
+
+def _start_arcs(start):
+    """The sources and the targets of the arcs of a plan to start from, as two arrays of int32."""
+    if not (hasattr(start, "source") and hasattr(start, "target")):
+        raise TypeError(f"deblais: start is a Plan, whose arcs start the solve, not {type(start).__name__}")
+    arcs = []
+    for name in ("source", "target"):
+        ends = np.asarray(_numpy_data(getattr(start, name)))
+        if ends.ndim != 1 or not (ends.dtype.kind in "iu" or ends.size == 0):
+            raise ValueError(f"deblais: the {name} of a plan to start from is one integer index for each arc")
+        if ends.size and (ends.min() < 0 or ends.max() >= 1 << 31):
+            raise ValueError("deblais: the arcs of a plan to start from join points of the problem, by their index")
+        arcs.append(np.ascontiguousarray(ends, dtype=np.int32))
+    if arcs[0].shape != arcs[1].shape:
+        raise ValueError("deblais: a plan to start from needs as many targets as sources, one for each arc")
+    return arcs
 
 
 def _penalty_function(
@@ -727,6 +753,7 @@ def solve(
     penalty_hess=None,
     penalty_law=None,
     penalty_grad_a=None,
+    start=None,
 ) -> Plan:
     r"""Exact optimal transport between two weighted point clouds, cost \(|x - y|^p\).
 
@@ -938,6 +965,7 @@ def solve(
         unbalanced,
         unbalanced_type,
         kernels,
+        start=start,
     )
     return _solve_prepared(x, y, a, b, settings, m, unbalanced, unbalanced_type, laws, divergences)
 
@@ -981,6 +1009,7 @@ def solve_matrix(
     penalty_hess=None,
     penalty_law=None,
     penalty_grad_a=None,
+    start=None,
 ) -> Plan:
     """Solve balanced, fixed-mass partial or unbalanced transport with a rectangular cost matrix.
 
@@ -1046,7 +1075,10 @@ def solve_matrix(
             unbalanced=unbalanced,
             unbalanced_type=unbalanced_type,
             kernels=kernels,
+            start=start,
         )
+    elif start is not None:
+        _solver_settings(a, b, unbalanced=unbalanced, unbalanced_type=unbalanced_type, start=start)  # refuses it
     settings = _matrix_settings(
         a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type, smooth is not None
     )

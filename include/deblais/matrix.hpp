@@ -58,6 +58,8 @@ struct MatrixOptions {
   PenaltyFunction penalty_function_target;  ///< The divergence of the targets, when it is another one.
   PenaltyLaw penalty_law;                   ///< Penalty::custom: its law of terms, as Options::penalty_law.
   PenaltyLaw penalty_law_target;            ///< The law of the targets.
+  std::vector<std::int32_t> start_source;   ///< A plan to start from, as Options::start_source.
+  std::vector<std::int32_t> start_target;   ///< Its targets, as Options::start_target.
 };
 
 namespace detail {
@@ -427,11 +429,20 @@ struct MatrixFlow : Sum {
     a -= b;
     return a;
   }
-  friend bool operator<(const MatrixFlow& a, const MatrixFlow& b) { return matrixSign(a - b) < 0; }
+  // The sign of a - b. An expansion finds it in one pass over the terms, without forming a - b.
+  static int compare(const MatrixFlow& a, const MatrixFlow& b) {
+    if constexpr (std::is_same_v<Sum, MatrixSum>) {
+      return MatrixSum::differenceSign(a, b);
+    } else {
+      const auto sign = matrixSign(a - b);
+      return (sign > 0) - (sign < 0);
+    }
+  }
+  friend bool operator<(const MatrixFlow& a, const MatrixFlow& b) { return compare(a, b) < 0; }
   friend bool operator>(const MatrixFlow& a, const MatrixFlow& b) { return b < a; }
   friend bool operator<=(const MatrixFlow& a, const MatrixFlow& b) { return !(b < a); }
   friend bool operator>=(const MatrixFlow& a, const MatrixFlow& b) { return !(a < b); }
-  friend bool operator==(const MatrixFlow& a, const MatrixFlow& b) { return matrixSign(a - b) == 0; }
+  friend bool operator==(const MatrixFlow& a, const MatrixFlow& b) { return compare(a, b) == 0; }
   friend bool operator!=(const MatrixFlow& a, const MatrixFlow& b) { return !(a == b); }
 };
 
@@ -2100,6 +2111,7 @@ Plan matrixPlan(int rows, int cols, const Cost& cost, const Pricer& pricer, cons
                 const MatrixOptions& options, Clock::time_point start, const PartialStrategy* strategy = nullptr,
                 const MatrixStart* warm = nullptr) {
   // warm: the arcs that a balanced plan starts from, in a leaf elimination order.
+  refuseStart(options);
   const ThreadScope scope(options.threads);
   if (options.unbalanced_target && !options.unbalanced)
     throw std::invalid_argument("deblais: unbalanced_target needs unbalanced, the penalty of the sources");

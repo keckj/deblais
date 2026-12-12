@@ -102,7 +102,9 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   of an amount: mass that stays pays a penalty, and the plan chooses how
   much to move. Three penalties, `deblais.TV` (total variation),
   `deblais.KL` (Kullback-Leibler) and `deblais.L2` (quadratic), and a
-  divergence of your own, `deblais.Divergence`, all exact and certified,
+  divergence of your own, `deblais.Divergence`, or given by its law, such as
+  a mixture of Kullback-Leibler divergences, `deblais.KLMixture`, all exact
+  and certified,
   between point clouds, between grids and on a cost matrix, with one penalty
   for both sides or one for each, and `deblais.Fixed()` for a side that keeps
   its masses

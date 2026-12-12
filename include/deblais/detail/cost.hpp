@@ -72,6 +72,27 @@ struct Power {
   }
 };
 
+/// From this dimension on, a row of costs is summed one axis at a time over a block of targets
+/// rather than one target at a time over its axes.
+// MEASURE: one core, rows of 128 targets, uniform cube. The costs of a row in double: 2.7 to 3.7
+// times faster from dimension 20 to 1024; 1.6 times slower in dimension 16, 1.9 in dimension 8.
+// The float screen of the pricer: 1.7 to 2.5 times faster from dimension 20, even in dimension 16.
+// The sum over the axes inside the loop of the targets did not equal cost(i, j), from dimension 20,
+// once the compiler fused it; both now add each square the same way (addSquare).
+// Four rows at a time sharing the loads of the targets are 1.5 to 1.8 times faster again: not done,
+// the pricer keeps its best arcs and bounds row by row.
+inline constexpr int wide_dimension = 20;
+
+/// s + t * t, fused where the machine fuses, so that every loop over the axes rounds the same way
+/// whatever the compiler contracts.
+inline double addSquare(double s, double t) {
+#ifdef __FMA__
+  return std::fma(t, t, s);
+#else
+  return s + t * t;
+#endif
+}
+
 // The requested power can be representable even when the intermediate
 // squared norm is not. Keep the vectorizable sum on ordinary coordinates.
 template <int D, typename H, typename Difference>
@@ -81,7 +102,10 @@ inline double radialValue(H h, Difference delta) {
   double s = 0;
   for (int d = 0; d < D; ++d) {
     const double t = delta(d);
-    s += t * t;
+    if constexpr (D >= wide_dimension)
+      s = addSquare(s, t);
+    else
+      s += t * t;
   }
   if constexpr (std::is_same_v<H, Distance> || std::is_same_v<H, Power>) {
     if (!(s >= std::numeric_limits<double>::min() && std::isfinite(s))) {
@@ -140,9 +164,30 @@ struct RadialCost {
       yp[d] = ys[d].data() + j0;
     }
     const int len = j1 - j0;
-    DEBLAIS_OMP(simd)
-    for (int j = 0; j < len; ++j) {
-      buf[j] = radialValue<D>(h, [&](int d) { return xi[d] - yp[d][j]; });
+    if constexpr (D >= wide_dimension) {
+      // One axis at a time over the targets: D streams read one after the other, the sums in
+      // the order of cost(), so each value is the one cost() gives.
+      for (int j = 0; j < len; ++j) buf[j] = 0;
+      for (int d = 0; d < D; ++d) {
+        const double x = xi[d];
+        const double* y = yp[d];
+        DEBLAIS_OMP(simd)
+        for (int j = 0; j < len; ++j) {
+          buf[j] = addSquare(buf[j], x - y[j]);
+        }
+      }
+      if constexpr (!H::squared)
+        for (int j = 0; j < len; ++j) {
+          const double s = buf[j];
+          buf[j] = s >= std::numeric_limits<double>::min() && std::isfinite(s)
+                       ? h(s)
+                       : radialValue<D>(h, [&](int d) { return xi[d] - yp[d][j]; });
+        }
+    } else {
+      DEBLAIS_OMP(simd)
+      for (int j = 0; j < len; ++j) {
+        buf[j] = radialValue<D>(h, [&](int d) { return xi[d] - yp[d][j]; });
+      }
     }
     return buf;
   }

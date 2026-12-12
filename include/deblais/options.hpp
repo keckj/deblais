@@ -7,7 +7,10 @@
 #ifndef DEBLAIS_OPTIONS_HPP
 #define DEBLAIS_OPTIONS_HPP
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -245,6 +248,323 @@ struct PenaltyLaw {
   }
 };
 
+/**
+ * @brief A divergence given by its law: the marginal that a point holds at a price, a sum of
+ *        polynomials times exponentials, from which the divergence follows.
+ *
+ * A point of mass @f$a@f$ holds at the price @f$q@f$ (the potential over the weight of its side)
+ * @f[ r(q) = a\,S(q) + F(q), \qquad S(q) = \sum_j P_j(q)\, e^{\mu_j q}, \quad
+ *     F(q) = \sum_j Q_j(q)\, e^{\mu_j q}, @f]
+ * as long as this is positive, and nothing beyond. @f$S@f$ is worth 1 at @f$q = 0@f$ and
+ * @f$F@f$ is worth 0 there, so that a point holds its mass at the price zero, and @f$r@f$
+ * decreases in @f$q@f$ while it is positive, for every mass. The divergence is then
+ * @f[ D(r \mid a) = \int_0^{q} \big(r(t) - r\big)\, dt @f]
+ * at the price @f$q@f$ where the point holds @f$r@f$: it is convex, zero at @f$r = a@f$, and
+ * its derivative in @f$r@f$ is @f$-q@f$. @f$a e^{-q}@f$ gives the divergence of Kullback and
+ * Leibler, @f$a - q@f$ the quadratic one (@f$S = 1@f$, @f$F = -q@f$), ExpSumDivergence::kl_mixture
+ * the mixtures of Kullback-Leibler divergences.
+ *
+ * Solved exactly: the simplex on forests follows the true marginals, and the function that
+ * the law gives has the last word, as for any Penalty::custom. Give it with
+ * ExpSumDivergence::function, which checks the law; the law must live until the solve returns.
+ */
+struct ExpSumDivergence {
+  /** @brief The rates @f$\mu_j@f$, 8 at most, all different. */
+  std::vector<double> rates;
+  /** @brief The degree of @f$P_j@f$ and @f$Q_j@f$, 10 at most, one per rate. */
+  std::vector<int> degrees;
+  /** @brief The coefficients of the @f$P_j@f$: rate after rate, the lowest degree first. */
+  std::vector<double> scaled;
+  /** @brief The coefficients of the @f$Q_j@f$, laid out as ExpSumDivergence::scaled; empty when
+   * @f$F = 0@f$. */
+  std::vector<double> fixed;
+
+  /**
+   * @brief A mixture of Kullback-Leibler divergences, shifted by @f$\delta@f$:
+   *        @f$r(q) = (a + \delta) \sum_k w_k e^{-c_k q} - \delta@f$.
+   *
+   * With @f$\delta = 0@f$ the divergence is
+   * @f$\min \sum_k \mathrm{KL}(r_k \mid a w_k) / c_k@f$ over the @f$r_k@f$ that add up to
+   * @f$r@f$: the mass is split between divergences of different stiffness. One rate is the
+   * divergence of Kullback and Leibler over @f$c@f$. @f$\delta > 0@f$ makes it
+   * @f$\mathrm{KL}(r + \delta \mid a + \delta)@f$ for one rate: a divergence of finite slope at
+   * zero, which a point leaves for a price @f$\log(1 + a/\delta)@f$ (the weight of its side
+   * times this, in the potentials).
+   *
+   * @param shares The shares @f$w_k@f$, positive; they are divided by their sum.
+   * @param rates  The rates @f$c_k@f$, positive, one per share: 8 at most, 7 with a shift. Two
+   *               equal rates are one, with the sum of their shares.
+   * @param shift  @f$\delta \geq 0@f$.
+   * @return The law of the mixture.
+   */
+  static ExpSumDivergence kl_mixture(const std::vector<double>& shares, const std::vector<double>& rates,
+                                     double shift = 0) {
+    if (shares.size() != rates.size() || shares.empty())
+      throw std::invalid_argument("deblais: a mixture of Kullback-Leibler divergences takes one rate per share");
+    if (!(shift >= 0) || !std::isfinite(shift))
+      throw std::invalid_argument(
+          "deblais: the shift of a mixture of Kullback-Leibler divergences is finite and "
+          "nonnegative");
+    double total = 0;
+    ExpSumDivergence law;
+    for (std::size_t k = 0; k < shares.size(); ++k) {
+      if (!(shares[k] > 0) || !std::isfinite(shares[k]) || !(rates[k] > 0) || !std::isfinite(rates[k]))
+        throw std::invalid_argument(
+            "deblais: the shares and rates of a mixture of Kullback-Leibler divergences "
+            "are positive and finite");
+      total += shares[k];
+      const auto same = std::find(law.rates.begin(), law.rates.end(), -rates[k]);
+      if (same != law.rates.end()) {
+        law.scaled[(std::size_t)(same - law.rates.begin())] += shares[k];
+        continue;
+      }
+      law.rates.push_back(-rates[k]);
+      law.degrees.push_back(0);
+      law.scaled.push_back(shares[k]);
+    }
+    if (law.rates.size() + (shift > 0) > 8)
+      throw std::invalid_argument(
+          "deblais: a mixture of Kullback-Leibler divergences takes 8 rates at most, 7 with a "
+          "shift");
+    for (double& share : law.scaled) share /= total;
+    if (shift > 0) {
+      for (double share : law.scaled) law.fixed.push_back(shift * share);
+      law.rates.push_back(0);
+      law.degrees.push_back(0);
+      law.scaled.push_back(0);
+      law.fixed.push_back(-shift);
+    }
+    return law;
+  }
+
+  /** @brief Throws std::invalid_argument if the law is not one: a term or a coefficient missing
+   * or not finite, more than 8 rates or a degree above 10, two rates equal, @f$S(0) \neq 1@f$ or
+   * @f$F(0) \neq 0@f$, or a marginal that grows with the price where it is positive (looked for
+   * on a grid of prices and masses). */
+  void check() const {
+    const char* what =
+        "deblais: a divergence law takes 1 to 8 different finite rates, one degree from 0 to 10 for each, "
+        "and the coefficients of its polynomials, finite";
+    std::size_t width = 0;
+    bool sound = !rates.empty() && rates.size() <= 8 && degrees.size() == rates.size();
+    for (std::size_t j = 0; j < rates.size() && sound; ++j) {
+      sound =
+          std::isfinite(rates[j]) && degrees[j] >= 0 && degrees[j] <= 10 &&
+          std::find(rates.begin(), rates.begin() + (std::ptrdiff_t)j, rates[j]) == rates.begin() + (std::ptrdiff_t)j;
+      width += (std::size_t)degrees[j] + 1;
+    }
+    sound = sound && scaled.size() == width && (fixed.empty() || fixed.size() == width);
+    for (double c : scaled) sound = sound && std::isfinite(c);
+    for (double c : fixed) sound = sound && std::isfinite(c);
+    if (!sound) throw std::invalid_argument(what);
+    double s0 = 0, s1 = 0, f0 = 0, f1 = 0, most = 0;
+    for (std::size_t j = 0, at = 0; j < rates.size(); at += (std::size_t)degrees[j] + 1, ++j) {
+      s0 += scaled[at], s1 += std::abs(scaled[at]);
+      if (!fixed.empty()) f0 += fixed[at], f1 += std::abs(fixed[at]);
+      most = std::max(most, std::abs(rates[j]));
+    }
+    if (!(std::abs(s0 - 1) <= 1e-12 * std::max(1.0, s1)) || !(std::abs(f0) <= 1e-12 * f1))
+      throw std::invalid_argument(
+          "deblais: a divergence law leaves its mass to a point at the price zero: the "
+          "constant terms of the polynomials of the mass add up to 1, the others to 0");
+    // A marginal that grows with the price is no law; the grid catches a sign or a term put wrong.
+    const double reach = 40 / std::max(most, 1e-3);
+    for (double a : {1e-6, 1e-3, 1.0, 1e3, 1e6})
+      for (int i = 0; i <= 400; ++i) {
+        double value, slope;
+        terms(a).at(reach * (i / 200.0 - 1), value, slope);
+        if (value > 0 && std::isfinite(value) && !(slope < 0))
+          throw std::invalid_argument(
+              "deblais: the marginal of a divergence law must decrease as the price grows, "
+              "while it is positive, for every mass");
+      }
+  }
+
+  /**
+   * @brief The divergence as a penalty function, after ExpSumDivergence::check.
+   *
+   * @return A function that reads this law: the law must live as long as the function is in use.
+   */
+  PenaltyFunction function() const {
+    check();
+    return {&ExpSumDivergence::kernel, this};
+  }
+
+  /**
+   * @brief The divergence at @f$(r, a)@f$, @f$r \geq 0@f$ and @f$a > 0@f$.
+   *
+   * Writes @f$D(r \mid a)@f$, its derivatives @f$D'@f$ and @f$D''@f$ in @f$r@f$ and its
+   * derivative in @f$a@f$, @f$\int_0^q S@f$, in out[0] to out[3]. A marginal beyond the reach of
+   * the law (above the masses it can hold) costs an infinite value.
+   *
+   * @param r   The marginal @f$r \geq 0@f$.
+   * @param a   The mass @f$a > 0@f$.
+   * @param out Four values: @f$D@f$, @f$D'@f$, @f$D''@f$ and the derivative in @f$a@f$.
+   */
+  void evaluate(double r, double a, double* out) const {
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    const Terms L = terms(a);
+    double q = 0, value, slope;
+    L.at(0, value, slope);
+    out[0] = out[1] = out[2] = out[3] = std::numeric_limits<double>::quiet_NaN();
+    if (!(slope < 0) || !(r >= 0) || !(a > 0)) return;
+    // The price where the point holds r: the law decreases, and r = 0 is either a wall, the
+    // price where the marginal crosses zero, or the end of the exponentials, where it is lost.
+    double lo = -inf, hi = inf, width = std::abs(value - r) / -slope;
+    if (!(width > 0) || !std::isfinite(width)) width = 1;
+    if (r <= value) lo = 0;
+    if (r >= value) hi = 0;
+    bool lost = false, found = r == value;
+    for (int round = 0; round < 400 && !found; ++round) {
+      double next = std::numeric_limits<double>::quiet_NaN();
+      if (value > 0 && r > 0 && slope < 0)
+        next = q - std::log(value / r) * value / slope;  // Newton on the logarithm: exponentials are lines there
+      else if (slope < 0 && (r > 0 || std::isfinite(hi)))
+        next = q - (value - r) / slope;  // r = 0 with no wall in sight: the steps double, Newton would crawl
+      if (!(next > lo && next < hi)) {
+        if (std::isfinite(lo) && std::isfinite(hi)) {
+          next = lo + (hi - lo) / 2;
+        } else {
+          next = std::isfinite(lo) ? lo + width : hi - width;
+          width *= 2;
+        }
+      }
+      if (!std::isfinite(next)) break;
+      const double step = next - q;
+      q = next;
+      L.at(q, value, slope);
+      if (value > r || (value == r && r > 0)) {
+        lo = q;
+      } else if (r == 0 && value == 0 && slope == 0) {
+        lost = true;  // the marginal underflows before it ever crosses zero: no wall
+        hi = q;
+      } else {
+        hi = q;
+      }
+      if (value > 0 && slope > 0 && !lost) return;     // a marginal that grows with the price: no law
+      if (!lost && value != r && !(slope < 0)) break;  // a plateau short of r: out of reach on this side
+      found = lost || value == r || std::abs(step) <= 4e-16 * std::abs(q) ||
+              (std::isfinite(hi - lo) && hi - lo <= 4e-16 * std::max(std::abs(lo), std::abs(hi))) ||
+              (r > 0 && std::abs(value - r) <= 4e-16 * r);
+    }
+    if (!found && !std::isfinite(lo)) {  // the law holds less than r at every price
+      out[0] = out[1] = inf;
+      out[2] = 0;
+      out[3] = -inf;
+      return;
+    }
+    if (!found && !std::isfinite(hi)) {  // and here more than r at every price
+      out[0] = out[3] = inf;
+      out[1] = -inf;
+      out[2] = 0;
+      return;
+    }
+    if (lost) {
+      q = std::isfinite(hi) ? hi : lo;
+      L.at(q, value, slope);
+    }
+    out[0] = L.integral(q) - r * q;
+    out[1] = lost ? -inf : -q;
+    out[2] = lost || !(slope < 0) ? inf : -1 / slope;
+    out[3] = terms(a, true).integral(q);
+  }
+
+  /**
+   * @brief ExpSumDivergence::evaluate as PenaltyFunction::evaluate.
+   *
+   * @param r   The marginal.
+   * @param a   The mass.
+   * @param out Three values: @f$D@f$, @f$D'@f$ and @f$D''@f$.
+   * @param law The ExpSumDivergence.
+   */
+  static void kernel(double r, double a, double* out, const void* law) {
+    double all[4];
+    static_cast<const ExpSumDivergence*>(law)->evaluate(r, a, all);
+    out[0] = all[0], out[1] = all[1], out[2] = all[2];
+  }
+
+  /**
+   * @brief The marginal of every point at a price, as PenaltyLaw takes it.
+   *
+   * @param masses The masses of the points.
+   * @param count  The number of points.
+   * @return The law of each point, one after the other.
+   */
+  PenaltyLaw law(const double* masses, std::size_t count) const {
+    PenaltyLaw given;
+    given.rates = rates;
+    given.degrees = degrees;
+    given.coefficients.resize(scaled.size() * count);
+    for (std::size_t i = 0; i < count; ++i)
+      for (std::size_t k = 0; k < scaled.size(); ++k)
+        given.coefficients[i * scaled.size() + k] = scaled[k] * masses[i] + (fixed.empty() ? 0 : fixed[k]);
+    return given;
+  }
+
+ private:
+  /// The law of one point, r(q) = sum_j P_j(q) exp(mu_j q).
+  struct Terms {
+    int count = 0;
+    double rate[8] = {};
+    int degree[8] = {};
+    double coef[8][11] = {};
+
+    /// The marginal at q, and its derivative.
+    void at(double q, double& value, double& slope) const {
+      value = slope = 0;
+      for (int j = 0; j < count; ++j) {
+        double p = coef[j][degree[j]], dp = 0;
+        for (int d = degree[j] - 1; d >= 0; --d) dp = dp * q + p, p = p * q + coef[j][d];
+        if (p == 0 && dp == 0) continue;
+        const double e = rate[j] == 0 ? 1 : std::exp(rate[j] * q);
+        if (e == 0) continue;
+        value += p * e;
+        slope += (dp + rate[j] * p) * e;
+      }
+    }
+
+    /// The integral of the marginal from 0 to q: e^{mu t} G(t) with G' + mu G = P, read with
+    /// expm1 near q = 0, where the divergence is small.
+    double integral(double q) const {
+      double sum = 0;
+      for (int j = 0; j < count; ++j) {
+        const int n = degree[j];
+        if (rate[j] == 0) {
+          double p = 0;
+          for (int d = n; d >= 0; --d) p = p * q + coef[j][d] / (d + 1);
+          sum += p * q;
+          continue;
+        }
+        double g[11];
+        g[n] = coef[j][n] / rate[j];
+        for (int d = n - 1; d >= 0; --d) g[d] = (coef[j][d] - (d + 1) * g[d + 1]) / rate[j];
+        double tail = 0;  // (G(q) - G(0)) / q
+        for (int d = n; d >= 1; --d) tail = tail * q + g[d];
+        const double e = std::exp(rate[j] * q);
+        if (e == 0) {
+          sum -= g[0];
+          continue;
+        }
+        sum += std::expm1(rate[j] * q) * (g[0] + q * tail) + q * tail;
+      }
+      return sum;
+    }
+  };
+
+  /// The law of a point of mass a, or S alone, the part that a multiplies.
+  Terms terms(double a, bool alone = false) const {
+    Terms L;
+    L.count = (int)rates.size();
+    for (std::size_t j = 0, at = 0; j < rates.size(); ++j) {
+      L.rate[j] = rates[j];
+      L.degree[j] = degrees[j];
+      for (int d = 0; d <= degrees[j]; ++d, ++at)
+        L.coef[j][d] = alone ? scaled[at] : scaled[at] * a + (fixed.empty() ? 0 : fixed[at]);
+    }
+    return L;
+  }
+};
+
 /** @brief Outcome of a solve. */
 enum class Status {
   /**
@@ -357,6 +677,20 @@ struct Options {
    * own coefficients, even when the function is the one of the sources). */
   PenaltyLaw penalty_law_target;
 
+  /** @brief Unbalanced transport under a penalty other than the total variation: the arcs of a
+   * plan to start from, as Plan::source and Plan::target give them, usually those of a near
+   * problem (another weight, masses or points that moved a little). The simplex starts from the
+   * forest of their support in place of its own prediction, and the plan is the same exact one.
+   * Arcs to a point without mass are left out. Empty: no start given. Other solves refuse it.
+   * @code{.cpp}
+   * options.start_source = previous.source;
+   * options.start_target = previous.target;
+   * @endcode */
+  std::vector<std::int32_t> start_source;
+
+  /** @brief The targets of the arcs of Options::start_source, one for each. */
+  std::vector<std::int32_t> start_target;
+
   /**
    * @name Tuning
    * Left at their default, these fields are set by the automatic mode.
@@ -442,6 +776,18 @@ struct Stats {
   /** @brief Winning auction setting, empty when only one solve ran. */
   std::optional<bool> auction_won;
 };
+
+namespace detail {
+/// A plan to start from is for the penalties other than the total variation: other solves
+/// refuse it rather than leave it unread.
+template <class Settings>
+void refuseStart(const Settings& options) {
+  if (!options.start_source.empty() || !options.start_target.empty())
+    throw std::invalid_argument(
+        "deblais: a plan to start from (start_source, start_target) is for the unbalanced penalties other than the "
+        "total variation");
+}
+}  // namespace detail
 
 }  // namespace deblais
 

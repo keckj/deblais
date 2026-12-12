@@ -131,6 +131,7 @@ inline Plan solveSymbolic(const Cloud& x, const Cloud& y, const SymbolicCost& co
     detail::checkMatrixShape((int)x.size, (int)y.size);
     return detail::smoothSymbolicPlan(cost, x, y, options, start);
   }
+  detail::refuseStart(options);
   if (Plan plan; detail::guidedSymbolicPlan(cost, x, y, options, plan)) return plan;
   const int dim = cost.dim;
   auto fill = [&](int i, int j, int count, double* out) {

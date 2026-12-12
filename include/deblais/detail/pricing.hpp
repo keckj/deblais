@@ -377,16 +377,39 @@ Pricer makeCpuPricer(const RadialCost<D, H>& cost, bool float_filter = DEBLAIS_C
               }
               // min over the block of rc_float - 2^-21 |v_j|
               float mf = std::numeric_limits<float>::infinity();
-              DEBLAIS_OMP(simd reduction(min : mf))
-              for (int j = j0; j < j1; ++j) {
-                float s = 0;
+              if constexpr (D >= wide_dimension) {
+                // one axis at a time over the block (see wide_dimension)
+                float acc[FB];
+                const int len = j1 - j0;
+                for (int j = 0; j < len; ++j) acc[j] = 0;
                 for (int d = 0; d < D; ++d) {
-                  const float t = xf[d] - yf[d][j];
-                  s += t * t;
+                  const float x = xf[d];
+                  const float* y = yf[d] + j0;
+                  DEBLAIS_OMP(simd)
+                  for (int j = 0; j < len; ++j) {
+                    const float t = x - y[j];
+                    acc[j] += t * t;
+                  }
                 }
-                const float vj = vf[j];
-                const float q = ((s + uf) - vj) - c21 * std::abs(vj);
-                mf = q < mf ? q : mf;
+                const float* vb = vf + j0;
+                DEBLAIS_OMP(simd reduction(min : mf))
+                for (int j = 0; j < len; ++j) {
+                  const float vj = vb[j];
+                  const float q = ((acc[j] + uf) - vj) - c21 * std::abs(vj);
+                  mf = q < mf ? q : mf;
+                }
+              } else {
+                DEBLAIS_OMP(simd reduction(min : mf))
+                for (int j = j0; j < j1; ++j) {
+                  float s = 0;
+                  for (int d = 0; d < D; ++d) {
+                    const float t = xf[d] - yf[d][j];
+                    s += t * t;
+                  }
+                  const float vj = vf[j];
+                  const float q = ((s + uf) - vj) - c21 * std::abs(vj);
+                  mf = q < mf ? q : mf;
+                }
               }
               if (mf - margin_row < thr_f) {
                 priceBlock(cost, i, j0, j1, ui, v, cb, rb, top);

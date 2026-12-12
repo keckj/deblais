@@ -35,6 +35,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -2090,6 +2091,10 @@ struct Report {
   std::int64_t pivots = 0, cycles = 0, events = 0, steps = 0, work = 0, pushes = 0, pops = 0, scans = 0, builds = 0;
   std::int64_t pool = 0, cut = 0, sweeps = 0, priced = 0, scanned = 0, listed = 0;  // cut: arcs removed by the repair
   double seconds_setup = 0, seconds_pass = 0, seconds_pool = 0, seconds_refresh = 0, seconds_sweep = 0;
+  // Asked once the forest given is mended, with the potential of each node in the order given:
+  // false gives that forest up, and the solve returns at once with given_up.
+  std::function<bool(const std::function<double(int)>&)> keep;
+  bool given_up = false;
 };
 template <class Law>
 int solveOrdered(const Law& law, int n1, int n2, const Given* dense, const double* x, const double* y, int dim,
@@ -2311,6 +2316,10 @@ int solveOrdered(const Law& law, int n1, int n2, const Given* dense, const doubl
     for (int i = 0; i < n1; ++i) arcs_in_pool += pool.size[i];
     f.repair(cost, rounds, removed);
     settle();
+    if (report.keep && !report.keep([&](int u) { return f.pot(u); })) {
+      report.given_up = true;
+      return 0;
+    }
     const double depth = 1e-6;
     double top = sweep(tol), first = top;
     for (int k = 0; k < 400 && top > std::max(tol, depth * first); ++k) {
@@ -2549,8 +2558,13 @@ int solveLaw(const Law& law, int n1, int n2, const Given* dense, const double* x
     for (int d = 0; d < dim; ++d) slot[d] = point[d];
   }
   const double t_order = now() - began;
+  // The question of a forest given is asked in the order given.
+  const auto keep = std::move(report.keep);
+  if (keep) report.keep = [&](const std::function<double(int)>& at) { return keep([&](int u) { return at(to[u]); }); };
   const int passes = solveOrdered(ordered, n1, n2, dense, x2.data(), y2.data(), dim, p, parent2.data(), pot2.data(),
                                   per_row, cap, block, slack, theta, fade, tol, max_passes, mend, report, &targets);
+  report.keep = keep;
+  if (report.given_up) return 0;
   report.seconds_setup += t_order;
   DEBLAIS_OMP(parallel for schedule(static))
   for (int k = 0; k < n; ++k) {

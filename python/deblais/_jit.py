@@ -775,6 +775,23 @@ class _NativePenalty:
         self.law = _given_law(self._LAWS[name]) if name in self._LAWS else None  # the total variation has none
 
 
+class _LawPenalty:
+    """A divergence given by its law (ExpSumDivergence, KLMixture), as the function of one side.
+
+    It stands where a compiled kernel does: the engine takes the law itself (address), evaluates the
+    divergence from it natively and builds the marginals of the simplex from it, so it has no law of terms here.
+    """
+
+    law = None
+
+    def __init__(self, core):
+        self.address = core  # a _core.ExpSumDivergence
+
+    def __repr__(self) -> str:
+        core = self.address
+        return f"ExpSumDivergence(rates={core.rates}, degrees={core.degrees}, scaled={core.scaled}, fixed={core.fixed})"
+
+
 def _penalty_laws(penalty, given) -> tuple:
     """The laws of terms of the penalties of the sources and of the targets, None for a side without one.
 
@@ -794,7 +811,7 @@ def _penalty_laws(penalty, given) -> tuple:
                 raise ValueError('deblais: the law of a penalty is a dictionary, False, or "exponentials"')
         elif given is not None:
             return _given_law(given)
-        if isinstance(function, _NativePenalty):
+        if isinstance(function, (_NativePenalty, _LawPenalty)):
             return function.law
         law = None if _expression_backend(function) is None else _symbolic_law(function)
         # Exponentials that follow a marginal from near are a start that the solver has no need
@@ -826,7 +843,7 @@ def _penalty_kernels(penalty, grad, hess) -> tuple:
     for side in sides:
         if kernels and side[0] is sides[0][0] and side[1] is sides[0][1] and side[2] is sides[0][2]:
             kernels.append(kernels[0])
-        elif isinstance(side[0], _NativePenalty):
+        elif isinstance(side[0], (_NativePenalty, _LawPenalty)):
             kernels.append(side[0])
         elif _expression_backend(side[0]) is None and callable(side[0]):
             kernels.append(_NumbaKernel.of(*side))
@@ -867,7 +884,11 @@ class _DivergenceValues:
     def __init__(self, function, grad_a, kernel):
         self.kernel = None  # a compiled kernel that writes D, and the derivative in a when there is one
         self.python = None
+        self.law = None  # a divergence given by its law, which gives both
         self.has_grad_a = grad_a is not None
+        if isinstance(function, _LawPenalty):
+            self.native, self.law, self.has_grad_a = None, function.address, True
+            return
         if isinstance(function, _NativePenalty):
             self.native = function.name
             self.has_grad_a = True
@@ -909,6 +930,9 @@ class _DivergenceValues:
                 return value, 1 - r / a
         if self.native == "L2":
             return (r - a) ** 2 / 2, a - r
+        if self.law is not None:
+            out = self.law.values(r.reshape(-1), a.reshape(-1))
+            return out[:, 0].reshape(r.shape), out[:, 3].reshape(r.shape)
         with np.errstate(all="ignore"):
             value, slope = self._raw(r, a)
             missing = ~np.isfinite(value) & (r == 0)
@@ -1168,6 +1192,7 @@ def solve_jit(
     flows: str = "auto",
     potentials: bool = True,
     mass_tolerance: float = 1e-6,
+    start=None,
 ) -> Plan:
     """Solve using a native C++17 cost specialized for the input point dimension.
 
@@ -1235,7 +1260,10 @@ def solve_jit(
             unbalanced=unbalanced,
             unbalanced_type=unbalanced_type,
             kernels=kernels,
+            start=start,
         )
+    elif start is not None:
+        _solver_settings(a, b, unbalanced=unbalanced, unbalanced_type=unbalanced_type, start=start)  # refuses it
     settings = _matrix_settings(
         a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type, smooth is not None
     )
@@ -1245,7 +1273,9 @@ def solve_jit(
     variation = None
     if cost_grad is not None and (cost is None or not callable(cost_grad)):
         raise ValueError("deblais: cost_grad must be a callable supplied with a custom cost")
-    monotone = False
+    # |x - y|^2 grows with each gap: boxes prune its pairs, and its coarse problems guide it
+    # where the clusters are small next to the moves of the mass.
+    monotone = cost is None
     native = (0.0, ())
     if cost is not None:
         source = cost if isinstance(cost, str) else _symbolic_source(cost, dim)

@@ -43,6 +43,7 @@ penalty is a price in the unit of the costs.
 | **Kullback-Leibler** | `deblais.KL(λ)` | \(\lambda \bigl( r_i \log \tfrac{r_i}{a_i} - r_i + a_i \bigr)\) | \(r_i = a_i \, e^{-f_i / \lambda}\) |
 | **Quadratic** | `deblais.L2(λ)` | \(\tfrac{\lambda}{2} \, (r_i - a_i)^2\) | \(r_i = \max(a_i - f_i / \lambda, \, 0)\) |
 | Your own | `deblais.Divergence(D, λ)` | \(\lambda \, D(r_i \mid a_i)\) | the minimizer of \(f_i r_i + \lambda D(r_i \mid a_i)\) |
+| By its law | `deblais.KLMixture(λ, shares, rates)` | a mixture of Kullback-Leibler divergences | \(r_i = a_i \sum_k w_k \, e^{-c_k f_i / \lambda}\) |
 | Fixed side | `deblais.Fixed()` | nothing, and \(r_i = a_i\) | its mass |
 
 - **Total variation.** Every unit that stays pays the same price, so a
@@ -60,6 +61,9 @@ penalty is a price in the unit of the costs.
   Python function: [a penalty of your own](#a-penalty-of-your-own). The
   Pearson, power, Hellinger and Burg divergences are given this way, with
   their [laws](#how-a-divergence-is-solved).
+- **By its law.** A divergence whose law is a sum of exponentials, solved
+  exactly without a compiler: a mixture of Kullback-Leibler divergences,
+  or any law: [a divergence given by its law](#a-divergence-given-by-its-law).
 
 ### Source and target
 
@@ -750,6 +754,99 @@ divergence. `plan.stats["local_problems"]` counts the quadratic problems.
 In C++ the divergence is `Options::penalty_function` under
 `Penalty::custom`, a function that writes \(D\), \(D'\) and \(D''\);
 `penalty_function_target` holds that of the targets when it differs.
+
+### A divergence given by its law
+
+A divergence can also be given by its law, when the law is a sum of
+exponentials: a point of mass \(a\) holds
+\[ r(q) = a\, S(q) + F(q), \qquad S(q) = \sum_j P_j(q)\, e^{\mu_j q}, \quad F(q) = \sum_j Q_j(q)\, e^{\mu_j q}, \]
+with polynomials \(P_j\) and \(Q_j\), as long as this is positive. The
+divergence is then
+\(D(r \mid a) = \int_0^{q} (r(t) - r)\, dt\) at the price \(q\) where the
+point holds \(r\). The simplex follows the law itself, in one pass, and the
+function that the law gives, evaluated natively, certifies the plan: the
+solve is exact and needs no compiler.
+
+`deblais.KLMixture(λ, shares, rates)` is the mixture of Kullback-Leibler
+divergences of law \(r(q) = a \sum_k w_k\, e^{-c_k q}\): the mass of a
+point is split into parts of shares \(w_k\), each charged
+\(\mathrm{KL}/c_k\). A large rate is soft, a small one is stiff. A firm
+core and a soft fringe, nine tenths of the mass that hold and one tenth
+that comes and goes ten times more easily:
+
+```python
+firm = deblais.KLMixture(0.1, shares=(0.9, 0.1), rates=(1, 10))
+plan = deblais.unbalanced.solve(x, y, masses_x, masses_y, firm)
+```
+
+With `shift=δ`, one rate gives \(\mathrm{KL}(r + \delta \mid a + \delta)\):
+a Kullback-Leibler divergence of finite slope at zero, so that a point is
+emptied when its potential passes \(\lambda \log(1 + a / \delta)\). Several
+rates and a shift give \((a + \delta) \sum_k w_k e^{-c_k q} - \delta\).
+
+`deblais.ExpSumDivergence(law, λ, offset=...)` takes \(S\) and \(F\) as they
+are, each as `{rate: coefficients by degree}`: `{-1: [1]}` is the law of
+`deblais.KL`, and `deblais.ExpSumDivergence({0: [1]}, λ, offset={0: [0, -1]})`,
+\(r(q) = a - q\), that of `deblais.L2`. A law has 8 rates at most, degrees
+10 at most, \(S(0) = 1\) and \(F(0) = 0\), and it decreases with the price
+while it is positive; what is not a law raises an error. The gradients of
+the masses and of the weights come from the law, as for
+[a divergence](#gradients-of-a-divergence).
+
+In C++ it is a `deblais::ExpSumDivergence`, built by hand or by
+`ExpSumDivergence::kl_mixture`, whose `function()` goes to
+`Options::penalty_function`; it must outlive the solve.
+
+## Starting from a plan
+
+Close problems often come in a series: the same clouds under a weight that
+changes, masses that move a little, the steps of an optimization. Under
+every penalty but the total variation, each solve can start from the plan
+of the one before. `start=` takes a `Plan`, and the forest simplex starts
+from the forest of its arcs in place of its own prediction. The returned
+plan is the same exact plan; only the time changes.
+
+```python
+before = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.05))
+plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.0505), start=before)
+```
+
+The plan may come from other masses, another weight or another penalty, as
+long as its indices are those of the same points. Arcs to a point without
+mass are left out. `solve_grid` takes it too, its arcs indexing cells by
+their row-major flat index, as does `solve_matrix`. The total variation
+and balanced transport refuse it.
+
+How much faster a solve from the plan is, on 50,000 points on each side in
+the plane, under the squared distance, with 4 threads (median of 3
+seeds). The clouds overlap, or are shifted by 0.3 of their width; the
+masses move by up to the given share, each on its own:
+
+| Change            | KL, overlap | KL, shifted | KLMixture, overlap | KLMixture, shifted |
+| ----------------- | ----------- | ----------- | ------------------ | ------------------ |
+| masses, 1%        | 5.2         | 6.2         | 4.1                | 9.5                |
+| masses, 5%        | 2.9         | 3.5         | 2.9                | 7.2                |
+| weight, +1%       | 4.3         | 3.2         | 3.8                | 6.5                |
+| weight, +5%       | 2.7         | 1.4         | 2.6                | 2.8                |
+| weight, +20%      | 1.3         | 1.0         | 1.5                | 1.7                |
+| weight, +50%      | 0.9         | 0.9         | 1.0                | 1.0                |
+
+`KLMixture` has the shares and rates of the
+[example above](#a-divergence-given-by-its-law), `shares=(0.9, 0.1)` and
+`rates=(1, 10)`, and a weight of 0.05, as `KL`. Under `L2` with a weight of 0.5/n the solve
+takes a tenth of a second, and starting from the plan saves about a
+quarter of it. When the problems are far apart, such as a weight changed
+by a fifth or more, the prediction of a solve alone is closer to the plan
+than the old plan is. Under `KL` in the plane, from 16,384 points a side,
+the solver checks the mended forest of the plan against a coarse
+prediction, and when they are far apart it drops the plan and solves as it
+would alone: such a solve takes about 5% longer than alone, instead of up
+to three times longer. Start from a plan when the problems differ by a few
+percent.
+
+In C++, `Options::start_source` and `Options::start_target` hold the arcs,
+as `Plan::source` and `Plan::target` give them; `MatrixOptions` has the
+same fields.
 
 ## In C++
 
