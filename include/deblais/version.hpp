@@ -10,11 +10,11 @@
 /** @brief Major version. */
 #define DEBLAIS_VERSION_MAJOR 2
 /** @brief Minor version. */
-#define DEBLAIS_VERSION_MINOR 0
+#define DEBLAIS_VERSION_MINOR 1
 /** @brief Patch version. */
 #define DEBLAIS_VERSION_PATCH 0
 /** @brief Version as a string, "major.minor.patch". */
-#define DEBLAIS_VERSION_STRING "2.0.0"
+#define DEBLAIS_VERSION_STRING "2.1.0"
 
 namespace deblais {
 /** @brief Version of the library, "major.minor.patch". */

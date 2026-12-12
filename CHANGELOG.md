@@ -5,6 +5,123 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## 2.1.0 (2026-12-12)
+
+Version 2.1.0 makes a cost of your own, written as a formula, as fast and
+as frugal as the built-in ones where its shape allows: every transport takes
+it, balanced, partial and unbalanced under every penalty, and a formula that
+grows with the gaps between the points is solved without a cost matrix, in
+memory linear in the points, with the same exact plans and certificates.
+The interface of 2.0.0 is unchanged.
+
+### Added
+
+- A cost of your own takes every penalty of unbalanced transport:
+  `deblais.unbalanced.solve(x, y, a, b, deblais.KL(weight), cost=...)`, with
+  `KL`, `L2`, a `Divergence` or one penalty a side, as do the clouds above
+  `deblais.max_dim` dimensions. In C++, `solveCost` reads
+  `MatrixOptions::penalty` and `penalty_function`. The solver of these
+  penalties computes the costs of every pair again, row by row, at each of
+  its full pricing passes, a few to a few tens per solve, and stores no
+  matrix. The PyTorch gradients are those of the
+  other costs.
+- A symbolic cost that grows with each |x_k - y_k|, such as a Manhattan,
+  Minkowski or truncated distance or log(1 + |x - y|²), is priced and
+  certified by boxes of targets in every solve, balanced, partial and
+  unbalanced under every penalty, as the costs |x - y|^p of two clouds are,
+  in place of every pair at each full pricing pass. No cost is stored: the
+  memory stays linear in the number of points. deblais proves the property
+  from the formula. `deblais.analyze_cost(cost, dim)` reports what it proves
+  and where the proof stops. In C++, `solveSymbolic` takes a compiled kernel
+  and the claim (`SymbolicCost::monotone`).
+- A symbolic cost that is exactly |S (x - y)|^p, S diagonal, such as the
+  squared distance written as a formula or sqrt(t0² + 4 t1²), starts from
+  the plan of the clouds S x and S y, as two clouds do, then prices and
+  certifies the formula itself. Balanced, 20 000 uniform points a side in
+  the plane: 141 s to 0.43 s for the squared distance (0.27 s as two
+  clouds); partial, 1.1 s (0.6 s); under `TV`, 2.9 s (1.5 s). Unbalanced,
+  30 000 points a side under `KL(0.3)`: 34 s to 1.7 s for the squared
+  distance and 14 s to 5.6 s for the elliptic one. `deblais.analyze_cost`
+  reports the form (`native`); in C++, `SymbolicCost::power` and `scale`
+  state it.
+- Any other symbolic cost that grows with each |x_k - y_k|, such as a
+  Manhattan distance or log(1 + |x - y|²), starts its balanced, partial and
+  `TV` solves past 1 024 points a side from its own coarse problems: the
+  plan of the same formula between groups of four neighbouring points,
+  solved the same way, then spread over the pairs of each group. The plan
+  stays exact and the memory linear. 20 000 uniform points a side in the
+  plane, the targets shifted by 0.3, 4 threads, log(1 + 10 |x - y|²): 122 s
+  to 4.8 s balanced, 10.8 s to 2.0 s partial, 7.1 s to 1.7 s under `TV`. A
+  Manhattan distance: 114 s to 88 s balanced, where most plans tie and the
+  rounded costs break the tie in their last bit, as with a dense matrix of
+  the same costs; 33 s to 3.8 s partial, 10 s to 3.8 s under `TV`.
+- Two tables, in the README, the getting started page and the page of
+  custom costs, show what each input supports in balanced, partial and
+  unbalanced transport, by which method, and whether it is built in or
+  compiled at first use; and which formulas are solved faster.
+  `tools/support_tables.py` draws them.
+- Two more tables open the page of unbalanced transport: which solver takes
+  each pair of source and target penalties, and what each solver supports,
+  from the inputs to integer flows, assignments, tuning and PyTorch
+  gradients.
+- PyTorch gradients of the masses and the weights for every penalty:
+  `plan.cost` of unbalanced transport is differentiable with respect to the
+  masses and the weights under a `Divergence` and when the two sides pay
+  different penalties, as it already was with respect to the positions and
+  the costs. The gradient of a mass a is the weight times the derivative of
+  D(r | a) in a, at the mass r that the plan ships; that of a weight is the
+  divergence of its side. A symbolic divergence is differentiated in a
+  symbolically; a C++ lambda or a Python function gives the derivative as
+  `Divergence(..., grad_a=...)`.
+- A sixth interactive demo, [a site in relief](https://keckj.github.io/deblais/earthworks-3d/):
+  the cut and fill example in 3D, with its arcs of haul, its spoil and
+  borrow heaps, and the plans of 25 limits.
+- symox joins the related projects of the README, and the interactive
+  unbalanced example of the README is now the tracking of particles.
+
+### Changed
+
+- A penalty of your own, `deblais.Divergence` in Python and
+  `Penalty::custom` with `Options::penalty_function` in C++, is no longer
+  experimental: its interface is stable from 2.1.0 on, and the warnings
+  are gone from the documentation.
+- The README and the documentation say which method solves what: the network
+  simplex for balanced, partial and total-variation transport, the forest
+  simplex of Agazzotti, Chambolle and Royer (arXiv:2610.13847) for the other
+  penalties, now cited in the references. The pages are revised throughout,
+  and the README gives its timings on 8 cores and as figures.
+
+### Fixed
+
+- The exact certificate of a plan from a cost without a matrix (a formula,
+  a callable) kept the arcs nearly tight between parts of the plan, which a
+  cost tight along whole lines, as a Manhattan distance between equal masses,
+  holds on most pairs: 1.6 GB of memory for 5 000 points a side, and an
+  exhausted memory at 20 000. It now keeps a number of them linear in the
+  points, then goes on without them: 45 MB, and 131 MB at 20 000. It also
+  rules out a plan that can still improve in a few passes over the points
+  instead of eight.
+- Total variation with a penalty per side lowers the costs of the dearer
+  side by an offset, rounded down. Two costs that differ by less than their
+  last bit could then fall on one lowered value, and a plan worse by that
+  difference be proved optimal. The certificate now adds each cost and its
+  offset exactly, and when it rules out the plan, a second pass prices the
+  arcs whose cost was rounded by their exact reduced cost and finishes the
+  plan: the plan is then optimal, or reported `stalled` in the rare cases
+  where that pass cannot improve it. The difference of the two penalties
+  was also rounded to nearest, so that a unit the dearer side lacks could
+  pay its penalty when creating it on the other side and sending it cost
+  less by the last bit. The difference is now rounded down, and that
+  choice is made exactly.
+- A formula proven to grow with the gaps no longer rejects valid clouds
+  from the range of its costs. The range came from the corners of the box
+  of both clouds, which no pair need reach, and a negative cost there
+  stopped unbalanced transport. It now comes from the widest and narrowest
+  gaps between the two clouds, and from the pairs when those still fail.
+- The parallel start of the simplex from a forest of a million nodes or
+  more wrote the first entry of each piece of its tour twice, in a race
+  with the thread that read it.
+
 ## 2.0.0 (2026-12-11)
 
 Version 2.0.0 gives the Python functions a new interface, which separates
