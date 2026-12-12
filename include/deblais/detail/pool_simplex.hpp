@@ -1419,7 +1419,8 @@ class PoolSimplex {
       long h = L[q];
       int r = 0;
       do {
-        sub[h] = (int)q;
+        // The splitter is written above, and read by the worker that reaches it.
+        if (r > 0) sub[h] = (int)q;
         lr[h] = r++;
         h = succ(h);
       } while (h >= 0 && !spl[h]);
