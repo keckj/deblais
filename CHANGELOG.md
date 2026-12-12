@@ -5,7 +5,7 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
-## Unreleased
+## 2.2.0 (2026-12-12)
 
 ### Added
 
