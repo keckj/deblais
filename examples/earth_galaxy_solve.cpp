@@ -61,8 +61,7 @@ int main(int argc, char** argv) {
   write(out + ".potential_source.f64", plan.potential_source);
   write(out + ".potential_target.f64", plan.potential_target);
   std::ofstream f(out + ".json");
-  f << std::setprecision(17)
-    << "{\n  \"version\": \"" << DEBLAIS_VERSION_STRING << "\",\n"
+  f << std::setprecision(17) << "{\n  \"version\": \"" << DEBLAIS_VERSION_STRING << "\",\n"
     << "  \"n\": " << n << ",\n  \"dimension\": 3,\n  \"threads\": " << plan.stats.threads
     << ",\n  \"seconds\": " << plan.stats.seconds << ",\n  \"status\": \"optimal\",\n  \"bijection_verified\": true,\n"
     << "  \"cost\": " << plan.cost << ",\n  \"primal_recomputed\": " << certificate.primal

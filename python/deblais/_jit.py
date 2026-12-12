@@ -852,6 +852,113 @@ def _penalty_kernels(penalty, grad, hess) -> tuple:
     return tuple(kernels)
 
 
+_TINY = 5e-324  # a marginal read on the right of zero, for a divergence whose formula has no number at zero
+
+
+class _DivergenceValues:
+    """The divergence D(r | a) of one side and its derivative in a, at given points: for the gradients of a plan.
+
+    A symbolic expression is differentiated in a symbolically; a C++ lambda or a Python function takes
+    grad_a, its derivative in a, in its own form (None: the gradient of the masses of this side raises an error). A
+    formula that has no number at r = 0 (r log r, say) is read on the right of zero, at the smallest
+    positive double.
+    """
+
+    def __init__(self, function, grad_a, kernel):
+        self.kernel = None  # a compiled kernel that writes D, and the derivative in a when there is one
+        self.python = None
+        self.has_grad_a = grad_a is not None
+        if isinstance(function, _NativePenalty):
+            self.native = function.name
+            self.has_grad_a = True
+            return
+        self.native = None
+        backend = _expression_backend(function)
+        if backend is not None:
+            if grad_a is not None:
+                raise ValueError("deblais: a symbolic divergence is differentiated symbolically: leave grad_a out")
+            named = {str(symbol): symbol for symbol in function.free_symbols}
+            marginal = named.get("r", backend.Symbol("r", positive=True))
+            mass = named.get("a", backend.Symbol("a", positive=True))
+            self.python = backend.lambdify((marginal, mass), [function, backend.diff(function, mass)], "numpy")
+            self.has_grad_a = True
+        elif callable(function):
+            if grad_a is not None and not callable(grad_a):
+                raise ValueError("deblais: grad_a must be a Python function, as the function of the divergence")
+            self.python = lambda r, a: (
+                np.array([function(u, v) for u, v in zip(r, a)], dtype=np.float64),
+                None if grad_a is None else np.array([grad_a(u, v) for u, v in zip(r, a)], dtype=np.float64),
+            )
+        else:
+            if grad_a is not None:
+                if not isinstance(grad_a, str) or not grad_a.strip():
+                    raise ValueError("deblais: grad_a must be a C++ lambda string, as the function of the divergence")
+                zero = "[](double r, double a) { (void)r; (void)a; return 0.0; }"
+                kernel = _penalty_kernels(function, grad_a, zero)[0]
+            self.kernel = kernel
+
+    def __call__(self, r, a):
+        """D(r | a) and its derivative in a (None without grad_a), as arrays of doubles."""
+        r, a = np.asarray(r, dtype=np.float64), np.asarray(a, dtype=np.float64)
+        if self.native == "TV":
+            return np.abs(r - a), None  # the derivative in a is the potential, a slope of the corner
+        if self.native == "KL":
+            with np.errstate(divide="ignore", invalid="ignore"):
+                some = r > 0
+                value = np.where(some, r * np.log(np.where(some, r, 1) / a) - r + a, a)
+                return value, 1 - r / a
+        if self.native == "L2":
+            return (r - a) ** 2 / 2, a - r
+        with np.errstate(all="ignore"):
+            value, slope = self._raw(r, a)
+            missing = ~np.isfinite(value) & (r == 0)
+            if slope is not None:
+                missing |= ~np.isfinite(slope) & (r == 0)
+            if missing.any():
+                near = self._raw(np.full(int(missing.sum()), _TINY), a[missing])
+                value = np.where(missing, 0.0, value)
+                value[missing] = near[0]
+                if slope is not None:
+                    slope = np.where(missing, 0.0, slope)
+                    slope[missing] = near[1]
+        return value, slope
+
+    def _raw(self, r, a):
+        if self.python is not None:
+            value, slope = self.python(r, a)
+            value = np.broadcast_to(np.asarray(value, dtype=np.float64), r.shape).copy()
+            if slope is not None:
+                slope = np.broadcast_to(np.asarray(slope, dtype=np.float64), r.shape).copy()
+            return value, slope
+        import ctypes
+
+        call = ctypes.CFUNCTYPE(None, ctypes.c_double, ctypes.c_double, ctypes.POINTER(ctypes.c_double))(
+            self.kernel.address
+        )
+        out = (ctypes.c_double * 3)()
+        value, slope = np.empty(r.shape), np.empty(r.shape)
+        for k, (u, v) in enumerate(zip(r.tolist(), a.tolist())):
+            call(u, v, out)
+            value[k], slope[k] = out[0], out[1]
+        return value, slope if self.has_grad_a else None
+
+
+def _divergence_values(penalty, grad_a, kernels) -> tuple:
+    """The values of the divergences of the sources and of the targets, for the gradients of a plan.
+
+    penalty and grad_a are each one object for both sides or a pair, as in _penalty_kernels; kernels are
+    the compiled kernels of the solve.
+    """
+
+    def pair(value):
+        return tuple(value) if isinstance(value, (tuple, list)) else (value, value)
+
+    sides = tuple(zip(pair(penalty), pair(grad_a)))
+    first = _DivergenceValues(*sides[0], kernels[0])
+    same = sides[1][0] is sides[0][0] and sides[1][1] is sides[0][1]
+    return first, first if same else _DivergenceValues(*sides[1], kernels[1])
+
+
 def _symbolic_source(cost, dim: int) -> str:
     if _expression_backend(cost) is None:
         raise ValueError("deblais: cost must be a scalar symox expression or a C++ lambda string")
@@ -1056,6 +1163,7 @@ def solve_jit(
     penalty_grad=None,
     penalty_hess=None,
     penalty_law=None,
+    penalty_grad_a=None,
     threads: int = 0,
     flows: str = "auto",
     potentials: bool = True,
@@ -1110,8 +1218,8 @@ def solve_jit(
     variation evaluate every pair, row by row, at each full pricing pass of their
     solver, a few to a few tens per solve, and return real flows.
     """
-    kernels, laws, unbalanced_type = _penalty_function(
-        a, b, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law
+    kernels, laws, unbalanced_type, divergences = _penalty_function(
+        a, b, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law, penalty_grad_a
     )
     # A penalty other than the total variation goes through the options of a solve of clouds, which hold it.
     smooth = None
@@ -1184,4 +1292,5 @@ def solve_jit(
         coordinate_variation=variation,
         unbalanced=unbalanced,
         unbalanced_type=unbalanced_type,
+        divergences=divergences,
     )

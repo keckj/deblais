@@ -146,7 +146,11 @@ UNBALANCED = [
     (
         "PyTorch gradients",
         "CPU or GPU",
-        [("yes", "all", "x, masses, weights, C"), ("yes", "all", "x, masses, weights, C"), ("part", "x and C", None)],
+        [
+            ("yes", "all", "x, masses, weights, C"),
+            ("yes", "all", "x, masses, weights, C"),
+            ("yes", "all", "x, masses, weights, C"),
+        ],
     ),
 ]
 

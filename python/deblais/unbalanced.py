@@ -74,6 +74,7 @@ def _engine(penalty, penalty_target, call: str) -> dict:
             penalty=side.function,
             penalty_grad=side.grad,
             penalty_hess=side.hess,
+            penalty_grad_a=side.grad_a,
             penalty_law=side._law,
         )
     # Two penalties that differ: each side gives its function, a penalty of the package its native one.
@@ -87,6 +88,7 @@ def _engine(penalty, penalty_target, call: str) -> dict:
         penalty=(function(source), function(target)),
         penalty_grad=(getattr(source, "grad", None), getattr(target, "grad", None)),
         penalty_hess=(getattr(source, "hess", None), getattr(target, "hess", None)),
+        penalty_grad_a=(getattr(source, "grad_a", None), getattr(target, "grad_a", None)),
         penalty_law=(getattr(source, "_law", None), getattr(target, "_law", None)),
     )
 

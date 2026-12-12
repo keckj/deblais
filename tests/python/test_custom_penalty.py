@@ -498,12 +498,37 @@ def test_custom_penalty_gradients():
             assert slope == pytest.approx(gradient.reshape(-1)[index].item(), abs=2e-5), (name, index)
     dense = plan.dense().detach()
     torch.testing.assert_close(x.grad, 2 * (dense[:, :, None] * (x.detach()[:, None] - y.detach())).sum(1))
-    # The masses and the weight of the penalty are not differentiated.
-    for masses in (dict(a=torch.tensor(a0, **double), b=b0), dict(a=a0, b=torch.tensor(b0, **double))):
-        with pytest.raises(ValueError, match="with respect to the points"):
-            deblais.unbalanced.solve(x0, y0, masses["a"], masses["b"], *sides(0.7, **form))
-    with pytest.raises(ValueError, match="with respect to the points"):
-        deblais.unbalanced.solve(x0, y0, a0, b0, *sides(torch.tensor(0.7, **double), **form))
+    # The masses and the weights: the derivative of the divergence in a, at the marginal of the plan.
+    grad_a = "[](double r, double a) { return 2 * (1 - std::sqrt(r / a)); }"
+    with pytest.raises(ValueError, match="needs grad_a"):
+        deblais.unbalanced.solve(x0, y0, torch.tensor(a0, **double), b0, *sides(0.7, **form))
+    a, b = torch.tensor(a0, **double), torch.tensor(b0, **double)
+    weights = torch.tensor(0.7, **double), torch.tensor(0.4, **double)
+    deblais.unbalanced.solve(x0, y0, a, b, *sides(weights, **form, grad_a=grad_a)).cost.backward()
+
+    def priced(a_=a0, b_=b0, w=(0.7, 0.4)):
+        return deblais.unbalanced.solve(x0, y0, a_, b_, *sides(w, **form)).cost
+
+    for name, start, gradient in (("a_", a0, a.grad), ("b_", b0, b.grad)):
+        for index in range(start.size):
+            up, down = start.copy(), start.copy()
+            up[index] += eps
+            down[index] -= eps
+            slope = (priced(**{name: up}) - priced(**{name: down})) / (2 * eps)
+            assert slope == pytest.approx(gradient[index].item(), abs=2e-6), (name, index)
+    for side, weight in enumerate(weights):
+        up, down = [0.7, 0.4], [0.7, 0.4]
+        up[side] += eps
+        down[side] -= eps
+        slope = (priced(w=tuple(up)) - priced(w=tuple(down))) / (2 * eps)
+        assert slope == pytest.approx(weight.grad.item(), abs=2e-6), side
+    # A point without mass is left out of the solve: its derivative is not that of the formula.
+    empty = a0.copy()
+    empty[0] = 0
+    with pytest.raises(ValueError, match="where they are positive"):
+        deblais.unbalanced.solve(
+            x0, y0, torch.tensor(empty, **double), b0, *sides(0.7, **form, grad_a=grad_a)
+        ).cost.backward()
     # Tensors that ask for no gradient pass, and the plan comes back in their type.
     plain = deblais.unbalanced.solve(
         torch.tensor(x0),
@@ -513,6 +538,69 @@ def test_custom_penalty_gradients():
         *sides(torch.tensor(0.7, dtype=torch.float64), **form),
     )
     assert torch.is_tensor(plain.cost) and plain.cost.item() == pytest.approx(plan.cost.item(), rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    "case", ["KL+L2", "KL+TV", "TV+L2", "chi2", "chi2 C++", "chi2+KL", "fixed+chi2", "grid", "matrix"]
+)
+def test_tangent_gradients_of_masses_and_weights(case):
+    """The masses and the weights of the tangent path, by the envelope theorem, against central differences."""
+    torch = pytest.importorskip("torch")
+    symox = pytest.importorskip("symox", minversion="0.1.2")
+    r, m = deblais.penalty_symbols()
+    chi2 = (r**2 / m - 2 * r + m) / 2
+    cxx = dict(
+        function="[](double r, double a) { return (r * r / a - 2 * r + a) / 2; }",
+        grad="[](double r, double a) { return r / a - 1; }",
+        grad_a="[](double r, double a) { return (1 - r * r / (a * a)) / 2; }",
+    )
+    pairs = {
+        "KL+L2": lambda w: sides(w, ("KL", "L2")),
+        "KL+TV": lambda w: sides(w, ("KL", "TV")),
+        "TV+L2": lambda w: sides(w, ("TV", "L2")),
+        "chi2": lambda w: sides(w, chi2),
+        "chi2 C++": lambda w: sides(w, cxx["function"], grad=cxx["grad"], grad_a=cxx["grad_a"]),
+        "chi2+KL": lambda w: (deblais.Divergence(chi2, w[0]), deblais.KL(w[1])),
+        "fixed+chi2": lambda w: (deblais.Fixed(), deblais.Divergence(chi2, w[1])),
+        "grid": lambda w: (deblais.Divergence(chi2, w[0]), deblais.L2(w[1])),
+        "matrix": lambda w: (deblais.KL(w[0]), deblais.Divergence(chi2, w[1])),
+    }
+    x0, y0, a0, b0 = problem(5, 7, 6, 2)
+    a0, b0 = 7 * a0, 6 * b0
+    if case == "grid":
+        a0, b0 = a0[:6].reshape(2, 3), b0.reshape(3, 2)
+    C0 = costs(x0, y0)
+
+    def cost(a_, b_, w):
+        if case == "grid":
+            return deblais.unbalanced.solve_grid(a_, b_, *pairs[case](w), spacing=0.3).cost
+        if case == "matrix":
+            return deblais.unbalanced.solve_matrix(C0, a_, b_, *pairs[case](w)).cost
+        return deblais.unbalanced.solve(x0, y0, a_, b_, *pairs[case](w)).cost
+
+    double = dict(dtype=torch.float64, requires_grad=True)
+    a, b = torch.tensor(a0, **double), torch.tensor(b0, **double)
+    w = torch.tensor(0.4, **double), torch.tensor(0.7, **double)
+    plan_cost = cost(a, b, w)
+    plan_cost.backward()
+    assert plan_cost.item() == pytest.approx(cost(a0, b0, (0.4, 0.7)), rel=1e-13)
+    eps = 1e-6
+    for name, start, gradient in (("a", a0, a.grad), ("b", b0, b.grad)):
+        for index in range(start.size):
+            up, down = start.copy(), start.copy()
+            up.reshape(-1)[index] += eps
+            down.reshape(-1)[index] -= eps
+            given = dict(a_=a0, b_=b0, w=(0.4, 0.7))
+            slope = (cost(**{**given, name + "_": up}) - cost(**{**given, name + "_": down})) / (2 * eps)
+            assert slope == pytest.approx(gradient.reshape(-1)[index].item(), abs=1e-7), (name, index)
+    for side in range(2):
+        if case == "fixed+chi2" and side == 0:
+            continue
+        up, down = [0.4, 0.7], [0.4, 0.7]
+        up[side] += eps
+        down[side] -= eps
+        slope = (cost(a0, b0, tuple(up)) - cost(a0, b0, tuple(down))) / (2 * eps)
+        assert slope == pytest.approx(w[side].grad.item(), abs=1e-7), side
 
 
 def _range_entropy(least, most):

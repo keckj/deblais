@@ -229,8 +229,14 @@ struct OffsetCost {
   const Cost& original;
   const double* row;  // one of the two is null
   const double* column;
+  // The points whose offset is high - low, which no double holds: their offset above is that
+  // difference rounded up, so that their lowered costs stay below the exact ones, and the exact
+  // sums take high and -low apart. Null when there are none.
+  const char* split = nullptr;
+  double high = 0, low = 0;
   double maxCost() const { return original.maxCost(); }
   double offset(int i, int j) const { return row ? row[i] : column[j]; }
+  bool exactGap(int i, int j) const { return split && split[row ? i : j]; }
   double cost(int i, int j) const { return loweredCost(original.cost(i, j), offset(i, j)); }
   const double* rowCostsRange(int i, int j, int end, double* out) const {
     const double* values = original.rowCostsRange(i, j, end, out);
@@ -1069,9 +1075,15 @@ template <class Cost>
 struct ExactArc<OffsetCost<Cost>> {
   static void add(MatrixSum& sum, const OffsetCost<Cost>& cost, int i, int j, double, double sign) {
     sum.add(sign * cost.original.cost(i, j));
-    sum.add(-sign * cost.offset(i, j));
+    if (cost.exactGap(i, j)) {
+      sum.add(-sign * cost.high);
+      sum.add(sign * cost.low);
+    } else {
+      sum.add(-sign * cost.offset(i, j));
+    }
   }
   static bool rounded(const OffsetCost<Cost>& cost, int i, int j) {
+    if (cost.exactGap(i, j)) return true;
     const double c = cost.original.cost(i, j), offset = cost.offset(i, j);
     return directedSum(c, -offset, false) != directedSum(c, -offset, true);
   }
@@ -1512,16 +1524,28 @@ MatrixCheck checkMatrixPlan(const Cost& cost, const MatrixMarginals<Sum>& margin
 // costs at most one after division by the largest complementary slack.
 // Capping unused arcs keeps the second simplex well scaled. Its plan
 // and dual are always rechecked at the original, uncapped prices.
+//
+// With exact set, an arc whose cost is a rounding (ExactArc::rounded) takes its reduced cost from its
+// exact price: the pass that follows a plan refuted by the exact prices alone, below the rounding of
+// its costs, sees the improvement on the scale of that rounding.
 template <class Cost>
 struct ReducedMatrixCost {
   const Cost& original;
   const Plan& first;
   long double scale;
   double cap;
+  bool exact = false;
   double maxCost() const { return cap; }
   double reduced(int i, int j, double c) const {
-    return (double)std::min((long double)cap,
-                            matrixReducedCost(c, first.potential_source[i], first.potential_target[j]) / scale);
+    const double f = first.potential_source[i], g = first.potential_target[j];
+    if (exact && ExactArc<Cost>::rounded(original, i, j)) {
+      MatrixSum sum;
+      ExactArc<Cost>::add(sum, original, i, j, c, 1);
+      sum.add(-f);
+      sum.add(-g);
+      return (double)std::min((long double)cap, sum.value() / scale);
+    }
+    return (double)std::min((long double)cap, matrixReducedCost(c, f, g) / scale);
   }
   double cost(int i, int j) const { return reduced(i, j, original.cost(i, j)); }
 };
@@ -1604,10 +1628,22 @@ Plan runMatrix(const Cost& cost, const Pricer& pricer, const std::vector<double>
       plan.potential_target = std::move(g);
     }
   };
-  // The second simplex is for a plan that can improve.
-  if (!check.optimal && !check.rounding && check.slack > 0 && std::isfinite(check.slack)) {
+  // The second simplex is for a plan that can improve. One that only the exact prices refute, with
+  // no slack in its rounded costs, improves below their rounding: its pass reads the exact reduced
+  // costs on the scale of the rounding of the potentials.
+  long double scale = check.slack;
+  const bool exact = !check.optimal && !check.rounding && check.refuted && check.slack == 0;
+  if (exact) {
+    long double size = 0;
+    for (double v : plan.potential_source) size = std::max(size, (long double)std::abs(v));
+    for (double v : plan.potential_target) size = std::max(size, (long double)std::abs(v));
+    for (std::size_t k = 0; k < plan.size(); ++k)
+      size = std::max(size, (long double)std::abs(cost.cost(plan.source[k], plan.target[k])));
+    scale = 0x1p-50L * size;
+  }
+  if (!check.optimal && !check.rounding && scale > 0 && std::isfinite(scale)) {
     const int n = (int)supply.size(), m = (int)demand.size();
-    const ReducedMatrixCost<Cost> residual{cost, plan, check.slack, (double)(n + m + 1)};
+    const ReducedMatrixCost<Cost> residual{cost, plan, scale, (double)(n + m + 1), exact};
     const auto residual_pricer = makeReducedMatrixPricer(residual, n, m);
     // The first plan is optimal up to its pricing tolerance: its
     // support is a far better basis than the original start.
@@ -1621,7 +1657,7 @@ Plan runMatrix(const Cost& cost, const Pricer& pricer, const std::vector<double>
         residual, residual_pricer, supply, demand, marginals, cost, second_primal, settings, &warm);
     for (int j = 0; j < m; ++j)
       second.potential_target[j] =
-          (double)std::fma(check.slack, (long double)second.potential_target[j], (long double)plan.potential_target[j]);
+          (double)std::fma(scale, (long double)second.potential_target[j], (long double)plan.potential_target[j]);
     const MatrixCheck next = checkMatrixPlan(cost, marginals, second_primal, second, false, margin);
     const auto pivots = plan.stats.pivots + second.stats.pivots;
     const auto passes = plan.stats.passes + second.stats.passes;
@@ -1883,12 +1919,30 @@ Plan partialMatrixSums(int rows, int cols, const Cost& cost, const double* a, co
 // |f| <= low, |g + delta| <= high. An infinite high fixes the targets.
 struct SidedPenalty {
   bool columns = true;  // the targets pay more: the offsets are theirs
-  // The smaller penalty, the larger one, and their difference rounded down: no offset exceeds the
-  // true difference, so that the potentials stay within the penalties. high may be infinite.
-  double low = 0, high = 0, gap = 0;
+  // The smaller penalty, the larger one, and their difference rounded down and up. high may be
+  // infinite.
+  double low = 0, high = 0, gap = 0, gap_up = 0;
   std::vector<double> nearest;  // least cost of each point of the dearer side
   std::vector<int> who;         // the point that gives it
-  std::vector<double> offset;   // min(nearest, gap)
+  // min(nearest, high - low): the nearest cost when it is less than the difference, which is then
+  // at most gap, else the difference. When no double holds it, the offset is gap_up and split
+  // marks the point: its costs are lowered by high - low exactly in the proofs, see OffsetCost.
+  std::vector<double> offset;
+  std::vector<char> split;
+  bool anySplit() const { return std::find(split.begin(), split.end(), 1) != split.end(); }
+  // The difference of the penalties plus a value, rounded down.
+  double plusGap(double value, std::size_t k) const {
+    if (!split[k]) return directedSum(value, offset[k], false);
+    MatrixSum sum;
+    sum.add(value);
+    sum.add(high);
+    sum.add(-low);
+    double rounded = (double)sum.value();
+    MatrixSum rest = sum;
+    rest.add(-rounded);
+    if (rest.value() < 0) rounded = std::nextafter(rounded, -std::numeric_limits<double>::infinity());
+    return rounded;
+  }
 };
 
 // g++ 13 takes the penalty of a side that holds none for a value read before it is set, once this is
@@ -1912,6 +1966,7 @@ inline SidedPenalty sidedPenalty(double sources, double targets) {
   sided.low = std::min(sources, targets);
   sided.high = std::max(sources, targets);
   sided.gap = std::isfinite(sided.high) ? directedSum(sided.high, -sided.low, false) : sided.high;
+  sided.gap_up = std::isfinite(sided.high) ? directedSum(sided.high, -sided.low, true) : sided.high;
   return sided;
 }
 
@@ -1928,9 +1983,15 @@ inline bool sidedCreates(const SidedPenalty& sided, std::size_t k) {
 inline void sidedOffsets(SidedPenalty& sided, const double* masses) {
   const std::size_t count = sided.nearest.size();
   sided.offset.resize(count);
+  sided.split.assign(count, 0);
   for (std::size_t k = 0; k < count; ++k) {
     if (sided.nearest[k] < 0) throw std::invalid_argument("deblais: unbalanced transport needs nonnegative costs");
     double value = std::min(sided.nearest[k], sided.gap);
+    // A nearest cost of at least the exact difference: the offset is the difference.
+    if (std::isfinite(value) && sided.gap != sided.gap_up && !sidedCreates(sided, k)) {
+      value = sided.gap_up;
+      sided.split[k] = 1;
+    }
     if (!std::isfinite(value)) {
       // No route reaches this point, whose side is fixed.
       if (!masses || masses[k] != 0)
@@ -1952,7 +2013,9 @@ inline void completeSided(Plan& plan, const SidedPenalty& sided, const std::vect
   long double constant = 0, created = 0;
   for (int k = 0; k < count; ++k) {
     const double rest = left.empty() ? 0 : left[first + k];
-    constant += (held[k] + rest) * sided.offset[k];
+    const long double offset =
+        sided.split[k] ? (long double)sided.high - (long double)sided.low : (long double)sided.offset[k];
+    constant += (held[k] + rest) * offset;
     // Its offset is then its nearest cost itself: a double below the difference of the
     // penalties is at most that difference rounded down.
     if (!(rest > 0) || !sidedCreates(sided, (std::size_t)k)) continue;
@@ -1986,8 +2049,7 @@ inline void completeSided(Plan& plan, const SidedPenalty& sided, const std::vect
   plan.target.resize(kept);
   plan.mass.resize(kept);
   auto& dearer = sided.columns ? plan.potential_target : plan.potential_source;
-  for (std::size_t k = 0; k < dearer.size() && k < (std::size_t)count; ++k)
-    dearer[k] = directedSum(dearer[k], sided.offset[k], false);
+  for (std::size_t k = 0; k < dearer.size() && k < (std::size_t)count; ++k) dearer[k] = sided.plusGap(dearer[k], k);
 }
 
 template <class Cost>
@@ -2026,7 +2088,8 @@ Plan sidedMatrixPlan(int rows, int cols, const Cost& cost, const double* a, cons
   const double* row = sided.columns ? nullptr : sided.offset.data();
   const double* column = sided.columns ? sided.offset.data() : nullptr;
   if (completed.pricer) completed.pricer = offsetPricer(completed.pricer, rows, cols, row, column);
-  const OffsetCost<Cost> lowered{cost, row, column};
+  const OffsetCost<Cost> lowered{cost,       row,      column, sided.anySplit() ? sided.split.data() : nullptr,
+                                 sided.high, sided.low};
   Plan plan = partialMatrixSums(rows, cols, lowered, a, b, single, &completed);
   completeSided(plan, sided, left, rows, cols);
   return plan;

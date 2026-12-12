@@ -640,31 +640,41 @@ def _solver_settings(
 
 
 def _penalty_function(
-    a, b, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law, ground="the points"
+    a,
+    b,
+    unbalanced,
+    unbalanced_type,
+    penalty,
+    penalty_grad,
+    penalty_hess,
+    penalty_law,
+    penalty_grad_a=None,
 ):
     """A penalty given by its function: its compiled functions (kept loaded until the solve returns), its laws,
-    and the type of the solve, "custom"; without one, None, None and the type given."""
+    the type of the solve, "custom", and the values of the divergences for the gradients of a plan (None when
+    nothing takes a gradient); without one, None, None, the type given and None."""
     if penalty is None and penalty_law is not None:
         raise ValueError("deblais: a law goes with the function of a Divergence")
     if penalty is None:
-        if penalty_grad is not None or penalty_hess is not None:
-            raise ValueError("deblais: grad and hess go with the function of a Divergence")
-        return None, None, unbalanced_type
+        if penalty_grad is not None or penalty_hess is not None or penalty_grad_a is not None:
+            raise ValueError("deblais: grad, hess and grad_a go with the function of a Divergence")
+        return None, None, unbalanced_type, None
     if unbalanced is None:
         raise ValueError("deblais: a Divergence needs its weight")
     if not isinstance(unbalanced_type, str) or unbalanced_type.upper() not in ("TV", "CUSTOM"):
         raise ValueError("deblais: a Divergence is a penalty by itself, not one of TV, KL, L2")
+    from ._jit import _divergence_values, _penalty_kernels, _penalty_laws
+
+    kernels = _penalty_kernels(penalty, penalty_grad, penalty_hess)
+    values = None
     if any(_is_torch(v) and v.requires_grad for v in (a, b, *_penalty_sides(unbalanced))):
-        raise ValueError(
-            f"deblais: with a penalty function the cost is differentiated with respect to {ground} "
-            "only, not the masses or the weight of the penalty"
-        )
-    from ._jit import _penalty_kernels, _penalty_laws
-
-    return _penalty_kernels(penalty, penalty_grad, penalty_hess), _penalty_laws(penalty, penalty_law), "custom"
+        values = _divergence_values(penalty, penalty_grad_a, kernels)
+    return kernels, _penalty_laws(penalty, penalty_law), "custom", values
 
 
-def _solve_prepared(x, y, a, b, settings, transported_mass=None, unbalanced=None, unbalanced_type="TV", laws=None):
+def _solve_prepared(
+    x, y, a, b, settings, transported_mass=None, unbalanced=None, unbalanced_type="TV", laws=None, divergences=None
+):
     px, py, ma, mb = _float_inputs(*_input_views(x, y, a, b, settings=settings))
     if laws is not None and any(law is not None for law in laws):
         from ._jit import _law_values
@@ -684,6 +694,7 @@ def _solve_prepared(x, y, a, b, settings, transported_mass=None, unbalanced=None
         transported_mass=transported_mass,
         unbalanced=unbalanced,
         unbalanced_type=unbalanced_type,
+        divergences=divergences,
     )
 
 
@@ -715,6 +726,7 @@ def solve(
     penalty_grad=None,
     penalty_hess=None,
     penalty_law=None,
+    penalty_grad_a=None,
 ) -> Plan:
     r"""Exact optimal transport between two weighted point clouds, cost \(|x - y|^p\).
 
@@ -901,8 +913,8 @@ def solve(
     :returns: the optimal `Plan`.
     :raises ValueError: on invalid shapes, masses or options.
     """
-    kernels, laws, unbalanced_type = _penalty_function(
-        a, b, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law
+    kernels, laws, unbalanced_type, divergences = _penalty_function(
+        a, b, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law, penalty_grad_a
     )
     settings = _solver_settings(
         a,
@@ -927,7 +939,7 @@ def solve(
         unbalanced_type,
         kernels,
     )
-    return _solve_prepared(x, y, a, b, settings, m, unbalanced, unbalanced_type, laws)
+    return _solve_prepared(x, y, a, b, settings, m, unbalanced, unbalanced_type, laws, divergences)
 
 
 def _dia_cost_csr(cost):
@@ -968,6 +980,7 @@ def solve_matrix(
     penalty_grad=None,
     penalty_hess=None,
     penalty_law=None,
+    penalty_grad_a=None,
 ) -> Plan:
     """Solve balanced, fixed-mass partial or unbalanced transport with a rectangular cost matrix.
 
@@ -1011,8 +1024,8 @@ def solve_matrix(
         on a dense matrix, with ``penalty_grad``, ``penalty_hess`` and
         ``penalty_law`` as in `solve`.
     """
-    kernels, laws, unbalanced_type = _penalty_function(
-        a, b, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law, "the costs"
+    kernels, laws, unbalanced_type, divergences = _penalty_function(
+        a, b, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law, penalty_grad_a
     )
     # A penalty other than the total variation goes through the options of a solve of clouds, which hold it.
     smooth = None
@@ -1081,6 +1094,7 @@ def solve_matrix(
         transported_mass=m,
         unbalanced=unbalanced,
         unbalanced_type=unbalanced_type,
+        divergences=divergences,
     )
 
 
@@ -1130,6 +1144,7 @@ def solve_grid(
     penalty_grad=None,
     penalty_hess=None,
     penalty_law=None,
+    penalty_grad_a=None,
     **options,
 ) -> Plan:
     r"""Exact optimal transport between two grids of masses: images, volumes.
@@ -1163,7 +1178,7 @@ def solve_grid(
     :returns: the optimal `Plan`, in the type of ``a`` and ``b``.
     :raises ValueError: on invalid shapes, masses or options.
     """
-    kernels, laws, kind = _penalty_function(
+    kernels, laws, kind, divergences = _penalty_function(
         a,
         b,
         options.get("unbalanced"),
@@ -1172,7 +1187,7 @@ def solve_grid(
         penalty_grad,
         penalty_hess,
         penalty_law,
-        "the grids",
+        penalty_grad_a,
     )
     if kernels is not None:
         options = dict(options, unbalanced_type=kind, kernels=kernels)
@@ -1209,6 +1224,7 @@ def solve_grid(
         options.get("unbalanced"),
         options.get("unbalanced_type", "TV"),
         laws,
+        divergences,
     )
 
 
@@ -1312,6 +1328,72 @@ def _smooth_penalty(kind, penalties, r, shape, raw_masses):
     return grads[0], grads[1], left
 
 
+def _divergence_penalty(divergences, penalties, r, shape, raw_masses, wanted):
+    """Derivatives of the cost of a plan whose penalties are divergences, as _smooth_penalty gives them.
+
+    By the envelope theorem, at the marginal r that the plan holds: weight * dD(r | a)/da for the masses
+    (the potential, for the total variation and for a fixed side), and sum D(r | a) for the weight of each
+    side. Points without mass are left out of the solve, and of the sums.
+    """
+    grads, left = [], []
+    for side, n, potential, given, penalty, values, needed in zip(
+        ("source", "target"),
+        shape,
+        (r["potential_source"], r["potential_target"]),
+        raw_masses,
+        penalties,
+        divergences,
+        wanted,
+    ):
+        masses = np.full(n, 1.0 / n) if given is None else np.asarray(given, dtype=np.float64).reshape(-1)
+        held = np.bincount(r[side], weights=r["mass"], minlength=n)
+        some = masses > 0
+        counted = some | (held > 0)
+        value, slope = values(held[counted], masses[counted]) if np.isfinite(penalty) else (None, None)
+        if not needed or potential is None:
+            grads.append(None)
+        elif penalty == np.inf:
+            grads.append(np.asarray(potential, dtype=np.float64))
+        elif values.native == "TV":
+            # Off its corner, weight * sign(a - r); at the corner, where the plan holds the mass given, a slope
+            # between -weight and weight: the potential, held there.
+            corner = np.abs(held - masses) <= 1e-12 * np.maximum(held, masses)
+            slope = np.where(corner, np.clip(potential, -penalty, penalty), penalty * np.sign(masses - held))
+            grads.append(slope)
+        elif penalty == 0:
+            grads.append(np.zeros(n))
+        elif values.native is not None:  # Kullback-Leibler and quadratic, from the potential as in their own solve
+            grads.append(
+                _smooth_penalty(values.native, (penalty, penalty), _one_side(r, side), (n, n), (given, given))[0]
+            )
+        else:
+            if slope is None:
+                raise ValueError(
+                    "deblais: the gradient of the masses of a divergence in C++ or Python needs grad_a, "
+                    "its derivative in a: deblais.Divergence(function, weight, grad=..., grad_a=...)"
+                )
+            if not some.all():
+                # Left out of the solve: what a little mass there would cost depends on D near (0, 0) as a whole.
+                raise ValueError(
+                    "deblais: the masses of a divergence take a gradient where they are positive; "
+                    f"{int((~some).sum())} {side} points have no mass"
+                )
+            grads.append(penalty * slope)
+        left.append(0.0 if not np.isfinite(penalty) else fsum(value))
+    return grads[0], grads[1], left
+
+
+def _one_side(r, side):
+    """The arcs and the potential of one side of a result, as the source side of _smooth_penalty reads them."""
+    return {
+        "source": r[side],
+        "mass": r["mass"],
+        "potential_source": r[f"potential_{side}"],
+        "target": r[side],
+        "potential_target": r[f"potential_{side}"],
+    }
+
+
 def _plan(
     r: dict,
     x,
@@ -1326,6 +1408,7 @@ def _plan(
     coordinate_variation=None,
     unbalanced=None,
     unbalanced_type="TV",
+    divergences=None,
 ) -> Plan:
     """The Plan of a result of the core, in the type of the inputs."""
     fields = dict(
@@ -1369,7 +1452,13 @@ def _plan(
     kind = "TV" if unbalanced is None else _penalty_type(unbalanced_type)
     smooth = None
     if kind != "TV" and any(_is_torch(v) and v.requires_grad for v in (a, b, *sides)):
-        smooth = _smooth_penalty(kind, _penalty_pair(unbalanced, unbalanced_type), r, shape, raw_masses)
+        if divergences is None:
+            smooth = _smooth_penalty(kind, _penalty_pair(unbalanced, unbalanced_type), r, shape, raw_masses)
+        else:
+            wanted = tuple(_is_torch(v) and v.requires_grad for v in (a, b))
+            smooth = _divergence_penalty(
+                divergences, _penalty_pair(unbalanced, unbalanced_type), r, shape, raw_masses, wanted
+            )
 
     # Envelope theorem: the plan and the potentials are constants of the
     # derivative. The cost is differentiated through the points on the arcs,

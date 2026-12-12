@@ -273,12 +273,16 @@ class Divergence(Penalty):
     :param hess: optional second derivative in \(r\), in the form of
         ``grad``. It sets the speed of the solve, not its result: without it
         the derivative is differenced.
+    :param grad_a: optional derivative of ``function`` in \(a\), in the form
+        of ``grad``, for the gradients of the masses of a PyTorch plan with a
+        C++ lambda or a Python function. A symbolic expression takes none:
+        its derivative in \(a\) is symbolic.
     """
 
-    __slots__ = ("function", "grad", "hess", "_law")
+    __slots__ = ("function", "grad", "hess", "grad_a", "_law")
     name = "custom"
 
-    def __init__(self, function, weight=1.0, *, grad=None, hess=None, **unknown):
+    def __init__(self, function, weight=1.0, *, grad=None, hess=None, grad_a=None, **unknown):
         for name in unknown:
             if name == "law":
                 raise TypeError(
@@ -291,13 +295,13 @@ class Divergence(Penalty):
                 "deblais: Divergence takes the function D(r | a): a Symox expression, a C++ lambda string "
                 "or a Python function, with its derivative grad for the last two"
             )
-        if any(isinstance(value, (tuple, list)) for value in (function, grad, hess)):
+        if any(isinstance(value, (tuple, list)) for value in (function, grad, hess, grad_a)):
             raise TypeError(
                 "deblais: a Divergence is the penalty of one side: for two different sides give two, "
                 "deblais.unbalanced.solve(x, y, a, b, penalty, penalty_target)"
             )
         super().__init__(weight)
-        self.function, self.grad, self.hess = function, grad, hess
+        self.function, self.grad, self.hess, self.grad_a = function, grad, hess, grad_a
         # A law of terms for the simplex on forests, as the engine takes it (penalty_law). Not part of the
         # interface: the general path is as fast, and the plan is the same.
         self._law = False

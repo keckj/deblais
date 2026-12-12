@@ -699,7 +699,8 @@ Plan solvePartialGeometric(const Cloud& source, const Cloud& target, const Optio
       if (sided) strategy.pricer = offsetPricer(strategy.pricer, n, m, nullptr, offsets);
     }
     if (sided) {
-      const OffsetCost<PartialCloud> lowered{cost, nullptr, offsets};
+      const OffsetCost<PartialCloud> lowered{cost,      nullptr, offsets, side.anySplit() ? side.split.data() : nullptr,
+                                             side.high, side.low};
       plan = matrixPlan(n, m, lowered, Pricer{}, masses_a, masses_b, common, start, &strategy);
     } else {
       plan = matrixPlan(n, m, cost, Pricer{}, masses_a, masses_b, common, start, &strategy);

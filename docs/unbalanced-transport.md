@@ -83,8 +83,8 @@ with two different weights lets the cheaper side create mass:
 
 ### Inputs and arithmetic
 
-![What each solver of unbalanced transport supports: all three take point clouds, grids, dense matrices, formulas and real flows; only the network simplex takes sparse matrices, integer flows and every method, and gives a partial matching for unit masses; the tangent quadratics have no tuning and give PyTorch gradients of the positions and the costs only](tables/unbalanced-light.png#only-light)
-![What each solver of unbalanced transport supports: all three take point clouds, grids, dense matrices, formulas and real flows; only the network simplex takes sparse matrices, integer flows and every method, and gives a partial matching for unit masses; the tangent quadratics have no tuning and give PyTorch gradients of the positions and the costs only](tables/unbalanced-dark.png#only-dark)
+![What each solver of unbalanced transport supports: all three take point clouds, grids, dense matrices, formulas and real flows; only the network simplex takes sparse matrices, integer flows and every method, and gives a partial matching for unit masses; the tangent quadratics have no tuning](tables/unbalanced-light.png#only-light)
+![What each solver of unbalanced transport supports: all three take point clouds, grids, dense matrices, formulas and real flows; only the network simplex takes sparse matrices, integer flows and every method, and gives a partial matching for unit masses; the tangent quadratics have no tuning](tables/unbalanced-dark.png#only-dark)
 
 - **Formula.** A [compiled cost](symbolic-costs.md), from a symbolic
   expression or a C++ lambda.
@@ -101,9 +101,8 @@ with two different weights lets the cheaper side create mass:
   [methods](#methods).
 - **PyTorch.** The tensors may live on the CPU or on a GPU; the plan
   comes back on their device. "All" means the positions, the masses, the
-  weights of the penalties and a dense cost matrix; a tangent pair gives
-  the gradients of the positions and the costs only:
-  [gradients](#gradients).
+  weights of the penalties and a dense cost matrix:
+  [gradients](#gradients-with-pytorch).
 - **Costs.** Nonnegative. With sparse costs, only the stored routes ship,
   and every mass of a fixed side needs one.
 
@@ -528,11 +527,12 @@ own slope.
 ### Gradients
 
 `plan.cost` is differentiable with respect to the positions, the masses
-and the penalties. The gradient with respect to a mass is what one more
-unit would add to the cost: \(\lambda (1 - e^{-f_i/\lambda})\) or
-\(\min(f_i, \lambda a_i)\), and \(f_i\) on a fixed side. The gradient with
-respect to a penalty is the divergence \(D\) of its side, or of both sides
-when one penalty serves both.
+and the penalties, also when the two sides pay different penalties. The
+gradient with respect to a mass is what one more unit would add to the
+cost: \(\lambda (1 - e^{-f_i/\lambda})\) or \(\min(f_i, \lambda a_i)\), and
+\(f_i\) on a fixed side. The gradient with respect to a penalty is the
+divergence \(D\) of its side, or of both sides when one penalty serves
+both.
 
 ```python
 x = torch.tensor([0., 1., 2., 10.], dtype=torch.float64, requires_grad=True)
@@ -682,6 +682,37 @@ where a marginal may go raises an error.
 
 The compilation needs Linux and a C++17 compiler, as
 [compiled costs](symbolic-costs.md) do, and the result is cached on disk.
+
+### Gradients of a divergence
+
+`plan.cost` is differentiable with respect to the positions, the costs,
+the masses and the weights, for a divergence as for the penalties above,
+and for two sides that pay different penalties. At the marginal \(r\) of
+the plan, the gradient with respect to the weight of a side is
+\(\sum_i D(r_i \mid a_i)\) over its points, and the gradient with respect
+to a mass is \(\lambda\, \partial_a D(r_i \mid a_i)\):
+
+```python
+x = torch.tensor([0., 1., 2., 10.], dtype=torch.float64, requires_grad=True)
+y = torch.tensor([0.1, 1.3, 2.6], dtype=torch.float64)
+masses = torch.ones(4, dtype=torch.float64, requires_grad=True)
+weight = torch.tensor(0.1, dtype=torch.float64, requires_grad=True)
+
+plan = deblais.unbalanced.solve(x, y, masses, torch.ones(3, dtype=torch.float64),
+                                deblais.Divergence(hellinger, weight), deblais.KL(1.))
+plan.cost.backward()
+x.grad       # [-0.198, -0.553, -0.867, 0.0002]
+masses.grad  # [0.0009, 0.008, 0.03, 0.199]
+weight.grad  # 2.034
+```
+
+A symbolic expression gives \(\partial_a D\) symbolically. A C++ lambda or
+a Python function gives it as `grad_a=`, in its own form; without it, the
+gradient of the masses of its side raises an error, and that of its weight
+does not. A point
+without mass is left out of the solve: what a little mass there would cost
+depends on \(D\) near \((0, 0)\) as a whole, so the gradient of its mass
+raises an error.
 
 ### How a divergence is solved
 
