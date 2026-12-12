@@ -1,22 +1,22 @@
 # DOTmark
 
-DOTmark contains ten classes of ten grayscale images. All 45 unordered pairs in each class are available at 32, 64, 128, 256 and 512 pixels per side, giving 450 problems per resolution and 2,250 overall. [Schrieber, Schuhmacher and Gottschlich](https://arxiv.org/abs/1610.03368)
+DOTmark ([Schrieber, Schuhmacher and Gottschlich](https://arxiv.org/abs/1610.03368)) contains ten classes of ten grayscale images, each available at 32, 64, 128, 256 and 512 pixels per side. The 45 unordered pairs of each class give 450 problems per resolution, 2,250 in all.
 
-deblais 1.2.3 runs on one and sixteen physical cores of a dual-socket AMD EPYC 9655 node. The campaign completed all 4,500 solves. Both core counts returned validated optimal plans on 2,250 of 2,250 pairs. At 512 × 512 the median across 450 matched pairs is 15.4 s on one core and 3.3 s on sixteen.
+deblais 1.2.3 solved all 2,250 pairs on one and on sixteen physical cores of a dual-socket AMD EPYC 9655 node: all 4,500 solves returned validated optimal plans. At 512 × 512 the median time over the 450 pairs is 15.4 s on one core and 3.3 s on sixteen.
 
 ## Protocol
 
-Each job holds a whole dual-socket AMD EPYC 9655 node (2 × 96 cores) and runs one solve at a time. A solve is pinned to one or sixteen physical cores of the same NUMA domain, with `OMP_PLACES=cores` and `OMP_PROC_BIND=spread`. The address space of a solve is limited to 90 % of the node memory, and a solve is stopped after 3,600 s. The official integer counts are normalized to unit mass and the transport cost is squared Euclidean distance on a grid with spacing 1/n.
+Each job holds a whole dual-socket AMD EPYC 9655 node (2 × 96 cores) and runs one solve at a time. A solve is pinned to one or sixteen physical cores of the same NUMA domain, with `OMP_PLACES=cores` and `OMP_PROC_BIND=spread`. The address space of a solve is limited to 90% of the node memory, and a solve is stopped after 3,600 s. The official integer counts are normalized to unit mass, and the cost is the squared Euclidean distance on a grid of spacing 1/n, with n the side in pixels.
 
-The 1.2.3 wheel runs `deblais.solve_grid(a, b, spacing=1/n, threads=t)` in automatic mode, including empty pixels, in a fresh Python process. Its wall time covers the solve call. The whole CPU campaign, deblais and the other solvers, ran again with this release. A deblais timing counts only if the solver status is optimal, no mass is negative, the largest marginal error is at most 5 × 10⁻¹⁴ and the cost reconstructed from the arcs agrees with the reported cost to relative tolerance 10⁻¹⁰ or absolute tolerance 10⁻¹⁵.
+Each deblais solve calls `deblais.solve_grid(a, b, spacing=1/n, threads=t)` from the 1.2.3 wheel in a fresh Python process, in automatic mode, with the empty pixels included; the time covers this call only. The whole CPU campaign, the other solvers included, was run again with this release. A deblais timing counts only if the solver status is optimal, no mass is negative, the largest marginal error is at most 5 × 10⁻¹⁴, and the cost reconstructed from the arcs agrees with the reported cost to a relative tolerance of 10⁻¹⁰ or an absolute tolerance of 10⁻¹⁵.
 
-The other CPU solvers are built from source on a node of the same model with GCC and `-march=native`. network_simplex keeps the flags of its upstream Makefile. The measured interval of an external program covers process startup, reading the images and writing the plan. Every returned plan is checked against the original images: the tables give the largest marginal error and the cost reconstructed from the arcs. R transport can redistribute rounding residuals across pixels when converting the input to integer weights, so its shielding plans carry small marginal errors. Its runs use R seed 1 at both thread counts.
+The other CPU solvers are built from source on a node of the same model with GCC and `-march=native`; network_simplex keeps the flags of its upstream Makefile. The time of an external program covers process startup, reading the images and writing the plan. Every returned plan is checked against the original images: the tables give the largest marginal error and the cost reconstructed from the arcs. R transport can redistribute rounding residuals across pixels when it converts the input to integer weights, so its shielding plans carry small marginal errors. Its runs use R seed 1 at both thread counts.
 
 deblais solves the 2,250 pairs at both thread counts. The other CPU solvers solve the 450 pairs at 32 × 32, and images 1001 and 1002 of each class at the four larger sides. A solver skips a side when it did not return on a smaller side of the same pair and thread count, or after two timeouts at that side and thread count on other classes.
 
 ## Paired CPU timings
 
-The table uses pairs with validated plans on both core counts to calculate the two medians and the median per-pair speedup. The plot shows each validated timing, including pairs with only one timing available. Blue circles mark one-core solves and orange squares mark sixteen-core solves. The lines connect the median at each resolution for each core count.
+The two medians and the median per-pair speedup use the pairs with validated plans on both core counts. The plot shows every validated timing, including pairs with only one timing. Blue circles mark one-core solves and orange squares sixteen-core solves; the lines join the medians at each resolution.
 
 | Resolution | Target pairs | Valid 1T | Valid 16T | Matched pairs | Median 1T (s) | Median 16T (s) | Median 1T/16T |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -29,7 +29,7 @@ The table uses pairs with validated plans on both core counts to calculate the t
 ![Wall times of deblais on one and sixteen CPU cores](perf/dotmark-deblais-light.png#only-light)
 ![Wall times of deblais on one and sixteen CPU cores](perf/dotmark-deblais-dark.png#only-dark)
 
-Per-class cells give paired medians in seconds for one / sixteen cores, followed by the number of matched pairs out of 45. Each class panel shows a box plot when several timings are available and a point for a single timing.
+Each cell of the class table gives the paired medians in seconds on one / sixteen cores, followed by the number of matched pairs out of 45. In the figure, each class panel shows a box plot when there are several timings and a point for a single one.
 
 | Class | 32² | 64² | 128² | 256² | 512² |
 | --- | --- | --- | --- | --- | --- |
@@ -51,9 +51,9 @@ Per-class cells give paired medians in seconds for one / sixteen cores, followed
 
 GridOT, network_simplex and MatryoshkaIIO return optimal plans. BSP-OT builds an approximate sparse coupling from binary space partitions, and the shielding method of R transport solves on reduced supports. All run on the same nodes, cores and limits as deblais.
 
-Relative cost error is the absolute difference from the reference divided by the reference cost. The reference is the validated deblais 1.2.3 cost of the pair, from the one-core run when both are available. Two validated deblais costs that disagree would leave the errors of the pair undefined.
+The relative cost error is the absolute difference from the reference cost, divided by the reference cost. The reference is the validated deblais 1.2.3 cost of the pair, from the one-core run when both are available. If the two validated deblais costs of a pair disagreed, its errors would be left undefined.
 
-At 32 × 32, every solver runs the 450 pairs. The ratio is the median over pairs of the solver's time divided by the deblais time at the same thread count.
+At 32 × 32, every solver runs the 450 pairs. The ratio is the median over the pairs of the solver's time divided by the deblais time at the same thread count.
 
 | Solver | Type | Threads | Returned | Median time (s) | Median ratio to deblais | Median relative error | Largest relative error | Largest marginal L1 error |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -95,19 +95,19 @@ From 64 × 64 on, every solver runs images 1001 and 1002 of the ten classes. Eac
 | BSP-OT | 2.6e+00 | 2.5e+00 | 2.2e+00 | 2.5e+00 |
 | R transport shielding | 9.0e-06 | 3.3e-05 | - | - |
 
-The curves follow the same medians. Dashed lines use one core and solid lines sixteen.
+The figure plots these medians: dashed lines for one core, solid lines for sixteen.
 
 ![CPU wall time of the exact and approximate solvers on images 1001 and 1002](perf/dotmark-solvers-light.png#only-light)
 ![CPU wall time of the exact and approximate solvers on images 1001 and 1002](perf/dotmark-solvers-dark.png#only-dark)
 
-The tradeoff chart places each solver at its median relative error and median time. The left panel uses the 450 pairs at 32 × 32, the right one images 1001 and 1002 at 256 × 256. Errors below 10⁻¹⁵ are drawn at the left boundary.
+The trade-off chart places each solver at its median relative error and median time. The left panel uses the 450 pairs at 32 × 32, the right one images 1001 and 1002 at 256 × 256. Errors below 10⁻¹⁵ are drawn at the left edge.
 
 ![Wall time and relative cost error of the CPU solvers](perf/dotmark-tradeoff-light.png#only-light)
 ![Wall time and relative cost error of the CPU solvers](perf/dotmark-tradeoff-dark.png#only-dark)
 
 ## GPU solvers
 
-HALO and HOT were measured in an earlier campaign on an NVIDIA GeForce RTX 5090. They were scheduled on 98 pairs each; only the cases below were run, and the data file lists the others as pending. Their wall times include plan recovery and are not comparable with the CPU nodes above. Errors use the same deblais references.
+HALO and HOT were measured in an earlier campaign on an NVIDIA GeForce RTX 5090. Each was scheduled on 98 pairs; only the cases below were run, and the data file lists the others as pending. Their wall times include plan recovery and are not comparable with the CPU times above. Errors use the same deblais references.
 
 | GPU solver | Class | Side | Wall time (s) | Relative error |
 | --- | --- | --- | --- | --- |
@@ -125,7 +125,7 @@ HALO and HOT were measured in an earlier campaign on an NVIDIA GeForce RTX 5090.
 | HOT | WhiteNoise | 64 | 1.6 | 5.1e-01 |
 | HOT | WhiteNoise | 128 | 2.52 | 3.9e+00 |
 
-HOT reports its internal objective in squared-pixel units. Dividing by n² converts it to the benchmark grid units. The relative error above uses the cost measured from the returned coupling. All the HOT cases above, at sides 32 to 128, use its dense recovery.
+HOT reports its internal objective in squared-pixel units; dividing by n² converts it to the grid units of the benchmark. The relative error above uses the cost measured from the returned coupling. All the HOT cases above, at sides 32 to 128, use its dense recovery.
 
 ## Data
 
@@ -137,4 +137,6 @@ HOT reports its internal objective in squared-pixel units. Dividing by n² conve
 - [All runs on images 1001 and 1002, including missing results](data/dotmark-pair-1001-1002-1.2.3.csv)
 - [Class medians over all available runs at each thread count](data/dotmark-class-medians-1.2.3.csv)
 
-The campaign scripts are in [`reports/benchmarks-1.2.1/dotmark-cpu`](https://github.com/keckj/deblais/tree/main/reports/benchmarks-1.2.1/dotmark-cpu): `job.sh` holds a node, `campaign.py` draws the cases from a queue shared by all jobs and `one.py` times one solve. Run `python reports/benchmarks-1.2.1/refresh_dotmark.py RESULTS MACHINES` at the repository root to rebuild the tables, figures and data files from the per-case JSON files and machine descriptions of the campaign. Run `python reports/benchmarks-1.2.1/figures.py --series dotmark` to redraw the figures from the CSV files with pandas and Matplotlib. Each row gives the class, image numbers, grid size, hardware, thread count and outcome of a case. `cost` is the coupling cost. For HOT, `reported_pixel_cost` is the original optimizer output and `reported_cost` is its conversion to grid units. The reference source, marginal errors and failure detail remain attached to each row.
+Each row of the CSV files gives the class, image numbers, grid size, hardware, thread count and outcome of a case, with its reference source, marginal errors and failure details. `cost` is the cost of the coupling. For HOT, `reported_pixel_cost` is the output of the optimizer and `reported_cost` its conversion to grid units.
+
+The campaign scripts are in [`reports/benchmarks-1.2.1/dotmark-cpu`](https://github.com/keckj/deblais/tree/main/reports/benchmarks-1.2.1/dotmark-cpu): `job.sh` holds a node, `campaign.py` draws the cases from a queue shared by all jobs, and `one.py` times one solve. At the repository root, `python reports/benchmarks-1.2.1/refresh_dotmark.py RESULTS MACHINES` rebuilds the tables, figures and data files from the per-case JSON files and machine descriptions of the campaign, and `python reports/benchmarks-1.2.1/figures.py --series dotmark` redraws the figures from the CSV files with pandas and Matplotlib.

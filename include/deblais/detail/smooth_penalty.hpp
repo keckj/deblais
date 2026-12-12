@@ -54,6 +54,14 @@ inline double divergenceAt(double s) {
   return sum;
 }
 
+/// Points of the clouds of a formula moved where the formula is |x - y|^p between them.
+struct Native {
+  const double* x = nullptr;  // n1 points of dim coordinates
+  const double* y = nullptr;  // n2 points
+  int dim = 0;
+  double p = 2;
+};
+
 /// A node of mass m and compliance c at the potential pi holds m - c pi (quadratic penalty
 /// (x - m)^2 / (2 c)) or m exp(-c pi) (Kullback-Leibler penalty KL(x | m) / c).
 struct Problem {
@@ -62,9 +70,14 @@ struct Problem {
   double p = 2;
   const double* x = nullptr;  // n1 points of dim coordinates
   const double* y = nullptr;  // n2 points
-  // The costs of the pairs, n1 rows of n2, in place of the points: no geometry is then read, no
-  // start is predicted from one, and the simplex prices every pair. nullptr: |x - y|^p.
-  const double* dense = nullptr;
+  // The costs of the pairs, n1 rows of n2 (a matrix, or rows written on demand), in place of the
+  // points: no geometry is then read, no start is predicted from one, and the simplex prices
+  // every pair. nullptr: |x - y|^p.
+  const Given* dense = nullptr;
+  // A formula that is |x - y|^p between other points (SymbolicCost::power): the start is
+  // that of those points, as two clouds, and the solve then prices the formula itself.
+  // nullptr: none.
+  const Native* native = nullptr;
   const double* m = nullptr;               // n1 + n2 masses
   const double* c = nullptr;               // n1 + n2 compliances
   const PenaltyFunction* curve = nullptr;  // kind 2: the divergence of the sources, then of the targets
@@ -305,7 +318,7 @@ inline double costOf(const double* x, const double* y, int dim, double p) {
 
 /// Cost of the pair of the source i and the target j of a problem.
 inline double costOf(const Problem& P, int i, int j) {
-  if (P.dense) return P.dense[(std::size_t)i * P.n2 + j];
+  if (P.dense) return P.dense->at(i, j);
   return costOf(P.x + (std::size_t)i * P.dim, P.y + (std::size_t)j * P.dim, P.dim, P.p);
 }
 
@@ -316,6 +329,20 @@ inline double costOf(const Problem& P, int i, int j) {
 inline void leastOf(const Problem& P, int s, int count, const int* who, const double* G, double* out,
                     int* arg = nullptr) {
   const int others = s ? P.n1 : P.n2;
+  if (P.dense && P.dense->formula) {
+    // A formula of the points that grows with their gaps: boxes over the other side.
+    const forest::Formula& c = *P.dense->formula;
+    const double* points = s ? c.y : c.x;
+    std::vector<double> at;
+    if (who) {
+      at.resize((std::size_t)count * c.dim);
+      for (int k = 0; k < count; ++k)
+        for (int d = 0; d < c.dim; ++d) at[(std::size_t)k * c.dim + d] = points[(std::size_t)who[k] * c.dim + d];
+      points = at.data();
+    }
+    forest::transformFormula(c, s == 1, count, points, others, s ? c.x : c.y, G, out, arg);
+    return;
+  }
   if (!P.dense) {
     const double* points = s ? P.y : P.x;
     std::vector<double> at;
@@ -337,15 +364,46 @@ inline void leastOf(const Problem& P, int s, int count, const int* who, const do
   }
   const std::size_t n2 = (std::size_t)P.n2;
   if (s == 0) {  // a source reads its row
-    DEBLAIS_OMP(parallel for schedule(static) if ((std::size_t)count * n2 >= 65536))
+    DEBLAIS_OMP(parallel if ((std::size_t)count * n2 >= 65536))
+    {
+      std::vector<double> room(P.dense->dense ? 0 : n2);
+      DEBLAIS_OMP(for schedule(static))
+      for (int k = 0; k < count; ++k) {
+        const double* row = P.dense->row(who ? who[k] : k, room.data());
+        double best = INF;
+        int where = 0;
+        for (int j = 0; j < P.n2; ++j)
+          if (row[j] - G[j] < best) best = row[j] - G[j], where = j;
+        out[k] = best;
+        if (arg) arg[k] = where;
+      }
+    }
+    return;
+  }
+  if (!P.dense->dense) {
+    // Rows written on demand: each is written once, and the threads keep the least of theirs.
     for (int k = 0; k < count; ++k) {
-      const double* row = P.dense + (std::size_t)(who ? who[k] : k) * n2;
-      double best = INF;
-      int where = 0;
-      for (int j = 0; j < P.n2; ++j)
-        if (row[j] - G[j] < best) best = row[j] - G[j], where = j;
-      out[k] = best;
-      if (arg) arg[k] = where;
+      out[k] = INF;
+      if (arg) arg[k] = 0;
+    }
+    DEBLAIS_OMP(parallel if ((std::size_t)count * P.n1 >= 65536))
+    {
+      std::vector<double> room(n2), best(count, INF);
+      std::vector<int> where(count, 0);
+      DEBLAIS_OMP(for schedule(static) nowait)
+      for (int i = 0; i < P.n1; ++i) {
+        const double* row = P.dense->row(i, room.data());
+        for (int k = 0; k < count; ++k) {
+          const double v = row[who ? who[k] : k] - G[i];
+          if (v < best[k]) best[k] = v, where[k] = i;
+        }
+      }
+      DEBLAIS_OMP(critical)
+      for (int k = 0; k < count; ++k)
+        if (best[k] < out[k] || (best[k] == out[k] && where[k] < (arg ? arg[k] : 0))) {
+          out[k] = best[k];
+          if (arg) arg[k] = where[k];
+        }
     }
     return;
   }
@@ -359,7 +417,7 @@ inline void leastOf(const Problem& P, int s, int count, const int* who, const do
       if (arg) arg[k] = 0;
     }
     for (int i = 0; i < P.n1; ++i) {
-      const double* row = P.dense + (std::size_t)i * n2;
+      const double* row = P.dense->dense + (std::size_t)i * n2;
       for (int k = from; k < to; ++k) {
         const double v = row[who ? who[k] : k] - G[i];
         if (v < out[k]) {
@@ -374,11 +432,38 @@ inline void leastOf(const Problem& P, int s, int count, const int* who, const do
 /// Cost of the diagonal of the box of both clouds, or the largest cost of a pair given: the
 /// scale of the costs.
 inline double scaleOf(const Problem& P) {
+  if (P.dense && P.dense->formula) {
+    // The cost grows with each gap: no pair costs more than the corners of the box of both
+    // clouds apart, nor less than a point with itself.
+    const forest::Formula& c = *P.dense->formula;
+    std::vector<double> lo(c.dim, INF), hi(c.dim, -INF);
+    for (int s = 0; s < 2; ++s) {
+      const int count = s ? P.n2 : P.n1;
+      const double* points = s ? c.y : c.x;
+      for (int i = 0; i < count; ++i)
+        for (int k = 0; k < c.dim; ++k) {
+          lo[k] = std::min(lo[k], points[(std::size_t)i * c.dim + k]);
+          hi[k] = std::max(hi[k], points[(std::size_t)i * c.dim + k]);
+        }
+    }
+    if (P.n1 == 0 || P.n2 == 0) return 1.0;
+    double far, near;
+    c.kernel(lo.data(), hi.data(), 1, &far);
+    c.kernel(lo.data(), lo.data(), 1, &near);
+    const double most = std::max(std::abs(far), std::abs(near));
+    return most > 0 && std::isfinite(most) ? most : 1.0;
+  }
   if (P.dense) {
     double most = 0;
-    const std::size_t pairs = (std::size_t)P.n1 * P.n2;
-    DEBLAIS_OMP(parallel for schedule(static) reduction(max : most) if (pairs >= 65536))
-    for (std::size_t k = 0; k < pairs; ++k) most = std::max(most, std::abs(P.dense[k]));
+    DEBLAIS_OMP(parallel reduction(max : most) if ((std::size_t)P.n1 * P.n2 >= 65536))
+    {
+      std::vector<double> room(P.dense->dense ? 0 : P.n2);
+      DEBLAIS_OMP(for schedule(static))
+      for (int i = 0; i < P.n1; ++i) {
+        const double* row = P.dense->row(i, room.data());
+        for (int j = 0; j < P.n2; ++j) most = std::max(most, std::abs(row[j]));
+      }
+    }
     return most > 0 && std::isfinite(most) ? most : 1.0;
   }
   double d2 = 0;
@@ -1525,6 +1610,87 @@ void coneGuess(const Problem& P, std::vector<double>& guess, Start& info) {
   if (small.moves) guess = carry(P, small);
 }
 
+/// Potentials for a formula of the points (forest::Formula): those of a small problem, carried,
+/// as coneGuess does for the clouds. Each side is gathered in cells of equal counts, four points
+/// or more a cell, each cell a point at its centre of mass; the small problem is the formula
+/// between those points, solved exactly (and started itself from a smaller one when it is
+/// large enough); its potentials are carried to the points: f(x) = min over J of c(x, Y_J) - G_J,
+/// by boxes of the centres. Left empty when the plan of the small problem moves nothing, or
+/// when the small problem cannot be solved.
+/// MEASURE: no balanced solver gives a forest for a formula: the stars on these potentials
+/// (coldStart) are its start. Clouds of 30 000 points a side, |x - y| under the
+/// Kullback-Leibler penalty 0.3, four threads: 12.3 s, against 21.3 s from the stars of the
+/// nearest targets, and 6.9 s from the forest of the balanced plan of the clouds. The forest of
+/// the balanced plan of another cost (|x - y|^2 for |x - y|, |x - y| for |x - y|^2) does no
+/// better than these stars (11.4 s; 13.2 s against 0.95 s).
+inline int formula_guess_least = 2048;  // points a side from which formulaGuess runs
+
+template <int D>
+void formulaGuess(const Problem& P, std::vector<double>& guess) {
+  const forest::Formula& f = *P.dense->formula;
+  const int per_cell = 4, dim = f.dim;
+  Problem flat = P;  // the points of the formula, for the cells
+  flat.dense = nullptr;
+  flat.x = f.x;
+  flat.y = f.y;
+  flat.dim = dim;
+  Small small;
+  std::vector<int> cell, number;
+  for (int s = 0; s < 2; ++s) {
+    const int n = s ? P.n2 : P.n1;
+    int levels = 0;
+    while ((2 << levels) <= std::max(1, n / per_cell)) ++levels;
+    const int cells = evenCells(s ? f.y : f.x, n, dim, levels, cell);
+    (s ? small.k2 : small.k1) =
+        gather(flat, s, cell, (std::size_t)cells, s ? small.ys : small.xs, small.mass, small.give, number);
+    gatherLaw(P, s, cell, number, s ? small.k2 : small.k1, small);
+  }
+  forest::Formula between = f;
+  between.x = small.xs.data();
+  between.y = small.ys.data();
+  forest::Given given;
+  given.n2 = small.k2;
+  given.formula = &between;
+  Problem Q = P;
+  Q.near = false;
+  Q.hint = nullptr;
+  Q.ref = nullptr;
+  Q.native = nullptr;
+  Q.n1 = small.k1;
+  Q.n2 = small.k2;
+  Q.dense = &given;
+  Q.m = small.mass.data();
+  Q.c = small.give.data();
+  TermSide sides[2];
+  if (P.kind == 3) {
+    for (int s = 0; s < 2; ++s) {
+      sides[s] = P.law[s];
+      sides[s].coef = small.coef[s].data();
+    }
+    Q.law = sides;
+    Q.wall = small.wall.data();
+  }
+  guess.clear();
+  Solved out;
+  try {
+    out = solveArrays<D>(Q, -1);
+  } catch (const Unstable&) {
+    return;
+  } catch (const std::invalid_argument&) {
+    return;
+  } catch (const std::runtime_error&) {
+    return;
+  }
+  if (out.parent.size() != (std::size_t)Q.n() || !allFinite(out.pot)) return;
+  bool moves = false;
+  for (int u = 0; u < Q.n() && !moves; ++u) moves = out.parent[u] >= 0;
+  if (!moves) return;
+  guess.resize(P.n());
+  forest::transformFormula(f, false, P.n1, f.x, small.k2, small.ys.data(), out.pot.data() + small.k1, guess.data());
+  forest::transformFormula(f, true, P.n2, f.y, small.k1, small.xs.data(), out.pot.data(), guess.data() + P.n1);
+  if (!allFinite(guess)) guess.clear();
+}
+
 // ---------------------------------------------------------------------------------------------
 // Forests to start from
 // ---------------------------------------------------------------------------------------------
@@ -1808,7 +1974,8 @@ inline void hangLone(const Problem& P, const double* wall, std::vector<int>& par
 /// A forest whose flows are positive, and its potentials: single nodes, or stars around the
 /// closest node where a side cannot be left alone (a fixed marginal; every node under the
 /// Kullback-Leibler penalty). The arcs are tight and each tree balances its masses.
-inline void coldStart(const Problem& P, std::vector<int>& parent, std::vector<double>& pot) {
+inline void coldStart(const Problem& P, std::vector<int>& parent, std::vector<double>& pot,
+                      const std::vector<double>& guess = {}) {
   const int n1 = P.n1, n2 = P.n2, n = P.n();
   parent.assign(n, -1);
   const bool free1 = n1 > 0 && P.c[0] > 0, free2 = n2 > 0 && P.c[n1] > 0;
@@ -1822,8 +1989,11 @@ inline void coldStart(const Problem& P, std::vector<int>& parent, std::vector<do
   if ((must1 || must2) && n1 > 0 && n2 > 0) {
     std::vector<int> to_target(n1), to_source(n2);
     std::vector<double> zero(std::max(n1, n2), 0.0), out(std::max(n1, n2));
-    leastOf(P, 0, n1, nullptr, zero.data(), out.data(), to_target.data());
-    leastOf(P, 1, n2, nullptr, zero.data(), out.data(), to_source.data());
+    // Each node joins the node of the other side where its potential would be least, with
+    // the potentials predicted when there are (formulaGuess), else zero: its nearest.
+    const bool told = guess.size() == (std::size_t)n;
+    leastOf(P, 0, n1, nullptr, told ? guess.data() + n1 : zero.data(), out.data(), to_target.data());
+    leastOf(P, 1, n2, nullptr, told ? guess.data() : zero.data(), out.data(), to_source.data());
     if (must2 && !must1) {  // every target takes its mass from one source
       for (int j = 0; j < n2; ++j) parent[n1 + j] = to_source[j];
     } else {
@@ -1893,32 +2063,31 @@ inline void coldStart(const Problem& P, std::vector<int>& parent, std::vector<do
   }
 }
 
+/// The start of solveArrays: a forest in out.parent, and in out.pot the potentials of a cold
+/// start. G holds the geometry it is read from: P itself, or the clouds where a formula is
+/// |x - y|^p (Problem::native). Returns whether the start is cold (stars).
 template <int D>
-Solved solveArrays(const Problem& P, int carried) {
-  const double began = now();
-  const int n1 = P.n1, n2 = P.n2, n = n1 + n2, dim = P.dim;
-  // A small problem gains nothing from many threads, and loses much when they wait for one
-  // another on a busy machine: one thread for 4096 points.
-  const ThreadScope few(std::min(maxThreads(), 1 + n / 4096));
-  Solved out;
+bool startOf(const Problem& P, const Problem& G, int carried, Solved& out) {
+  const int n1 = P.n1, n2 = P.n2, n = n1 + n2, dim = G.dim;
   std::vector<double> guess;
   Start info;
   // Off the squared distance no grid predicts the potentials: from 2048 points a side, in
   // dimension 3 at most, those of a small problem on cells of equal counts are carried.
-  const bool cones = !P.dense && P.p != 2 && dim <= 3 && std::min(n1, n2) >= 2048;
-  if (P.dense) {
+  const bool cones = !G.dense && G.p != 2 && dim <= 3 && std::min(n1, n2) >= 2048;
+  if (G.dense) {
     // Costs given pair by pair: no geometry predicts their potentials, and laws that are a
-    // start only have none to follow.
+    // start only have none to follow. A formula of the points has a small problem of its own.
     out.left = P.kind == 3 && P.near;
+    if (!out.left && G.dense->formula && std::min(n1, n2) >= formula_guess_least) formulaGuess<D>(G, guess);
   } else if (cones) {
-    coneGuess<D>(P, guess, info);
-  } else if (P.hint && P.p == 2 && dim <= 3) {
-    guess.assign(P.hint, P.hint + n);
-  } else if (P.p == 2 && dim <= 3) {
+    coneGuess<D>(G, guess, info);
+  } else if (G.hint && G.p == 2 && dim <= 3) {
+    guess.assign(G.hint, G.hint + n);
+  } else if (G.p == 2 && dim <= 3) {
     if (carried < 0) carried = std::max(16384, n / 32);
-    shiftedGuess<D>(P, guess, info);
+    shiftedGuess<D>(G, guess, info);
     out.left = P.kind == 3 && P.near && !info.has_small;
-    if (carried > 0 && info.has_small && !info.empty && !info.scattered) bestGuess<D>(P, guess, carried, info.small);
+    if (carried > 0 && info.has_small && !info.empty && !info.scattered) bestGuess<D>(G, guess, carried, info.small);
   }
   // The start without the last simplex of the balanced solver when the plan is made of many
   // pieces: 0.4 of them for 200 000 points, and fewer for more points (the last simplex of
@@ -1927,21 +2096,51 @@ Solved solveArrays(const Problem& P, int carried) {
   // Potentials given are those of a plan seen from afar, which no count of pieces describes:
   // the start without the last simplex is the faster one there (3.1 to 4.9 s, against 4.8 to
   // 7.2 s from the whole balanced plan, six problems of 100 000 points a side).
-  const bool early = P.hint ? true : cones ? info.cone_trees >= 4 : info.pieces >= 0.4 * std::sqrt(2e5 / n);
+  const bool early = G.hint ? true : cones ? info.cone_trees >= 4 : info.pieces >= 0.4 * std::sqrt(2e5 / n);
   // The plan of the small problem moves nothing: most likely this one does not either (clouds
   // too far apart for what the penalty lets through), and no transport is worth its time as a
   // start. The cold start is then the plan itself, or close to it. The same for a plan in
   // crumbs.
-  bool cold = P.dense || info.empty || info.scattered;
+  bool cold = G.dense || info.empty || info.scattered;
   if (!cold) {
-    bool have = early && earlyForest<D>(P, guess, out.parent);
-    if (!have) have = balancedForest<D>(P, guess, out.parent);
+    bool have = early && earlyForest<D>(G, guess, out.parent);
+    if (!have) have = balancedForest<D>(G, guess, out.parent);
     if (have)
       out.pot.assign(n, 0.0);
     else
       cold = true;
   }
-  if (cold) coldStart(P, out.parent, out.pot);
+  // Stars, on the potentials predicted when there are: under the formula itself, which
+  // the clouds of a native formula hold as well.
+  if (cold) coldStart(P, out.parent, out.pot, P.dense ? guess : std::vector<double>{});
+  return cold;
+}
+
+template <int D>
+Solved solveArrays(const Problem& P, int carried) {
+  const double began = now();
+  const int n1 = P.n1, n2 = P.n2, n = n1 + n2, dim = P.dim;
+  // A small problem gains nothing from many threads, and loses much when they wait for one
+  // another on a busy machine: one thread for 4096 points.
+  const ThreadScope few(std::min(maxThreads(), 1 + n / 4096));
+  Solved out;
+  bool cold;
+  if (P.dense && P.native && P.native->dim >= 1 && P.native->dim <= 3) {
+    // A formula that is |x - y|^p between other points starts as those clouds do.
+    Problem G = P;
+    G.dense = nullptr;
+    G.native = nullptr;
+    G.hint = nullptr;
+    G.x = P.native->x;
+    G.y = P.native->y;
+    G.dim = P.native->dim;
+    G.p = P.native->p;
+    cold = G.dim == 1   ? startOf<1>(P, G, carried, out)
+           : G.dim == 2 ? startOf<2>(P, G, carried, out)
+                        : startOf<3>(P, G, carried, out);
+  } else {
+    cold = startOf<D>(P, P, carried, out);
+  }
   out.seconds_start = now() - began;
   if (out.left) {
     if (cold) out.parent.clear();

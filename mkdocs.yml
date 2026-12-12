@@ -88,16 +88,16 @@ nav:
       - Symbolic costs: symbolic-costs.md
   - Examples:
       - Overview: examples.md
-      - Optimal transport:
+      - Balanced transport:
           - Morphing two words: morphing.md
           - Color transfer: color-transfer.md
           - Stippling: stippling.md
           - A generative network: generative.md
-      - Partial optimal transport:
+      - Partial transport:
           - Registration with clutter: registration.md
           - Rebalancing bike stations: bike-rebalancing.md
           - Free boundaries: free-boundaries.md
-      - Unbalanced optimal transport:
+      - Unbalanced transport:
           - Total variation:
               - Cut and fill: cut-and-fill.md
               - Tracking particles: particle-tracking.md
@@ -118,6 +118,7 @@ nav:
       - A light show: drone-show.md
       - Particles in two vortices: two-vortices.md
       - Leaving the concert: concert-exit.md
+      - A site in relief: earthworks-3d.md
   - Performance:
       - Point clouds: performance.md
       - DOTmark images: dotmark.md

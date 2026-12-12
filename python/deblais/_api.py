@@ -501,8 +501,8 @@ def _penalty_type(unbalanced_type, clouds=True):
     if kind == "CUSTOM":
         if not clouds:
             raise ValueError(
-                "deblais: a Divergence applies to point clouds, grids and dense cost matrices; "
-                "a cost of your own takes the total variation, deblais.TV"
+                "deblais: a Divergence applies to point clouds, grids, dense cost matrices and "
+                "costs of your own; a sparse matrix takes the total variation, deblais.TV"
             )
         return "custom"
     if kind not in ("TV", "KL", "L2"):
@@ -512,8 +512,8 @@ def _penalty_type(unbalanced_type, clouds=True):
         )
     if kind != "TV" and not clouds:
         raise ValueError(
-            f"deblais: the penalty {kind} applies to point clouds, grids and dense cost matrices; "
-            "a cost of your own takes the total variation, deblais.TV"
+            f"deblais: the penalty {kind} applies to point clouds, grids, dense cost matrices and "
+            "costs of your own; a sparse matrix takes the total variation, deblais.TV"
         )
     return kind
 
@@ -789,7 +789,7 @@ def solve(
         1 to 3. ``cost`` includes the penalty, the potentials are the dual
         solution, and PyTorch differentiates the cost with respect to the
         points, the masses and \(\lambda\).
-    :param penalty: experimental, may change in a later version. A divergence
+    :param penalty: a divergence
         \(D(r \mid a)\) of your own, in place of the
         three of ``unbalanced_type``: the plan pays
         \(\lambda \sum_i D(r_i \mid a_i)\) on each side, with \(\lambda\) given by

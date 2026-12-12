@@ -174,8 +174,11 @@ def main():
             r = np.bincount(source, mass, n)
             c = np.bincount(target, mass, m)
             check(name, w, plan, x, y, a, b, r, c, w / reference)
-            riders = float(mass.sum())
-            assert abs(riders - plan.transported_mass) <= 1e-6 * max(riders, 1)
+            shipped = float(mass.sum())
+            assert abs(shipped - plan.transported_mass) <= 1e-6 * max(shipped, 1)
+            # A person rides for at most one: what they ship beyond their own mass is counted apart.
+            riders = float(np.minimum(r, a).sum())
+            walk_home = float(np.maximum(a - r, 0).sum())
 
             # One byte per edge for its stop, one for the share of the person that rides there.
             share = np.round(np.minimum(mass, 1) * 255).astype(int)
@@ -197,7 +200,7 @@ def main():
                     "cost": float(plan.cost),
                     "edges": int(keep.sum()),
                     "riders": round(riders, 1),
-                    "walk_home": round(n - riders, 1),
+                    "walk_home": round(walk_home, 1),
                     "empty_seats": round(float(np.maximum(b - c, 0).sum()), 1),
                     "over_capacity": round(float(np.maximum(c - b, 0).sum()), 1),
                     # Mass that a person ships beyond herself: nothing under TV, a little under KL and L2.
@@ -206,7 +209,7 @@ def main():
                 }
             )
             print(
-                f"{name:8}{w:7g}{seconds:9.2f}{riders:9.0f}{n - riders:11.0f}{np.maximum(b - c, 0).sum():13.0f}"
+                f"{name:8}{w:7g}{seconds:9.2f}{riders:9.0f}{walk_home:11.0f}{np.maximum(b - c, 0).sum():13.0f}"
                 f"{np.maximum(c - b, 0).sum():15.0f}{(c / b).max():8.0%}",
                 flush=True,
             )

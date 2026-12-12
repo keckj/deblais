@@ -3,32 +3,34 @@
 
 Two shapes of uniform density lie apart, an ellipse and a crescent. An unbalanced transport ships
 what is worth shipping and gives up the rest, at the price of a divergence D between the mass
-that a point keeps, r, and the one it had, a:
+that the plan keeps of a point, r (what it ships or receives), and the mass it had, a:
 
     min  sum_ij P_ij |x_i - y_j|^2  +  penalty * (sum_i D(r_i | a_i) + sum_j D(s_j | b_j)),
     r = P 1,   s = P^T 1.
 
-At the optimum a point keeps the fraction r / a = law(f / penalty) of its mass, where f is its
-potential and the law of the divergence is the inverse of its slope. The divergence decides the
-tail of that law, and the tail draws the picture:
+At the optimum the plan keeps the fraction r / a = law(f / penalty) of a point of potential f,
+where the law of the divergence solves D'(r | a) + f / penalty = 0, and is zero beyond the price
+where that solution reaches zero. The divergence decides the tail of that law, and the tail draws
+the picture:
 
 - the total variation (Caffarelli-McCann, Figalli) keeps all or nothing, behind a free boundary;
-- the chi-square of Pearson (robust transport, Balaji et al. 2020) and the power divergences
-  (Cressie-Read, the q-exponentials of Tsallis) fade to an exact zero at a finite price, a wall:
+- the chi-square of Pearson (robust transport, Balaji et al. 2020) and the power divergences of
+  positive exponent (Cressie-Read, the q-exponentials of Tsallis) fade to an exact zero at a finite price, a wall:
   the free boundary stays, shaded;
 - the Kullback-Leibler divergence (Liero-Mielke-Savare, Chizat et al.) never lets go of a point,
   and neither do the entropy of Fermi-Dirac, whose points hold twice their mass at most, the
   divergence of Jensen-Shannon, the distance of Hellinger and the entropy of Burg (the
   divergence of Itakura-Saito), with heavier and heavier tails.
 
-All are scaled to the same curvature at r = a: they agree on small changes of mass and differ by
-their tails alone. Every plan is exact, with its dual certificate, and is reached through a
-sequence of quadratic problems tangent to its divergence.
+The seven smooth ones are scaled to the same curvature at r = a: they agree on small changes of
+mass and differ by their tails alone; the total variation has a corner there. Every plan is exact,
+with its dual certificate. The total variation is solved as a partial transport, the seven others
+through a sequence of quadratic problems tangent to their divergence.
 
     python examples/penalty_zoo.py
     python examples/penalty_zoo.py --points 100000 --penalty 0.02
 
-Needs NumPy, symox and Matplotlib, and a C++17 compiler for the penalties.
+Needs NumPy, SciPy, symox and Matplotlib, and a C++17 compiler for the penalties.
 """
 
 import argparse
@@ -74,18 +76,42 @@ def zoo():
         ]
 
 
+def inside(c, r):
+    """Whether the points (c, r) lie in the ellipse, on the left, and in the crescent, on the right."""
+    ellipse = ((c - 0.27) / 0.17) ** 2 + ((r - 0.5) / 0.30) ** 2 < 1
+    angle, radius = np.arctan2(r - 0.5, c - 0.62), np.hypot(r - 0.5, c - 0.62)
+    crescent = (radius > 0.16) & (radius < 0.30) & (np.abs(angle) < 1.9) & (c >= 0.47)
+    return ellipse, crescent
+
+
 def shapes(points, seed=0):
     """Points drawn in an ellipse, on the left, and in a crescent, on the right."""
     rng = np.random.default_rng(seed)
     found = [np.empty((0, 2)), np.empty((0, 2))]
     while min(len(v) for v in found) < points:
         p = rng.random((4 * points, 2))
-        c, r = p[:, 0], p[:, 1]
-        ellipse = ((c - 0.27) / 0.17) ** 2 + ((r - 0.5) / 0.30) ** 2 < 1
-        angle, radius = np.arctan2(r - 0.5, c - 0.62), np.hypot(r - 0.5, c - 0.62)
-        crescent = (radius > 0.16) & (radius < 0.30) & (np.abs(angle) < 1.9) & (c >= 0.47)
+        ellipse, crescent = inside(p[:, 0], p[:, 1])
         found = [np.concatenate([found[0], p[ellipse]]), np.concatenate([found[1], p[crescent]])]
     return found[0][:points], found[1][:points]
+
+
+def smooth(both, fraction, pixels=420, box=(0.07, 0.95, 0.06, 0.94)):
+    """The kept fraction on a grid of pixels inside the shapes, averaged over the nearest points.
+
+    Returns the log10 of the fraction (NaN outside the shapes) and where nothing is left.
+    """
+    from scipy.spatial import cKDTree
+
+    c, r = np.meshgrid(np.linspace(box[0], box[1], pixels), np.linspace(box[2], box[3], pixels))
+    ellipse, crescent = inside(c, r)
+    shape = ellipse | crescent
+    _, near = cKDTree(both).query(np.column_stack([c[shape], r[shape]]), k=8)
+    values = fraction[near]
+    level = np.full(c.shape, np.nan)
+    level[shape] = np.log10(np.clip(values, 1e-3, 1)).mean(axis=1)
+    empty = np.zeros(c.shape, dtype=bool)
+    empty[shape] = (values == 0).mean(axis=1) > 0.5
+    return level, empty
 
 
 def kept(x, y, penalty, divergence, threads):
@@ -141,7 +167,7 @@ def main():
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from matplotlib.colors import LinearSegmentedColormap, LogNorm
+    from matplotlib.colors import LinearSegmentedColormap, ListedColormap, LogNorm
 
     blues = LinearSegmentedColormap.from_list("kept", ["#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"])
     norm = LogNorm(1e-3, 1)
@@ -161,8 +187,6 @@ def main():
     # The laws, and on each the points of the two shapes: the kept fraction against the price.
     ax = fig.add_subplot(grid[:, 0])
     q = np.linspace(-0.9, 6.5, 2000)
-    rng = np.random.default_rng(1)
-    some = rng.permutation(len(both))[:1500]
     # Each name by its curve, where no other curve passes.
     labels = {
         "total variation": (1.05, 0.78, "left"),
@@ -177,10 +201,13 @@ def main():
     for name, divergence, law, color in zoo():
         fraction, price = found[name]
         with np.errstate(all="ignore"):
-            ax.plot(q, law(q), color=color, linewidth=2, zorder=3)
-        seen = some[fraction[some] > 0]
+            ax.plot(q, law(q), color=color, linewidth=1.8, zorder=3)
         if divergence is not None:
-            ax.scatter(price[seen], fraction[seen], s=9, color=color, edgecolors="white", linewidths=0.4, zorder=4)
+            # A few points of the plan, evenly spread along the curve, where the solver put them.
+            seen = np.flatnonzero((fraction >= 1.2e-3) & (price > -0.95) & (price < 6.5))
+            seen = seen[np.argsort(price[seen])]
+            seen = seen[np.linspace(0, len(seen) - 1, 28).round().astype(int)]
+            ax.scatter(price[seen], fraction[seen], s=20, color=color, edgecolors="white", linewidths=0.8, zorder=4)
         at, height, side = labels[name]
         ax.annotate(
             name,
@@ -195,7 +222,7 @@ def main():
         )
     ax.set_yscale("log")
     ax.set_xlim(-1, 6.6)
-    ax.set_ylim(1e-3, 3)
+    ax.set_ylim(1e-3, 2.5)
     ax.set_yticks([1e-3, 1e-2, 1e-1, 1], ["1/1000", "1/100", "1/10", "all"])
     ax.minorticks_off()
     ax.set_xlabel("price of a point: its potential over the penalty")
@@ -209,15 +236,17 @@ def main():
         bx = fig.add_subplot(grid[k // 4, 2 + k % 4])
         fraction = found[name][0]
         none = fraction == 0
-        bx.scatter(*both[none].T, s=0.5, color="#e2e2e2", linewidths=0, rasterized=True)
-        image = bx.scatter(
-            *both[~none].T,
-            c=np.clip(fraction[~none], 1e-3, 1),
-            s=0.5,
+        level, empty = smooth(both, fraction)
+        box = (0.07, 0.95, 0.06, 0.94)
+        grey = np.where(empty, 1.0, np.nan)
+        bx.imshow(grey, extent=box, origin="lower", cmap=ListedColormap(["#e2e2e2"]), interpolation="nearest")
+        image = bx.imshow(
+            np.where(empty, np.nan, 10**level),
+            extent=box,
+            origin="lower",
             cmap=blues,
             norm=norm,
-            linewidths=0,
-            rasterized=True,
+            interpolation="bilinear",
         )
         bx.plot([0.105], [0.875], "s", color=color, markersize=7)
         bx.text(0.135, 0.875, name, fontsize=11, va="center", color="0.1")

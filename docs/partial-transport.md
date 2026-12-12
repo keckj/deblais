@@ -43,7 +43,7 @@ plan.cost              # 0.46 = 0.01 + 0.09 + 0.36
 plan.transported_mass  # 3.0
 ```
 
-The balanced problem does not exist here: the totals are 4 and 3. With
+The balanced problem has no solution here: the totals are 4 and 3. With
 `mass=3.` the targets are filled and one unit of source mass stays. A smaller
 amount keeps only the cheapest shipments:
 
@@ -76,9 +76,9 @@ The amount must be finite and satisfy \(0 \le m \le \min(\sum_i a_i, \sum_j b_j)
 - `mass=0` returns an empty plan, also when a side has no capacity at all.
 - The option `mass_tolerance` belongs to the balanced problem. It does not
   relax the capacities.
-- An amount within the rounding of a floating-point sum of the smaller total
-  uses that exact total. `mass=b.sum()` then fills every target, whether the
-  sum was rounded up or down. The capacities themselves are never changed.
+- An amount that matches the smaller total up to the rounding of a
+  floating-point sum is set to that exact total: `mass=b.sum()` fills every
+  target, whether the sum was rounded up or down. The capacities themselves are never changed.
   The precision of a NumPy or PyTorch scalar `mass` is taken into account.
 - `plan.transported_mass` holds the amount that was used, as a float64.
 - `deblais.Options(flows="integer")` needs integer capacities and an integer
@@ -118,8 +118,8 @@ prices:
   \(m\), so \(h\) grows with \(m\).
 - \(f_i \le 0\) is the derivative with respect to the capacity \(a_i\): more
   capacity can only lower the cost. It is zero for a source that keeps a part
-  of its capacity. Only a source that ships all of its capacity can have a
-  negative potential. The same holds for \(g_j\) and the targets. Where
+  of its capacity: only a source that ships all of it can have a negative
+  potential. The same holds for \(g_j\) and the targets. Where
   the optimal cost has a corner, as with the unit capacities below, the
   potentials are subgradients, and several choices are valid.
 - A pair that ships mass satisfies \(C_{ij} = f_i + g_j + h \le h\): no
@@ -158,9 +158,9 @@ between two frames or the distance past which a haul stops paying.
 directly: `deblais.unbalanced.solve(x, y, a, b, deblais.TV(price / 2))`
 returns the plan and its amount in one solve.
 
-The partial solver reaches the same plan by a bisection, which also shows
-how the two problems are related. Since \(h\) grows with \(m\), it
-finds the amount whose last unit has that price:
+The partial solver reaches the same plan by bisection, which shows how the
+two problems relate. Since \(h\) grows with \(m\), the bisection finds the
+amount whose last unit has that price:
 
 ```python
 def at_price(price, steps=40):
@@ -200,8 +200,8 @@ m.grad  # plan.potential_mass
 ```
 
 The gradients of the masses need the potentials, which the option
-`potentials` returns by default. Where the
-optimal cost has a corner, they are subgradients. Second derivatives with
+`potentials` returns by default. Where the optimal cost has a corner, they
+are subgradients. Second derivatives with
 respect to the positions hold the shipments fixed.
 
 ## Methods
@@ -218,16 +218,16 @@ are exact:
   is not.
 
 The default, `deblais.Options(method="auto")`, chooses from the dimension and
-the sizes, as `recipe(dim, n, m, partial=True)` reports: `"multiscale"` on a line and
-below 4000 points, `"decomposition"` above. A partial plan has no closed
-form on the line, and `"line"` and `"simplex"` start without a plan: they
-are as fast as the others when the mass stays where it is, and take many
-more pivots when it has to travel. On two clouds of 2000 points of a line,
-one shifted by 0.3, with 90 % of the mass to move, `"line"` takes 12.7 s,
+the sizes, as `recipe(dim, n, m, partial=True)` reports: `"multiscale"` on a
+line and below 4000 points, `"decomposition"` above. A partial plan has no
+closed form on the line, and `"line"` and `"simplex"` start without a plan:
+they are as fast as the others when the mass stays where it is, and take many
+more pivots when it has to travel. On two clouds of 2000 points on a line,
+one shifted by 0.3, with 90% of the mass to move, `"line"` takes 12.7 s,
 `"simplex"` 4.6 s and `"multiscale"` 0.016 s, on 4 threads.
 
-The cost matrix is never stored. The distances are computed from the
-original coordinates. Their values must fit the
+The cost matrix is never stored: the distances are computed from the
+original coordinates, and their values must fit the
 [numeric range of unit costs](dense-costs.md#numeric-range-of-unit-costs).
 A partial plan chooses its atoms, so the auctions of the balanced solver do
 not apply to it: the options `auction`, `reverse_bids` and `race_auction`
@@ -270,7 +270,7 @@ are checked, with exact sums, before the plan is returned as
 `status == "optimal"`. A plan whose optimality could not be confirmed is
 `"stalled"`.
 
-The separate `deblais::certify()` function reads balanced plans only.
+The separate function `deblais::certify()` checks balanced plans only.
 
 The tests of the repository compare small partial problems with two
 independent solvers: the linear programming solver of SciPy and
@@ -278,12 +278,11 @@ independent solvers: the linear programming solver of SciPy and
 
 ## Limits
 
-- The amount is prescribed. Transport that pays a penalty for the mass it
-  does not move is [unbalanced transport](unbalanced-transport.md),
-  `deblais.unbalanced.solve`, exact for the total variation, the
-  Kullback-Leibler divergence, the quadratic penalty and a divergence of
-  your own. For an entropic loss with a Kullback-Leibler penalty, see
-  [remblais](remblais.md).
+- The amount is prescribed. When the mass created or destroyed pays a
+  penalty instead, use [unbalanced transport](unbalanced-transport.md),
+  `deblais.unbalanced.solve`, exact for the penalties TV, KL, L2 and a
+  `deblais.Divergence` of your own. For an entropic loss with a
+  Kullback-Leibler penalty, see [remblais](remblais.md).
 - With sparse costs, the stored routes may not carry the requested amount,
   even when both totals suffice. The solve then raises a `ValueError`.
 

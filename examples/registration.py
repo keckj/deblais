@@ -12,12 +12,12 @@ every point of the model must go somewhere and every point of the scan must
 be served. The hidden part and the clutter then pull the model away.
 
 Partial transport with unit capacities matches ``m`` pairs only, the
-cheapest ones, and the solver chooses them: the hidden part of the model
-and the clutter of the scan are the points it leaves alone. ``m`` is the
+cheapest ones, and the solver chooses them: it leaves alone the hidden part
+of the model and nearly all the clutter of the scan. ``m`` is the
 number of points of the model that are expected in the scan. A value on the
 low side is safe.
 
-The loop only finds the closest pose. It is started from every direction on
+The loop converges to a pose near its start. It is started from every direction on
 a few points, and the best poses are refined on all the points. The pose of
 least matching cost is kept. Both matchings go through the same search.
 
@@ -103,7 +103,7 @@ def search(
     shift: float = 0.2,
     keep: int = 4,
 ):
-    """The loop only finds the closest pose. Start it from many poses on a few points, then
+    """The loop converges to a pose near its start. Start it from many poses on a few points, then
     refine the best ones on all the points and keep the pose of least matching cost."""
     few_model = model[rng.choice(len(model), coarse, replace=False)]
     few_scan = scan[rng.choice(len(scan), coarse * len(scan) // len(model), replace=False)]
@@ -185,7 +185,7 @@ def main() -> None:
     axes[0].legend(fontsize=8, loc="lower right", markerscale=3)
     for ax, (name, (r, t, plan)) in zip(axes[1:], results.items()):
         moved = model @ r.T + t
-        ax.scatter(*scan.T, s=2, color="0.65")
+        ax.scatter(*scan.T, s=2, color="0.65", label="scan")
         used = np.zeros(len(model), bool)
         used[plan.source] = True
         if name.startswith("partial"):
@@ -193,9 +193,10 @@ def main() -> None:
             ax.scatter(*moved[used].T, s=2, color="#2c3e50", label="model: matched")
             ax.legend(fontsize=8, loc="lower right", markerscale=3)
         else:
-            ax.scatter(*moved.T, s=2, color="#2c3e50")
+            ax.scatter(*moved.T, s=2, color="#2c3e50", label="model")
+            ax.legend(fontsize=8, loc="lower right", markerscale=3)
         angle, distance = error(r, t)
-        ax.set_title(f"{name.capitalize()}: off by {angle:.1f} degrees")
+        ax.set_title(f"{name.capitalize()}: off by {angle:.2f} degrees")
     for ax in axes:
         ax.set(aspect="equal", xticks=[], yticks=[])
     fig.tight_layout()

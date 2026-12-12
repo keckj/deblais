@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
 // Forest simplex for unbalanced transport with L2 or KL penalties on the
-// marginals. Same model and same pivots as adns.cpp, but a pivot only touches
-// the paths to the roots and the smaller of the trees it cuts or joins.
+// marginals, after G. Agazzotti, A. Chambolle and C. W. Royer, "A Network
+// Simplex Framework for Discrete Unbalanced Optimal Transport" (2026),
+// arXiv:2610.13847. A pivot only touches the paths to the roots and the
+// smaller of the trees it cuts or joins.
 //
 //   min_{P >= 0}  <C, P> + psi1(P 1) + psi2(P^T 1)
 //
@@ -59,15 +61,83 @@ inline double now() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+/// A cost written by a formula of two points, c(x, y) = H(|x_1 - y_1|, ..., |x_d - y_d|) with H
+/// nondecreasing in each of its arguments: what the caller has proven of the formula (the
+/// symbolic costs of the Python module do it on their expression tree). Over a box of points the
+/// least cost to x is then the cost to the point of the box nearest to x, its projection, and
+/// the solver prices boxes of targets as it does for |x - y|^p.
+struct Formula {
+  /// Writes c(x, y + k dim) to out[k] for k < count. Safe to call from several threads at once.
+  using Kernel = void (*)(const double* x, const double* y, int count, double* out) noexcept;
+  Kernel kernel = nullptr;
+  int dim = 0;
+  const double *x = nullptr, *y = nullptr;  // the points of the sources and of the targets, dim numbers each
+  double slack = 0;  // the least values are lowered by this and by 1e-12 of themselves: the rounding of the formula
+
+  double at(int i, int j) const {
+    double value;
+    kernel(x + (std::size_t)i * dim, y + (std::size_t)j * dim, 1, &value);
+    return value;
+  }
+  /// No more than the cost between the point p and any point of the box [low, high]: the cost
+  /// to its projection, lowered for the rounding. p is the source (`target` false) or the
+  /// target. A value that is not a number stays one, and prunes nothing.
+  double least(const double* p, const double* low, const double* high, bool target, double* room) const {
+    for (int k = 0; k < dim; ++k) room[k] = std::min(std::max(p[k], low[k]), high[k]);
+    double value;
+    if (target)
+      kernel(room, p, 1, &value);
+    else
+      kernel(p, room, 1, &value);
+    return value - (slack + 1e-12 * std::abs(value));
+  }
+};
+
+/// Costs given pair by pair rather than read off two clouds: a dense matrix, rows that a
+/// function writes on demand (a cost of one's own, which no matrix holds), or a formula of the
+/// points that grows with their gaps.
+struct Given {
+  int n2 = 0;
+  const double* dense = nullptr;  // n1 rows of n2, or nullptr: the function or the formula writes them
+  // Writes the costs of the source i and the targets j to j + count - 1 to out.
+  void (*fill)(const void* self, int i, int j, int count, double* out) = nullptr;
+  const void* self = nullptr;
+  const Formula* formula = nullptr;  // the solver then searches boxes of targets, as between two clouds
+
+  double at(int i, int j) const {
+    if (dense) return dense[(std::size_t)i * n2 + j];
+    if (formula) return formula->at(i, j);
+    double value;
+    fill(self, i, j, 1, &value);
+    return value;
+  }
+  /// The row of the source i: that of the matrix, or `room` written, n2 values.
+  const double* row(int i, double* room) const {
+    if (dense) return dense + (std::size_t)i * n2;
+    if (formula)
+      formula->kernel(formula->x + (std::size_t)i * formula->dim, formula->y, n2, room);
+    else
+      fill(self, i, 0, n2, room);
+    return room;
+  }
+};
+
 struct Cost {
   int n1 = 0, n2 = 0, dim = 0;
-  const double* dense = nullptr;       // n1 x n2, or null: |x - y|^p between two clouds
+  const Given* dense = nullptr;        // the costs given, or nullptr: |x - y|^p between two clouds
+  const Formula* formula = nullptr;    // or the formula of the two clouds, in place of |x - y|^p
   const double* x = nullptr;           // n1 x dim
+  const double* points = nullptr;      // the targets, n2 x dim, for the formula
   std::vector<std::vector<double>> y;  // one array per coordinate
   double p = 2;
 
   double operator()(int i, int j) const {
-    if (dense) return dense[(std::size_t)i * n2 + j];
+    if (dense) return dense->at(i, j);
+    if (formula) {
+      double value;
+      formula->kernel(x + (std::size_t)i * dim, points + (std::size_t)j * dim, 1, &value);
+      return value;
+    }
     double d2 = 0;
     for (int k = 0; k < dim; ++k) {
       const double d = x[(std::size_t)i * dim + k] - y[k][j];
@@ -78,8 +148,14 @@ struct Cost {
   // out[j] = f + g[j] - C(i, j)
   void violations(int i, double f, const double* g, double* out) const {
     if (dense) {
-      const double* row = dense + (std::size_t)i * n2;
+      // The row may be written to out itself: each value is read before its place is.
+      const double* row = dense->row(i, out);
       for (int j = 0; j < n2; ++j) out[j] = f + g[j] - row[j];
+      return;
+    }
+    if (formula) {
+      formula->kernel(x + (std::size_t)i * dim, points, n2, out);
+      for (int j = 0; j < n2; ++j) out[j] = f + g[j] - out[j];
       return;
     }
     if (p == 2) {
@@ -1665,6 +1741,7 @@ struct Boxes {
   std::vector<double> corner;          // 2 dim per box: lower corner, upper corner
   std::vector<double> top, g;          // largest g + 2 d.y of a box, potential g of a slot
   std::vector<double> tilt, lift;      // per box: its step d (3 numbers), and what its bound is raised by
+  std::vector<double> at;              // the points of the slots, dim numbers each: for a formula only
 
   // The boxes are numbered breadth first, the two halves of a box side by side and after it:
   // the numbering depends on the number of points alone and comes first. The halving itself
@@ -1727,6 +1804,13 @@ struct Boxes {
     top.assign(lo.size(), 0);
     tilt.assign(3 * lo.size(), 0);
     lift.assign(lo.size(), 0);
+  }
+  /// The points of the slots one after the other, as a formula reads them.
+  void interleave(const double* pts) {
+    at.resize((std::size_t)n * dim);
+    DEBLAIS_OMP(parallel for schedule(static))
+    for (int s = 0; s < n; ++s)
+      for (int k = 0; k < dim; ++k) at[(std::size_t)s * dim + k] = pts[(std::size_t)perm[s] * dim + k];
   }
   void build(const double* pts, int n_, int dim_) {
     number(n_, dim_);
@@ -1894,9 +1978,58 @@ struct Best {
   }
 };
 
+// The best values f + g - c(x, y) of the point x of potential f, among the points y of the
+// boxes, under a formula (`interleave` called): each box is bounded by the cost to its point
+// nearest to x. `target`: x is a target and the boxes hold sources. Without a box: nothing offered.
+inline void searchFormula(const Boxes& t, const Formula& c, bool target, const double* x, double f, Best& best,
+                          std::vector<std::pair<double, int>>& stack, std::int64_t& priced) {
+  if (t.n == 0) return;
+  thread_local std::vector<double> room;
+  room.resize(t.dim);
+  const auto bound = [&](int b) {
+    const double* low = t.corner.data() + 2 * (std::size_t)t.dim * b;
+    return f + t.top[b] - c.least(x, low, low + t.dim, target, room.data());
+  };
+  double value[64];
+  stack.clear();
+  stack.push_back({bound(0), 0});
+  while (!stack.empty()) {
+    const auto [limit, b] = stack.back();
+    stack.pop_back();
+    if (limit <= best.floor) continue;
+    if (t.kid[b] < 0) {
+      const int lo = t.lo[b], count = t.hi[b] - lo;
+      const double* pts = t.at.data() + (std::size_t)lo * t.dim;
+      if (target)
+        for (int s = 0; s < count; ++s) c.kernel(pts + (std::size_t)s * t.dim, x, 1, value + s);
+      else
+        c.kernel(x, pts, count, value);
+      const double* g = t.g.data() + lo;
+      for (int s = 0; s < count; ++s) value[s] = (f + g[s]) - value[s];
+      for (int s = 0; s < count; ++s)
+        if (value[s] > best.floor) best.offer(value[s], t.perm[lo + s]);
+      priced += count;
+      continue;
+    }
+    const int l = t.kid[b], r = l + 1;
+    const double bl = bound(l), br = bound(r);
+    if (bl >= br) {
+      stack.push_back({br, r});
+      stack.push_back({bl, l});
+    } else {
+      stack.push_back({bl, l});
+      stack.push_back({br, r});
+    }
+  }
+}
+
 // Best arcs of the source x of potential f, among the targets of the boxes.
 inline void search(const Boxes& t, const double* x, double f, double p, Best& best,
-                   std::vector<std::pair<double, int>>& stack, std::int64_t& priced) {
+                   std::vector<std::pair<double, int>>& stack, std::int64_t& priced, const Formula* formula = nullptr) {
+  if (formula) {
+    searchFormula(t, *formula, false, x, f, best, stack, priced);
+    return;
+  }
   const auto bound = [&](int b) {
     double head, d2;
     t.reached(x, f, b, head, d2);
@@ -1959,7 +2092,7 @@ struct Report {
   double seconds_setup = 0, seconds_pass = 0, seconds_pool = 0, seconds_refresh = 0, seconds_sweep = 0;
 };
 template <class Law>
-int solveOrdered(const Law& law, int n1, int n2, const double* dense, const double* x, const double* y, int dim,
+int solveOrdered(const Law& law, int n1, int n2, const Given* dense, const double* x, const double* y, int dim,
                  double p, int* parent, double* pot, int per_row, int cap, int block, double slack, double theta,
                  double fade, double asked, int max_passes, int mend, Report& report, Boxes* given = nullptr) {
   const double began = now();
@@ -1971,7 +2104,12 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
   cost.n1 = n1;
   cost.n2 = n2;
   cost.dim = dim;
+  // A formula of the points is priced by boxes, as two clouds are.
+  const Formula* formula = dense ? dense->formula : nullptr;
+  if (formula) dense = nullptr;
   cost.dense = dense;
+  cost.formula = formula;
+  cost.points = y;
   cost.x = x;
   cost.p = p;
   Boxes boxes;
@@ -1987,6 +2125,7 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
       boxes = std::move(*given);
     else
       boxes.build(y, n2, dim);
+    if (formula) boxes.interleave(y);
   }
   ForestOf<Law> f;
   f.init(law, n1, n2, parent, pot);
@@ -2193,7 +2332,7 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
       double largest = 0;
       if (tilting > 0)
         for (int u = 0; u < n1 + n2; ++u) largest = std::max(largest, std::abs(absolute[u]));
-      boxes.load(g, p == 2 ? tilting : 0, largest, reach);
+      boxes.load(g, p == 2 && !formula ? tilting : 0, largest, reach);
     }
     double t1 = now();
     t_refresh += t1 - t0;
@@ -2234,7 +2373,7 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
             if (v[j] > best.floor) best.offer(v[j], j);
           priced += n2;
         } else {
-          search(boxes, x + (std::size_t)i * dim, fi, p, best, stack, priced);
+          search(boxes, x + (std::size_t)i * dim, fi, p, best, stack, priced, formula);
         }
         worst = std::max(worst, best.top);
         if (best.top > tol) {
@@ -2272,7 +2411,7 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
         if (tailing && isStar[i]) {
           Best every(wide_width, wide_v.data(), wide_j.data(), -std::max(margin, wide_margin));
           every.all = true;
-          search(boxes, x + (std::size_t)i * dim, fi, p, every, stack, priced);
+          search(boxes, x + (std::size_t)i * dim, fi, p, every, stack, priced, formula);
           int kept = every.filled;
           if (kept > wide_each) {
             order_w.resize(kept);
@@ -2362,11 +2501,17 @@ int solveOrdered(const Law& law, int n1, int n2, const double* dense, const doub
 // The same, the points of two clouds being first put in the order of their
 // boxes: neighbours in space, hence in the trees, are then neighbours in memory.
 template <class Law>
-int solveLaw(const Law& law, int n1, int n2, const double* dense, const double* x, const double* y, int dim, double p,
+int solveLaw(const Law& law, int n1, int n2, const Given* dense, const double* x, const double* y, int dim, double p,
              int* parent, double* pot, int per_row, int cap, int block, double slack, double theta, double fade,
              double tol, int max_passes, int mend, Report& report) {
   const double began = now();
-  if (dense)
+  if (dense && dense->formula) {
+    // A formula holds its points: they are ordered as two clouds are.
+    x = dense->formula->x;
+    y = dense->formula->y;
+    dim = dense->formula->dim;
+  }
+  if (dense && !dense->formula)
     return solveOrdered(law, n1, n2, dense, x, y, dim, p, parent, pot, per_row, cap, block, slack, theta, fade, tol,
                         max_passes, mend, report);
   const int n = n1 + n2;
@@ -2404,7 +2549,7 @@ int solveLaw(const Law& law, int n1, int n2, const double* dense, const double* 
     for (int d = 0; d < dim; ++d) slot[d] = point[d];
   }
   const double t_order = now() - began;
-  const int passes = solveOrdered(ordered, n1, n2, nullptr, x2.data(), y2.data(), dim, p, parent2.data(), pot2.data(),
+  const int passes = solveOrdered(ordered, n1, n2, dense, x2.data(), y2.data(), dim, p, parent2.data(), pot2.data(),
                                   per_row, cap, block, slack, theta, fade, tol, max_passes, mend, report, &targets);
   report.seconds_setup += t_order;
   DEBLAIS_OMP(parallel for schedule(static))
@@ -2417,7 +2562,7 @@ int solveLaw(const Law& law, int n1, int n2, const double* dense, const double* 
 }
 
 // L2 (kind 0) or KL (kind 1) on both sides, from the masses m and the compliances c of the nodes.
-inline int solve(int n1, int n2, int kind, const double* m, const double* c, const double* dense, const double* x,
+inline int solve(int n1, int n2, int kind, const double* m, const double* c, const Given* dense, const double* x,
                  const double* y, int dim, double p, int* parent, double* pot, int per_row, int cap, int block,
                  double slack, double theta, double fade, double tol, int max_passes, int mend, Report& report) {
   return solveLaw(PairLaw(n1, kind, m, c), n1, n2, dense, x, y, dim, p, parent, pot, per_row, cap, block, slack, theta,
@@ -2494,27 +2639,32 @@ inline void forestOf(int n, int arcs, const int* u, const int* v, int* parent) {
 
 // Largest f_i + g_j - C_ij over all the arcs, by plain loops of its own: the
 // check of the certificate shares no code with the solver.
-inline double violation(int n1, int n2, const double* dense, const double* x, const double* y, int dim, double p,
+inline double violation(int n1, int n2, const Given* dense, const double* x, const double* y, int dim, double p,
                         const double* pot) {
   double worst = -INF;
-  DEBLAIS_OMP(parallel for schedule(static) reduction(max : worst))
-  for (int i = 0; i < n1; ++i) {
-    double mine = -INF;
-    for (int j = 0; j < n2; ++j) {
-      double cij;
-      if (dense) {
-        cij = dense[(std::size_t)i * n2 + j];
-      } else {
-        double d2 = 0;
-        for (int k = 0; k < dim; ++k) {
-          const double d = x[(std::size_t)i * dim + k] - y[(std::size_t)j * dim + k];
-          d2 += d * d;
+  DEBLAIS_OMP(parallel reduction(max : worst))
+  {
+    std::vector<double> room(dense ? n2 : 0);
+    DEBLAIS_OMP(for schedule(static))
+    for (int i = 0; i < n1; ++i) {
+      double mine = -INF;
+      const double* row = dense ? dense->row(i, room.data()) : nullptr;
+      for (int j = 0; j < n2; ++j) {
+        double cij;
+        if (dense) {
+          cij = row[j];
+        } else {
+          double d2 = 0;
+          for (int k = 0; k < dim; ++k) {
+            const double d = x[(std::size_t)i * dim + k] - y[(std::size_t)j * dim + k];
+            d2 += d * d;
+          }
+          cij = power(d2, p);
         }
-        cij = power(d2, p);
+        mine = std::max(mine, pot[i] + pot[n1 + j] - cij);
       }
-      mine = std::max(mine, pot[i] + pot[n1 + j] - cij);
+      worst = std::max(worst, mine);
     }
-    worst = std::max(worst, mine);
   }
   return worst;
 }
@@ -2631,6 +2781,37 @@ struct Tree {
 };
 
 }  // namespace verify
+
+// out[i] = min_j c(x_i, Y_j) - G_j under a formula: the boxes over Y are bounded by the cost to
+// their point nearest to x_i. `target`: the points x are targets, those of Y sources.
+inline void transformFormula(const Formula& c, bool target, int n, const double* x, int count, const double* Y,
+                             const double* G, double* out, int* arg = nullptr) {
+  if (count == 0) {
+    for (int i = 0; i < n; ++i) {
+      out[i] = INF;
+      if (arg) arg[i] = -1;
+    }
+    return;
+  }
+  Boxes boxes;
+  boxes.build(Y, count, c.dim);
+  boxes.interleave(Y);
+  boxes.load(G);
+  DEBLAIS_OMP(parallel)
+  {
+    std::vector<std::pair<double, int>> stack;
+    std::int64_t priced = 0;
+    DEBLAIS_OMP(for schedule(dynamic, 256))
+    for (int i = 0; i < n; ++i) {
+      double value = -INF;
+      int j = -1;
+      Best best(1, &value, &j, -INF);
+      searchFormula(boxes, c, target, x + (std::size_t)i * c.dim, 0.0, best, stack, priced);
+      out[i] = -best.top;
+      if (arg) arg[i] = j;
+    }
+  }
+}
 
 // out[i] = min_j |x_i - Y_j|^p - G_j: the potential that the points Y, with potentials G, leave
 // to x_i. `arg`, if given, receives the j of the least value. For p = 2 the boxes are tilted (the

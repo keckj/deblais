@@ -1,17 +1,12 @@
 # A zoo of penalties
 
-!!! warning "Experimental"
-
-    The penalties of this page are `deblais.Divergence` objects, a part of
-    the interface that may change in a later version.
-
 [`penalty_zoo.py`](https://github.com/keckj/deblais/blob/main/examples/penalty_zoo.py)
 solves the same [unbalanced transport](unbalanced-transport.md) under eight
-divergences and shows what each of them keeps. Two shapes of uniform
-density lie apart, an ellipse and a crescent of 40 000 points each. The
-plan ships what is worth shipping and gives up the rest, at the price of a
-divergence \(D\) between the mass that a point keeps, \(r\), and the one it
-had, \(a\):
+divergences and shows what each one keeps. Two shapes of uniform density lie
+apart, an ellipse and a crescent of 40,000 points each. The plan ships what
+is worth shipping and gives up the rest, at the price of a divergence \(D\)
+between the mass that the plan keeps of a point, \(r\), what a source ships
+or a target receives, and the mass the point had, \(a\):
 
 \[
 \min_{P \ge 0} \; \sum_{ij} P_{ij}\, |x_i - y_j|^2
@@ -19,86 +14,96 @@ had, \(a\):
 \qquad r = P \mathbf 1, \quad s = P^\top \mathbf 1 .
 \]
 
-At the optimum a point of potential \(f\) keeps the fraction
-\(r / a = \ell(f / \lambda)\) of its mass, where \(\ell\) is
-[the law of the divergence](unbalanced-transport.md#how-a-divergence-is-solved),
-the inverse of its slope. The eight divergences are scaled to the same
-curvature at \(r = a\): they agree on the small changes of mass, and differ
-by their tails alone. With \(s = r / a\):
+At the optimum the plan keeps the fraction \(u = r / a = \ell(f / \lambda)\)
+of a point of potential \(f\), where \(\ell\) is
+[the law of the divergence](unbalanced-transport.md#how-a-divergence-is-solved):
+the solution of \(D'(r \mid a) + q = 0\) at the price \(q = f / \lambda\),
+and zero beyond the price where this solution reaches zero. The seven smooth
+divergences are scaled to the same curvature at \(r = a\): they agree on
+small changes of mass and differ only by their tails. The total variation
+has a corner there instead, and serves as the reference. With \(u = r / a\):
 
 | Divergence | \(D(r \mid a) / a\) | Law \(\ell(q)\) | Tail |
 | --- | --- | --- | --- |
-| Total variation | \(\lvert s - 1 \rvert\) | 1, then 0 beyond \(q = 1\) | all or nothing |
-| Pearson | \((s - 1)^2 / 2\) | \(1 - q\) | zero at \(q = 1\) |
-| Power 3 | \(\tfrac94 s^{4/3} - 3 s + \tfrac34\) | \((1 - q/3)^3\) | zero at \(q = 3\) |
-| Fermi-Dirac | \(\big(s \log s + (2 - s) \log(2 - s)\big) / 2\) | \(2 / (1 + e^{2q})\) | \(e^{-2q}\), and 2 at most |
-| Kullback-Leibler | \(s \log s - s + 1\) | \(e^{-q}\) | \(e^{-q}\) |
-| Jensen-Shannon | \(2 s \log s - 2 (1 + s) \log \tfrac{1 + s}{2}\) | \(1 / (2 e^{q/2} - 1)\) | \(e^{-q/2}\) |
-| Hellinger | \(2 (\sqrt s - 1)^2\) | \(1 / (1 + q/2)^2\) | \(q^{-2}\) |
-| Burg | \(s - 1 - \log s\) | \(1 / (1 + q)\) | \(q^{-1}\) |
+| Total variation | \(\lvert u - 1 \rvert\) | 1 below \(q = 1\), 0 above | all or nothing |
+| Pearson | \((u - 1)^2 / 2\) | \(\max(1 - q, 0)\) | zero at \(q = 1\) |
+| Power 3 | \(\tfrac94 u^{4/3} - 3 u + \tfrac34\) | \(\max(1 - q/3, 0)^3\) | zero at \(q = 3\) |
+| Fermi-Dirac | \(\big(u \log u + (2 - u) \log(2 - u)\big) / 2\) | \(2 / (1 + e^{2q})\) | \(e^{-2q}\), and 2 at most |
+| Kullback-Leibler | \(u \log u - u + 1\) | \(e^{-q}\) | \(e^{-q}\) |
+| Jensen-Shannon | \(2 u \log u - 2 (1 + u) \log \tfrac{1 + u}{2}\) | \(1 / (2 e^{q/2} - 1)\), \(q > -2 \log 2\) | \(e^{-q/2}\) |
+| Hellinger | \(2 (\sqrt u - 1)^2\) | \(1 / (1 + q/2)^2\), \(q > -2\) | \(q^{-2}\) |
+| Burg | \(u - 1 - \log u\) | \(1 / (1 + q)\), \(q > -1\) | \(q^{-1}\) |
 
-Five of the eight are one family, the power divergences of Cressie and
-Read, whose law is \((1 - q/k)^k\): Pearson for \(k = 1\), the power 3,
+The total variation keeps a point whole below the price 1 and drops it
+above. At the price 1 exactly any fraction is optimal: here the points have
+equal masses and the plan keeps each one whole or not at all, but with
+other masses a point can be kept in part.
+
+Five of the eight belong to one family, the power divergences of Cressie
+and Read, whose law is \((1 - q/k)^k\): Pearson for \(k = 1\), the power 3,
 Kullback-Leibler as \(k\) goes to infinity, Hellinger for \(k = -2\) and
-Burg for \(k = -1\). A positive \(k\) reaches zero at the price \(k\); a
-negative one never does, and lets a mass go as the power \(k\) of its
-price.
+Burg for \(k = -1\). With a positive \(k\) the law reaches zero at the
+price \(k\) and stays there; with a negative one it never does, and decays
+as the power \(k\) of the price.
 
 ```python
 r, a = deblais.penalty_symbols()
-s = r / a
-hellinger = 2 * a * (symox.sqrt(s) - 1) ** 2
-burg = a * (s - 1 - symox.log(s))
+u = r / a
+hellinger = 2 * a * (symox.sqrt(u) - 1) ** 2
+burg = a * (u - 1 - symox.log(u))
 
 plan = deblais.unbalanced.solve(x, y, masses, masses, deblais.Divergence(burg, 0.03))
-kept = np.bincount(plan.source, plan.mass, len(x)) / masses   # the fraction that each point keeps
+kept = np.bincount(plan.source, plan.mass, len(x)) / masses   # the fraction kept of each point
 ```
 
-![The law of eight divergences with the points of the eight plans on them, and the fraction of its mass that each point of two shapes keeps under each divergence](examples/penalty-zoo.png)
+![The law of eight divergences with points of the seven smooth plans on them, and the fraction kept of each point of two shapes under each divergence](examples/penalty-zoo.png)
 
-On the left, each curve is a law and each dot a point of a plan, at its
-price \(f / \lambda\) and at the fraction that it keeps, 1 500 points for
-each plan: they fall on the curve of its divergence, which is the
-optimality of the plan seen point by point. On the right, the tail of the law draws
-the picture.
+On the left, each curve is a law and each dot a point of a plan of the
+seven smooth divergences, placed at its price \(f / \lambda\) and the
+fraction kept, 28 points per plan spread along the curve. The dots fall on
+the curve of their divergence: this is the optimality condition of the
+marginals, seen point by point. On the right, the fraction kept, averaged
+over the 8 points nearest to each pixel; grey marks where most of them are
+dropped, and the percentages count the points themselves. The tail of the
+law draws the picture.
 
 - The [total variation](partial-transport.md) keeps all or nothing: the
-  mass that is shipped lies behind a free boundary, the one of
+  shipped mass lies behind a free boundary, the one of
   [Caffarelli and McCann](https://doi.org/10.4007/annals.2010.171.673) and
   [Figalli](https://doi.org/10.1007/s00205-008-0212-7), and 87% of the
   points are left with nothing.
-- The chi-square of Pearson, the penalty of the robust transport of
-  [Balaji et al.](https://arxiv.org/abs/2010.05862), and the power
-  divergences of
+- The chi-square of Pearson, which bounds the marginals in the robust
+  transport of [Balaji et al.](https://arxiv.org/abs/2010.05862), and the
+  power divergences of
   [Cressie and Read](https://doi.org/10.1111/j.2517-6161.1984.tb01318.x)
-  reach an exact zero at a finite price. The free boundary stays, with a
-  shade in front of it: nothing is left on 86% of the points under
-  Pearson, on 47% under the power 3.
-- From the entropy of Fermi-Dirac on, no point is ever let go. The
+  with a positive exponent reach an exact zero at a finite price. The free boundary remains, with a
+  shaded band in front of it: nothing is left on 86% of the points under
+  Pearson, and on 47% under the power 3.
+- From the Fermi-Dirac entropy on, no point is ever let go. Under the
   Kullback-Leibler divergence of
   [Liero, Mielke and Savaré](https://doi.org/10.1007/s00222-017-0759-8) and
-  [Chizat et al.](https://doi.org/10.1090/mcom/3303) fades as an
-  exponential of the price; the divergence of Jensen-Shannon, the distance
-  of Hellinger and the entropy of Burg (the divergence of Itakura-Saito)
-  have heavier and heavier tails. At a price of 6, a point keeps 1/403 of
-  its mass under Kullback-Leibler, 1/39 under Jensen-Shannon, 1/16 under
-  Hellinger and 1/7 under Burg: the far side of each shape stays in the
-  plan.
+  [Chizat et al.](https://doi.org/10.1090/mcom/3303) the fraction kept
+  decays exponentially with the price. The Jensen-Shannon divergence, the
+  squared Hellinger distance and the Burg entropy (the Itakura-Saito divergence) have heavier and heavier
+  tails. At a price of 6, a point keeps 1/403 of its mass under
+  Kullback-Leibler and 1/7 under Burg: the far side of each shape stays in
+  the plan.
 - The tail on the other side counts too. A point close to the other shape
   has a negative price and takes more than its mass: 1.09 times under
-  Kullback-Leibler, 1.37 under Jensen-Shannon, 1.53 under Hellinger and
-  2.33 under Burg, whose law has a pole at \(q = -1\). The entropy of
-  Fermi-Dirac holds a point under twice its mass at any price. Here no
-  point takes more than its mass under Fermi-Dirac, Pearson and the
-  power 3.
+  Kullback-Leibler and 2.33 under Burg, whose law has a pole at
+  \(q = -1\). The Fermi-Dirac entropy keeps a point under twice its mass at
+  any price. Here no point takes more than its mass under Fermi-Dirac,
+  Pearson and the power 3.
 
-The plans ship from 0.04 (Pearson) to 0.32 (Burg) of a total mass of 1,
-for the same weight \(\lambda = 0.03\) and the same curvature.
+For the same weight \(\lambda = 0.03\), and the same curvature but for the
+total variation, the plans ship from 0.04 (Pearson) to 0.32 (Burg) of a
+total mass of 1.
 
 Every plan is exact, with its dual certificate under its own divergence.
-Each is reached through a
+The total variation is solved as a [partial transport](partial-transport.md);
+the seven others are `deblais.Divergence` penalties, reached through a
 [sequence of quadratic problems](unbalanced-transport.md#how-a-divergence-is-solved)
-tangent to its divergence.
+tangent to their divergence.
 
 ```bash
 python examples/penalty_zoo.py

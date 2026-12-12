@@ -33,12 +33,6 @@ def cloud_solve(function: str, x, y, a, b, p, cost, cost_grad, options: Options,
         return _api.solve(x, y, a, b, p=p, **options._all(), **problem)
     if _api._option_scalar(p) != 2:
         raise ValueError("deblais: p is the exponent of the cost |x - y|^p; with a cost of your own, leave it out")
-    if "penalty" in problem or problem.get("unbalanced_type", "TV") != "TV":
-        raise ValueError(
-            "deblais: "
-            + ("a cost of your own" if cost is not None else f"a solve above {_core.max_dim} dimensions")
-            + " takes the total variation, deblais.TV(weight), on both sides"
-        )
     from ._jit import solve_jit
 
     where = (

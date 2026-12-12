@@ -324,24 +324,26 @@ py::dict matrixResult(Matrix matrix, const py::object& a, const py::object& b, c
 }
 
 py::dict solveJit(const Array& x, const Array& y, const py::object& a, const py::object& b, int dim,
-                  std::uintptr_t address, const deblais::MatrixOptions& opts) {
+                  std::uintptr_t address, const deblais::MatrixOptions& opts, bool monotone, double power,
+                  const std::vector<double>& scale) {
   Array ka, kb;
   const auto source = cloud(x, a, ka, "source"), target = cloud(y, b, kb, "target");
   if (dim <= 0 || x.shape(1) != dim || y.shape(1) != dim || !address)
     throw py::value_error("deblais: point dimensions must match the JIT kernel");
-  // The Python caller holds the shared library alive until this call returns.
-  using Kernel = void (*)(const double*, const double*, int, double*) noexcept;
-  const auto kernel = reinterpret_cast<Kernel>(address);
+  // Every compiled cost, of a formula or of a C++ lambda, goes through SymbolicCost: `monotone`
+  // is what the analysis of a formula proved of it (deblais.analyze_cost).
+  deblais::SymbolicCost cost;
+  cost.kernel = reinterpret_cast<deblais::SymbolicCost::Kernel>(address);
+  cost.dim = dim;
+  cost.monotone = monotone;
+  // |S (x - y)|^power, S = diag(scale), when the analysis proved it: the smooth solves start there.
+  cost.power = power;
+  cost.scale = scale;
   deblais::Plan plan;
   {
     py::gil_scoped_release release;
     const deblais::detail::ThreadScope scope(opts.threads);
-    deblais::detail::checkPoints(source, dim, "source");
-    deblais::detail::checkPoints(target, dim, "target");
-    auto fill = [&](int i, int j, int count, double* out) {
-      kernel(source.points + (std::size_t)i * dim, target.points + (std::size_t)j * dim, count, out);
-    };
-    plan = deblais::detail::solveCostRows((int)source.size, (int)target.size, fill, source.masses, target.masses, opts);
+    plan = deblais::solveSymbolic(source, target, cost, opts);
   }
   return result(plan);
 }
@@ -451,7 +453,9 @@ PYBIND11_MODULE(_core, m) {
 #endif
   m.def("check_grid_axis", &checkGridAxis);
   m.def("grid_axis", &gridAxis);
-  m.def("solve_jit", &solveJit);
+  m.def("solve_jit", &solveJit, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("dim"),
+        py::arg("address"), py::arg("options"), py::arg("monotone") = false, py::arg("power") = 0.0,
+        py::arg("scale") = std::vector<double>{});
   m.def("penalty_kernel", &nativeKernel, py::arg("kind"));
   m.def("powered_arc_slopes", &poweredArcSlopes);
   m.def("sensitive_power", &deblais::detail::sensitivePower);

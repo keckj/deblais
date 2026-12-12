@@ -7,12 +7,12 @@ For an annotated reading guide, see the [bibliography by problem](bibliography.m
   [Record of the work](https://www.huntington.org/collections/lib-750474)
 - **Network simplex for transport between point clouds.** N. Bonneel,
   M. van de Panne, S. Paris, W. Heidrich. *Displacement Interpolation Using
-  Lagrangian Mass Transport.* ACM Transactions on Graphics (SIGGRAPH Asia),
+  Lagrangian Mass Transport.* ACM Transactions on Graphics (SIGGRAPH Asia)
   30(6), 2011. [doi:10.1145/2070781.2024192](https://doi.org/10.1145/2070781.2024192).
   The implementation that accompanies this paper,
   <https://github.com/nbonneel/network_simplex>, was the starting point and
   the baseline of the experiments that led to deblais.
-- **LEMON**, the graph library whose network simplex that implementation
+- **LEMON**, the graph library whose network simplex this implementation
   adapts. B. Dezső, A. Jüttner, P. Kovács. *LEMON - an Open Source C++ Graph
   Template Library.* Electronic Notes in Theoretical Computer Science 264(5),
   pp. 23-45, 2011. [doi:10.1016/j.entcs.2011.06.003](https://doi.org/10.1016/j.entcs.2011.06.003),
@@ -64,7 +64,14 @@ For an annotated reading guide, see the [bibliography by problem](bibliography.m
   L. Chapel, R. Flamary, H. Wu, C. Févotte, G. Gasso. *Unbalanced optimal
   transport through non-negative penalized linear regression.* NeurIPS 2021.
   [arXiv:2106.04145](https://arxiv.org/abs/2106.04145)
-- **POT**, the library that the tests and the measurements compare with.
+- **Forest simplex**, the method deblais uses for the Kullback-Leibler and
+  quadratic penalties and for a divergence of your own. G. Agazzotti,
+  A. Chambolle, C. W. Royer. *A Network Simplex Framework for Discrete
+  Unbalanced Optimal Transport.* 2026.
+  [arXiv:2610.13847](https://arxiv.org/abs/2610.13847).
+  deblais follows the model and the pivots of this paper, with its own
+  tree updates, starting plans and search for violated pairs.
+- **POT**, the library that the tests and the measurements compare against.
   R. Flamary et al. *POT: Python Optimal Transport.* Journal of Machine
   Learning Research 22(78), pp. 1-8, 2021.
   [jmlr.org/papers/v22/20-451](https://jmlr.org/papers/v22/20-451.html),

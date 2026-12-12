@@ -17,7 +17,7 @@ a fixed side. It is no entropy: it is least above the mean, grows like a line on
 lets a shop go without any delivery. The exact plan has a law that the figure shows: the chance
 that a shop runs out is the price of a unit at its door, over h + p.
 
-    python examples/newsvendor_map.py --shops 20000 --out newsvendor-map.png
+    python examples/newsvendor_map.py --shops 20000 --threads 4 --out newsvendor-map.png
 """
 
 from __future__ import annotations
@@ -293,7 +293,9 @@ def draw(args, x, y, b, whole, burnt, rows, hit) -> None:
     law.set_xlabel("way from the warehouse that serves the shop")
     law.set_ylabel("chance of running out = (h + worth + way) / (h + p)")
     law.grid(color=GRID, linewidth=0.6), law.set_axisbelow(True)
-    law.legend(loc="lower right", frameon=False, fontsize=9, markerscale=3, handletextpad=0.1)
+    key = law.legend(loc="lower right", frameon=False, fontsize=9, markerscale=3, handletextpad=0.1)
+    for handle in key.legend_handles:
+        handle.set_alpha(1)
     law.set_title("After the loss, a line for each warehouse", loc="left", fontsize=11.5, weight="bold")
 
     # The sweep: what a unit is worth at each warehouse as the largest one loses its stock.
@@ -340,8 +342,8 @@ def draw(args, x, y, b, whole, burnt, rows, hit) -> None:
     bill = fig.add_subplot(grid[1, 2])
     parts = [
         ("way", "way to the shops", "#257de0"),
-        ("left", "units left over", "#f47230"),
-        ("missed", "sales missed", "#00b894"),
+        ("left", "cost of the units left over", "#f47230"),
+        ("missed", "cost of the sales missed", "#00b894"),
     ]
     base = np.zeros(len(rows))
     for key, label, color in parts:

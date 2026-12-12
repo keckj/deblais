@@ -4,10 +4,11 @@
 The picture is a discrete measure: one point per pixel, of mass its darkness.
 The drawing is ``n`` dots of equal mass. Each iteration solves the exact
 optimal transport between the dots and the pixels, then moves every dot to
-the barycenter of the pixel mass it receives (the barycentric projection
-``plan.map()``). The dots spread so that each one carries the same amount of
-ink, as in a capacity-constrained Lloyd algorithm: dense where the picture is
-dark, sparse where it is light, with no clumps and no visible grid.
+the barycenter of the pixels it is matched with (the barycentric projection
+``plan.map()``). Every solve gives each dot the same amount of ink, and the
+dots spread, as in a capacity-constrained Lloyd algorithm: dense where the
+picture is dark, sparse where it is light, with no clumps and no visible
+grid.
 
     python examples/stippling.py                       # scikit-image's "camera"
     python examples/stippling.py photo.jpg --n 30000
@@ -68,7 +69,7 @@ def main() -> None:
         step = np.sqrt(((moved - dots) ** 2).sum(1).mean()) * max(h, w)
         dots = moved
         snapshots[k] = dots.copy()
-        print(f"iteration {k:2d}: {len(b):,} pixels, cost {plan.cost:.3e}, mean move {step:.3f} pixel")
+        print(f"iteration {k:2d}: {len(b):,} pixels, cost {plan.cost:.3e}, rms move {step:.3f} pixel")
     print(f"{args.iterations} transports in {time.perf_counter() - start:.1f} s")
 
     import matplotlib

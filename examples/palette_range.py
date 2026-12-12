@@ -2,7 +2,7 @@
 """A palette within a range: color transfer when the two images differ in proportions.
 
 A balanced transport gives a photograph the colors of a palette image in the exact proportions
-of the palette: a night sky that fills two thirds of the photograph takes two thirds of the
+of the palette, in the plan if not in the pixels drawn from it: a night sky that fills two thirds of the photograph takes two thirds of the
 palette, the cream of a cup with the shadows. Ferradans, Papadakis, Peyre and Aujol (2014) relax
 the proportions instead: every pixel of the photograph is recolored, and a color of the palette
 is used between zero and `most` times its share.
@@ -22,12 +22,13 @@ a law of Fermi-Dirac, and the penalty is its temperature. As it goes to zero the
 to the range constraint of Chizat, Peyre, Schmitzer and Vialard (2018), zero on the range and
 infinite out of it, the law to a step, and the plan to the transport of all of the photograph
 into `most` times the palette: a partial transport, which deblais solves as such. The costs
-check it: partial <= cost under the penalty <= partial + penalty * (the largest value of D / b).
+check it: partial <= shipping <= shipping + penalty term <= partial + penalty * (the largest
+value of D / b on the range).
 
 The sources are fixed and the targets pay a penalty that is none of Kullback-Leibler, quadratic
 or total variation: the plan is exact all the same, with its dual certificate.
 
-    python examples/palette_range.py                          # sample images of scikit-image
+    python examples/palette_range.py --threads 4              # sample images of scikit-image
     python examples/palette_range.py photo.jpg palette.jpg --most 4 --penalty 0.01
 
 Needs NumPy, symox, Matplotlib, a C++17 compiler for the penalty, and Pillow (your own images)

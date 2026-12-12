@@ -262,7 +262,7 @@ function select(restart = true) {
     : `Fullest now: <b>${stops[full].name}</b>, at <b>${Math.round(100 * ratios[full])} %</b> of its seats.`;
   $('sentence').innerHTML = `<strong>${TEXT[penalty][0]}</strong>${TEXT[penalty][1]} <span>${extra}</span>`;
   $('n-ride').textContent = fmt(scene.riders);
-  $('n-walk').textContent = fmt(scene.walk_home);
+  $('n-walk').textContent = fmt(n - Math.round(scene.riders));  // riders + walk_home = n, rounded alike
   $('n-empty').textContent = fmt(scene.empty_seats);
   $('n-over').textContent = fmt(scene.over_capacity);
   $('n-over').parentElement.classList.toggle('zero', scene.over_capacity < 0.5);

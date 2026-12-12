@@ -8,19 +8,21 @@ et al., Cell, 2019), at the price of a penalty on that number,
 
     min  sum_ij P_ij |x_i - y_j|^2  +  penalty * sum_i D(r_i | 1),      P^T 1 = 1,   r = P 1.
 
-The penalty is where the model of the growth goes. For cells that leave their descendants
-independently, the cost of seeing r descendants per cell where one was expected is the rate
-function of Cramer of the law of the descendants (Baradat and Lavenant, 2021, tie unbalanced
+The penalty is where the model of the growth goes. Each one below is the rate function of
+Cramer of a law of the descendants of mean one: the cost, per cell, of seeing a large group
+of independent cells average r descendants where one was expected. Here it is used as a
+convex penalty on the mean read on each cell (Baradat and Lavenant, 2021, tie unbalanced
 transport to a branching Brownian motion):
 
-- a law of Poisson gives the Kullback-Leibler divergence, r log r - r + 1: any number of
+- a law of Poisson of mean one gives the Kullback-Leibler divergence, r log r - r + 1: any number of
   descendants has a price;
-- two chances of one half give r log r + (2 - r) log(2 - r), the entropy of a mixture, or of
+- two chances of one half, a binomial law B(2, 1/2), give r log r + (2 - r) log(2 - r), the entropy of a mixture, or of
   Fermi-Dirac: its slope is infinite at 2, a ceiling that no price lifts;
-- a geometric law gives r log r - (1 + r) log((1 + r) / 2),
+- a geometric law on 0, 1, 2, ... of parameter 1/2 gives r log r - (1 + r) log((1 + r) / 2),
   with a lighter price on the large families.
 
-The three are measured here on the same snapshots, against the true rates. What helps is the
+A cell at x leaves B(2, m(x) / 2) descendants, of mean m(x) = 0.2 + 1.7 / (1 + exp(-4 x_1)).
+The three penalties are measured here on the same snapshots, against the true rates m. What helps is the
 ceiling: the penalty of the two chances reads no cell above two descendants, where the two
 others read more than two on nearly one cell in ten.
 
@@ -178,7 +180,7 @@ def main():
     )
     bar = fig.colorbar(image, ax=bx, fraction=0.046, pad=0.02)
     bar.set_label("descendants read on the cell (grey: two at most)")
-    bx.set_title(f"Penalty of Poisson: {above.mean():.0%} of the cells read above one division")
+    bx.set_title(f"Penalty of Poisson: {above.mean():.1%} of the cells above two")
     bx.set_aspect("equal")
     bx.set_xlim(-2.6, 2.6)
     bx.set_ylim(-1.9, 2.2)
@@ -215,7 +217,7 @@ def main():
     cx.set_xticks([0.5, 1, 1.5, 2])
     cx.set_xlabel("true mean number of descendants")
     cx.set_ylabel("descendants read on the plan")
-    cx.set_title("Half of the cells in the band, 99 in 100 under the dots")
+    cx.set_title("Median, middle half and 99th percentile (dots)")
     for a in (ax, cx):
         a.grid(color="0.9", linewidth=0.6)
         for side in ("top", "right"):

@@ -2,16 +2,17 @@
 """Particle tracking: linking detections that appear and vanish.
 
 Particles are detected in successive frames of a flow. Between two frames
-most of them moved a little, some left the field of view or were missed,
-and new ones came in. Linking the frames is an assignment problem, but not
+most of them moved a little, some left the field of view or vanished, new
+ones came in, and the detector missed some. Linking the frames is an assignment problem, but not
 a balanced one: a particle without a counterpart must stay alone.
 
-The number of links is not known, but their price is: a link is worth
-making while it costs less than the squared largest displacement ``reach``.
-Unbalanced transport with unit masses takes this price: each detection left
-alone pays the penalty ``reach**2 / 2``, so a link is made while its
-squared displacement is below ``reach**2``, and the links minimize the
-total squared displacement. One solve gives them, with integer flows.
+The number of links is not known, but their price is. Unbalanced transport
+with unit masses takes this price: each detection left alone pays the
+penalty ``reach**2 / 2``, and the links minimize the total squared
+displacement plus the penalties, each detection in one link at most. A link
+longer than ``reach`` costs more than leaving both detections alone, so no
+link is longer; a shorter one is made only if it does not take a better
+link's detection. One solve gives them, with integer flows.
 
 The same frames are linked by the usual greedy rule, the closest pairs
 first, to compare both with the truth of the simulation.
@@ -56,7 +57,7 @@ def simulate(n: int, frames: int, step: float, noise: float, loss: float, rng: n
         seen = rng.random(len(x)) > loss  # a detector misses some particles
         out.append((x[seen] + noise * rng.normal(size=(seen.sum(), 2)), ids[seen]))
         x = x + step * velocity(x)
-        inside = np.all((x >= 0) & (x <= 1), axis=1) & (rng.random(len(x)) > loss)  # some vanish
+        inside = np.all((x >= 0) & (x <= 1), axis=1) & (rng.random(len(x)) > loss)  # some leave, some vanish
         fresh = rng.random((n - inside.sum(), 2))  # and new ones appear
         x, ids = np.concatenate([x[inside], fresh]), np.concatenate([ids[inside], born + np.arange(len(fresh))])
         born += len(fresh)
@@ -64,7 +65,7 @@ def simulate(n: int, frames: int, step: float, noise: float, loss: float, rng: n
 
 
 def link(x: np.ndarray, y: np.ndarray, reach: float, threads: int):
-    """Links of least total squared displacement, each shorter than reach."""
+    """Links of least price: their squared displacements, plus reach**2 / 2 per detection left alone."""
     a, b = np.ones(len(x)), np.ones(len(y))
     plan = deblais.unbalanced.solve(
         x, y, a, b, deblais.TV(reach**2 / 2), options=deblais.Options(flows="integer", threads=threads)
@@ -180,25 +181,44 @@ def main() -> None:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.collections import LineCollection
+    from matplotlib.colors import ListedColormap, Normalize
 
     fig, (ax, bx) = plt.subplots(1, 2, figsize=(12, 5.6), gridspec_kw={"width_ratios": [1, 0.8]})
     # Tracks: the links of every pair of frames, colored by time.
+    darker = ListedColormap(plt.cm.viridis(np.linspace(0, 0.85, 256)))  # no pale yellow on white
+    time_colors = plt.cm.ScalarMappable(Normalize(0, len(links) - 1), darker)
     for k, (source, target) in enumerate(links):
         segments = np.stack([frames[k][0][source], frames[k + 1][0][target]], axis=1)
-        ax.add_collection(LineCollection(segments, colors=[plt.cm.viridis(k / max(1, len(links) - 1))], linewidths=0.9))
-    # Births and deaths between the last two frames.
+        ax.add_collection(LineCollection(segments, colors=[time_colors.to_rgba(k)], linewidths=0.9))
+    fig.colorbar(time_colors, ax=ax, fraction=0.04, pad=0.02, label="frame where a link starts")
+    # Detections left unlinked between the last two frames.
     source, target = links[-1]
     alone = np.setdiff1d(np.arange(len(frames[-2][0])), source)
     fresh = np.setdiff1d(np.arange(len(frames[-1][0])), target)
-    ax.scatter(*frames[-2][0][alone].T, s=14, marker="x", color="#c0392b", linewidths=0.9, label="vanished")
-    ax.scatter(*frames[-1][0][fresh].T, s=12, facecolors="none", edgecolors="#e67e22", linewidths=0.9, label="appeared")
+    last = len(frames) - 1
+    ax.scatter(
+        *frames[-2][0][alone].T,
+        s=14,
+        marker="x",
+        color="#c0392b",
+        linewidths=0.9,
+        label=f"unlinked in frame {last - 1}",
+    )
+    ax.scatter(
+        *frames[-1][0][fresh].T,
+        s=12,
+        facecolors="none",
+        edgecolors="#e67e22",
+        linewidths=0.9,
+        label=f"unlinked in frame {last}",
+    )
     ax.set(
         xlim=(0, 1),
         ylim=(0, 1),
         aspect="equal",
         xticks=[],
         yticks=[],
-        title=f"{args.frames} frames, {args.n} particles: tracks, and the last births and deaths",
+        title=f"{args.frames} frames, {args.n} particles: tracks, and the last unlinked detections",
     )
     ax.legend(loc="upper right", fontsize=8, framealpha=0.9)
 
@@ -213,17 +233,18 @@ def main() -> None:
             label=f"{name}: wrong + missed",
         )
         bx.plot(reaches, errors[row, :, 0], color=color, linestyle=":", label=f"{name}: wrong")
-    bx.axvline(
-        args.reach, color="#c0392b", linewidth=1, linestyle="--", label=f"reach of the tracking above, {args.reach}"
-    )
+    bx.axvline(args.reach, color="#c0392b", linewidth=1, linestyle="--", label=f"d of the tracks, {args.reach:g}")
     bx.set(
-        xlabel="largest displacement of a link",
+        xlabel="largest displacement d of a link, in sides of the field",
         ylabel="links",
         xscale="log",
         yscale="log",
-        title="First two frames: errors against the price of a link",
+        title="First two frames: errors against d",
     )
-    bx.legend(fontsize=7)
+    ticks = [0.005, 0.01, 0.015, 0.03, 0.05]
+    bx.set_xticks(ticks, [f"{t:g}" for t in ticks])
+    bx.minorticks_off()
+    bx.legend(fontsize=7, loc="upper center")
     fig.tight_layout()
     fig.savefig(args.out, dpi=200, facecolor="white")
     print(f"figure: {args.out}")

@@ -3,15 +3,16 @@
 
 The colors of an image form a cloud of points of the RGB cube, one point per
 pixel. The optimal transport between the colors of the photograph and those of
-the palette image moves each color as little as possible, in the squared
-distance sense, so that the recolored photograph has exactly the color
-distribution of the palette.
+the palette image matches the two color distributions exactly, with the
+least total squared displacement of the colors.
 
 The pixels are grouped by color first, on a grid of ``bins**3`` cells of the
 RGB cube: each cloud has one point per occupied cell, at the mean color of its
 pixels, weighted by their number. The plan is then exact between the two
 weighted clouds. Each cell moves to the barycenter of the colors it is sent to
-(:meth:`deblais.Plan.map`), and its pixels move with it.
+(:meth:`deblais.Plan.map`), and its pixels move with it: the recolored
+photograph comes close to the color distribution of the palette, a cell sent
+to several colors taking their mean.
 
     python examples/color_transfer.py                          # sample images of scikit-image
     python examples/color_transfer.py photo.jpg palette.jpg --out recolored.png
@@ -90,7 +91,7 @@ def main() -> None:
         ax.imshow(img)
         ax.set_title(title)
         ax.axis("off")
-    fig.savefig(args.out, dpi=150, transparent=True)
+    fig.savefig(args.out, dpi=150, facecolor="white")
     print(f"wrote {args.out}")
 
 

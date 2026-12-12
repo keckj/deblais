@@ -14,20 +14,29 @@
   <a href="https://github.com/keckj/deblais/blob/main/tools/format.sh"><img alt="code style: clang-format, black" src="https://img.shields.io/badge/code%20style-clang--format%20%7C%20black-000000"></a>
 </p>
 
-deblais solves **exact optimal transport** for point clouds, symbolic cost
-functions, and dense or sparse cost matrices. It returns a sparse transport
-plan, the total cost of the mass shipped, and the source and target dual
+deblais solves **exact optimal transport** for point clouds, images and
+volumes, symbolic cost functions, and dense or sparse cost matrices. The
+transport can be **balanced**, **partial** (a prescribed amount of mass moves)
+or **unbalanced** (the mass created or destroyed pays a penalty: total
+variation, Kullback-Leibler, L2 or a divergence of your own). It returns a
+sparse transport plan, the total cost, and the source and target dual
 potentials. For probability measures with squared Euclidean cost, that total
 is the squared Wasserstein-2 distance.
 
 Use the header-only C++17 library directly or call it from Python with NumPy,
 SciPy sparse matrices or PyTorch tensors.
 
-The geometric solver is a network simplex that computes distances on demand, started by
-a multiscale scheme and by parallel sweeps of a domain decomposition. It
-uses linear memory. On two AMD EPYC 9655, a million points per cloud in the plane took
-9.44 s with random integer masses, 14.2 s for assignment and 24.2 s with
-random real masses on 192 cores.
+Balanced, partial and total-variation problems are solved by a **network
+simplex** that computes costs on demand, started by a multiscale scheme and by
+parallel sweeps of a domain decomposition. Kullback-Leibler and L2 penalties
+are solved by the **forest simplex** of
+[Agazzotti, Chambolle and Royer](https://arxiv.org/abs/2610.13847), and a
+divergence of your own by a sequence of tangent quadratic problems on the same
+forests. On point clouds and formulas no method stores the costs: **memory
+stays linear in the number of points**. On 8 cores, balanced transport of a
+million points per cloud in the plane takes 33 s for an assignment, 34 s with
+random integer masses and 40 s with random real masses (deblais 2.1, median of
+three seeds).
 
 deblais is the twin of [remblais](https://github.com/keckj/remblais), which
 computes geometric losses (Sinkhorn divergences, kernel norms, Hausdorff
@@ -38,16 +47,16 @@ divergences):
 - Getting started: <https://keckj.github.io/deblais/getting-started/>
 - Example, ten million grains from the streets of Paris to the streets of
   London, in your browser: <https://keckj.github.io/deblais/demo/paris-london/>
-- Example, unbalanced: 14 000 people leave a concert for 12 000 seats, and
-  the penalty decides who walks home:
-  <https://keckj.github.io/deblais/demo/concert-exit/>
-- Benchmark on DOTmark, the 2 250 image pairs of the reference benchmark,
+- Example, unbalanced: particles that appear and vanish between two frames,
+  linked at a price you move, against the truth of the simulation:
+  <https://keckj.github.io/deblais/demo/particle-tracking/>
+- Benchmark on DOTmark, the 2,250 image pairs of the reference benchmark,
   against GridOT, MatryoshkaIIO, HALO, HOT and BSP-OT:
   <https://keckj.github.io/deblais/dotmark/>
 - More examples (morphing, color transfer, stippling, a generative network
   trained with the exact distance, registration with clutter, bike
-  stations and free boundaries with partial transport, cut and fill,
-  particle tracking and ride dispatch with unbalanced transport):
+  stations and free boundaries with partial transport, cut and fill, a
+  concert exit and ride dispatch with unbalanced transport):
   <https://keckj.github.io/deblais/examples/>
 
 ```python
@@ -79,10 +88,11 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   plan and its dual potentials.
 - **Fast.** At 100,000 points per cloud on one core, deblais 1.2.3 took
   3.25 s. On the same clouds the simplex of network_simplex took 1,298 s
-  (399× as long) and the lazy exact solver of POT 2,500 s.
+  (400× as long) and the lazy exact solver of POT 2,500 s.
   [Performance guide](https://keckj.github.io/deblais/performance/)
 - **Large problems.** The geometric solver uses linear memory. An explicit
-  float64 cost matrix for a million points per side takes 8 TB.
+  float64 cost matrix for a million points per side would take 8 TB; deblais
+  solves that problem in 1.7 GB.
 - **Partial transport.** `mass=...` moves a prescribed amount of mass and
   leaves the rest in place: unequal totals, outliers, a cut larger than the
   fill. The plan is exact as well, and its dual gives the price of the last
@@ -132,32 +142,16 @@ build from source, are in [Getting started](https://keckj.github.io/deblais/gett
 
 ## Usage
 
-### Supported costs and dimensions in Python
+### What each input supports
 
-**The precompiled Python package handles Euclidean distance raised to any
-finite power `p > 0` in dimensions 1 through 8.** Above, the squared
-distance is compiled on first use, and a custom cost is a formula given as
-`cost=`. Both point clouds must have the same number of coordinates per
-point.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/tables/support-dark.png">
+  <img alt="Table: for point clouds, grids, formulas, C++ lambdas, dense and sparse matrices, which of balanced, partial and unbalanced transport is supported, by which method, and whether the code is built in or compiled at first use" src="docs/tables/support-light.png" width="780">
+</picture>
 
-| Cost you want | Point dimension | Python call |
-|---|---|---|
-| Squared Euclidean distance (default) | 1–8 | `deblais.solve(x, y)` |
-| Euclidean distance, or another power of it | 1–8 | `deblais.solve(x, y, p=1)` for Euclidean distance. Set `p` to the desired power. |
-| Squared Euclidean distance, e.g. in 32D | Any positive dimension | `deblais.solve(x, y)`, compiled on first use |
-| A custom formula, e.g. Manhattan distance in 2D or 32D | Any positive dimension | `deblais.solve(x, y, cost=expr)` with a [Symox](https://github.com/keckj/symox) scalar expression or a C++17 lambda string. |
-| Precomputed prices, dense or sparse | No coordinates needed | `deblais.solve_matrix(C)` with a finite price per allowed route. |
-
-For example, to use **Manhattan distance** with the optional Symox package:
-
-```python
-u, v = deblais.symbols(x.shape[1])
-plan = deblais.solve(x, y, cost=abs(u - v).sum())
-```
-
-Check `deblais.max_dim` for the precompiled limit of your installation.
-A compiled cost requires Linux and a C++17 compiler, and each kernel is cached on first use.
-[Installation and examples](https://keckj.github.io/deblais/getting-started/#choosing-a-cost)
+`deblais.max_dim` is 8 in the wheels. C++ JIT: compiled at first use and
+cached, on Linux with a C++17 compiler.
+[Choosing a cost](https://keckj.github.io/deblais/getting-started/#choosing-a-cost)
 
 ### Python
 
@@ -236,6 +230,15 @@ print(plan.cost)  # 1.0
 With half the mass at each source, both points move vertically and the total
 cost is one. Later calls reuse the compiled kernel for the same dimension
 and formula. [More examples, compilation and cache](https://keckj.github.io/deblais/symbolic-costs/)
+
+deblais reads the formula and takes the fastest exact method it can prove
+correct; `deblais.analyze_cost(cost, dim)` says which. No method stores the
+costs: **memory stays linear in the number of points**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/tables/formulas-dark.png">
+  <img alt="Table: a formula of the form |S(x - y)|^p is solved as two clouds, a formula that grows with each gap by boxes of targets, any other formula and a C++ lambda by every pair at each pricing pass" src="docs/tables/formulas-light.png" width="780">
+</picture>
 
 ### Sparse transport on allowed routes
 
@@ -318,40 +321,16 @@ The default relative tolerance is `1e-9`. [Certificate diagnostics](https://keck
 
 ## Performance
 
-The figure compares deblais 1.2.3 with [network_simplex](https://github.com/nbonneel/network_simplex) and with the lazy exact solver of [POT](https://pythonot.github.io) 0.9.7 on the same planar clouds with random masses, on dual-socket AMD EPYC 9655 nodes. The three solvers return the same optimal cost. The table gives the median time of three seeds on two independent clouds. network_simplex is timed on its simplex alone, without the set-up of its dense costs. At 100,000 points per cloud it peaked at 170 GB of memory, POT at 2.65 GB and deblais at 150 MB on one thread. [Per-call timings](docs/data/comparison-1.2.3.csv) · [Protocol](https://keckj.github.io/deblais/performance/#against-network_simplex-and-pot)
+The figure compares deblais 1.2.3 with [network_simplex](https://github.com/nbonneel/network_simplex) and with the lazy exact solver of [POT](https://pythonot.github.io) 0.9.7 on the same planar clouds with random masses, on dual-socket AMD EPYC 9655 nodes. The three solvers return the same optimal cost. Each point is the median time of three seeds. network_simplex is timed on its simplex alone, without the set-up of its dense costs. At 100,000 points per cloud it peaked at 170 GB of memory, POT at 2.65 GB and deblais at 150 MB on one thread. [Per-call timings](docs/data/comparison-1.2.3.csv) · [Protocol](https://keckj.github.io/deblais/performance/#against-network_simplex-and-pot)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/comparison-dark.png">
   <img alt="Time of network_simplex, POT and deblais against the number of points, log-log scale" src="docs/perf/comparison-light.png">
 </picture>
 
-| Points per cloud | network_simplex, 1 thread | network_simplex, 16 threads | POT lazy, 1 thread | deblais 1.2.3, 1 thread | deblais 1.2.3, 16 threads |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 0.0441 s | 0.0983 s | 0.147 s | 0.0136 s | 0.0136 s |
-| 10,000 | 5.99 s | 4.64 s | 17.6 s | 0.227 s | 0.0885 s |
-| 100,000 | 1,298 s | 770 s | 2,500 s | 3.25 s | 0.662 s |
-
 At one million points per cloud network_simplex would need 17 TB of memory. deblais 1.2.3 ran its test case, with the same points on both sides, up to 100 million points per cloud. At 100 million, deblais took 27.62 h on one thread and 4.24 h on 16 threads. [deblais 1.2.3 timings](docs/data/point-clouds-1.2.3.csv)
 
-| Points per cloud | deblais 1.2.3, 1 thread | deblais 1.2.3, 16 threads |
-| ---: | ---: | ---: |
-| 1,000,000 | 89.2 s | 49.2 s |
-| 10,000,000 | 1,192 s | 640 s |
-| 50,000,000 | 2.70 h | 1.15 h |
-| 100,000,000 | 27.62 h | 4.24 h |
-
-The four panels below show the deblais 1.2.3 campaign. Each run uses two independent clouds drawn uniformly in the unit cube, with 192 pinned cores. Purple denotes balanced integer masses. Each point shows the median across the scheduled seeds. At 100 million points there is one seed per case. A call that had not returned after 30 hours was stopped.
-
-| Points per cloud | Masses | 1D | 2D | 3D | 4D |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 1,000,000 | Assignment | 0.223 s | 14.2 s | 8.77 s | 14.6 s |
-| 1,000,000 | Integer masses | 0.372 s | 9.44 s | 13.6 s | 59.2 s |
-| 1,000,000 | Real masses | 1.83 s | 24.2 s | 13.2 s | 52.8 s |
-| 100,000,000 | Assignment | 38.7 s | 17.43 h | 4.10 h | 7.20 h |
-| 100,000,000 | Integer masses | 68.9 s | 3.69 h | 7.13 h | > 30 h |
-| 100,000,000 | Real masses | 4.26 min | 1.08 h | 2.27 h | 14.74 h |
-
-[Per-run timings, solver statuses, peak memory and cluster jobs](docs/data/point-clouds-1.2.3.csv)
+The four panels below show the deblais 1.2.3 campaign. Each run uses two independent clouds drawn uniformly in the unit cube, with 192 pinned cores. Purple denotes balanced integer masses. Each point shows the median across the scheduled seeds. At 100 million points there is one seed per case. A call that had not returned after 30 hours was stopped. [Per-run timings, solver statuses, peak memory and cluster jobs](docs/data/point-clouds-1.2.3.csv)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/perf/size-grid-dark.png">
@@ -367,7 +346,7 @@ In higher dimensions, the simplex refines a plan from coarser scales, so
 that it starts close to the optimum, and pivots on a small pool of
 candidate arcs instead of all $n^2$ arcs. The optimality checks over all
 arcs remain, and they are quadratic: each source still visits every group
-of 4 096 consecutive targets. But one bounding-box test usually rules out
+of 4,096 consecutive targets. But one bounding-box test usually rules out
 a whole group, so a check costs about $n^2 / 4\,096$ cheap tests, and only
 a few checks are needed. This quadratic term stays small next to the rest
 up to the sizes tested; it may dominate on much larger problems.
@@ -400,7 +379,7 @@ two solvers for the two ways of computing discrete-discrete optimal transport.
 | Problem | exact optimal transport | entropic transport: Sinkhorn divergences, kernel norms (MMD), Hausdorff |
 | Algorithm | network simplex, domain decomposition | Sinkhorn iterations |
 | Result | optimal sparse plan, exact cost, certificate | a smooth loss, with a blur that trades accuracy for speed |
-| Runs on | single CPU | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, CPUs |
+| Runs on | the cores of one machine | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, CPUs |
 | Interface | C++17 headers, NumPy, PyTorch | PyTorch, drop-in replacement of GeomLoss |
 
 Use deblais for an exact plan, assignment or reference value, balanced,
@@ -453,3 +432,8 @@ contains no third-party code; the algorithms it implements are credited in
   <https://pythonot.github.io>
 - kernox, fused GPU and CPU reductions, the engine of remblais:
   <https://github.com/keckj/kernox>
+- symox, fast symbolic mathematics in Rust with the API of SymPy: the symbolic
+  costs and penalties of deblais are written with it, and deblais reads its
+  expressions to prove what the solver may assume of a cost
+  (`deblais.analyze_cost`):
+  <https://github.com/keckj/symox>

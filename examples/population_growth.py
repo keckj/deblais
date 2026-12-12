@@ -5,9 +5,9 @@ Two snapshots of a population are taken some hours apart, in a plane where each 
 do not hold the same cells: nobody knows which cell of the second descends from which cell of
 the first, nor how many descendants each cell left.
 
-Unbalanced transport answers both at once. Every cell of the second snapshot has one ancestor,
-so the marginal of the targets is fixed. The mass that a cell of the first snapshot sends is
-free: it is its number of descendants, and leaving one unit costs a Kullback-Leibler penalty,
+Unbalanced transport answers both at once, in expectation. Every cell of the second snapshot is
+one unit of mass, fixed, that the plan may share among several likely ancestors. The mass that a cell of the first snapshot sends is
+free: it is its expected number of descendants, and leaving one unit costs a Kullback-Leibler penalty,
 
     min  sum_ij P_ij |x_i - y_j|^2  +  penalty * sum_i KL(r_i | 1),      P^T 1 = 1,   r = P 1.
 
@@ -96,8 +96,8 @@ def main():
         ("#e67e22", f"second snapshot, {len(y):,} cells"),
     ):
         ax.plot([], [], "o", color=color, markersize=5, label=label)
-    ax.legend(loc="upper left", frameon=False, fontsize=9)
-    ax.set_title("Two snapshots of a population")
+    ax.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="none", framealpha=0.9, fontsize=9)
+    ax.set_title("Two snapshots, 40,000 cells of each shown")
 
     best = found[args.penalty]
     order = rng.permutation(len(x))[:150000]
@@ -105,7 +105,7 @@ def main():
         *x[order].T, c=np.log2(best[order]), s=0.8, cmap="RdBu_r", vmin=-2, vmax=2, linewidths=0, rasterized=True
     )
     bar = fig.colorbar(image, ax=bx, fraction=0.046, pad=0.02, ticks=[-2, -1, 0, 1, 2])
-    bar.ax.set_yticklabels(["1/4", "1/2", "1", "2", "4"])
+    bar.ax.set_yticklabels(["\u2264 1/4", "1/2", "1", "2", "\u2265 4"])
     bar.set_label("descendants of a cell")
     bx.set_title(f"Growth read on the plan, penalty {args.penalty:g}")
     for a in (ax, bx):

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Compile against the v1.2.1 headers, not an uncommitted working tree.
+// The published solve used the headers of v1.2.1; the version written below is
+// the one of the headers this file is compiled against.
 #include <deblais/deblais.hpp>
 #include <cmath>
 #include <fstream>
@@ -61,7 +62,7 @@ int main(int argc, char** argv) {
   write(out + ".potential_target.f64", plan.potential_target);
   std::ofstream f(out + ".json");
   f << std::setprecision(17)
-    << "{\n  \"version\": \"1.2.1\",\n  \"revision\": \"ff85d7f5bc79ca26c6b5eecb5dd20e3f87ca4ec8\",\n"
+    << "{\n  \"version\": \"" << DEBLAIS_VERSION_STRING << "\",\n"
     << "  \"n\": " << n << ",\n  \"dimension\": 3,\n  \"threads\": " << plan.stats.threads
     << ",\n  \"seconds\": " << plan.stats.seconds << ",\n  \"status\": \"optimal\",\n  \"bijection_verified\": true,\n"
     << "  \"cost\": " << plan.cost << ",\n  \"primal_recomputed\": " << certificate.primal

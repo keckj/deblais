@@ -10,10 +10,10 @@ so for two drones <x_i - x_j, y_i - y_j> >= 0, and at every time t
 
     |p_i(t) - p_j(t)|^2 = (1-t)^2 |x_i - x_j|^2 + t^2 |y_i - y_j|^2
                           + 2 t (1-t) <x_i - x_j, y_i - y_j>
-                       >= max((1-t) |x_i - x_j|, t |y_i - y_j|)^2.
+                       >= ((1-t)^2 + t^2) D^2 >= D^2 / 2.
 
-If every figure keeps its drones at least D apart, they stay at least D/2
-apart during every transition. The script also measures it.
+If every figure keeps its drones at least D apart, they stay at least
+D / sqrt(2) apart during every transition. The script also measures it.
 
     python examples/drone_show.py            # 10,000 drones
     python examples/drone_show.py --n 4000   # quicker
@@ -233,10 +233,10 @@ def main():
         )
         print(
             f'{"":>10}  solved in {seconds:.2f} s, longest flight {d.max():.0f} m ({duration:.0f} s at {SPEED:g} m/s), '
-            f"closest in flight {min(separation):.2f} m (bound {SPACING / 2:.2f} m)",
+            f"closest in flight {min(separation):.2f} m (bound {SPACING / np.sqrt(2):.2f} m)",
             flush=True,
         )
-        assert min(separation) >= SPACING / 2 * (1 - 1e-9)
+        assert min(separation) >= SPACING / np.sqrt(2) * (1 - 1e-9)
 
     raw = (
         np.stack(path).astype("<f4").tobytes() + np.round(np.clip(np.stack(colours), 0, 1) * 255).astype("u1").tobytes()

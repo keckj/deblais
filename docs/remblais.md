@@ -6,14 +6,14 @@ name the two ends of the same transport, and two twin libraries:
 
 | | **deblais** (this project) | **[remblais](https://github.com/keckj/remblais)** |
 | --- | --- | --- |
-| Problem | exact optimal transport | entropic optimal transport: Sinkhorn divergences, and kernel norms (MMD), Hausdorff divergences |
-| Algorithm | network simplex, multiscale, domain decomposition | Sinkhorn iterations with \(\varepsilon\)-scaling, multiscale |
+| Problem | exact optimal transport | entropic optimal transport (Sinkhorn divergences), kernel norms (MMD), Hausdorff divergences |
+| Algorithm | network simplex and simplex on forests, multiscale, domain decomposition | Sinkhorn iterations with \(\varepsilon\)-scaling, multiscale |
 | Result | an optimal vertex: sparse plan, exact cost, dual certificate | a smooth loss, with a blur parameter that trades accuracy for speed |
-| Runs on | single CPU (OpenMP) | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, and CPUs |
+| Runs on | the cores of one machine (OpenMP) | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, and CPUs |
 | Cost functions | powers of the distance \(\lvert x - y \rvert^p\), squared Euclidean by default, symbolic or callable costs, dense or sparse prices | any cost or kernel formula |
 | Data | point clouds (precompiled up to 8D, compiled on first use above), grids, cost matrices | point clouds in any dimension, images and volumes |
 | Interface | C++17 headers; Python for NumPy and PyTorch | Python for PyTorch, drop-in replacement of GeomLoss |
-| Unequal masses | [partial transport](partial-transport.md): a prescribed amount moves; [unbalanced transport](unbalanced-transport.md) under a total variation, Kullback-Leibler or quadratic penalty, or a divergence of your own. All exact | unbalanced transport with a Kullback-Leibler penalty on the marginals |
+| Unequal masses | [partial transport](partial-transport.md): a prescribed amount moves; [unbalanced transport](unbalanced-transport.md): the mass created or destroyed pays a penalty (TV, KL, L2 or a divergence of your own). All exact | unbalanced transport with a Kullback-Leibler penalty on the marginals |
 
 ## Which one?
 
@@ -61,10 +61,8 @@ entropic = 2 * loss(x, y)
 print(float(exact), float(entropic))
 ```
 
-!!! note
-    remblais follows the convention of GeomLoss: with `p=2` its cost is
-    \(\tfrac12 |x - y|^2\), half the cost of deblais. The factor 2 above
-    accounts for it.
+remblais follows the convention of GeomLoss: with `p=2` its cost is
+\(\tfrac12 |x - y|^2\), half the cost of deblais, hence the factor 2 above.
 
 - remblais: <https://github.com/keckj/remblais>
 - Documentation of remblais: <https://keckj.github.io/remblais/>

@@ -10,9 +10,10 @@ regions grow with ``m``, and studied the regularity of their boundaries
 inside the shapes: the free boundaries.
 
 The script solves a sweep over ``m`` on a grid and colors each cell by the
-smallest amount for which it is active. The multiplier
-``plan.potential_mass`` is the price of the last unit moved, the squared
-distance it travels.
+smallest amount for which more than half of its mass moves. The multiplier
+``plan.potential_mass`` is the marginal price of the amount: the derivative
+of the least cost with respect to ``m``. It bounds the squared distance of
+every shipment, and is not the squared distance of any particular one.
 
     python examples/free_boundaries.py
     python examples/free_boundaries.py --size 160 --steps 10
@@ -27,6 +28,7 @@ Needs NumPy and Matplotlib.
 
 import argparse
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -104,11 +106,14 @@ def draw(ax, bx, a, b, fractions, first, prices, costs, upto=None, moves=None, s
         first if upto is None else np.where(moves, first, np.nan), cmap="viridis_r", vmin=0, vmax=1, extent=(0, 1, 1, 0)
     )
     if upto is None:
-        for level in (0.25, 0.5, 0.75):  # the free boundaries of three amounts
-            ax.contour(
-                centers, centers, np.nan_to_num(first, nan=2.0), levels=[level + 1e-9], colors="white", linewidths=0.8
-            )
-        ax.set(title="Active regions, and the free boundaries at 25, 50 and 75 %")
+        # The free boundaries of three amounts of the sweep, inside the shapes only.
+        inside = np.ma.masked_where((a == 0) & (b == 0), np.nan_to_num(first, nan=2.0))
+        levels = [fractions[np.argmin(np.abs(fractions - level))] for level in (0.25, 0.5, 0.75)]
+        for level in levels:
+            ax.contour(centers, centers, inside, levels=[level + 1e-9], colors="white", linewidths=1.6)
+            ax.contour(centers, centers, inside, levels=[level + 1e-9], colors="black", linewidths=0.6)
+        shown = ", ".join(f"{100 * level:.0f}" for level in levels[:-1])
+        ax.set(title=f"Active regions, and the free boundaries at {shown} and {100 * levels[-1]:.0f} %")
     else:
         ax.add_collection(LineCollection(segments, colors="#2c3e50", linewidths=0.6, alpha=0.6))
         ax.set(title=f"m = {100 * fractions[upto]:.0f} % of the crescent: the active regions and the plan")
@@ -121,7 +126,7 @@ def draw(ax, bx, a, b, fractions, first, prices, costs, upto=None, moves=None, s
         np.sqrt(prices[shown]),
         color="#2c3e50",
         **marker,
-        label="distance of the last unit, the square root of the multiplier",
+        label="square root of the marginal price potential_mass",
     )
     bx.plot(fractions[shown], np.sqrt(costs[shown]), color="#27ae60", label="root mean squared distance")
     if upto is not None:
@@ -131,7 +136,7 @@ def draw(ax, bx, a, b, fractions, first, prices, costs, upto=None, moves=None, s
         xlabel="amount moved m, share of the crescent",
         ylabel="distance",
         ylim=(0, None),
-        title="The price of the last unit grows with m",
+        title="The marginal price grows with m",
     )
     if upto is not None:  # the axes of the whole film
         bx.set(xlim=(0, 1.03), ylim=(0, 1.08 * np.sqrt(prices.max())))
@@ -159,11 +164,13 @@ def main() -> None:
         f"{len(fractions)} partial transports ({method}) in {sum(seconds):.1f} s, "
         f"{min(seconds):.1f} to {max(seconds):.1f} s each"
     )
-    print(f"the last unit moved travels {np.sqrt(prices[0]):.3f} at 5 %, {np.sqrt(prices[-1]):.3f} at 95 %")
+    print(f"square root of the marginal price: {np.sqrt(prices[0]):.3f} at 5 %, {np.sqrt(prices[-1]):.3f} at 95 %")
+    leave = sum(np.count_nonzero(m[k] & ~m[k + 1]) for m in (moves_a, moves_b) for k in range(len(fractions) - 1))
+    print(f"cells active at one amount and not at the next: {leave}")
 
     import matplotlib.pyplot as plt
 
-    label = "smallest amount for which the cell moves, share of the crescent"
+    label = "smallest amount for which the cell moves, share of the crescent"  # more than half of its mass
     fig, (ax, bx) = plt.subplots(1, 2, figsize=(12, 5.4), gridspec_kw={"width_ratios": [1, 0.85]})
     image = draw(ax, bx, a, b, fractions, first, prices, costs)
     fig.colorbar(image, ax=ax, fraction=0.04, pad=0.02, label=label)
@@ -178,36 +185,33 @@ def main() -> None:
         )
         first = np.where(a > 0, first_amount(moves_a, fractions), first_amount(moves_b, fractions))
         print(f"film: {len(fractions)} partial transports in {sum(seconds):.1f} s")
-        frames = Path(args.video).with_suffix(".frames")
-        frames.mkdir(exist_ok=True)
         rate, hold = 20, 40
-        for k in range(len(fractions) + hold):
-            j = min(k, len(fractions) - 1)  # the film rests on the largest amount
-            ax.clear()
-            bx.clear()
-            draw(ax, bx, a, b, fractions, first, prices, costs, j, moves_a[j] | moves_b[j], segments[j])
-            fig.savefig(frames / f"{k:04d}.png", dpi=120, facecolor="white")
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-loglevel",
-                "error",
-                "-framerate",
-                str(rate),
-                "-i",
-                str(frames / "%04d.png"),
-                "-vf",
-                "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-                "-pix_fmt",
-                "yuv420p",
-                args.video,
-            ],
-            check=True,
-        )
-        for f in frames.iterdir():
-            f.unlink()
-        frames.rmdir()
+        with tempfile.TemporaryDirectory() as folder:
+            frames = Path(folder)
+            for k in range(len(fractions) + hold):
+                j = min(k, len(fractions) - 1)  # the film rests on the largest amount
+                ax.clear()
+                bx.clear()
+                draw(ax, bx, a, b, fractions, first, prices, costs, j, moves_a[j] | moves_b[j], segments[j])
+                fig.savefig(frames / f"{k:04d}.png", dpi=120, facecolor="white")
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-loglevel",
+                    "error",
+                    "-framerate",
+                    str(rate),
+                    "-i",
+                    str(frames / "%04d.png"),
+                    "-vf",
+                    "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                    "-pix_fmt",
+                    "yuv420p",
+                    args.video,
+                ],
+                check=True,
+            )
         print(f"video: {args.video}")
 
 

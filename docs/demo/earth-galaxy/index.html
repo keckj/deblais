@@ -43,9 +43,9 @@
     <h2>Each light <em>has its star.</em></h2>
     <p>One million points are drawn in proportion to the warm night lights of the Earth, on a sphere, and one million points from a spiral galaxy. With x<sub>i</sub> the lights and y<sub>j</sub> the stars, deblais solves exactly</p>
     <p class="math">min over permutations σ of &nbsp;Σ<sub>i</sub> |x<sub>i</sub> − y<sub>σ(i)</sub>|²</p>
-    <p>a problem with 10<sup>12</sup> candidate pairs, in three dimensions. Each light then moves in a straight line to its star at constant speed: this is the displacement interpolation of the optimal plan. Every frame draws all one million particles; nothing is pre-rendered.</p>
-    <p>Halfway, the cloud tears along a dark sheet: lights above the plane of the galaxy go up, those below go down. A sphere cannot be flattened onto a disk continuously at the least cost, and the optimal map jumps there.</p>
-    <p>The dark globe is only a mask that hides the far side of the Earth during the first moments; the galaxy is <strong>synthetic</strong> (four logarithmic arms, an exponential disk with thickness and a bulge), not a reconstruction of a real galaxy. Colours are for display and do not enter the cost.</p>
+    <p>a problem with 10<sup>12</sup> candidate pairs, in three dimensions. Each light then moves in a straight line to its star: this is the displacement interpolation of the optimal plan, played with a slow start and a slow finish. Every frame draws all one million particles; nothing is pre-rendered.</p>
+    <p>Halfway, the cloud tears along a dark sheet. It opens from the band of the globe that lies in the plane of the galaxy: there, two neighbouring lights on either side of the plane go to distant stars, and the assignment jumps.</p>
+    <p>The dark globe is only a mask that hides the far side of the Earth during the first moments; the galaxy is <strong>synthetic</strong> (four spiral arms, an exponential disk with thickness and a bulge), not a reconstruction of a real galaxy. Colours are for display and do not enter the cost.</p>
     <p id="solve-note"></p>
     <div class="credits">
       <p>Earth: <a href="https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/" rel="noopener">NASA Earth Observatory, Black Marble 2016</a>, weighted by the area of the sphere.</p>

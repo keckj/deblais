@@ -7,7 +7,7 @@ least work, the volume times the distance. A site is graded to a level
 platform. Above the level the ground is cut, below it the hollows are
 filled.
 
-Hauling everything is not the cheapest plan. Past some distance it costs
+Hauling as much as possible, the whole fill, is not the cheapest plan. Past some distance it costs
 less to leave the earth of a cut on a spoil heap, and to buy the earth of a
 fill from a borrow pit nearby. Unbalanced transport takes these prices:
 every cubic metre spoiled, and every cubic metre borrowed, costs the
@@ -18,16 +18,23 @@ travels further than ``limit``. One solve gives the plan of least price.
 
     python examples/earthworks.py
     python examples/earthworks.py --limit 250 --rows 120 --cols 180
+    python examples/earthworks.py --demo    # also the data of the 3D view
 
 Needs NumPy and Matplotlib.
 """
 
 import argparse
+import gzip
+import hashlib
+import json
 import time
+from pathlib import Path
 
 import numpy as np
 
 import deblais
+
+DEMO = Path(__file__).resolve().parents[1] / "docs/demo/earthworks"
 
 
 def terrain(rows: int, cols: int, relief: float, rng: np.random.Generator) -> np.ndarray:
@@ -52,6 +59,7 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=0)
     parser.add_argument("--seed", type=int, default=4)
     parser.add_argument("--out", default="earthworks.png")
+    parser.add_argument("--demo", action="store_true", help=f"also write the data of the 3D view to {DEMO}")
     args = parser.parse_args()
 
     rng = np.random.default_rng(args.seed)
@@ -88,7 +96,7 @@ def main() -> None:
     received = np.bincount(plan.target, plan.mass, minlength=fill.size).reshape(fill.shape)
     everything = (full.cost + args.limit / 2 * (cut.sum() + fill.sum() - 2 * most)) / 1e3
     print(
-        f"hauling everything: {most:,.0f} m3, {full.cost / most:.0f} m on average, the last m3 over "
+        f"hauling everything: {most:,.0f} m3, {full.cost / most:.0f} m on average, marginal price "
         f"{full.potential_mass:.0f} m, price {everything:,.0f} m3.km"
     )
     print(
@@ -107,7 +115,7 @@ def main() -> None:
     extent = (0, cols * cell, rows * cell, 0)
 
     # The ground, and the depth to cut (red) or to fill (blue) on the site.
-    ax.contour(c * cell, r * cell, height, levels=12, colors="0.6", linewidths=0.5)
+    ax.contour((c + 0.5) * cell, (r + 0.5) * cell, height, levels=12, colors="0.6", linewidths=0.5)
     depth = np.where(site, height - level, np.nan)
     bound = np.nanmax(np.abs(depth))
     image = ax.imshow(depth, extent=extent, cmap="RdBu_r", vmin=-bound, vmax=bound)
@@ -126,7 +134,7 @@ def main() -> None:
     state[received > 0.5 * fill] = (0.30, 0.52, 0.74, 1)  # filled by the haul
     state[(fill > 0) & (received <= 0.5 * fill)] = (0.75, 0.87, 0.93, 1)  # filled from a borrow pit
     bx.imshow(state, extent=extent)
-    stride = max(1, rows // 20)
+    stride = max(1, rows // 14)
     pick = (r % stride == stride // 2) & (c % stride == stride // 2) & (shipped > 0.5 * cut)
     bx.quiver(
         (c[pick] + 0.5) * cell,
@@ -140,18 +148,19 @@ def main() -> None:
         color="0.1",
     )
     for color, label in (
-        ((0.84, 0.37, 0.30), "cut, hauled"),
-        ((0.96, 0.80, 0.45), "cut, spoiled"),
-        ((0.30, 0.52, 0.74), "fill, from the cuts"),
-        ((0.75, 0.87, 0.93), "fill, borrowed"),
+        ((0.84, 0.37, 0.30), "cut, mostly hauled"),
+        ((0.96, 0.80, 0.45), "cut, mostly spoiled"),
+        ((0.30, 0.52, 0.74), "fill, mostly from the cuts"),
+        ((0.75, 0.87, 0.93), "fill, mostly borrowed"),
     ):
         bx.plot([], [], "s", color=color, label=label)
+    bx.plot([], [], marker=r"$\rightarrow$", linestyle="none", markersize=10, color="0.1", label="mean haul of a cut")
     bx.legend(fontsize=7, loc="lower left", ncol=2, framealpha=0.9)
     bx.set_title(f"Least price: {100 * hauled / most:.0f} % hauled, no further than {args.limit:.0f} m")
     for a in (ax, bx):
         a.set(xticks=[], yticks=[], xlim=(0, cols * cell), ylim=(rows * cell, 0))
 
-    # The hauled volume and the mean distance against the limit: one solve each.
+    # The hauled volume against the limit: one solve each.
     cx.plot(
         limits,
         [100 * p.transported_mass / most for p in sweep],
@@ -169,19 +178,63 @@ def main() -> None:
         ylim=(0, 105),
         title="How much earth is worth its haul",
     )
-    dx = cx.twinx()
-    dx.plot(
-        limits,
-        [work(p, l) / p.transported_mass if p.transported_mass > 0 else np.nan for p, l in zip(sweep, limits)],
-        color="#27ae60",
-        label="mean distance of the haul",
-    )
-    dx.set_ylabel("mean distance, m", color="#27ae60")
-    lines = cx.get_lines()[:2] + dx.get_lines()[:1]
-    cx.legend(lines, [line.get_label() for line in lines], fontsize=7, loc="lower right")
+    cx.legend(fontsize=7, loc="lower right")
     fig.tight_layout()
     fig.savefig(args.out, dpi=200, facecolor="white")
     print(f"figure: {args.out}")
+    if args.demo:
+        export(height, site, level, cut, fill, cell, limits, sweep, args.limit)
+
+
+def export(height, site, level, cut, fill, cell, limits, sweep, limit) -> None:
+    """The data of the 3D view: the ground, and the plan of every limit of the sweep."""
+    rows, cols = height.shape
+    assert rows * cols < 2**16
+    rc = np.column_stack(np.unravel_index(np.arange(cut.size), cut.shape)).astype(float)
+    masses, sources, targets, plans = [], [], [], []
+    for lim, p in zip(limits, sweep):
+        keep = p.mass > 1e-9 * p.mass.max()
+        s, t, m = p.source[keep], p.target[keep], p.mass[keep]
+        d = cell * np.hypot(*(rc[t] - rc[s]).T)
+        hauled = float(m.sum())
+        plans.append(
+            {
+                "limit": float(lim),
+                "entries": int(keep.sum()),
+                "hauled": hauled,
+                "spoiled": float(cut.sum() - hauled),
+                "borrowed": float(fill.sum() - hauled),
+                "mean_haul": float(m @ d / hauled),
+                "longest_haul": float(d.max()),
+                "price": float(p.cost),
+            }
+        )
+        masses.append(m.astype("<f4"))
+        sources.append(s.astype("<u2"))
+        targets.append(t.astype("<u2"))
+    raw = b"".join(
+        [height.astype("<f4").tobytes(), np.concatenate(masses).tobytes()]
+        + [np.concatenate(a).tobytes() for a in (sources, targets)]
+        + [site.astype("u1").tobytes()]
+    )
+    meta = {
+        "deblais": deblais.__version__,
+        "rows": rows,
+        "cols": cols,
+        "cell": cell,
+        "level": float(level),
+        "cut": float(cut.sum()),
+        "fill": float(fill.sum()),
+        "chosen": int(np.argmin(np.abs(limits - limit))),
+        "plans": plans,
+        "layout": "float32 height of every cell (row-major, m); float32 volume of every shipment, plan after plan; "
+        "uint16 source cell of every shipment; uint16 target cell of every shipment; uint8 1 on the site",
+        "data_sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    DEMO.mkdir(parents=True, exist_ok=True)
+    (DEMO / "earthworks.bin.gz").write_bytes(gzip.compress(raw, 9, mtime=0))
+    (DEMO / "earthworks.json").write_text(json.dumps(meta, indent=1) + "\n")
+    print(f"3D view: {DEMO / 'earthworks.bin.gz'} ({len(raw) / 1e6:.2f} MB raw)")
 
 
 if __name__ == "__main__":

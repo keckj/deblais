@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#020308">
-  <meta name="description" content="A drone light show over a lake, choreographed by exact optimal transport with deblais: every change of figure is an optimal assignment, and no two drones ever come closer than half the spacing of a figure.">
+  <meta name="description" content="A drone light show over a lake, choreographed by exact optimal transport with deblais: every change of figure is an optimal assignment, and no two drones ever come closer than the spacing of a figure divided by √2.">
   <title>Light show · deblais</title>
   <script>if(/[?&]embed\b/.test(location.search)){document.documentElement.classList.add('embed');document.head.appendChild(Object.assign(document.createElement('base'),{target:'_blank'}));}</script>
   <link rel="stylesheet" href="style.css">
@@ -25,7 +25,7 @@
     <div class="figure"><span id="figure-index">01</span><div><strong id="figure-name">Launch</strong><small id="figure-sub">THE DRONES WAIT ON THE FIELD</small></div></div>
     <dl>
       <div><dt>CLOSEST PAIR</dt><dd><b id="closest">3.00</b> m</dd></div>
-      <div><dt>GUARANTEED</dt><dd>≥ <b id="bound">1.50</b> m</dd></div>
+      <div><dt>GUARANTEED</dt><dd>≥ <b id="bound">2.12</b> m</dd></div>
       <div><dt>SHOW TIME</dt><dd><b id="clock">0:00</b></dd></div>
     </dl>
     <div class="meter" aria-hidden="true"><span id="meter"></span><i id="meter-bound"></i></div>
@@ -51,10 +51,10 @@
     <button id="close" class="quiet" aria-label="Close">Close ×</button>
     <p class="eyebrow">BEHIND THE SHOW</p>
     <h2>Straight lines,<br><em>no collision.</em></h2>
-    <p>The show chains seven figures. In each one the drones are at least <strong id="d-spacing">3 m</strong> apart. To go from one figure to the next, deblais computes the assignment of the drones to the points of the next figure that minimizes the sum of the squared distances flown, exactly. Each drone then flies in a straight line; all of them leave and arrive together.</p>
+    <p>The show chains seven figures: a grid on the lake, five figures in the sky, and the grid again. In each one the drones are at least <strong id="d-spacing">3 m</strong> apart. To go from one figure to the next, deblais computes the assignment of the drones to the points of the next figure that minimizes the sum of the squared distances flown, exactly. Each drone then flies in a straight line; all of them leave and arrive together.</p>
     <p>Why they never collide: an optimal assignment is <em>cyclically monotone</em>. For any two drones, swapping their destinations cannot lower the cost, which says that ⟨x<sub>i</sub> − x<sub>j</sub>, y<sub>i</sub> − y<sub>j</sub>⟩ ≥ 0. Expanding the distance between them at time t then gives</p>
-    <p class="math">|p<sub>i</sub>(t) − p<sub>j</sub>(t)| ≥ max((1 − t)|x<sub>i</sub> − x<sub>j</sub>|, t|y<sub>i</sub> − y<sub>j</sub>|) ≥ D / 2.</p>
-    <p>The panel shows the closest pair measured over all the drones along the flight, next to this guarantee. A real show also needs smooth accelerations, wind margins and battery planning; the drones here start and stop together, along their straight paths, at most <strong id="d-speed">8 m/s</strong>.</p>
+    <p class="math">|p<sub>i</sub>(t) − p<sub>j</sub>(t)|² ≥ ((1 − t)² + t²) D² ≥ D² / 2.</p>
+    <p>The panel shows the closest pair, measured over all the drones at 41 times of each flight and interpolated in between, next to this guarantee of D / √2. A real show also needs smooth accelerations, wind margins and battery planning; the drones here start and stop together, along their straight paths, at most <strong id="d-speed">8 m/s</strong>.</p>
     <p id="solve-note"></p>
     <div class="credits">
       <p>Reproduce: <a href="https://github.com/keckj/deblais/blob/main/examples/drone_show.py" rel="noopener">examples/drone_show.py</a> · <a href="show.json">figures and measurements ↗</a></p>

@@ -31,7 +31,7 @@ except ImportError as error:  # pragma: no cover
 
 from . import unbalanced  # noqa: E402
 from ._api import Plan, openmp_info  # noqa: E402
-from ._jit import clear_jit_cache, penalty_symbols, symbols  # noqa: E402
+from ._jit import analyze_cost, clear_jit_cache, penalty_symbols, symbols  # noqa: E402
 from ._options import KL, L2, TV, Divergence, Fixed, Options, Tuning  # noqa: E402
 from ._public import recipe, solve, solve_grid, solve_jit, solve_matrix, tune, wasserstein2  # noqa: E402
 
@@ -53,6 +53,7 @@ __all__ = [
     "recipe",
     "symbols",
     "penalty_symbols",
+    "analyze_cost",
     "clear_jit_cache",
     "openmp_info",
     "max_dim",

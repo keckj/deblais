@@ -4,7 +4,8 @@
 The inhabitants of a city go to one of a few counters (post offices, supermarkets). Each one
 pays the way there and the time spent at the counter, which grows with the crowd: a counter
 that serves at the rate mu and receives the customers at the rate s keeps each of them a time
-1 / (mu - s) on average, the wait of a queue with one server. Nobody can be served above the
+1 / (mu - s) on average, service included, the time in an M/M/1 queue (Poisson arrivals, one
+server, exponential service). Nobody can be served above the
 rate mu. Crippa, Jimenez and Pratelli (2009) pose the choice of the counters as a transport
 with a penalty on what each counter receives, and compare two plans:
 
@@ -26,10 +27,10 @@ The weight is the time between two arrivals: a city with more inhabitants and co
 fast in proportion has a smaller one. As it goes to zero the optimum tends to a partial
 transport, the transport into the rates of the counters, and its queues cost nothing. The
 equilibrium does not: at a counter that is full the queue grows until it costs what the
-counter saves on the way, which is the potential of the counter in the partial transport.
+counter saves on the way, which is minus the potential of the counter in the partial transport.
 The price of anarchy of a large city is read on that one plan.
 
-    python examples/queue_anarchy.py
+    python examples/queue_anarchy.py --threads 4
     python examples/queue_anarchy.py --inhabitants 100000 --weight 0.01
 
 Needs NumPy, symox and Matplotlib, and a C++17 compiler for the penalties.
@@ -211,7 +212,7 @@ def main():
             ax.scatter([px], [py], s=150, color=COLORS[j], edgecolors="white", linewidths=2, zorder=3)
             full = load[j] / rates[j]
             ax.annotate(
-                f"{names[j]}  {full:.0%}",
+                f"{names[j]}  {full:.1%}" if abs(full - 1) < 0.05 else f"{names[j]}  {full:.0%}",
                 (px, py),
                 xytext=(0, 11),
                 textcoords="offset points",
@@ -233,7 +234,8 @@ def main():
     fig.text(
         0.125,
         0.455,
-        "Each inhabitant in the color of their counter; at each counter, what it receives over the rate of its service.",
+        "Each inhabitant in the color of their counter, the one that receives most of them if they are split; at each counter,"
+        " what it receives over the rate of its service.",
         fontsize=9.5,
         color="0.35",
     )
@@ -272,7 +274,7 @@ def main():
     bx.set_ylim(0.3, 1.06)
     bx.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
     bx.set_ylabel("load of the counter, over its rate")
-    bx.set_title("The optimum empties the full counters")
+    bx.set_title("The optimum relieves the busiest counters")
 
     # The time of an inhabitant, on average: the way and the queue.
     cx = fig.add_subplot(grid[1, 1])
@@ -301,7 +303,7 @@ def main():
     from matplotlib.patches import Patch
 
     cx.legend(
-        handles=[Patch(color="#257de0", label="way"), Patch(color="#f47230", label="queue")],
+        handles=[Patch(color="#257de0", label="way"), Patch(color="#f47230", label="queue, service included")],
         frameon=False,
         loc="upper center",
         ncols=2,
@@ -318,12 +320,13 @@ def main():
     dx = fig.add_subplot(grid[1, 2])
     dx.axhline(1 + rent / limit.cost, color="0.4", linewidth=1, linestyle="--")
     dx.annotate(
-        f"limit, read on the partial transport: {1 + rent / limit.cost:.3f}",
+        f"limit, read on the\npartial transport: {1 + rent / limit.cost:.3f}",
         (weights[0], 1 + rent / limit.cost),
-        xytext=(0, -14),
+        xytext=(0, -6),
         textcoords="offset points",
         fontsize=9,
         color="0.35",
+        va="top",
     )
     dx.plot(weights, anarchy, color="#257de0", linewidth=2)
     dx.scatter([args.weight], [anarchy[at]], s=70, color="#257de0", edgecolors="white", linewidths=2, zorder=3)

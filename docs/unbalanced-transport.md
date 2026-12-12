@@ -1,40 +1,49 @@
 # Unbalanced transport
 
 [Partial transport](partial-transport.md) moves a prescribed amount of mass.
-Unbalanced transport is given a price instead: every unit of mass that a
-source keeps, and every unit that a target does not receive, pays a penalty
+Unbalanced transport sets a price instead: every unit of mass that a source
+keeps, and every unit that a target does not receive, pays a penalty
 \(\lambda\). The solver chooses how much mass moves, and which.
 
 \[
 \min_{P \ge 0} \; \sum_{i,j} P_{ij} \, C_{ij}
-\; + \; \lambda \sum_i \Bigl| \sum_j P_{ij} - a_i \Bigr|
-\; + \; \lambda \sum_j \Bigl| \sum_i P_{ij} - b_j \Bigr| .
+\; + \; \lambda \sum_i \lvert r_i - a_i \rvert
+\; + \; \lambda \sum_j \lvert s_j - b_j \rvert ,
+\qquad r_i = \sum_j P_{ij}, \quad s_j = \sum_i P_{ij} .
 \]
 
-The two penalties are the total variations between the marginals of the plan
-and the masses \(a\) and \(b\). The masses are not normalized, and their
+The source \(i\) sends \(r_i\), the sum of its row of the plan, and the
+target \(j\) receives \(s_j\), the sum of its column: these are the
+marginals of the plan. The two penalties are the total variations between
+the marginals and the masses \(a\) and \(b\). The masses are not normalized, and their
 totals need not agree.
 
-A shipped unit saves the penalty twice, once on each side. So a unit moves
-while it costs less than \(2\lambda\), and no shipment of the plan costs
-more: \(2\lambda\) is a threshold on the costs, in the unit of the costs.
+A shipped unit saves the penalty twice, once on each side. A unit therefore
+moves when it costs less than \(2\lambda\), and no shipment of the plan
+costs more: \(2\lambda\) is a threshold on the costs.
 
 The result is exact, as for balanced and partial transport: an optimal
 vertex with its dual certificate, without regularization.
 
-## Three penalties
+## Penalties and solvers
 
-What the mass off the plan pays can be counted in three ways, and each
-gives another answer to "how much moves". Below, a source of mass \(a_i\)
-sends \(r_i\), and \(f_i\) is its potential. Each penalty is an object
-that holds its weight \(\lambda\), a price in the unit of the costs in all
-three.
+The penalty comes after the masses:
+`deblais.unbalanced.solve(x, y, a, b, penalty)` charges both sides with
+it, and `deblais.unbalanced.solve(x, y, a, b, source_penalty, target_penalty)`
+gives each side its own. Below, a source of mass \(a_i\) sends
+\(r_i = \sum_j P_{ij}\) and has potential \(f_i\); a target is charged the
+same way, with \(s_j\), \(b_j\) and \(g_j\). The weight \(\lambda\) of a
+penalty is a price in the unit of the costs.
 
-| Penalty | Object | The source pays | It sends | Solved for |
-| --- | --- | --- | --- | --- |
-| **Total variation** | `deblais.TV(λ)` | \(\lambda \, \lvert r_i - a_i \rvert\) | a unit moves or stays | point clouds, grids, cost matrices, compiled costs |
-| **Kullback-Leibler** | `deblais.KL(λ)` | \(\lambda \bigl( r_i \log \tfrac{r_i}{a_i} - r_i + a_i \bigr)\) | \(r_i = a_i \, e^{-f_i / \lambda}\) | point clouds, grids, dense cost matrices |
-| **Quadratic** | `deblais.L2(λ)` | \(\tfrac{\lambda}{2} \, (r_i - a_i)^2\) | \(r_i = \max(a_i - f_i / \lambda, \, 0)\) | point clouds, grids, dense cost matrices |
+### Three penalties
+
+| Penalty | Object | The source pays | It sends |
+| --- | --- | --- | --- |
+| **Total variation** | `deblais.TV(λ)` | \(\lambda \, \lvert r_i - a_i \rvert\) | a unit moves or stays |
+| **Kullback-Leibler** | `deblais.KL(λ)` | \(\lambda \bigl( r_i \log \tfrac{r_i}{a_i} - r_i + a_i \bigr)\) | \(r_i = a_i \, e^{-f_i / \lambda}\) |
+| **Quadratic** | `deblais.L2(λ)` | \(\tfrac{\lambda}{2} \, (r_i - a_i)^2\) | \(r_i = \max(a_i - f_i / \lambda, \, 0)\) |
+| Your own | `deblais.Divergence(D, λ)` | \(\lambda \, D(r_i \mid a_i)\) | the minimizer of \(f_i r_i + \lambda D(r_i \mid a_i)\) |
+| Fixed side | `deblais.Fixed()` | nothing, and \(r_i = a_i\) | its mass |
 
 - **Total variation.** Every unit that stays pays the same price, so a
   unit moves or stays: \(2\lambda\) is a threshold on the costs. Examples:
@@ -44,20 +53,72 @@ three.
 - **Kullback-Leibler.** Each mass is multiplied by a factor and never
   vanishes: a growth or a decay. Example:
   [the growth of a population](population-growth.md).
-- **Quadratic.** Each mass moves in proportion to its price and can reach
+- **Quadratic.** Each mass changes in proportion to its price and can reach
   zero: a supply or a demand curve. Example:
   [prices between farms and towns](grain-markets.md).
+- **Your own.** A convex divergence, given as a formula, a C++ lambda or a
+  Python function: [a penalty of your own](#a-penalty-of-your-own). The
+  Pearson, power, Hellinger and Burg divergences are given this way, with
+  their [laws](#how-a-divergence-is-solved).
 
-All three are solved exactly, with a dual certificate and without
-regularization. This page follows the total variation first; the
-[two other penalties](#kullback-leibler-and-quadratic-penalties) have
-their section below.
+### Source and target
+
+Rows are the penalty of the sources, columns that of the targets. Each
+cell names the solver of the pair, all of them exact:
+
+![Which solver takes each pair of penalties: the network simplex for TV with TV or Fixed, the forest simplex for KL or L2 alone or with Fixed, the tangent quadratics for every other pair](tables/penalty-pairs-light.png#only-light)
+![Which solver takes each pair of penalties: the network simplex for TV with TV or Fixed, the forest simplex for KL or L2 alone or with Fixed, the tangent quadratics for every other pair](tables/penalty-pairs-dark.png#only-dark)
+
+- **Network simplex**: the solver of balanced transport, for the total
+  variation.
+- **Forest simplex**: the simplex of Agazzotti, Chambolle and Royer for a
+  Kullback-Leibler or quadratic penalty, [how it is solved](#how-it-is-solved).
+- **Tangent quadratics**: the same forest simplex on a sequence of quadratic
+  problems tangent to the two penalties,
+  [how a divergence is solved](#how-a-divergence-is-solved).
+
+Two fixed sides are balanced transport, `deblais.solve`. A total variation
+with two different weights lets the cheaper side create mass:
+[a penalty for each side](#a-penalty-for-each-side).
+
+### Inputs and arithmetic
+
+![What each solver of unbalanced transport supports: all three take point clouds, grids, dense matrices, formulas and real flows; only the network simplex takes sparse matrices, integer flows and every method, and gives a partial matching for unit masses; the tangent quadratics have no tuning and give PyTorch gradients of the positions and the costs only](tables/unbalanced-light.png#only-light)
+![What each solver of unbalanced transport supports: all three take point clouds, grids, dense matrices, formulas and real flows; only the network simplex takes sparse matrices, integer flows and every method, and gives a partial matching for unit masses; the tangent quadratics have no tuning and give PyTorch gradients of the positions and the costs only](tables/unbalanced-dark.png#only-dark)
+
+- **Formula.** A [compiled cost](symbolic-costs.md), from a symbolic
+  expression or a C++ lambda.
+- **Integer flows.** `flows="auto"` gives integer flows for integer
+  masses, unit masses included, and real flows otherwise.
+  `flows="integer"` refuses masses that are not integers, and every
+  penalty other than the total variation.
+- **Unit masses.** Under one total variation for both sides, integer flows
+  make the plan a partial matching: each point is matched at most once.
+  Two different weights, or a fixed side, may create mass and break it.
+  The auctions of balanced assignment never run in unbalanced transport.
+- **Methods.** `"line"`, `"simplex"`, `"multiscale"` and
+  `"decomposition"`, as in [partial transport](partial-transport.md):
+  [methods](#methods).
+- **PyTorch.** The tensors may live on the CPU or on a GPU; the plan
+  comes back on their device. "All" means the positions, the masses, the
+  weights of the penalties and a dense cost matrix; a tangent pair gives
+  the gradients of the positions and the costs only:
+  [gradients](#gradients).
+- **Costs.** Nonnegative. With sparse costs, only the stored routes ship,
+  and every mass of a fixed side needs one.
+
+The functions of `deblais` itself, such as `deblais.solve`, solve balanced
+and [partial](partial-transport.md) transport and take no penalty. This
+page covers the total variation first; the
+[two other penalties](#kullback-leibler-and-quadratic-penalties) and
+[a penalty of your own](#a-penalty-of-your-own) have their own sections
+below.
 
 ## A first plan
 
-Unbalanced transport has its own module, `deblais.unbalanced`: its `solve`
-takes the penalty after the masses. The fourth source is far from every
-target:
+Unbalanced transport has its own module, `deblais.unbalanced`, whose
+`solve` takes the penalty after the masses. Here the fourth source is far
+from every target:
 
 ```python
 import numpy as np
@@ -77,11 +138,11 @@ plan.transported_mass  # 2.0
 plan.cost              # 0.4 = 0.01 + 0.09 + 0.1 * (2 + 1)
 ```
 
-The three closest pairs cost 0.01, 0.09 and 0.36. With \(\lambda = 0.1\) a
+The three closest pairs cost 0.01, 0.09 and 0.36. With \(\lambda = 0.1\), a
 pair is worth shipping below 0.2: two pairs move, two units stay on the
 sources and one unit is missing on the targets. A larger penalty ships the
-third pair too, and no penalty moves the outlier, since it has no target
-left:
+third pair too, and no penalty moves the outlier, since no target is left
+for it:
 
 ```python
 deblais.unbalanced.solve(x, y, a, b, deblais.TV(0.2)).transported_mass   # 3.0
@@ -89,41 +150,23 @@ deblais.unbalanced.solve(x, y, a, b, deblais.TV(100.)).transported_mass  # 3.0
 deblais.unbalanced.solve(x, y, a, b, deblais.TV(0.004)).transported_mass # 0.0
 ```
 
-Every solve of `deblais.unbalanced` takes its penalty the same way:
-
-| Call | Costs |
-| --- | --- |
-| `unbalanced.solve(x, y, a, b, penalty)`, `unbalanced.tune` | \(\lvert x - y \rvert^p\) between two point clouds |
-| `unbalanced.solve_grid(a, b, penalty)` | the same between two grids of masses |
-| `unbalanced.solve_matrix(C, a, b, penalty)` | a dense matrix of nonnegative prices, or a sparse one under the total variation |
-| `unbalanced.solve(x, y, a, b, deblais.TV(weight), cost=...)` | a [compiled formula](symbolic-costs.md) with nonnegative values, under the total variation alone |
-| `Options::unbalanced`, `MatrixOptions::unbalanced` | the [C++ interface](cpp.md) |
-
-`deblais.TV` is the penalty of this section. `deblais.KL` and `deblais.L2`,
-the [Kullback-Leibler and quadratic penalties](#kullback-leibler-and-quadratic-penalties),
-go in its place, as does a [divergence of your own](#a-penalty-of-your-own),
-on every line but that of the formula: with a cost of your own they take its
-values as a dense matrix, through `unbalanced.solve_matrix`.
-The functions of `deblais` itself, `deblais.solve` and the others, solve
-balanced and [partial](partial-transport.md) transport and take no penalty.
-
 ## The penalty
 
 - The weight is finite and nonnegative, in the unit of the costs.
   `deblais.TV(0)` ships nothing that has a positive cost.
 - The costs must be nonnegative: a negative price would pay for shipping
-  more than the masses, which is another problem. Such a cost raises a
-  `ValueError`.
-- A penalty excludes a prescribed mass: the amount is a result here, and
-  `mass=` belongs to `deblais.solve`.
-- A second penalty is the one of the targets, and `deblais.Fixed()` fixes a
+  more than the masses, which is a different problem. A negative cost
+  raises `ValueError`.
+- A penalty and a prescribed mass exclude each other: here the amount is a
+  result, and `mass=` belongs to `deblais.solve`.
+- A second penalty applies to the targets, and `deblais.Fixed()` fixes a
   side: see [a penalty for each side](#a-penalty-for-each-side).
 - Omitted masses are uniform probabilities, of total one on each side.
 - The options go in one object, as for every solve:
   `options=deblais.Options(threads=4)`. `flows="integer"` needs integer
   masses; `flows="auto"` uses integer flows for such inputs and real flows
-  otherwise. `mass_tolerance` belongs to the balanced problem and has no
-  effect.
+  otherwise. `mass_tolerance` applies to balanced transport only and has no
+  effect here.
 - With a large penalty the plan ships all it can, \(\min(\sum_i a_i,
   \sum_j b_j)\): this is the partial plan of that amount, and the balanced
   plan when the totals agree. Past the largest cost, the penalty only adds
@@ -132,8 +175,8 @@ balanced and [partial](partial-transport.md) transport and take no penalty.
 ## What the plan holds
 
 `plan.cost` is the whole objective, penalties included, and
-`plan.transported_mass` the amount \(m\) that moved. Since no atom ships or
-receives more than its mass, the two parts of the cost are
+`plan.transported_mass` is the amount \(m\) that moved. Since no point
+ships or receives more than its mass, the cost splits into two parts:
 
 ```python
 left = a.sum() + b.sum() - 2 * plan.transported_mass  # mass that stays, both sides
@@ -158,9 +201,9 @@ The plan returns them as `plan.f` and `plan.g`. At the optimum the two
 objectives are equal, and the potentials are the derivatives of the optimal
 cost with respect to the masses:
 
-- a source that keeps a part of its mass has \(f_i = \lambda\): one more
-  unit there would stay too, and pay the penalty;
-- a source that ships all of its mass has \(f_i \le \lambda\). A negative
+- a source that keeps part of its mass has \(f_i = \lambda\): one more
+  unit there would also stay, and pay the penalty;
+- a source that ships all its mass has \(f_i \le \lambda\). A negative
   value means that more mass there would lower the cost, by serving a target
   that pays the penalty or by replacing a longer shipment;
 - a pair that ships mass satisfies \(C_{ij} = f_i + g_j \le 2\lambda\).
@@ -178,7 +221,7 @@ With `deblais.Options(potentials=False)` the potentials are `None` too.
 
 ## A penalty for each side
 
-A second penalty, after the first, is the one of the targets:
+A second penalty, after the first, applies to the targets:
 `deblais.TV(λs)` for the sources, then `deblais.TV(λt)`.
 
 \[
@@ -187,20 +230,20 @@ A second penalty, after the first, is the one of the targets:
 \; + \; \lambda_t \sum_j \Bigl| \sum_i P_{ij} - b_j \Bigr| .
 \]
 
-A shipped unit saves one penalty on each side, so a unit moves while it
-costs less than \(\lambda_s + \lambda_t\). The two prices also open a
-second way to serve the side that pays more. Say the targets do,
-\(\lambda_t > \lambda_s\): a unit that a target lacks costs \(\lambda_t\),
-or the cost to its nearest source plus \(\lambda_s\) once that source ships
-a unit more than its mass. So:
+A shipped unit saves one penalty on each side, so a unit moves when it
+costs less than \(\lambda_s + \lambda_t\). Two prices also open a second
+way to serve the side that pays more. Say the targets do,
+\(\lambda_t > \lambda_s\): a unit missing at a target costs \(\lambda_t\),
+or else the cost from its nearest source plus \(\lambda_s\), if that source
+ships one unit more than its mass. Hence:
 
 - the side that pays more never holds more than its masses;
 - the side that pays less may: a target closer than
   \(\lambda_t - \lambda_s\) to a source is served in full, with mass that
   the source does not have;
-- `deblais.Fixed()` in place of a penalty fixes its side. Its marginal is
+- `deblais.Fixed()` in place of a penalty fixes its side: its marginal is
   then its masses, as in balanced transport, and the other side gains or
-  loses what it takes, at its price. One side at most is fixed: two fixed
+  loses what it takes, at its price. At most one side is fixed: two fixed
   sides are balanced transport, `deblais.solve`.
 
 ```python
@@ -218,48 +261,49 @@ plan.g     # [-0.09, -0.01, 0.46]
 ```
 
 The source at 2 ships two units with a mass of one: the second unit pays
-its penalty, 0.1, as the unit of the outlier does for staying. With
+its penalty, 0.1, as the outlier's unit does for staying. With
 `deblais.TV(0.1)` alone, the third pair costs 0.36, more than
 \(2\lambda\), and nothing reaches that target. With
-`deblais.TV(0.1), deblais.Fixed()` the targets are fixed, and the plan here
-is the same: every target is served, whatever it costs.
+`deblais.TV(0.1), deblais.Fixed()` the targets are fixed, and the plan is
+the same here: every target is served, whatever it costs.
 
 - **What the plan holds.** `plan.transported_mass` is the mass of the
-  plan, the units created included. The two penalties are read on the
+  plan, created units included. The two penalties are read on the
   marginals: `abs(plan.dense().sum(1) - a).sum()` is what the sources pay
   for, and `abs(plan.dense().sum(0) - b).sum()` what the targets pay for.
-- **Potentials.** Each side has its bound: \(\lvert f_i \rvert \le
+- **Potentials.** Each side has its own bound: \(\lvert f_i \rvert \le
   \lambda_s\) and \(\lvert g_j \rvert \le \lambda_t\). A point that keeps
   mass has the penalty of its side as potential, and a point that holds
-  more than its mass the opposite, \(f_i = -\lambda_s\) above.
+  more than its mass has the opposite, \(f_i = -\lambda_s\) above.
 - **Gradients.** With PyTorch, the derivative of the cost with respect to
   each penalty is the total variation of its side. A fixed side has none.
-- **Points without mass.** A point of the cheaper side is a place where
-  mass can appear, whatever its mass: an empty source close to a target
-  serves it. Leave such points out of the cloud when they must not.
-- **Same support.** Between two measures on the same points, two images on
-  one grid for instance, every missing unit can appear where it is missed,
-  at the smaller price. The plan is then the one of the smaller penalty
-  alone, completed in place: two prices matter between different supports.
-- **Where it applies.** Point clouds, grids, cost matrices and compiled
-  costs, with every method and with integer flows. With sparse costs, a
+- **Points without mass.** A point on the cheaper side is a place where
+  mass can appear, whatever its own mass: an empty source close to a target
+  serves it. Leave such points out of the cloud if they must not.
+- **Same support.** Between two measures on the same points, such as two
+  images on one grid, every missing unit can appear where it is missing,
+  at the smaller price. The plan is then that of the smaller penalty
+  alone, completed in place: the two prices only matter between different
+  supports.
+- **Where it applies.** Point clouds, grids, dense and sparse cost matrices
+  and compiled costs, with every method and with integer flows. With sparse costs, a
   fixed side needs a stored route to each of its masses.
 
 The problem is solved exactly, by the same solver. When the targets pay
-more, a target at cost \(d_j\) of its nearest source can lower each of its
-costs by \(\delta_j = \min(d_j, \, \lambda_t - \lambda_s)\): what remains is
-the problem of the penalty \(\lambda_s\) alone, whose plan is completed by
-the units that the nearest sources create. The potentials are shifted
-back, and the certificate is checked on the costs as given.
+more, a target at cost \(d_j\) from its nearest source can lower each of
+its costs by \(\delta_j = \min(d_j, \, \lambda_t - \lambda_s)\). What
+remains is the problem with penalty \(\lambda_s\) alone, whose plan is then
+completed by the units that the nearest sources create. The potentials are
+shifted back, and the certificate is checked on the original costs.
 
 ## Unbalanced or partial
 
-Both problems choose the mass that moves, and their plans are the same
-family: the unbalanced plan of penalty \(\lambda\) is a partial plan of
-amount `plan.transported_mass`, and a partial plan of multiplier
+Both problems choose the mass that moves, and their plans form one family:
+the unbalanced plan of penalty \(\lambda\) is a partial plan of amount
+`plan.transported_mass`, and a partial plan of multiplier
 \(h\) = `plan.potential_mass` is optimal for the penalty \(h / 2\).
-`deblais.TV(penalty)` has the meaning of `unbalanced=penalty` in `ot.solve`
-of POT with `unbalanced_type="TV"`, and the plan is the one of
+`deblais.TV(penalty)` means the same as `unbalanced=penalty` in POT's
+`ot.solve` with `unbalanced_type="TV"`, and the plan is that of
 `ot.partial.partial_wasserstein_lagrange` with `reg_m = 2 * penalty`.
 
 A [penalty for each side](#a-penalty-for-each-side) has no partial
@@ -268,9 +312,10 @@ counterpart: a partial plan never holds more than the masses.
 - Use `deblais.solve(..., mass=...)` when the amount is known: the number
   of pairs to match, the bikes a crew can move in one night
   ([example](bike-rebalancing.md)).
-- Use `deblais.unbalanced.solve` when a price is known: the largest cost of a shipment
-  worth making, such as the squared largest displacement of a particle
-  between two frames ([example](particle-tracking.md)). One solve replaces the
+- Use `deblais.unbalanced.solve` when a price is known: the largest cost
+  of a shipment worth making, such as the square of the largest
+  displacement of a particle between two frames
+  ([example](particle-tracking.md)). One solve replaces the
   [bisection on the amount](partial-transport.md#a-price-instead-of-an-amount).
 
 ## Gradients with PyTorch
@@ -294,15 +339,14 @@ a.grad        # plan.f
 penalty.grad  # 3.0 = 4 + 3 - 2 * 2
 ```
 
-The gradients of the masses need the potentials, which the option
-`potentials=True` returns by default. With a
-dense PyTorch cost, the gradient of `solve_matrix` with respect to the cost
-is the plan.
+The mass gradients need the potentials, which are returned by default
+(`potentials=True`). With a dense PyTorch cost, the gradient of
+`solve_matrix` with respect to the cost is the plan.
 
 ## Methods
 
-The methods of [partial transport](partial-transport.md) apply, and all of
-them are exact:
+The methods of [partial transport](partial-transport.md) apply, all of
+them exact:
 
 - `"line"`, for points on a line and \(p \ge 1\), prices the arcs along the
   sorted points;
@@ -311,25 +355,26 @@ them are exact:
   `"decomposition"` improves this start cell by cell before the last solve.
 
 The coarse levels and the cells solve unbalanced problems with the same
-penalty: the penalties of the atoms add up over the cells, so each cell
+penalty: the penalties of the points add up over the cells, so each cell
 chooses its own amount. The last solve, on all the points, certifies the
 plan. `method="auto"` follows the rules of partial transport, as
-`recipe(dim, n, m, unbalanced=True)` reports: the multiscale start on a line
-and below 4000 points, the decomposition above. The cost matrix is never stored, and atoms without
-mass are left out of the solve. The auctions do not apply.
+`recipe(dim, n, m, unbalanced=True)` reports: the multiscale start on a
+line and below 4000 points, the decomposition above. The cost matrix is
+never stored, and points without mass are left out of the solve. The
+auctions do not apply.
 
-| Points (2D, unit masses) | Balanced | Partial, 80 % | Unbalanced, \(\lambda = 0.002\) | Unbalanced, \(\lambda = 0.05\) |
+| Points (2D, unit masses) | Balanced | Partial, 80% | Unbalanced, \(\lambda = 0.002\) | Unbalanced, \(\lambda = 0.05\) |
 | --- | --- | --- | --- | --- |
 | 8000 | 1.4 s | 0.9 s | 1.1 s | 2.0 s |
 | 32000 | 3.4 s | 2.6 s | 4.6 s | 8.3 s |
 
 Uniform points in the unit square, the targets shifted by 0.05 on both
-axes, 8 threads. The larger penalty ships 98 % of the mass.
+axes, 8 threads. The larger penalty ships 98% of the mass.
 
 ## Kullback-Leibler and quadratic penalties
 
 `deblais.KL` and `deblais.L2` replace the total variation of each
-marginal by another measure of its distance to the masses given. With
+marginal by another measure of its distance to the given masses. With
 \(r = P \mathbf{1}\) the marginal of the sources and \(s = P^T \mathbf{1}\)
 the one of the targets:
 
@@ -369,18 +414,51 @@ plan.dense().round(4)
 plan.transported_mass  # 1.5
 ```
 
-Where the total variation ships a pair or leaves it, these two ship a
-part of it, smaller as the pair costs more. Under the Kullback-Leibler
-penalty every pair ships some: \(e^{-0.05}\), \(e^{-0.45}\) and
-\(e^{-1.8}\) here, and the outlier itself ships \(10^{-237}\). Under the
-quadratic penalty the amount falls in a straight line and reaches zero:
-the third pair, which costs 0.36, ships nothing.
+Where the total variation ships a pair or leaves it, these two ship part
+of it, less as the pair costs more. Under the Kullback-Leibler penalty
+every pair ships some: \(e^{-0.05}\), \(e^{-0.45}\) and \(e^{-1.8}\) here,
+and even the outlier ships \(10^{-237}\). Under the quadratic penalty the
+amount falls linearly and reaches zero: the third pair, which costs 0.36,
+ships nothing.
+
+### Reading the quadratic penalty
+
+Under the quadratic penalty, a potential is a price and the marginal is a
+straight line of it. A source of mass \(a_i\) and potential \(f_i\) sends
+\(r_i = \max(a_i - f_i / \lambda, \, 0)\): a supply curve of slope
+\(1 / \lambda\), where each unit of price takes \(1 / \lambda\) of mass
+away until none is left. With one penalty on both sides, a pair that costs
+\(C\) splits it evenly, \(f = g = C / 2\), and ships \(1 - C / (2 \lambda)\):
+0.95 and 0.55 above, and nothing past \(C = 2 \lambda = 0.2\). This is the
+threshold of the total variation, but the amount falls to it linearly
+instead of in one step. Three things set it apart from the other
+penalties:
+
+- **A point may move more than its mass.** A negative potential is a
+  demand: the point then sends or receives more than it holds. With one
+  target of mass 3 at 0.05 instead of the three above, the first source
+  sends 1.99, twice its mass, and the target receives less than its 3.
+  The total variation never does this with one weight, and the
+  Kullback-Leibler penalty does it in proportion to the mass.
+- **A point without mass takes part.** At \(a_i = 0\) it still sends
+  \(-f_i / \lambda\) when its price is negative, where the Kullback-Leibler
+  penalty leaves it out.
+- **The weight is tied to the unit of mass.** Multiplying every mass by
+  \(c\) is the same problem as multiplying \(\lambda\) by \(c\): the
+  penalty counts units, not shares. With the masses above ten times larger,
+  `deblais.L2(0.1)` moves 27.7 instead of 15, and `deblais.L2(0.01)` gives
+  the first plan ten times larger. The Kullback-Leibler plan only scales
+  with the masses. [Leaving the concert](concert-exit.md) uses this to make
+  a stop pay for the number of riders it is off by, whatever its size, and
+  [prices between farms and towns](grain-markets.md) reads the potentials
+  as market prices.
 
 ### What the plan holds
 
-The plan is sparse, as every plan of the library: its arcs form a forest,
-at most one arc less than there are points. `plan.cost` includes the two
-penalties and `plan.transported_mass` is the amount that moves.
+The plan is sparse, like every plan of the library: its arcs form a
+forest, with at most one arc fewer than there are points. `plan.cost`
+includes the two penalties and `plan.transported_mass` is the amount that
+moves.
 
 The potentials are the dual solution. They satisfy
 \(f_i + g_j \le C_{ij}\), with equality on the arcs, and the marginals
@@ -394,26 +472,27 @@ follow them:
 
 and the same for the targets with \(g\) and \(b\). A positive potential
 means that the point sends less than its mass, a negative one that it
-sends more: under both penalties a marginal may exceed the masses given,
-which the total variation never does. The masses are not normalized.
+sends more: under both penalties a marginal may exceed the given masses,
+which a single total variation penalty never allows. The masses are not
+normalized.
 
 - Under the Kullback-Leibler penalty, a point without mass ships nothing,
   whatever the price: such points are left out of the solve, and their
-  potential is the largest that the other side leaves them. When a whole
-  side is without mass, the plan is empty and its cost is the penalty of
-  the masses of the other side. No finite potential destroys a mass under
-  this penalty, so the potentials returned are the limits: \(+\infty\) on
-  the side that holds mass, \(-\infty\) across.
+  potential is the largest that the other side allows. When a whole side
+  has no mass, the plan is empty and its cost is the penalty on the masses
+  of the other side. No finite potential destroys a mass under this
+  penalty, so the returned potentials are the limits: \(+\infty\) on the
+  side that holds mass, \(-\infty\) on the other.
 - Under the quadratic penalty, a point without mass may still receive or
   send some, and is kept.
-- When the penalty grows, the plan tends to the balanced one if the totals
+- As the penalty grows, the plan tends to the balanced one if the totals
   agree, and its cost to the balanced cost.
 
 ### One penalty per side
 
-A second penalty is the one of the targets here too, and
-`deblais.Fixed()` fixes a side: its marginal is then its masses, as in
-balanced transport, and the other side alone gains or loses mass.
+Here too a second penalty applies to the targets, and `deblais.Fixed()`
+fixes a side: its marginal is then its masses, as in balanced transport,
+and only the other side gains or loses mass.
 
 ```python
 plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.1), deblais.Fixed())
@@ -422,15 +501,15 @@ plan.dense().sum(1)  # [1., 1., 1., 0.]
 plan.g               # [0.01, 0.09, 0.36]
 ```
 
-- One side at most is fixed. With a fixed side, the totals need not agree:
-  the free side follows.
+- At most one side is fixed. With a fixed side, the totals need not agree:
+  the free side adapts.
 - A penalty of zero makes its side free of charge: each point of the other
   side then deals with its closest point alone, and its potential is the
   cost between them.
-- The total variation takes two penalties too, with another meaning for
+- The total variation also takes two penalties, with another meaning for
   the side that pays less: [a penalty for each side](#a-penalty-for-each-side).
 
-The two sides may also be of two kinds, each with its weight:
+The two sides may also use two kinds of penalty, each with its own weight:
 
 ```python
 plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.1), deblais.TV(0.5))
@@ -439,21 +518,21 @@ plan.cost            # 0.56 = 0.01 + 0.09 + 0.36 + 0.1
 ```
 
 Such a plan is solved as [two divergences](#a-penalty-of-your-own) that
-the library holds compiled, with the same certificate. `unbalanced.tune`
-has nothing to choose there, and refuses it.
+the library ships precompiled, with the same certificate. `unbalanced.tune`
+has nothing to choose there and refuses it.
 
 [The growth of a population](population-growth.md) fixes the targets, and
-[the prices between farms and towns](grain-markets.md) give each side its
-slope.
+[the prices between farms and towns](grain-markets.md) gives each side its
+own slope.
 
 ### Gradients
 
 `plan.cost` is differentiable with respect to the positions, the masses
-and the penalties. The gradient of a mass is what one more unit would
-add to the cost, \(\lambda (1 - e^{-f_i/\lambda})\) or
-\(\min(f_i, \lambda a_i)\), and \(f_i\) on a fixed side. The gradient of
-a penalty is the divergence \(D\) of its side, or of both when one
-penalty serves both.
+and the penalties. The gradient with respect to a mass is what one more
+unit would add to the cost: \(\lambda (1 - e^{-f_i/\lambda})\) or
+\(\min(f_i, \lambda a_i)\), and \(f_i\) on a fixed side. The gradient with
+respect to a penalty is the divergence \(D\) of its side, or of both sides
+when one penalty serves both.
 
 ```python
 x = torch.tensor([0., 1., 2., 10.], dtype=torch.float64, requires_grad=True)
@@ -470,36 +549,37 @@ penalty.grad  # 1.705
 
 ### How it is solved
 
-These two penalties are not linear, and the network simplex of the total
-variation does not apply. The solver is a simplex on forests: it keeps a
-spanning forest of arcs, on which the potentials and the flows are known
-in closed form from one number per tree, and pivots arcs in and out until
-no pair violates \(f_i + g_j \le C_{ij}\). On large clouds it starts
-from a balanced transport between the marginals that a prediction of the
-potentials asks for, and the pivots finish the work. Under `deblais.KL` in
-the plane and the squared distance, from 32 768 points in all, the prediction
-is the potentials of the same problem with one point per cell of a grid,
-closer to the plan when the penalty lets go of much mass. The search for the
-violated pairs runs over every pair at the end: the plan returned is
-`"optimal"` when none is left, `"stalled"` otherwise. The cost matrix is
-never stored.
+These two penalties are not linear, so the network simplex of the total
+variation does not apply. The solver is the forest simplex, the simplex on
+forests of Agazzotti, Chambolle and Royer
+([arXiv:2610.13847](https://arxiv.org/abs/2610.13847)). It keeps a
+spanning forest of arcs, on which the potentials and the flows follow in
+closed form from one number per tree, and pivots arcs in and out until no
+pair violates \(f_i + g_j \le C_{ij}\).
 
-- One method and real flows: `deblais.Options(method=...)` other than
-  `"auto"` and `flows="integer"` are refused, and the options of the other
-  methods are not used.
-- `solve`, `solve_grid`, `tune` and `solve_matrix` of `deblais.unbalanced`
-  accept them, the last on a dense matrix, as do the C++ `solve` and
-  `solveMatrix`. Sparse matrices and compiled costs take the total
-  variation only.
-- Any dimension and any \(p > 0\); the search for the violated pairs is
-  fastest for \(p = 2\) in dimension 1 to 3.
+On large clouds it starts from a balanced transport between the marginals
+that a prediction of the potentials asks for, and the pivots finish the
+work. Under `deblais.KL`, in the plane, with the squared distance and from
+32,768 points in all, the prediction is the potentials of the same problem
+with one point per grid cell, which is closer to the plan when the penalty
+lets go of much mass. At the end, the search for violated pairs covers
+every pair: the returned plan is `"optimal"` when none is left, `"stalled"`
+otherwise. The cost matrix is never stored.
+
+- One method and real flows, as the [table above](#inputs-and-arithmetic)
+  says: `deblais.Options(method=...)` other than `"auto"`, and
+  `flows="integer"`, are refused; the options of the other methods are
+  ignored. The C++ `solve` and `solveMatrix` take these penalties too.
+- Any dimension and any \(p > 0\); the search for violated pairs is
+  fastest for \(p = 2\) in dimensions 1 to 3.
 
 ### On a matrix of costs
 
-`unbalanced.solve_matrix` takes the two penalties on a dense matrix of nonnegative
-costs, which need come from no geometry. The simplex on forests is the
-same; the search for the violated pairs reads the matrix, and the solve
-starts from an empty forest, where two clouds give it a first plan.
+`unbalanced.solve_matrix` takes these two penalties on a dense matrix of
+nonnegative costs, which need not come from any geometry. The forest
+simplex is the same; the search for violated pairs reads the matrix, and
+the solve starts from an empty forest, whereas two clouds give it a first
+plan.
 
 ```python
 import numpy as np
@@ -513,10 +593,24 @@ plan = deblais.unbalanced.solve_matrix(C, a, b, deblais.L2(5.))
 plan.mass  # [0.4, 0.1]
 ```
 
-The penalty of the targets, the gradients and a
-[penalty of your own](#a-penalty-of-your-own) are those of `solve`. In C++,
-`MatrixOptions` holds `penalty` and `penalty_function` as
-`Options` does, and `solveMatrix` reads them on a `DenseMatrix`.
+The target penalty, the gradients and a
+[penalty of your own](#a-penalty-of-your-own) work as with `solve`. In C++,
+`MatrixOptions` holds `penalty` and `penalty_function` as `Options` does,
+and `solveMatrix` reads them on a `DenseMatrix`.
+
+A [compiled formula](symbolic-costs.md),
+`unbalanced.solve(x, y, a, b, penalty, cost=...)`, or a callable cost in
+C++, `solveCost`, is solved the same way without the matrix, in memory of
+the size of the clouds. A formula that grows with each \(|x_k - y_k|\),
+like the one below, is priced by boxes of targets, as two clouds are. Any
+other formula or callable is evaluated pair by pair at each full pricing
+pass (a few to a few tens per solve), and between passes the solver pivots
+on a pool of the best arcs of each source.
+
+```python
+u, v = deblais.symbols(2)
+plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(5.), cost=abs(u[0] - v[0]) + abs(u[1] - v[1]))
+```
 
 ### In C++
 
@@ -530,17 +624,13 @@ deblais::Plan plan = deblais::solve<2>(source, target, options);
 
 ## A penalty of your own
 
-!!! warning "Experimental"
-
-    This part of the interface may change in a later version.
-
 `deblais.Divergence(function, weight)` is a divergence \(D(r \mid a)\) of
 your own, in place of the three above: the plan pays
 \(\lambda \sum_i D(r_i \mid a_i)\) on its side, where \(r_i\) is the mass
 that a point ships and \(a_i\) the mass it has. The weight \(\lambda\) is
-its second argument, one when omitted. A second divergence is the one of
-the targets, [as above](#one-penalty-per-side), and `deblais.Fixed()` fixes
-a side.
+the second argument, one when omitted. A second divergence applies to the
+targets, [as above](#one-penalty-per-side), and `deblais.Fixed()` fixes a
+side.
 
 ```python
 import symox
@@ -558,43 +648,44 @@ The divergence is given in one of three forms:
   differentiated symbolically and compiled to native code;
 - a C++17 lambda in a string,
   `"[](double r, double a) { return ...; }"`, with its derivative in
-  \(r\) as `grad=`, and its second derivative as `hess=` when it has one;
+  \(r\) as `grad=`, and its second derivative as `hess=` when it exists;
 - a Python function `f(r, a)` with `grad=`, both compiled by Numba.
 
-For every \(a > 0\), \(D\) must be convex in \(r\), with a slope that
-does not decrease and becomes positive. It need not be smooth, nor hold
-every mass:
+For every \(a > 0\), \(D\) must be convex in \(r\), with a slope that does
+not decrease and becomes positive. It need not be smooth, nor be defined
+for every mass:
 
-- it may have linear pieces, as a function of Huber does past a mass: the
-  masses of a piece share one price, and the plan chooses among them;
-- it may have corners, as the total variation \(|r - a|\) does: give at
-  the corner any slope between those of its two sides;
-- it may have a ceiling, a mass past which \(D\) has no value, reached
+- it may have linear pieces, as the Huber function does past some mass:
+  the masses of a piece share one price, and the plan chooses among them;
+- it may have corners, as the total variation \(|r - a|\) does: at a
+  corner, give any slope between those of its two sides;
+- it may have a ceiling, a mass beyond which \(D\) has no value, reached
   with a finite slope or with one that goes to infinity, as in the
   [entropy of a range](palette-range.md): no marginal passes it. The
-  ceiling may be under the mass \(a\) of the point;
-- it may have a floor, a mass above zero under which \(D\) has no value:
+  ceiling may lie below the mass \(a\) of the point;
+- it may have a floor, a mass above zero below which \(D\) has no value:
   every point of that side then receives at least that much. Return an
   infinite value (`HUGE_VAL`) outside the range.
 
-When the ranges of the two sides hold no total mass in common, a floor of
-one side above the ceilings of the other, there is no plan, and `solve`
-says so with an error before computing anything. The least
-of \(D\) need not be at \(r = a\): the
+When the ranges of the two sides share no total mass, with a floor on one
+side above the ceilings of the other, there is no plan, and `solve` raises
+an error before computing anything.
+
+The minimum of \(D\) need not be at \(r = a\): the
 [queue of a counter](queue-anarchy.md) is least when the counter is empty.
-It may grow like a line, as the
+\(D\) may grow linearly, as the
 [expected cost of a shelf](newsvendor-map.md) does: its slope then has a
 limit, which no marginal reaches. A formula that overflows, as
-\(\log(1 + e^{r})\) does far from zero, has no value there: write it in
-a form that has one wherever a marginal may go. A value that is not a
-number where a marginal goes is refused with an error.
+\(\log(1 + e^{r})\) does far from zero, has no value there: write it in a
+form that has one wherever a marginal may go. A value that is not a number
+where a marginal may go raises an error.
 
 The compilation needs Linux and a C++17 compiler, as
 [compiled costs](symbolic-costs.md) do, and the result is cached on disk.
 
 ### How a divergence is solved
 
-At the optimum a point of potential \(f\) ships the mass that its
+At the optimum, a point of potential \(f\) ships the mass that its
 divergence asks for at the price \(q = f / \lambda\): the solution of
 \(D'(r \mid a) + q = 0\), and nothing beyond the price where this solution
 reaches zero. This is the law of the divergence.
@@ -608,27 +699,26 @@ reaches zero. This is the law of the divergence.
 | Hellinger | \(2\, (\sqrt r - \sqrt a)^2\) | \(a / (1 + q/2)^2\) | never |
 | Burg | \(r - a - a \log(r/a)\) | \(a / (1 + q)\) | never |
 
-[`deblais.KL` and `deblais.L2`](#how-it-is-solved) follow theirs with one
-simplex on forests. A divergence of your own is reached through a sequence
-of quadratic problems tangent to it, each solved by the same simplex: four
-to six of them on the [examples](#examples) of this page.
+[`deblais.KL` and `deblais.L2`](#how-it-is-solved) follow theirs with a
+single forest simplex. A divergence of your own is reached through a
+sequence of quadratic problems tangent to it, each solved by the same
+simplex: four to six of them on the [examples](#examples) of this page.
 
-A large problem does not build its first quadratic problem at the masses
-given, which are far from the plan when the plan lets go of much of them.
-From 32 768 points in all, under the squared distance and in dimension 3
-at most, the same problem is first solved with one point per cell of a
-grid, on the divergence itself; its potentials, carried to the points, are
-where the sequence starts, and two or three quadratic problems end it.
-This start from afar is the default and has no option.
+A large problem does not build its first quadratic problem at the given
+masses, which are far from the plan when the plan lets go of much of them.
+From 32,768 points in all, with the squared distance and in dimension 3 at
+most, the same problem is first solved with one point per grid cell, on
+the divergence itself. Its potentials, carried over to the points, start
+the sequence, and two or three quadratic problems end it. This start is
+the default and has no option.
 
-The plan is exact and certified by the function \(D\) itself: the
-potentials are checked against every pair, and the mass of every point
-against its divergence. `plan.stats["local_problems"]` counts the
-quadratic problems.
+The plan is exact and certified by \(D\) itself: the potentials are
+checked against every pair, and the mass of every point against its
+divergence. `plan.stats["local_problems"]` counts the quadratic problems.
 
 In C++ the divergence is `Options::penalty_function` under
 `Penalty::custom`, a function that writes \(D\), \(D'\) and \(D''\);
-`penalty_function_target` is that of the targets when it differs.
+`penalty_function_target` holds that of the targets when it differs.
 
 ## In C++
 
@@ -642,37 +732,34 @@ double total = plan.cost;  // penalties included
 ```
 
 `MatrixOptions::unbalanced` does the same for `solveMatrix` and for
-callable costs. `unbalanced_target`, in both, is the penalty of the targets
-when it is not the one of the sources; `unbalanced` is then the penalty of
-the sources, and either one may be infinite.
+callable costs. In both, `unbalanced_target` is the target penalty when it
+differs from the source penalty; `unbalanced` is then the source penalty,
+and either may be infinite.
 
 ## What is checked
 
-An unbalanced solve ends with a certificate, as the other problems do. The
-returned potentials are checked with exact sums against every pair, and
-against the bounds of the penalty. The total cost must equal the dual
+An unbalanced solve ends with a certificate, as other problems do. The
+returned potentials are checked with exact sums against every pair and
+against the bounds of the penalty, and the total cost must equal the dual
 objective. A plan whose optimality could not be confirmed is `"stalled"`.
 
-The tests of the repository compare small problems with the linear
-programming solver of SciPy, on the penalized problem itself: a plan and
-its slack variables, with no bound on what an atom ships.
+The repository tests compare small problems with the linear programming
+solver of SciPy, on the penalized problem itself: a plan and its slack
+variables, with no bound on what a point ships.
 
 ## Limits
 
-- With a [penalty for each side](#a-penalty-for-each-side) of the total
-  variation, every point of the cheaper side can create mass, the ones
-  without mass included, and two measures on the same points are served in
-  place.
-- The Kullback-Leibler and quadratic penalties are solved between point
-  clouds and grids and on a dense cost matrix, not for a sparse matrix or
-  a compiled cost, and with real flows. For entropic transport with a
-  Kullback-Leibler penalty, see [remblais](remblais.md).
-- A [penalty of your own](#a-penalty-of-your-own) is solved between point
-  clouds and grids and on a dense cost matrix, with real flows, and is
-  experimental.
+- With a total variation [penalty for each side](#a-penalty-for-each-side),
+  every point on the cheaper side can create mass, points without mass
+  included, and two measures on the same points are served in place.
+- Every penalty other than the total variation is solved with real flows
+  and not on a sparse matrix: [inputs and arithmetic](#inputs-and-arithmetic).
+  For entropic transport with a Kullback-Leibler penalty, see
+  [remblais](remblais.md).
 - The costs are nonnegative.
 - With sparse costs, only the stored routes can ship. Mass without a
-  stored route stays and pays the penalty: no input is infeasible.
+  stored route stays and pays the penalty, except on a fixed side, where
+  every mass needs a route.
 
 ## Examples
 

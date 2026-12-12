@@ -13,17 +13,18 @@ Every method is exact: the choice only changes the running time.
 | --- | --- | --- |
 | dimension 1, balanced | `line` | closed form |
 | fewer than 500 points on the larger side in dimension 2, 2000 above | `simplex` | from scratch |
-| more | `decomposition` | multiscale start, 2 sweeps per level, cells of 384 sources below 300 000 points, 512 above |
+| more | `decomposition` | multiscale start, 2 sweeps per level, cells of 384 sources below 300,000 points, 512 above |
 | partial or unbalanced, dimension 1, or fewer than 4000 points on the larger side | `multiscale` | multiscale start, then the simplex |
 | partial or unbalanced, more | `decomposition` | as above |
 
 The coarsest level of the multiscale start, `min_size`, follows the size: the
 largest of 100, 300, 1000 and 3000 points that is at most a sixth of the
-larger cloud. Small problems get a few levels instead of a single one. A
-partial or unbalanced plan takes 100 points: its coarsest level starts
-without a plan, and between clouds apart a larger one costs many pivots.
+larger cloud, so small problems get a few levels instead of one. A partial or
+unbalanced problem takes 100 points: its coarsest level starts without a
+plan, and when the clouds are far apart, a larger coarsest level costs many
+pivots.
 
-Two more decisions are taken from the masses, whatever the method:
+A few more decisions do not depend on the method:
 
 - **Flows**: integers when the masses are integers, or uniform with as many
   sources as targets, within the supported flow range. The simplex breaks ties
@@ -33,7 +34,7 @@ Two more decisions are taken from the masses, whatever the method:
   (an assignment problem), the levels of the multiscale start are solved by an
   auction instead of the simplex.
 - **Orientation**: on such an assignment problem in dimension 2 and above,
-  from 50 000 points per cloud, the solver treats the targets as the sources
+  from 50,000 points per cloud, the solver treats the targets as the sources
   when the sources are concentrated (their typical neighbour distance, on a
   sample, is below 0.8 times that of the targets). The plan is returned from
   `source` to `target` either way, and `Stats::swapped` tells which way it
@@ -60,52 +61,53 @@ deblais.recipe(3, 1_000_000, 1_000_000)
 const deblais::Recipe r = deblais::recipe(3, 1000000, 1000000);
 ```
 
-and after a solve, `plan.method` is the method that ran.
+After a solve, `plan.method` is the method that ran.
 
 ## Where the threshold comes from
 
-The threshold was measured, not guessed: times in seconds of the three
-methods on uniform clouds of the unit square, same number of sources and
-targets, 8 threads of a desktop machine (Intel, 8 cores). Best time in bold.
+The threshold was measured. Times in seconds of the three methods, on uniform
+clouds in the unit square with as many sources as targets, on 8 threads of a
+desktop machine (Intel, 8 cores); best time in bold:
 
 | Points | `simplex` | `multiscale` | `decomposition` |
 | ---: | ---: | ---: | ---: |
-| 1 000 | **0.018** | | 0.07 |
-| 3 000 | 0.10 | **0.06** | **0.06** |
-| 6 000 | 0.15 | 0.13 | **0.07** |
-| 12 000 | 0.47 | 0.38 | **0.14** |
-| 25 000 | 3.7 | 1.5 | **0.2** |
-| 50 000 | 12.8 | 4.5 | **1.1** |
+| 1,000 | **0.018** | | 0.07 |
+| 3,000 | 0.10 | **0.06** | **0.06** |
+| 6,000 | 0.15 | 0.13 | **0.07** |
+| 12,000 | 0.47 | 0.38 | **0.14** |
+| 25,000 | 3.7 | 1.5 | **0.2** |
+| 50,000 | 12.8 | 4.5 | **1.1** |
 
 The plain simplex wins on small problems, where building the levels of a
 multiscale start costs more than the solve. From a few thousand points on, the
 domain decomposition wins and the gap widens quickly. The same order holds in
-dimension 3 and with random masses (20 000 points: 2.1, 3.3 and 0.77 s), and
-on a single thread (40 000 points: 2.8 s for `multiscale`, 1.7 s for
+dimension 3 and with random masses (20,000 points: 2.1, 3.3 and 0.77 s), and
+on a single thread (40,000 points: 2.8 s for `multiscale`, 1.7 s for
 `decomposition`).
 
-`multiscale` alone was never the fastest in these measurements: it stays
-available as an explicit method, but the automatic mode does not choose it.
+`multiscale` alone was never faster than `decomposition` in these measurements: it remains
+available as an explicit method, but the automatic mode does not choose it
+for balanced problems.
 
 The small sizes were then measured more finely on a 192-core node (AMD EPYC
-9654): 500 to 20 000 points, dimensions 2 and 3, five shapes of clouds,
+9654): 500 to 20,000 points, dimensions 2 and 3, five shapes of clouds,
 uniform and random masses, 1 to 192 threads, every method and coarsest level.
 A multiscale start with a small coarsest level beats the plain simplex from
 500 points in the plane and from 2000 points in dimension 3. Compared with a
 coarsest level of 3000 points everywhere, the size-dependent `min_size` makes
-the automatic mode 1.2 to 3 times faster from 1000 to 10 000 points in the
+the automatic mode 1.2 to 3 times faster from 1000 to 10,000 points in the
 plane (geometric mean over the problems), and up to 1.3 times in dimension 3.
 The plain simplex remains faster on some problems of a few thousand points
 with uniform masses and 64 threads or more.
 
-From 10 000 to 100 000 points, cells of 384 sources and pricing helper threads
-from 20 000 sources save 7 to 25 % on 16 threads; they cost 1 to 2 % from a
-million points on, so the automatic mode keeps the former values there.
+From 10,000 to 100,000 points, cells of 384 sources and pricing helper threads
+from 20,000 sources save 7 to 25% on 16 threads; they cost 1 to 2% from a
+million points on, so from 300,000 points the automatic mode keeps cells of
+512 sources and starts the helpers at 100,000 sources.
 
 These timings come from one machine and one family of problems. If your
-problems are very different (strongly clustered data, very unequal sizes), it
-is worth timing the methods once: the result is the same, only the time
-changes.
+problems are very different (strongly clustered data, very unequal sizes),
+time the methods once: the result is the same, only the time changes.
 
 ## Other costs
 
@@ -119,32 +121,32 @@ For \(0 < p \le 2^{-12}\), positive distances can have nearly identical
 prices. The simplex subtracts their common constant when comparing routes
 and handles coincident points separately. It checks the resulting basis in
 the original cost units and increases precision on ambiguous cycles. This
-check can examine every source-target pair, including when the initial
-plan already has optimal cost. A resolved basis receives a full check of
-the physical dual prices, even when the option `potentials=False` omits
-them from the returned plan.
+check can examine every source-target pair, even when the initial plan
+already has the optimal cost. The physical dual prices of a resolved basis
+are always fully checked, even when `potentials=False` leaves them out of the
+returned plan.
 
 Very large exponents amplify rounding in distances close to one. For
 \(p > 1024\), the geometric solver recomputes the shipped costs from the
 original coordinates. If an unused route is so expensive that ordinary
 pricing loses the differences between affordable routes, the solver can
-retry using the prices on a feasible plan as its scale. This recovery can
-examine all source-target pairs and uses linear storage for their row and
-column minima. A small shipment can also have a finite total cost when its
-price per unit exceeds the range of a double. If the working simplex fails
-to recover the required flows or the resulting objective overflows, the
-solver can run a simplex pass that stores price exponents separately and
-computes the available flow on each cut exactly.
-For very large exponents, the solver checks the dual against the original prices on
-problems with at most one million source-target pairs when potentials are
-available. Check `plan.status` before using the objective as an optimum.
+retry with the prices of a feasible plan as its scale. This recovery can
+examine every source-target pair, and keeps their row and column minima in
+linear memory. A small shipment can also have a finite total cost when its
+price per unit exceeds the range of a double. If the simplex fails to
+recover the required flows or the resulting objective overflows, the solver
+can run a simplex pass that stores price exponents separately and computes
+the available flow on each cut exactly. When the potentials are available
+and the problem has at most one million source-target pairs, the solver also
+checks the dual against the original prices. Check `plan.status` before
+using the objective as an optimum.
 
-The strategies of deblais still pay for other costs, but less, and the best
-one depends more on the problem. On the 192-core node, 16 threads, dimensions
-2 and 3, four shapes of clouds, uniform and random masses, speed-up over the
-plain simplex (geometric means, below 1: slower):
+For other exponents the strategies of deblais still pay, but less, and the
+best one depends more on the problem. Speed-up over the plain simplex on the
+192-core node (16 threads, dimensions 2 and 3, four shapes of clouds,
+uniform and random masses; geometric means, below 1 is slower):
 
-| Cost | best method, 10 000 points | best method, 20 000 points | automatic mode, 2 000 points |
+| Cost | best method, 10,000 points | best method, 20,000 points | automatic mode, 2,000 points |
 | --- | ---: | ---: | ---: |
 | \(p = 0.5\) | 2.3 | 5.8 | 0.68 |
 | \(p = 1\) | 2.0 | 5.4 | 0.65 |
@@ -174,37 +176,37 @@ deblais.solve(x, y, options=deblais.Options(auction=False, flows="real"))   # sw
 
 ## Racing the auction and simplex starts
 
-On an assignment with unknown geometry, the option `race_auction=True` launches two
-domain decompositions. One uses auctions to construct its starting plan and
-the other uses the simplex. Both finish with the same exact simplex solver.
-The first branch to return an optimal plan stops the other.
+When the geometry of an assignment is unknown, `race_auction=True` runs two
+domain decompositions at once: one builds its start with auctions, the other
+with the simplex, and both finish with the same exact simplex. The first
+branch to return an optimal plan stops the other.
 
 In the auction branch, local auctions can stop early when bids make little
-progress. If their cumulative abort rate closes the usual auction gate, this
-branch can still try one auction on the full assignment. The bid limits apply
-to that trial. Set `reverse_bids=True` to allow reverse bids as well.
+progress. If enough of them abort to turn the auction off, this branch can
+still try one auction on the whole assignment, under the same bid limits.
+`reverse_bids=True` allows reverse bids as well.
 
 ```python
 plan = deblais.solve(x, y, options=deblais.Options(race_auction=True, threads=32))
 plan.stats["auction_won"]  # True for the auction branch, False for the simplex-only branch
 ```
 
-Here each branch has a budget of 16 threads. Running both requires memory
-for two solves. On a benchmark of nine assignment geometries with 100,000
-points per cloud and 32 threads, the median peak resident memory was 1.7
-times that of the faster single solve on the same input. Individual cases
-can exceed twice that peak. The option applies when the selected method is decomposition
-and auctions are enabled. Each side must have uniform positive masses and the
-same number of active points. That number must be at least 64 and exceed the
-coarsest level size.
+Here each branch gets 16 threads. The race needs memory for two solves: on
+nine assignment geometries with 100,000 points per cloud and 32 threads, its
+median peak resident memory was 1.7 times that of the faster single solve,
+and some cases can exceed twice that peak.
 
-With a single thread, a serial build, an active outer OpenMP region or an
-ineligible problem, deblais runs the usual solve and returns `None` in
-`auction_won`. In a race, `stats["seconds"]`
-measures elapsed time through shutdown of both branches. The thread count is
-the total budget. The start time, pivot count and bid count describe the branch
-that returned the plan. A stalled branch leaves the other running so it can
-still reach optimality. The C++ benchmark accepts `--race-auction=1`.
+The option applies when the method is `decomposition` and auctions are
+enabled. Both sides must have uniform positive masses and the same number of
+active points, at least 64 and more than the coarsest level size. Otherwise,
+and with a single thread, a serial build or inside an active OpenMP region,
+deblais runs the usual solve and `auction_won` is `None`.
+
+In a race, `stats["seconds"]` lasts until both branches have stopped, and
+the thread count is the total budget; the start time, pivot count and bid
+count are those of the branch that returned the plan. A branch that stalls
+leaves the other running, so it can still reach optimality. The C++
+benchmark accepts `--race-auction=1`.
 
 ## Tuning for your clouds
 
@@ -212,14 +214,14 @@ The automatic mode decides from the dimension and the sizes only. Its
 thresholds were measured on uniform clouds, and the best choice also depends
 on the shape of the clouds and on the machine. `tune` measures instead: it
 solves the problem in the automatic mode, then changes one choice at a time
-and keeps a change when the solve gets faster by at least 3 %:
+and keeps a change when the solve gets faster by at least 3%:
 
-1. the method: simplex from scratch (up to 20 000 points), multiscale start,
+1. the method: simplex from scratch (up to 20,000 points), multiscale start,
    domain decomposition;
 2. the number of threads, halved as long as the time does not grow, which
    frees the rest of the machine, or doubled when the solve gets faster;
 3. the size of the coarsest level of the multiscale start, `min_size`, from
-   100 to 30 000 points;
+   100 to 30,000 points;
 4. the auction and its reverse bids (`reverse_bids`), on assignment problems;
 5. the sweeps and the cell size of the domain decomposition.
 
@@ -248,12 +250,13 @@ const deblais::Plan plan = deblais::solve<2>(other_source, other_target, t.optio
 problem, with the penalty after the masses.
 
 Every configuration is an exact solve, timed one to seven times, and a
-search tries 10 to 25 of them: `tune` pays off when many problems of the same size and shape follow, as in
-a training loop. `max_seconds` bounds the search. The gains are on small and
+search tries 10 to 25 of them: `tune` pays off when many problems of the
+same size and shape follow, as in a training loop. `max_seconds` bounds the
+search. The gains are on small and
 medium problems, where the best method and coarsest level depend on the shape
-of the clouds and on the number of threads: from 500 to 10 000 points, the
-automatic mode is 18 % slower than the best configuration on average, more
+of the clouds and on the number of threads: from 500 to 10,000 points, the
+automatic mode is 18% slower than the best configuration on average, more
 than 1.7 times slower on one problem in ten, and up to 5 times on the worst
-one. From 100 000 points on, the parameters change the
+one. From 100,000 points on, the parameters change the
 time by a few percent at most, and `tune` mostly finds how many threads are
 worth using.

@@ -514,15 +514,15 @@ async function load() {
 
   const fmt = (x) => x.toLocaleString('en-US');
   $('count').textContent = fmt(n);
-  $('bound').textContent = (meta.spacing / 2).toFixed(2);
-  $('meter-bound').style.left = '50%';
+  $('bound').textContent = (meta.spacing / Math.SQRT2).toFixed(2);
+  $('meter-bound').style.left = `${100 / Math.SQRT2}%`;
   $('d-spacing').textContent = `${meta.spacing} m`;
   $('d-speed').textContent = `${meta.speed} m/s`;
   const solve = meta.transitions.reduce((s, t) => s + t.solve_seconds, 0);
   const closest = Math.min(...meta.transitions.map((t) => Math.min(...t.separation)));
   $('readout').textContent = `${fmt(n)} drones · ${meta.transitions.length} optimal assignments in ${solve.toFixed(1)} s · closest pair in flight ${closest.toFixed(2)} m · show ${fmtTime(total)}, played ×${SPEEDUP}`;
   $('solve-note').textContent = `deblais ${meta.deblais} solved the ${meta.transitions.length} assignments of ${fmt(n)} drones in ${solve.toFixed(1)} s in total, all optimal. `
-    + `Over the whole show the closest two drones ever come is ${closest.toFixed(2)} m, measured over every pair at 41 times of every flight; the guarantee is ${(meta.spacing / 2).toFixed(2)} m.`;
+    + `Over the whole show the closest two drones ever come is ${closest.toFixed(2)} m, measured over every pair at 41 times of every flight; the guarantee is ${(meta.spacing / Math.SQRT2).toFixed(2)} m.`;
   for (const seg of timeline.filter((g) => g.kind === 'hold')) {
     const b = document.createElement('button');
     b.textContent = meta.figures[seg.k].name.toUpperCase();

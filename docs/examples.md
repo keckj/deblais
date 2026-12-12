@@ -1,44 +1,45 @@
 # Examples
 
-The examples come in three families. In optimal transport all of the mass of
-the sources goes to the targets. In partial optimal transport a prescribed
-amount moves, and the solver chooses which. In unbalanced optimal transport
-the mass that stays pays a price, and the solver chooses how much moves.
+The examples come in three families. In balanced transport, all of the mass
+moves. In partial transport, a prescribed amount moves and the solver chooses
+which part. In unbalanced transport, the mass created or destroyed pays a
+penalty and the solver chooses how much moves.
 
-Four problems run in the browser, as interactive demos:
+Six problems also run in the browser as interactive demos:
 [Paris to London](paris-london.md),
 [from the Earth to a galaxy](earth-galaxy.md),
-[a light show](drone-show.md) and
-[particles in two vortices](two-vortices.md).
-An unbalanced one runs there too: [leaving the concert](concert-exit.md), a
-crowd of 14,000 and seats for six people in seven.
+[a light show](drone-show.md),
+[particles in two vortices](two-vortices.md),
+[leaving the concert](concert-exit.md), a crowd of 14,000 and seats for six
+people in seven, and [a site in relief](earthworks-3d.md), the cuts and fills
+of Monge in 3D.
 
-## Optimal transport
+## Balanced transport
 
-All of the mass moves: assignments of points and transport between weighted
-clouds.
+All of the mass moves: assignments between points, and transport between
+weighted clouds.
 
 <div class="grid cards three" markdown>
 
--   [![Five steps of the morphing of deblais into remblais](examples/thumbnails/morph.jpg){ .no-zoom }](morphing.md)
+-   [![Three steps of the morphing of deblais into remblais](examples/thumbnails/morph.jpg){ .no-zoom }](morphing.md)
 
     **[Morphing two words](morphing.md)**
 
-    100 000 grains of sand travel in straight lines from one word to the
+    100,000 grains of sand travel in straight lines from one word to the
     other: the displacement interpolation of McCann.
 
 -   [![A rocket launch recolored with the colors of a cup of coffee](examples/thumbnails/color-transfer.jpg){ .no-zoom }](color-transfer.md)
 
     **[Color transfer](color-transfer.md)**
 
-    A photograph takes the colors of another one, each color moving as
-    little as possible.
+    A photograph takes the colors of another, for the least total squared
+    displacement of the colors.
 
 -   [![Stippling of the cameraman picture](examples/thumbnails/stippling.jpg){ .no-zoom }](stippling.md)
 
     **[Stippling](stippling.md)**
 
-    20 000 dots of ink draw a picture, each dot carrying the same amount of
+    20,000 dots of ink draw a picture, each dot carrying the same amount of
     ink.
 
 </div>
@@ -46,12 +47,12 @@ clouds.
 A fourth script trains [a generative network](generative.md) with the exact
 squared Wasserstein-2 distance as its loss.
 
-## Partial optimal transport
+## Partial transport
 
-A part of the data has no counterpart, and the amount that moves is known:
-the hidden part of a shape, the bikes a crew can move in one night. The page
-on [partial transport](partial-transport.md) gives the problem and its
-options.
+Part of the data has no counterpart, and the amount that moves is known or
+estimated: the part of a shape that a scan shows, the bikes a crew can move
+in one night. The page on
+[partial transport](partial-transport.md) gives the problem and its options.
 
 <div class="grid cards three" markdown>
 
@@ -66,8 +67,8 @@ options.
 
     **[Rebalancing bike stations](bike-rebalancing.md)**
 
-    A crew moves 500 bikes overnight: which stations to serve, and what
-    one more bike would cost.
+    A crew moves 500 bikes overnight: which stations to serve, and the
+    marginal cost of one more bike.
 
 -   [![The parts of an ellipse and a crescent that a partial transport moves, for growing amounts](examples/thumbnails/free-boundaries.jpg){ .no-zoom }](free-boundaries.md)
 
@@ -78,12 +79,11 @@ options.
 
 </div>
 
-## Unbalanced optimal transport
+## Unbalanced transport
 
-A part of the data has no counterpart, and what it pays for staying is
-known. This price can be counted in
-[three ways](unbalanced-transport.md#three-penalties), and each penalty has
-its examples below. The page on
+Part of the data has no counterpart, and the price of leaving it behind is
+known. The library has [three built-in penalties](unbalanced-transport.md#three-penalties)
+and takes a divergence of your own; each has its examples below. The page on
 [unbalanced transport](unbalanced-transport.md) gives the problem and its
 options.
 
@@ -92,12 +92,12 @@ options.
 | [Total variation](#total-variation) | a price per unit: a unit moves or stays | `deblais.TV(weight)` |
 | [Kullback-Leibler](#kullback-leibler) | a growth: each mass is multiplied by a factor | `deblais.KL(weight)` |
 | [Quadratic](#quadratic) | a supply or a demand curve: each mass moves with its price | `deblais.L2(weight)` |
-| [Of your own](#a-penalty-of-your-own) | any convex divergence with a slope, as an expression or a function (experimental) | `deblais.Divergence(function, weight)` |
+| [Of your own](#a-penalty-of-your-own) | any convex divergence whose slope does not decrease and becomes positive, as an expression, a C++ string or a Python function | `deblais.Divergence(function, weight)` |
 
 ### Total variation
 
-Each unit that stays pays the same price: the earth that is not worth its
-haul, the particles that appear or vanish. This is `deblais.TV(weight)`.
+Each unit left behind pays the same price: earth not worth its haul,
+particles that appear or vanish. This is `deblais.TV(weight)`.
 
 <div class="grid cards three" markdown>
 
@@ -105,15 +105,15 @@ haul, the particles that appear or vanish. This is `deblais.TV(weight)`.
 
     **[Cut and fill](cut-and-fill.md)**
 
-    How much earth to move on a building site, and how far: the problem of
-    Monge, with a spoil heap and a borrow pit.
+    How much earth to move on a building site, and how far: Monge's
+    problem, with a spoil heap and a borrow pit.
 
--   [![The tracks of particles in two vortices, with the last births and deaths](examples/thumbnails/particle-tracking.jpg){ .no-zoom }](particle-tracking.md)
+-   [![The tracks of particles in two vortices, with the last unlinked detections](examples/thumbnails/particle-tracking.jpg){ .no-zoom }](particle-tracking.md)
 
     **[Tracking particles that appear and vanish](particle-tracking.md)**
 
-    The detections of two frames are linked at a price per link, and the
-    particles without a counterpart stay alone.
+    The detections of two frames are linked at a price per link, and
+    detections without a counterpart stay unlinked.
 
 -   [![Drivers sent to the ride requests of a city at rush hour](examples/thumbnails/ride-dispatch.jpg){ .no-zoom }](ride-dispatch.md)
 
@@ -126,8 +126,8 @@ haul, the particles that appear or vanish. This is `deblais.TV(weight)`.
 
 ### Kullback-Leibler
 
-Each mass is multiplied by a factor and never vanishes, as a population
-that grows or dies out.
+Each mass is multiplied by a factor and never vanishes, like a population
+that grows or shrinks. This is `deblais.KL(weight)`.
 
 <div class="grid cards three" markdown>
 
@@ -135,15 +135,15 @@ that grows or dies out.
 
     **[Growth of a population](population-growth.md)**
 
-    How many descendants each cell left between two snapshots, with no
-    other data than the two clouds.
+    The mean number of descendants of each cell between two snapshots,
+    under a growth model, from the two clouds alone.
 
 </div>
 
 ### Quadratic
 
-Each mass moves in proportion to its price and can reach zero, as a supply
-or a demand curve.
+Each mass changes in proportion to its price and can reach zero, like a
+supply or demand curve. This is `deblais.L2(weight)`.
 
 <div class="grid cards three" markdown>
 
@@ -151,55 +151,57 @@ or a demand curve.
 
     **[Prices between farms and towns](grain-markets.md)**
 
-    The prices where every market clears when the grain pays its
-    freight, and the farms too far from any town to grow anything.
+    The prices at which every market clears when grain pays its freight,
+    and the farms too far from any town to grow anything.
 
 </div>
 
 ### A penalty of your own
 
-Any convex divergence with a slope, given as an expression or as a function
-in a [`deblais.Divergence`](unbalanced-transport.md#a-penalty-of-your-own). This
-part of the interface is experimental.
+Any convex divergence whose slope does not decrease and becomes positive,
+passed in a [`deblais.Divergence`](unbalanced-transport.md#a-penalty-of-your-own):
+an expression, which symox differentiates, or a C++ string or a Python
+function, given with its derivative as `grad=`.
 
 <div class="grid cards three" markdown>
 
--   [![The fraction of its mass that each point of two shapes keeps under six divergences](examples/thumbnails/penalty-zoo.jpg){ .no-zoom }](penalty-zoo.md)
+-   [![The fraction of its mass that each point of two shapes keeps under six of the eight divergences](examples/thumbnails/penalty-zoo.jpg){ .no-zoom }](penalty-zoo.md)
 
     **[A zoo of penalties](penalty-zoo.md)**
 
-    Eight divergences on the same two shapes, from Pearson to Burg: the
-    tail of each law decides which points are let go, and how much the
-    others keep.
+    Eight divergences on the same two shapes, from total variation to
+    Burg: the tail of each law decides which points are let go and how
+    much the others keep.
 
 -   [![The cells of a population that a Kullback-Leibler penalty reads as dividing more than once](examples/thumbnails/growth-ceiling.jpg){ .no-zoom }](growth-ceiling.md)
 
     **[Growth with a ceiling](growth-ceiling.md)**
 
-    Cells that divide once at most, and a penalty with an infinite slope
-    at two descendants: no cell is read above what it can do.
+    Cells that divide at most once, and a penalty with an infinite slope
+    at two descendants: no cell is credited with more than it can do.
 
--   [![A rocket at night recolored with the shadows of a cup of coffee, each used three times at most](examples/thumbnails/palette-range.jpg){ .no-zoom }](palette-range.md)
+-   [![A rocket at night recolored with the shadows of a cup of coffee, each used at most three times its share](examples/thumbnails/palette-range.jpg){ .no-zoom }](palette-range.md)
 
     **[A palette within a range](palette-range.md)**
 
-    Color transfer between images of different proportions: a penalty on
-    one side only, with a wall, whose limit is a partial transport.
+    Color transfer between images with different color proportions: a
+    penalty on one side only, with a wall, whose limit is a partial
+    transport.
 
 -   [![A city whose inhabitants are colored by the counter that the optimum sends them to](examples/thumbnails/queue-anarchy.jpg){ .no-zoom }](queue-anarchy.md)
 
     **[Queues and the price of anarchy](queue-anarchy.md)**
 
-    A city and its counters: the penalty is a waiting line, least on an
-    empty counter. The optimum, the equilibrium, and what selfishness
+    A city and its counters, where the penalty is a queue, least at an
+    empty counter: the optimum, the equilibrium, and what selfishness
     costs.
 
 -   [![A country whose shops are colored by the chance that they run out of stock after a warehouse lost half of its own](examples/thumbnails/newsvendor-map.jpg){ .no-zoom }](newsvendor-map.md)
 
     **[Stocks under random demand](newsvendor-map.md)**
 
-    Five warehouses and the newsvendor in every shop: the penalty is an
-    expected cost that grows like a line. What a unit is worth at each
+    Five warehouses and a newsvendor in every shop, where the penalty is
+    an expected cost that grows linearly: what a unit is worth at each
     warehouse when one of them loses its stock.
 
 </div>
@@ -208,8 +210,9 @@ part of the interface is experimental.
 
     The scripts are in the
     [`examples/`](https://github.com/keckj/deblais/tree/main/examples) folder of
-    the repository. Each one solves exact transports between two discrete
+    the repository. Each one solves exact transports between discrete
     measures, weighted point clouds or grids, and draws a figure. They need
-    NumPy, Matplotlib and Pillow; the sample pictures come from scikit-image,
-    the generative network from PyTorch, the greedy tracker from SciPy. The
-    times were measured on a laptop with 8 cores.
+    NumPy, Matplotlib and Pillow. The sample pictures come from
+    scikit-image, the generative network needs PyTorch, and some scripts
+    need SciPy. The penalties of your own need symox and, to compile
+    them, Linux and a C++17 compiler. The times were measured on a laptop with 8 cores.

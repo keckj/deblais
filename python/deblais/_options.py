@@ -244,7 +244,7 @@ class Fixed(Penalty):
 
 
 class Divergence(Penalty):
-    r"""A divergence of your own: \(\mathrm{weight} \cdot \sum_i D(r_i \mid a_i)\). Experimental.
+    r"""A divergence of your own: \(\mathrm{weight} \cdot \sum_i D(r_i \mid a_i)\).
 
     ``function`` is \(D(r \mid a)\), in one of three forms:
 

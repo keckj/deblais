@@ -118,12 +118,10 @@ def main():
         a.set_xticks([])
         a.set_yticks([])
 
-    # Each farm against the town it sells the most to.
-    most = np.zeros(n)
-    main_town = np.full(n, -1)
-    for i, j, v in zip(src, tgt, flow):
-        if v > most[i]:
-            most[i], main_town[i] = v, town[j]
+    # Each farm against the town it sells the most to, all its shipments to that town summed.
+    towns = len(centre)
+    per_town = np.bincount(src * towns + town[tgt], weights=flow, minlength=n * towns).reshape(n, towns)
+    main_town = np.where(per_town.max(axis=1) > 0, per_town.argmax(axis=1), -1)
     selling = main_town >= 0
     away = np.hypot(*(x[selling] - centre[main_town[selling]]).T)
     cx.scatter(away, farm_price[selling], s=1.5, color="#2c3e50", alpha=0.35, linewidths=0, rasterized=True)
@@ -131,7 +129,7 @@ def main():
     top = farm_price[selling].max()
     cx.plot(reach, top - args.freight * reach, color="#c0392b", linewidth=1.5, linestyle="--")
     cx.annotate(
-        f"slope: the freight,\n{args.freight:g} euros per tonne and km",
+        f"guide of slope the freight,\n{args.freight:g} euros per tonne and km",
         (reach[1] * 0.42, top - args.freight * reach[1] * 0.42),
         xytext=(8, 8),
         textcoords="offset points",
@@ -148,9 +146,9 @@ def main():
         fontsize=9,
         color="0.35",
     )
-    cx.set_xlabel("distance from the farm to its town, km")
+    cx.set_xlabel("distance from the farm to the centre of its town, km")
     cx.set_ylabel("price paid to the farm, euros per tonne")
-    cx.set_title("One town, one slope")
+    cx.set_title("One band per town, at the slope of the freight")
     cx.grid(color="0.9", linewidth=0.6)
     for side in ("top", "right"):
         cx.spines[side].set_visible(False)

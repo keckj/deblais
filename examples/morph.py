@@ -2,7 +2,7 @@
 """Morphing: the grains of the word "deblais" move to the word "remblais".
 
 Each word is drawn in a large font and filled with ``n`` grains of sand of
-unit mass, spread uniformly over its letters. The optimal assignment between
+equal mass, spread uniformly over its letters. The optimal assignment between
 the two sets of grains sends every grain of "deblais" to one grain of
 "remblais" and minimizes the sum of the squared distances. Moving each grain
 along a straight line to its partner, at constant speed, gives the
@@ -17,6 +17,7 @@ The video needs ffmpeg. Needs NumPy, Pillow and Matplotlib.
 
 import argparse
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -59,7 +60,7 @@ def main() -> None:
     sigma = plan.assignment()
     print(
         f"{n:,} grains per word, {plan.method}, {time.perf_counter() - start:.2f} s, "
-        f"rms displacement {np.sqrt(plan.cost):.4f} (word height 1)"
+        f"rms displacement {np.sqrt(plan.cost):.4f} (font size 1)"
     )
 
     import matplotlib
@@ -89,8 +90,8 @@ def main() -> None:
     print(f"wrote {args.out}")
 
     if args.video:
-        frames = Path(args.video).with_suffix(".frames")
-        frames.mkdir(exist_ok=True)
+        folder = tempfile.TemporaryDirectory()
+        frames = Path(folder.name)
         fig, ax = plt.subplots(figsize=(8, 8 * (hi[1] - lo[1]) / (hi[0] - lo[0])))
         fig.subplots_adjust(0, 0, 1, 1)
         fig.patch.set_facecolor("black")
@@ -118,9 +119,7 @@ def main() -> None:
             ],
             check=True,
         )
-        for f in frames.iterdir():
-            f.unlink()
-        frames.rmdir()
+        folder.cleanup()
         print(f"wrote {args.video}")
 
 

@@ -10,8 +10,9 @@ serve, and with which bikes.
 
 Partial transport answers with a fixed transported mass: it moves ``m``
 bikes with the least total distance, in whole bikes (``flows="integer"``).
-Its multiplier ``plan.potential_mass`` is the distance of the last bike
-moved: one more bike in the van costs that many more kilometres. A sweep
+Its multiplier ``plan.potential_mass`` is the marginal price of a bike: one
+more bike in the van costs about that many more kilometres. It is the slope
+of the work against ``m``, not the length of any route. A sweep
 over ``m`` tells what a larger crew would bring.
 
     python examples/bike_rebalancing.py
@@ -81,14 +82,14 @@ def main() -> None:
     taken = np.bincount(plan.source, plan.mass, minlength=len(a))
     print(
         f"tonight: {int(plan.transported_mass)} bikes, {plan.cost:,.0f} bike.km, {plan.cost / args.bikes:.2f} km "
-        f"on average, the last bike over {plan.potential_mass:.2f} km, {np.count_nonzero(plan.mass)} trips"
+        f"on average, marginal price {plan.potential_mass:.2f} km, {np.count_nonzero(plan.mass)} trips"
     )
     print(
         f"  {np.count_nonzero(taken)} stations emptied of some bikes, {np.count_nonzero(served == b)} served in full, "
         f"{np.count_nonzero((served > 0) & (served < b))} in part, {np.count_nonzero(served == 0)} not at all"
     )
     print(
-        f"moving all {most:.0f} bikes: {sweep[-1].cost:,.0f} bike.km, the last one over {sweep[-1].potential_mass:.2f} km"
+        f"moving all {most:.0f} bikes: {sweep[-1].cost:,.0f} bike.km, marginal price {sweep[-1].potential_mass:.2f} km"
     )
     print(f"one solve in {seconds:.2f} s, {1 + len(amounts)} solves in {total:.1f} s")
 
@@ -97,17 +98,12 @@ def main() -> None:
     fig, (ax, bx) = plt.subplots(1, 2, figsize=(12, 5.4), gridspec_kw={"width_ratios": [1, 0.9]})
 
     # The moves of tonight, and the stations left as they are.
-    left = b - served
-    ax.scatter(*y_full.T, s=3 * a, color="#c0392b", alpha=0.35, linewidths=0, label="too many bikes")
+    # Marker areas are numbers of bikes: a ring is what a station misses, its disc what it gets tonight.
+    ax.scatter(*y_full.T, s=3 * a, color="#c0392b", alpha=0.35, linewidths=0, label="bikes too many")
+    ax.scatter(*y_empty.T, s=3 * b, facecolors="none", edgecolors="#2980b9", linewidths=0.8, label="bikes missing")
     ax.scatter(
-        *y_empty[left > 0].T,
-        s=3 * left[left > 0],
-        facecolors="none",
-        edgecolors="#2980b9",
-        linewidths=0.8,
-        label="still missing bikes",
+        *y_empty[served > 0].T, s=3 * served[served > 0], color="#2980b9", linewidths=0, label="bikes brought tonight"
     )
-    ax.scatter(*y_empty[served > 0].T, s=3 * served[served > 0], color="#2980b9", linewidths=0, label="served tonight")
     for i, j, w in zip(plan.source, plan.target, plan.mass):
         ax.plot(*np.column_stack([y_full[i], y_empty[j]]), color="0.15", linewidth=0.25 + 0.12 * w, alpha=0.7)
     ax.set(
@@ -120,16 +116,19 @@ def main() -> None:
     )
     ax.legend(loc="lower left", fontsize=8, framealpha=0.9, markerscale=0.8)
 
-    # What a larger crew would bring: the work, and the distance of the last bike.
+    # What a larger crew would bring: the work, and its slope tonight, the multiplier.
     bx.plot(amounts, [p.cost for p in sweep], color="#2c3e50", marker="o", markersize=3, label="work, bike.km")
-    bx.plot([args.bikes], [plan.cost], "o", color="#c0392b")
+    span = np.array([args.bikes - 0.2 * most, args.bikes + 0.2 * most])
+    bx.plot(
+        span,
+        plan.cost + plan.potential_mass * (span - args.bikes),
+        color="#27ae60",
+        linewidth=1.2,
+        label=f"slope tonight: potential_mass = {plan.potential_mass:.2f} km per bike",
+    )
+    bx.plot([args.bikes], [plan.cost], "o", color="#c0392b", label=f"tonight, {args.bikes} bikes")
     bx.set(xlabel="bikes moved m", ylabel="work, bike.km", title="What one more bike costs")
-    cx = bx.twinx()
-    cx.plot(amounts, [p.potential_mass for p in sweep], color="#27ae60", label="distance of the last bike, km")
-    cx.set_ylabel("distance of the last bike, km", color="#27ae60")
-    bx.axvline(args.bikes, color="#c0392b", linewidth=1, linestyle="--", label=f"tonight, {args.bikes} bikes")
-    lines = bx.get_lines()[:1] + bx.get_lines()[2:] + cx.get_lines()
-    bx.legend(lines, [line.get_label() for line in lines], fontsize=8, loc="upper left")
+    bx.legend(fontsize=8, loc="upper left")
     fig.tight_layout()
     fig.savefig(args.out, dpi=200, facecolor="white")
     print(f"figure: {args.out}")

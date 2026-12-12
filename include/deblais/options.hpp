@@ -122,7 +122,7 @@ enum class Penalty {
   quadratic,
   /**
    * @brief A divergence of the user's: @f$\lambda \sum_i D(P1_i \mid a_i)@f$, with
-   *        @f$D@f$ given by Options::penalty_function. Experimental, may change in a later version.
+   *        @f$D@f$ given by Options::penalty_function.
    *
    * At the optimum @f$\lambda\,D'(P1_i \mid a_i) = -f_i@f$, @f$f@f$ the potential, wherever a
    * point ships something. A point without mass takes no part.
@@ -339,7 +339,7 @@ struct Options {
    * for point clouds (solve()), with real flows and the automatic method. */
   Penalty penalty = Penalty::total_variation;
 
-  /** @brief Experimental, may change in a later version. The divergence of Penalty::custom,
+  /** @brief The divergence of Penalty::custom,
    * for the sources, and for the targets unless Options::penalty_function_target gives theirs. Options::unbalanced and
    * Options::unbalanced_target weigh it as they do the other penalties, an infinite weight
    * fixing its side. */

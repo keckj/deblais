@@ -161,7 +161,9 @@ def solve(
         kinds are solved as a `Divergence` is, without compilation.
     :param p: exponent of the cost, as in `deblais.solve`.
     :param cost: a cost of your own, as in `deblais.solve`, nonnegative.
-        Such a solve takes the total variation.
+        Under a penalty other than `TV`, its values on every pair are
+        computed again at each full pricing pass of the solver, a few to a
+        few tens per solve, without a matrix.
     :param cost_grad: derivative of ``cost`` for PyTorch, as in `deblais.solve`.
     :param options: the settings of the solve, an `Options`.
     :returns: the optimal `Plan`. With PyTorch, its cost is differentiated

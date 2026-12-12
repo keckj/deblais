@@ -76,10 +76,10 @@
     <p class="eyebrow">BEHIND THE TRACKS</p>
     <h2>A price<br><em>for every link.</em></h2>
     <p>A detection is a point without a name. Linking two frames is an assignment in which a detection may stay alone: its particle left the field of view, or the detector missed it in the other frame. The number of links is not known in advance.</p>
-    <p>Unbalanced transport with unit masses gives the links a price. A detection left alone pays half of the square of the largest displacement d, so a link is made while its squared displacement is below d², and deblais finds the links of least total squared displacement, exactly:</p>
+    <p>Unbalanced transport with unit masses gives the links a price. A detection left alone pays half of the square of the largest displacement d, so a link longer than d is never made, and deblais finds the links of least total price, each detection in one link at most, exactly:</p>
     <p class="math">min Σ |x<sub>i</sub> − y<sub>j</sub>|² over the links + d² / 2 for each detection left alone.</p>
     <p>The usual rule takes <strong>the closest pairs first</strong>, each shorter than d. It settles one link at a time, and a link taken early can force two wrong ones later. The transport settles all of them together.</p>
-    <p>The viewer knows the truth of the simulation. A <strong>wrong</strong> link joins two different particles. A <strong>missed</strong> link is a particle seen in both frames that was not linked with itself. With a short d the fast particles are missed, with a long d particles that should stay alone are linked: the transport makes the fewest errors when d is close to the longest true displacement.</p>
+    <p>The viewer knows the truth of the simulation. A <strong>wrong</strong> link joins two different particles. A <strong>missed</strong> link is a particle seen in both frames that was not linked with itself. With a short d the fast particles are missed, with a long d particles that should stay alone are linked: the transport makes the fewest errors when d is close to the longest displacement of a particle between two frames.</p>
     <p id="solve-note"></p>
     <div class="credits">
       <p>Reproduce: <a href="https://github.com/keckj/deblais/blob/main/examples/particle_tracking.py" rel="noopener">examples/particle_tracking.py</a> · <a href="tracks.json">measurements ↗</a></p>

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One million 3D particles: Earth night lights on a sphere -> synthetic spiral.
 
-Run prepare, the pinned v1.2.1 C++ solver, then pack. Requires numpy, Pillow.
+Run prepare, the C++ solver, then pack (the published solve used deblais 1.2.1). Requires numpy, Pillow.
 The galaxy is procedural, not an observed 3D reconstruction of Andromeda.
 """
 import argparse
@@ -78,7 +78,6 @@ def prepare(n):
         "n": n,
         "seed": 20261202,
         "dimension": 3,
-        "version": "1.2.1",
         "status": "computing",
         "source_url": URL,
         "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),

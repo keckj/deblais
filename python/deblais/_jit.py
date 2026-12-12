@@ -26,7 +26,18 @@ import weakref
 import numpy as np
 
 from . import _core
-from ._api import Plan, _float_inputs, _input_views, _is_torch, _matrix_settings, _option_scalar, _plan
+from ._api import (
+    Plan,
+    _float_inputs,
+    _input_views,
+    _is_torch,
+    _matrix_settings,
+    _option_scalar,
+    _penalty_function,
+    _penalty_type,
+    _plan,
+    _solver_settings,
+)
 
 
 _SQUARED = """[](const double* x, const double* y) {
@@ -857,6 +868,51 @@ def _symbolic_source(cost, dim: int) -> str:
     return "[](const double* x, const double* y) {\n" + _statements(cost) + "\n}"
 
 
+_ANALYSES = {}  # what is proven of the symbolic costs already read, by expression and dimension
+_ANALYSES_KEPT = 64
+
+
+def _analysis(cost, dim: int):
+    from ._cost_analysis import analyze
+
+    def make():
+        x, y = symbols(dim)
+        return analyze(cost, dim, list(x), list(y), _expression_backend(cost))
+
+    return _kept(_ANALYSES, _ANALYSES_KEPT, (cost, dim), make)
+
+
+def analyze_cost(cost, dim: int):
+    """Report what deblais proves of a symbolic cost, and how its solves will search.
+
+    ``cost`` is a scalar expression of ``x, y = deblais.symbols(dim)``, as `solve_jit`
+    takes it. A cost of the gaps x - y alone that grows with each |x_k - y_k|
+    (|x - y|^p, Manhattan and Minkowski distances, weighted ones, a truncated
+    or a logarithmic distance, ...) is least over a box of targets at its point
+    nearest to the source: every solve, balanced, partial or unbalanced, then
+    leaves out whole boxes, as for the costs |x - y|^p of two clouds. Any other
+    cost is priced pair by pair at each full pricing pass, which is exact too,
+    but takes time in the product of the sizes of the clouds. ``print`` the result for a readable
+    report; where the proof stops, it names the subexpression and why. A C++
+    lambda is not read: it is always priced pair by pair.
+
+    The proof is a reading of the expression tree by composition rules: a cost
+    it does not prove may still grow with the gaps, written differently (a
+    product expanded, a function it has no rule for).
+    """
+    dim = _option_scalar(dim)
+    if isinstance(dim, (bool, np.bool_)) or not 1 <= operator.index(dim) <= np.iinfo(np.intc).max:
+        raise ValueError("deblais: dim must fit in a positive C++ int")
+    dim = operator.index(dim)
+    if isinstance(cost, str):
+        raise ValueError(
+            "deblais: a C++ lambda is not read, its solves price every pair; write the cost with "
+            "deblais.symbols(dim) to have it analyzed"
+        )
+    _symbolic_source(cost, dim)
+    return _analysis(cost, dim)
+
+
 def _cache_dir() -> Path:
     return (Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "deblais" / "jit").absolute()
 
@@ -890,6 +946,7 @@ def clear_jit_cache() -> int:
         _load.cache_clear()
         _NUMBA.clear()
         _SOURCES.clear()
+        _ANALYSES.clear()
         removed = 0
         for path in cache.iterdir():
             if re.fullmatch(r"[0-9a-f]{64}(?:\.lock|(?:\.[0-9]+)?\.so)", path.name) and not path.is_dir():
@@ -995,6 +1052,10 @@ def solve_jit(
     m=None,
     unbalanced=None,
     unbalanced_type: str = "TV",
+    penalty=None,
+    penalty_grad=None,
+    penalty_hess=None,
+    penalty_law=None,
     threads: int = 0,
     flows: str = "auto",
     potentials: bool = True,
@@ -1041,20 +1102,55 @@ def solve_jit(
     marginal total is snapped within summation roundoff, as in ``solve_matrix``.
     The two reservoirs
     are internal; the custom kernel only sees real input points.
-    ``unbalanced`` selects unbalanced transport with a total variation penalty,
-    as in `solve_matrix`: the cost must then be nonnegative. ``unbalanced_type``
-    takes ``"TV"`` only: the Kullback-Leibler and quadratic penalties are for
-    the costs of `solve`.
+    ``unbalanced`` selects unbalanced transport, as in `solve_matrix`: the
+    cost must then be nonnegative. ``unbalanced_type`` is ``"TV"``, the total
+    variation, ``"KL"``, Kullback-Leibler, or ``"L2"``, quadratic; ``penalty``,
+    ``penalty_grad``, ``penalty_hess`` and ``penalty_law`` give a divergence of
+    one's own in its place, as in `solve`. The penalties other than the total
+    variation evaluate every pair, row by row, at each full pricing pass of their
+    solver, a few to a few tens per solve, and return real flows.
     """
-    settings = _matrix_settings(a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type)
+    kernels, laws, unbalanced_type = _penalty_function(
+        a, b, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law
+    )
+    # A penalty other than the total variation goes through the options of a solve of clouds, which hold it.
+    smooth = None
+    if unbalanced is not None and _penalty_type(unbalanced_type) != "TV":
+        smooth = _solver_settings(
+            a,
+            b,
+            threads=threads,
+            potentials=potentials,
+            flows=flows,
+            mass_tolerance=mass_tolerance,
+            m=m,
+            unbalanced=unbalanced,
+            unbalanced_type=unbalanced_type,
+            kernels=kernels,
+        )
+    settings = _matrix_settings(
+        a, b, flows, threads, potentials, mass_tolerance, m, unbalanced, unbalanced_type, smooth is not None
+    )
     shapes, clouds, masses = _input_views(x, y, a, b, jit=True)
     (n, dim), (cols, _) = shapes
     source = _SQUARED
     variation = None
     if cost_grad is not None and (cost is None or not callable(cost_grad)):
         raise ValueError("deblais: cost_grad must be a callable supplied with a custom cost")
+    monotone = False
+    native = (0.0, ())
     if cost is not None:
         source = cost if isinstance(cost, str) else _symbolic_source(cost, dim)
+        if not isinstance(cost, str):
+            # A cost that grows with the gaps is compiled in the form the proof read, and pruned by boxes.
+            found = _analysis(cost, dim)
+            if found.monotone:
+                x_, y_ = symbols(dim)
+                source = _symbolic_source(found.in_points(list(x_), list(y_)), dim)
+                monotone = True
+                if found.native is not None:
+                    # |S (x - y)|^p: every solve starts from the plan of the clouds S x and S y.
+                    native = (float(found.native[0]), tuple(float(w) for w in found.native[1]))
         if not source.strip():
             raise ValueError("deblais: cost must be a nonempty C++ lambda string")
         if any(_is_torch(v) and v.requires_grad for v in (x, y)):
@@ -1066,10 +1162,14 @@ def solve_jit(
             variation = coordinate_variation(evaluator, cost_grad)
     compiler = _compiler_context(os.environ.get("CXX", "c++"), source)
     px, py, ma, mb = _float_inputs(shapes, clouds, masses)
+    if smooth is not None:
+        if laws is not None and any(law is not None for law in laws):
+            smooth.set_penalty_laws(_law_values(laws[0], ma), _law_values(laws[1], mb))
+        settings.set_penalty(smooth)
     cache = _cache_dir()
     with _locked_cache(cache, exclusive=False):
         kernel = _load(dim, source, compiler, cache)
-    r = _core.solve_jit(px, py, ma, mb, dim, kernel.address, settings)
+    r = _core.solve_jit(px, py, ma, mb, dim, kernel.address, settings, monotone, native[0], list(native[1]))
     return _plan(
         r,
         x,
@@ -1083,4 +1183,5 @@ def solve_jit(
         transported_mass=m,
         coordinate_variation=variation,
         unbalanced=unbalanced,
+        unbalanced_type=unbalanced_type,
     )

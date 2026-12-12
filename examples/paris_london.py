@@ -96,7 +96,7 @@ def main() -> None:
         d = paris - london[sigma]
         cost = np.einsum("ij,ij->", d, d)
         print(
-            f"published assignment: mean squared displacement {cost / COUNT:.6e}, "
+            f"published assignment: mean squared displacement {cost / COUNT * METERS**2:,.1f} m², "
             f"rms {np.sqrt(cost / COUNT) * METERS:.2f} m"
         )
         return
@@ -104,7 +104,7 @@ def main() -> None:
     import deblais  # after the data, so that a failed download fails fast
 
     x, y = paris[:: args.stride], london[:: args.stride]
-    print(f"{len(x):,} grains per city, {deblais.openmp_info()['threads']} threads")
+    print(f"{len(x):,} grains per city, {args.threads or deblais.openmp_info()['threads']} threads")
     t = time.perf_counter()
     plan = deblais.solve(x, y, options=deblais.Options(threads=args.threads))
     seconds = time.perf_counter() - t

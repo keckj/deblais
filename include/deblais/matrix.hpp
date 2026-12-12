@@ -4,6 +4,7 @@
 #ifndef DEBLAIS_MATRIX_HPP
 #define DEBLAIS_MATRIX_HPP
 
+#include <atomic>
 #include <deque>
 #include <numeric>
 
@@ -64,9 +65,10 @@ namespace detail {
 struct MatrixStart {
   std::vector<int> source, target;
   // Partial starts: estimated potentials of the sources, then of the
-  // reservoir row, counted from the reservoir of the sources. They only
-  // place the components of the start against each other, so any values
-  // are valid. Empty without an estimate.
+  // reservoir row, counted from the reservoir of the sources. Balanced
+  // starts: those of the sources alone, u in the reduced cost c + u - v.
+  // They only place the components of the start against each other, so
+  // any values are valid. Empty without an estimate.
   std::vector<double> offsets;
   const std::atomic<bool>* stop = nullptr;
 };
@@ -638,6 +640,7 @@ Plan matrixSimplex(const Cost& cost, const Pricer& pricer, const std::vector<dou
   SimplexOptions options;
   if (start) {
     solver.initialArcs(start->source, start->target);
+    if (start->offsets.size() == supply.size()) solver.rootOffsets(start->offsets.data());
     options.stop = start->stop;
   }
   if (settings.pool > 0) options.pool_cap = settings.pool;
@@ -1054,6 +1057,39 @@ struct MatrixCheck {
   bool refuted = false;
 };
 
+// The cost of an arc, added exactly to a sum with a sign of +1 or -1. A cost lowered by an offset
+// is rounded down; the sum takes the cost and the offset apart, so that the plan proved optimal
+// is optimal for the given costs, and not only for their lowered roundings.
+template <class Cost>
+struct ExactArc {
+  static void add(MatrixSum& sum, const Cost&, int, int, double price, double sign) { sum.add(sign * price); }
+  static bool rounded(const Cost&, int, int) { return false; }
+};
+template <class Cost>
+struct ExactArc<OffsetCost<Cost>> {
+  static void add(MatrixSum& sum, const OffsetCost<Cost>& cost, int i, int j, double, double sign) {
+    sum.add(sign * cost.original.cost(i, j));
+    sum.add(-sign * cost.offset(i, j));
+  }
+  static bool rounded(const OffsetCost<Cost>& cost, int i, int j) {
+    const double c = cost.original.cost(i, j), offset = cost.offset(i, j);
+    return directedSum(c, -offset, false) != directedSum(c, -offset, true);
+  }
+};
+template <class Cost>
+struct ExactArc<PartialMatrixCost<Cost>> {
+  static bool real(const PartialMatrixCost<Cost>& cost, int i, int j) { return i < cost.rows && j < cost.cols; }
+  static void add(MatrixSum& sum, const PartialMatrixCost<Cost>& cost, int i, int j, double price, double sign) {
+    if (real(cost, i, j))
+      ExactArc<Cost>::add(sum, cost.original, i, j, price, sign);
+    else
+      sum.add(sign * price);
+  }
+  static bool rounded(const PartialMatrixCost<Cost>& cost, int i, int j) {
+    return real(cost, i, j) && ExactArc<Cost>::rounded(cost.original, i, j);
+  }
+};
+
 // A tolerance on rounded public potentials can hide a genuine improving
 // cycle under large row/column offsets. Reconstruct exactly tight prices
 // on the occupied forest and check dual feasibility in the original units.
@@ -1087,7 +1123,7 @@ bool matrixSupportOptimal(const Cost& cost, const Plan& plan, int n, int m, std:
       if (u < n) rows[id].push_back(u);
       for (const auto& [v, price] : edges[u]) {
         if (component[v] >= 0) continue;
-        potential[v].add(price);
+        ExactArc<Cost>::add(potential[v], cost, u < n ? u : v, (u < n ? v : u) - n, price, 1);
         potential[v].addScaled(potential[u], -1);
         component[v] = id;
         stack.push_back(v);
@@ -1100,7 +1136,7 @@ bool matrixSupportOptimal(const Cost& cost, const Plan& plan, int n, int m, std:
     for (std::size_t k = 0; k < plan.size(); ++k) {
       MatrixSum value = potential[plan.source[k]];
       value.addScaled(potential[n + plan.target[k]], 1);
-      value.add(-cost.cost(plan.source[k], plan.target[k]));
+      ExactArc<Cost>::add(value, cost, plan.source[k], plan.target[k], cost.cost(plan.source[k], plan.target[k]), -1);
       if (value.value() != 0) return false;
     }
 
@@ -1159,16 +1195,29 @@ bool matrixSupportOptimal(const Cost& cost, const Plan& plan, int n, int m, std:
       size = std::max(size, std::abs(source_upper[i]));
     }
   const long double near = std::isfinite(size) ? 0x1p-30L * size : 0, margin = near / 2;
+  // A cost tight along whole rays, as |x - y|_1 between masses of a size, can
+  // have a near arc on most pairs: past a budget linear in the points, the
+  // list is given up for the rounds below, which keep none.
+  const std::size_t budget = 16 * ((std::size_t)n + (std::size_t)m) + (std::size_t(1) << 16);
+  std::atomic<std::size_t> kept{0};
+  std::atomic<bool> crowded{false};
   std::vector<Near> arcs;
   bool feasible = true;
   DEBLAIS_OMP(parallel num_threads(passThreads(n)))
   {
     std::vector<Near> local;
     bool fine = true;
+    // Charged by bundles, so that no thread passes the budget by more than one.
+    std::size_t pending = 0;
+    const auto charge = [&] {
+      if (pending && kept.fetch_add(pending, std::memory_order_relaxed) + pending > budget)
+        crowded.store(true, std::memory_order_relaxed);
+      pending = 0;
+    };
     DEBLAIS_OMP(for schedule(dynamic, 64) nowait)
     for (int i = 0; i < n; ++i) {
       const int c = component[i];
-      if (c < 0) continue;
+      if (c < 0 || crowded.load(std::memory_order_relaxed)) continue;
       const long double wide = std::nextafter(source_upper[i] + near, std::numeric_limits<long double>::infinity());
       scan.row(
           i, [&] { return wide; },
@@ -1179,26 +1228,32 @@ bool matrixSupportOptimal(const Cost& cost, const Plan& plan, int n, int m, std:
             if (!fine || d < 0 || price > wide + target_upper[j]) return;
             MatrixSum value = potential[i];
             value.addScaled(potential[n + j], 1);
-            value.add(-price);
+            ExactArc<Cost>::add(value, cost, i, j, price, -1);
             const long double v = value.value();
             if (v <= -near) return;
             if (!std::isfinite(v) || (c == d && v > 0))
               fine = false;
-            else if (c != d)
+            else if (c != d && !crowded.load(std::memory_order_relaxed)) {
               local.push_back({c, d, std::move(value)});
+              if (++pending == 4096) charge();
+            }
           });
+      charge();
+      if (crowded.load(std::memory_order_relaxed) && !local.empty()) std::vector<Near>().swap(local);
     }
     DEBLAIS_OMP(critical(deblais_matrix_support))
     {
       feasible = feasible && fine;
-      for (auto& arc : local) arcs.push_back(std::move(arc));
+      if (!crowded.load(std::memory_order_relaxed))
+        for (auto& arc : local) arcs.push_back(std::move(arc));
     }
   }
   if (!feasible) return false;
   std::vector<int> active, todo;
   std::vector<char> marked(count, 0);
-  bool left = false;
-  {
+  bool left = crowded.load();
+  if (left) std::vector<Near>().swap(arcs);
+  if (!left) {
     std::sort(arcs.begin(), arcs.end(), [](const Near& a, const Near& b) { return a.from < b.from; });
     std::vector<std::size_t> first(count + 1, 0);
     for (const auto& arc : arcs) ++first[arc.from + 1];
@@ -1237,19 +1292,47 @@ bool matrixSupportOptimal(const Cost& cost, const Plan& plan, int n, int m, std:
     int from, target;
     MatrixSum value;
   };
+  // Only the largest raise of a component counts: a list that grows keeps
+  // those alone, so that its size follows the components, not the arcs.
+  const auto keepLargest = [](std::vector<Raise>& list) {
+    std::sort(list.begin(), list.end(), [](const Raise& a, const Raise& b) { return a.target < b.target; });
+    std::size_t out = 0;
+    for (std::size_t k = 0; k < list.size(); ++k) {
+      if (out > 0 && list[out - 1].target == list[k].target) {
+        MatrixSum more = list[k].value;
+        more.addScaled(list[out - 1].value, -1);
+        if (more.value() > 0) list[out - 1] = std::move(list[k]);
+      } else {
+        if (out != k) list[out] = std::move(list[k]);
+        ++out;
+      }
+    }
+    list.resize(out);
+  };
   if (left) {
     active.resize(count);
     std::iota(active.begin(), active.end(), 0);
   }
+  // A cycle of origins is looked for once the rows scanned since the last search outnumber the
+  // components: its cost stays below that of the scans, and a plan that can improve is refuted in
+  // a few rounds.
+  std::size_t scanned = 0;
   for (int round = 0; !active.empty(); ++round) {
     // A shift that still grows after a round per component follows a positive cycle.
-    if (round > count || (round % 8 == 7 && cyclic())) return false;
+    if (round > count) return false;
+    if (round > 0 && scanned >= (std::size_t)count) {
+      if (cyclic()) return false;
+      scanned = 0;
+    }
     todo.clear();
     for (int c : active) todo.insert(todo.end(), rows[c].begin(), rows[c].end());
+    scanned += todo.size();
     std::vector<Raise> raises;
-    DEBLAIS_OMP(parallel num_threads(passThreads((int)todo.size())))
+    const int threads = passThreads((int)todo.size());
+    DEBLAIS_OMP(parallel num_threads(threads))
     {
       std::vector<Raise> local;
+      std::size_t threshold = 4 * (std::size_t)count / (std::size_t)threads + 4096;
       bool fine = true;
       DEBLAIS_OMP(for schedule(dynamic, 64) nowait)
       for (std::int64_t k = 0; k < (std::int64_t)todo.size(); ++k) {
@@ -1264,7 +1347,7 @@ bool matrixSupportOptimal(const Cost& cost, const Plan& plan, int n, int m, std:
               if (!fine || d < 0 || price > limit + target_upper[j]) return;
               MatrixSum value = source;
               value.addScaled(potential[n + j], 1);
-              value.add(-price);
+              ExactArc<Cost>::add(value, cost, i, j, price, -1);
               MatrixSum violation = value;
               violation.addScaled(shift[d], -1);
               const long double v = violation.value();
@@ -1274,6 +1357,10 @@ bool matrixSupportOptimal(const Cost& cost, const Plan& plan, int n, int m, std:
               else
                 local.push_back({c, d, std::move(value)});
             });
+        if (local.size() > threshold) {
+          keepLargest(local);
+          threshold = std::max(threshold, 2 * local.size());
+        }
       }
       DEBLAIS_OMP(critical(deblais_matrix_support))
       {
@@ -1400,7 +1487,11 @@ MatrixCheck checkMatrixPlan(const Cost& cost, const MatrixMarginals<Sum>& margin
   // Potentials tight to the last bit are a proof. A positive slack can
   // hide an improving cycle: the exact prices of the support then
   // decide, and give the potentials when the rounded ones are loose.
-  bool proved = tight && gap_ok && check.slack == 0;
+  // Tight to the bit on rounded costs, they prove nothing: the exact prices decide.
+  bool exact_support = true;
+  for (std::size_t k = 0; k < plan.size() && exact_support; ++k)
+    exact_support = !ExactArc<Cost>::rounded(cost, plan.source[k], plan.target[k]);
+  bool proved = tight && gap_ok && check.slack == 0 && exact_support;
   if (!proved && finite) {
     std::vector<double> exact = g;
     proved = matrixSupportOptimal(cost, plan, n, m, &exact);
@@ -1791,8 +1882,10 @@ Plan partialMatrixSums(int rows, int cols, const Cost& cost, const double* a, co
 // (f, g + delta) are those of the given costs: f_i + g_j + delta_j <= C_ij,
 // |f| <= low, |g + delta| <= high. An infinite high fixes the targets.
 struct SidedPenalty {
-  bool columns = true;          // the targets pay more: the offsets are theirs
-  double low = 0, gap = 0;      // the smaller penalty, and what the larger one adds: it may be infinite
+  bool columns = true;  // the targets pay more: the offsets are theirs
+  // The smaller penalty, the larger one, and their difference rounded down: no offset exceeds the
+  // true difference, so that the potentials stay within the penalties. high may be infinite.
+  double low = 0, high = 0, gap = 0;
   std::vector<double> nearest;  // least cost of each point of the dearer side
   std::vector<int> who;         // the point that gives it
   std::vector<double> offset;   // min(nearest, gap)
@@ -1817,8 +1910,18 @@ inline SidedPenalty sidedPenalty(double sources, double targets) {
   SidedPenalty sided;
   sided.columns = sources < targets;
   sided.low = std::min(sources, targets);
-  sided.gap = std::max(sources, targets) - sided.low;
+  sided.high = std::max(sources, targets);
+  sided.gap = std::isfinite(sided.high) ? directedSum(sided.high, -sided.low, false) : sided.high;
   return sided;
+}
+
+// Whether a unit that the dearer point k lacks costs less created at its nearest point and sent
+// than left to pay the larger penalty: nearest + low < high, decided exactly.
+inline bool sidedCreates(const SidedPenalty& sided, std::size_t k) {
+  const double near = sided.nearest[k], s = near + sided.low;
+  if (!std::isfinite(s)) return s < sided.high;
+  const double part = s - near, error = (near - (s - part)) + (sided.low - part);
+  return s < sided.high || (s == sided.high && error < 0);
 }
 
 // The offsets, from the nearest costs. masses: those of the dearer side, null when uniform.
@@ -1850,7 +1953,9 @@ inline void completeSided(Plan& plan, const SidedPenalty& sided, const std::vect
   for (int k = 0; k < count; ++k) {
     const double rest = left.empty() ? 0 : left[first + k];
     constant += (held[k] + rest) * sided.offset[k];
-    if (!(rest > 0) || !(sided.nearest[k] < sided.gap)) continue;
+    // Its offset is then its nearest cost itself: a double below the difference of the
+    // penalties is at most that difference rounded down.
+    if (!(rest > 0) || !sidedCreates(sided, (std::size_t)k)) continue;
     plan.source.push_back(sided.columns ? sided.who[k] : k);
     plan.target.push_back(sided.columns ? k : sided.who[k]);
     plan.mass.push_back(rest);
@@ -1929,7 +2034,9 @@ Plan sidedMatrixPlan(int rows, int cols, const Cost& cost, const double* a, cons
 
 template <class Cost>
 Plan matrixPlan(int rows, int cols, const Cost& cost, const Pricer& pricer, const double* a, const double* b,
-                const MatrixOptions& options, Clock::time_point start, const PartialStrategy* strategy = nullptr) {
+                const MatrixOptions& options, Clock::time_point start, const PartialStrategy* strategy = nullptr,
+                const MatrixStart* warm = nullptr) {
+  // warm: the arcs that a balanced plan starts from, in a leaf elimination order.
   const ThreadScope scope(options.threads);
   if (options.unbalanced_target && !options.unbalanced)
     throw std::invalid_argument("deblais: unbalanced_target needs unbalanced, the penalty of the sources");
@@ -1964,8 +2071,10 @@ Plan matrixPlan(int rows, int cols, const Cost& cost, const Pricer& pricer, cons
   for (std::size_t k = 0; k < t.index.size(); ++k) demand[t.index[k]] = -t.mass[k];
   const auto compute = [&](auto sum) {
     const MatrixMarginals<decltype(sum)> marginals(rows, cols, a, b);
-    return integer ? runMatrix<Cost, std::int32_t>(cost, pricer, supply, demand, marginals, options)
-                   : runMatrix<Cost, double>(cost, pricer, supply, demand, marginals, options);
+    using Sum = decltype(marginals.source_scale);
+    return integer
+               ? runMatrix<Cost, std::int32_t>(cost, pricer, supply, demand, marginals, options, (Sum*)nullptr, warm)
+               : runMatrix<Cost, double>(cost, pricer, supply, demand, marginals, options, (Sum*)nullptr, warm);
   };
   Plan plan;
   if constexpr (narrow_matrix_sums) {
@@ -1995,12 +2104,66 @@ namespace detail {
 inline Plan smoothMatrixPlan(DenseMatrix matrix, const double* a, const double* b, const MatrixOptions& options,
                              Clock::time_point start);
 
-/// The penalties other than the total variation read every pair of a dense matrix.
+/// Costs that a function writes row by row: those of the source i and the targets j to
+/// j + count - 1 to out. Deterministic and safe to call from several threads at once.
+struct RowCosts {
+  void (*fill)(const void* self, int i, int j, int count, double* out) = nullptr;
+  const void* self = nullptr;
+};
+
+/// solveCost() under a penalty other than the total variation (detail/matrix_penalty.hpp).
+inline Plan smoothRowsPlan(int rows, int cols, RowCosts costs, const double* a, const double* b,
+                           const MatrixOptions& options, Clock::time_point start);
+}  // namespace detail
+
+/// A cost compiled from a formula of two points of `dim` coordinates, as the symbolic costs of
+/// the Python module are (deblais.solve(..., cost=formula)). In every case the memory stays
+/// linear in the points: no cost is stored.
+struct SymbolicCost {
+  /// The compiled formula: `kernel(x, y, count, out)` writes c(x, y + k dim) to out[k] for
+  /// k < count. Deterministic and safe to call from several threads at once.
+  using Kernel = void (*)(const double* x, const double* y, int count, double* out) noexcept;
+  /// The compiled formula, required.
+  Kernel kernel = nullptr;
+  /// The number of coordinates of a point, the same on both sides.
+  int dim = 0;
+  /// True when the caller has proven of the formula that c(x, y) = H(|x_1 - y_1|, ...,
+  /// |x_dim - y_dim|) with H nondecreasing in each argument. The least cost to a box of points
+  /// is then the cost to its point nearest to x, and the solvers prune boxes of targets with it,
+  /// as for |x - y|^p, balanced, partial or unbalanced; a false claim gives a wrong plan. Without
+  /// it every pair is priced at each full pricing pass.
+  bool monotone = false;
+  /// Optional, read to start only: power > 0 states that the cost is |S (x - y)|_2^power, S the
+  /// diagonal matrix of `scale` (dim numbers). The solve, balanced, partial or unbalanced (the
+  /// smooth penalties then need `monotone`), starts from the plan of the clouds S x and S y under
+  /// |x - y|^power, solved as two clouds are, and prices and certifies the formula itself: a
+  /// statement that is wrong slows the solve, and leaves its plan exact. deblais.analyze_cost
+  /// proves it of a symbolic cost (`native`).
+  double power = 0;
+  /// The diagonal of S when `power` > 0: dim positive numbers.
+  std::vector<double> scale = {};
+};
+
+namespace detail {
+/// solveSymbolic() of a monotone formula under a penalty other than the total variation
+/// (detail/matrix_penalty.hpp).
+inline Plan smoothSymbolicPlan(const SymbolicCost& cost, const Cloud& x, const Cloud& y, const MatrixOptions& options,
+                               Clock::time_point start);
+
+/// solveSymbolic() balanced, partial or under the total variation, of a monotone formula, by
+/// boxes of targets, or of one stated as |S (x - y)|^power (SymbolicCost::power), from the plan
+/// of the clouds S x and S y, solved as clouds are; both when both hold
+/// (detail/matrix_penalty.hpp). False, and `plan` untouched, when neither holds.
+inline bool guidedSymbolicPlan(const SymbolicCost& cost, const Cloud& x, const Cloud& y, const MatrixOptions& options,
+                               Plan& plan);
+
+/// The penalties other than the total variation read every pair: of a dense matrix, or of a
+/// cost of one's own.
 inline void needTotalVariation(const MatrixOptions& options) {
   if (options.unbalanced && options.penalty != Penalty::total_variation)
     throw std::invalid_argument(
-        "deblais: the penalties other than the total variation take two clouds or a dense "
-        "matrix of costs");
+        "deblais: the penalties other than the total variation take two clouds, a dense "
+        "matrix of costs or a cost of your own");
 }
 }  // namespace detail
 

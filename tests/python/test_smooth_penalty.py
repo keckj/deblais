@@ -188,6 +188,9 @@ def dual_reference(C, a, b, kind, penalty):
 PAIRS = ((0.3, 4.0), (2.0, 0.02), (0.5, np.inf), (np.inf, 0.5), (0.02, np.inf), (np.inf, 30.0))
 
 
+# Where the L2 dual is linear (a node that asks for no mass), the quasi-Newton update of the
+# reference minimization has nothing to learn and SciPy says so: the reference is not affected.
+@pytest.mark.filterwarnings("ignore:delta_grad == 0.0:UserWarning")
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("seed", range(12))
 def test_smooth_penalty_sides_against_a_minimization(kind, seed):
@@ -413,7 +416,8 @@ def test_smooth_penalty_validation():
         # A dense matrix of costs takes them (test_matrix_penalty.py), a sparse one does not.
         with pytest.raises(ValueError, match="dense cost matrix"):
             deblais.unbalanced.solve_matrix(sparse.csr_array(costs(x, y)), a, b, *sides(1.0, kind))
-        with pytest.raises(ValueError, match="cost of your own"):
+        # A cost of one's own takes them (test_cost_penalty.py), when it is nonnegative.
+        with pytest.raises(ValueError, match="nonnegative"):
             deblais.unbalanced.solve(x, y, a, b, *sides(1.0, kind), cost="[](auto u, auto v) { return u[0] - v[0]; }")
         with pytest.raises(ValueError, match="non negative"):
             deblais.unbalanced.solve(x, y, -a, b, *sides(1.0, kind))

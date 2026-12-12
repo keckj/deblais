@@ -9,10 +9,11 @@ does not have to serve every request nor to use every driver.
 
 Unbalanced transport with unit masses takes this price. Each driver left
 idle and each request left waiting pays the penalty ``reach / 2``, and the
-cost is the pickup distance (``p=1``): a driver goes to a rider while the
-pickup is shorter than ``reach``, and the plan maximizes the margins less
+cost is the pickup distance (``p=1``): no pickup is longer than ``reach``,
+and the plan maximizes the margins less
 the pickups. The usual rule, each request in turn takes the nearest free
-driver, earns less.
+driver, earns less. Its requests come in one random order, the same for
+every margin.
 
     python examples/ride_dispatch.py
     python examples/ride_dispatch.py --drivers 20000 --riders 24000
@@ -53,11 +54,11 @@ def dispatch(drivers: np.ndarray, riders: np.ndarray, reach: float, threads: int
     return plan.source, plan.target
 
 
-def nearest_first(drivers: np.ndarray, riders: np.ndarray, reach: float, rng: np.random.Generator):
-    """Requests in a random order, each one taking the nearest free driver within reach."""
+def nearest_first(drivers: np.ndarray, riders: np.ndarray, reach: float, order: np.ndarray):
+    """Requests in the given order, each one taking the nearest free driver within reach."""
     tree, free = cKDTree(drivers), np.ones(len(drivers), bool)
     source, target = [], []
-    for j in rng.permutation(len(riders)):
+    for j in order:
         near = [i for i in tree.query_ball_point(riders[j], reach) if free[i]]
         if near:
             i = near[int(np.argmin(np.hypot(*(drivers[near] - riders[j]).T)))]
@@ -80,6 +81,7 @@ def main() -> None:
     rng = np.random.default_rng(args.seed)
     drivers = city(args.drivers, [3, 1, 1, 1], rng)  # many drivers downtown
     riders = city(args.riders, [1, 3, 2, 1], rng)  # many requests in two districts
+    order = rng.permutation(len(riders))  # the order in which the requests come
     print(f"{args.drivers} free drivers, {args.riders} requests, a ride worth a pickup of {args.reach:g} km")
 
     def margin(source, target, reach):  # in km of pickup: the margins less the pickups
@@ -88,11 +90,12 @@ def main() -> None:
     start = time.perf_counter()
     plan = dispatch(drivers, riders, args.reach, args.threads)
     seconds = time.perf_counter() - start
-    greedy = nearest_first(drivers, riders, args.reach, rng)
+    greedy = nearest_first(drivers, riders, args.reach, order)
     for name, (source, target) in (("unbalanced transport", plan), ("nearest driver first", greedy)):
         pickup = np.hypot(*(drivers[source] - riders[target]).T)
         print(
             f"{name:21} {len(source)} rides, pickups of {pickup.mean():.2f} km on average, "
+            f"{np.count_nonzero(pickup > 2.5 / 3 * args.reach)} longer than {2.5 / 3 * args.reach:g} km, "
             f"margin {margin(source, target, args.reach):,.0f} km"
         )
     print(f"one solve in {seconds:.2f} s")
@@ -100,7 +103,10 @@ def main() -> None:
     reaches = args.reach * np.geomspace(0.25, 4, 13)
     sweep = np.array(
         [
-            [margin(*dispatch(drivers, riders, r, args.threads), r), margin(*nearest_first(drivers, riders, r, rng), r)]
+            [
+                margin(*dispatch(drivers, riders, r, args.threads), r),
+                margin(*nearest_first(drivers, riders, r, order), r),
+            ]
             for r in reaches
         ]
     )
@@ -135,6 +141,9 @@ def main() -> None:
         ylabel="margin of unbalanced transport over the nearest driver first, %",
         title="What the optimal dispatch earns more",
     )
+    ticks = [1, 2, 3, 5, 10]
+    bx.set_xticks(ticks, [f"{t:g}" for t in ticks])
+    bx.minorticks_off()
     bx.legend(fontsize=8)
     fig.tight_layout()
     fig.savefig(args.out, dpi=200, facecolor="white")

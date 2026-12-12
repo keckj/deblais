@@ -15,12 +15,14 @@ template <class Fill>
 struct ImplicitCost {
   int n1, n2;
   const Fill& fill;
-  double maxCost() const {
+  double bound = -1;  // that of scan(), which every simplex of the solve takes
+  double maxCost() const { return bound; }
+  double scan() const {
     // The simplex needs a bound for artificial arcs. Validate every pair
     // once and retain only the largest absolute cost.
-    double bound = 0;
+    double largest = 0;
     bool finite = true;
-    DEBLAIS_OMP(parallel for num_threads(passThreads(n1)) reduction(max : bound) reduction(&& : finite))
+    DEBLAIS_OMP(parallel for num_threads(passThreads(n1)) reduction(max : largest) reduction(&& : finite))
     for (int i = 0; i < n1; ++i) {
       double block[PRICE_BLOCK];
       for (int j = 0; j < n2; j += PRICE_BLOCK) {
@@ -28,12 +30,12 @@ struct ImplicitCost {
         fill(i, j, count, block);
         for (int k = 0; k < count; ++k) {
           finite = finite && std::isfinite(block[k]);
-          bound = std::max(bound, std::abs(block[k]));
+          largest = std::max(largest, std::abs(block[k]));
         }
       }
     }
     if (!finite) throw std::invalid_argument("deblais: custom cost must return a finite value for every pair");
-    return checkCostBound(bound, n1 + n2);
+    return checkCostBound(largest, n1 + n2);
   }
   double cost(int i, int j) const {
     double value;
@@ -48,12 +50,20 @@ struct ImplicitCost {
 
 template <class Fill>
 Plan solveCostRows(int rows, int cols, const Fill& fill, const double* a, const double* b, const MatrixOptions& options,
-                   const PartialStrategy* strategy = nullptr) {
+                   const PartialStrategy* strategy = nullptr, const MatrixStart* warm = nullptr) {
   const auto start = Clock::now();
-  needTotalVariation(options);
   checkMatrixShape(rows, cols);
-  const ImplicitCost<Fill> cost{rows, cols, fill};
-  return matrixPlan(rows, cols, cost, makeCpuPricer(cost), a, b, options, start, strategy);
+  if (options.unbalanced && options.penalty != Penalty::total_variation) {
+    if (strategy) needTotalVariation(options);
+    const RowCosts costs{[](const void* self, int i, int j, int count, double* out) {
+                           (*static_cast<const Fill*>(self))(i, j, count, out);
+                         },
+                         &fill};
+    return smoothRowsPlan(rows, cols, costs, a, b, options, start);
+  }
+  ImplicitCost<Fill> cost{rows, cols, fill};
+  cost.bound = cost.scan();
+  return matrixPlan(rows, cols, cost, makeCpuPricer(cost), a, b, options, start, strategy, warm);
 }
 }  // namespace detail
 
@@ -64,7 +74,9 @@ Plan solveCostRows(int rows, int cols, const Fill& fill, const double* a, const 
 /// @param cost Unit price for a zero-based source and target index.
 /// @param a Source masses, or nullptr for uniform probabilities.
 /// @param b Target masses, or nullptr for uniform probabilities.
-/// @param options Flow arithmetic, threads, mass tolerance and potential output.
+/// @param options Flow arithmetic, threads, mass tolerance, potential output and the penalty of
+///   unbalanced transport. A penalty other than the total variation calls the cost on every
+///   pair, row by row, at each full pricing pass of its solver, a few to a few tens per solve.
 /// @return Sparse transport plan and its objective for the callable cost.
 template <class Cost>
 Plan solveCost(int rows, int cols, const Cost& cost, const double* a = nullptr, const double* b = nullptr,
@@ -87,7 +99,8 @@ Plan solveCost(int rows, int cols, const Cost& cost, const double* a = nullptr, 
 /// @param x Source cloud and its optional masses.
 /// @param y Target cloud and its optional masses.
 /// @param cost Unit price for one source point and one target point.
-/// @param options Flow arithmetic, threads, mass tolerance and potential output.
+/// @param options Flow arithmetic, threads, mass tolerance, potential output and the penalty of
+///   unbalanced transport, as in the solve above.
 /// @return Sparse transport plan and its objective for the callable cost.
 template <int D, class Cost>
 Plan solveCost(const Cloud& x, const Cloud& y, const Cost& cost, const MatrixOptions& options = {}) {
@@ -97,6 +110,33 @@ Plan solveCost(const Cloud& x, const Cloud& y, const Cost& cost, const MatrixOpt
   return solveCost((int)x.size, (int)y.size,
                    [&](int i, int j) { return cost(x.points + (std::size_t)i * D, y.points + (std::size_t)j * D); },
                    x.masses, y.masses, options);
+}
+
+/// Solve with a cost compiled from a formula of the points (deblais.solve_jit compiles its
+/// symbolic costs to one). A formula proven `monotone` is priced by boxes of targets under a
+/// penalty other than the total variation; otherwise, and for the other transports, each pair
+/// is priced as with solveCost().
+/// @param x Source cloud of cost.dim coordinates per point, and its optional masses.
+/// @param y Target cloud, likewise.
+/// @param cost The kernel of the formula, its dimension, and what is proven of it.
+/// @param options As for solveCost().
+/// @return Sparse transport plan and its objective for the formula.
+inline Plan solveSymbolic(const Cloud& x, const Cloud& y, const SymbolicCost& cost, const MatrixOptions& options = {}) {
+  if (cost.dim <= 0 || !cost.kernel)
+    throw std::invalid_argument("deblais: a symbolic cost needs a kernel and a dimension");
+  detail::checkPoints(x, cost.dim, "source");
+  detail::checkPoints(y, cost.dim, "target");
+  if (cost.monotone && options.unbalanced && options.penalty != Penalty::total_variation) {
+    const auto start = detail::Clock::now();
+    detail::checkMatrixShape((int)x.size, (int)y.size);
+    return detail::smoothSymbolicPlan(cost, x, y, options, start);
+  }
+  if (Plan plan; detail::guidedSymbolicPlan(cost, x, y, options, plan)) return plan;
+  const int dim = cost.dim;
+  auto fill = [&](int i, int j, int count, double* out) {
+    cost.kernel(x.points + (std::size_t)i * dim, y.points + (std::size_t)j * dim, count, out);
+  };
+  return detail::solveCostRows((int)x.size, (int)y.size, fill, x.masses, y.masses, options);
 }
 }  // namespace deblais
 
