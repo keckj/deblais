@@ -12,7 +12,7 @@ less, each along a straight line: its supply or demand curve.
 
 The prices at which every market clears solve an
 [unbalanced transport](unbalanced-transport.md) with a
-[quadratic penalty](unbalanced-transport.md#three-penalties)
+[quadratic penalty](unbalanced-transport.md#penalties-at-a-glance)
 ([Samuelson, 1952](#references);
 [Takayama and Judge, 1964](https://doi.org/10.2307/1910175)). The cost is
 the freight, the masses are the tonnes at the reference price, and the

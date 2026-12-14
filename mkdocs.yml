@@ -78,6 +78,7 @@ nav:
   - Getting started: getting-started.md
   - User guide:
       - Concepts: concepts.md
+      - About the certificate: certificate.md
       - Automatic mode: automatic-mode.md
       - Partial transport: partial-transport.md
       - Unbalanced transport: unbalanced-transport.md
@@ -117,14 +118,15 @@ nav:
       - From the Earth to a galaxy: earth-galaxy.md
       - A light show: drone-show.md
       - Particles in two vortices: two-vortices.md
-      - Leaving the concert: concert-exit.md
       - A site in relief: earthworks-3d.md
+      - Leaving the concert: concert-exit.md
   - Performance:
       - Point clouds: performance.md
       - DOTmark images: dotmark.md
   - API reference:
       - Python: python.md
       - C++: cpp.md
+      - Python vs C++: python-vs-cpp.md
   - Literature:
       - References: references.md
       - Bibliography by problem: bibliography.md

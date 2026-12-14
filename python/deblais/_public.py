@@ -43,6 +43,38 @@ def cloud_solve(function: str, x, y, a, b, p, cost, cost_grad, options: Options,
     return solve_jit(x, y, a, b, cost=cost, cost_grad=cost_grad, **options._only(COMMON, where), **problem)
 
 
+def certify(plan: Plan, x, y, a=None, b=None, *, mass=None, p: float = 2, all_pairs: bool = True, threads: int = 0):
+    r"""Checks a plan of balanced or partial transport, from the plan and the problem alone.
+
+    The dual constraint \(f_i + g_j \le |x_i - y_j|^p\) is checked on every pair, the
+    potentials of the plan are lowered where it fails, and the gap between the cost of the plan
+    and the dual value of these potentials bounds its distance to the optimum. The marginals
+    are checked against the masses: equal for balanced transport, bounded by them and summing
+    to ``mass`` for partial transport. Each value is computed in extended precision, with the
+    costs enclosed by exact arithmetic where it matters.
+
+    ```python
+    plan = deblais.solve(x, y, a, b, mass=0.5)
+    print(deblais.certify(plan, x, y, a, b, mass=0.5).optimal())
+    ```
+
+    :param plan: the `Plan` to check, with its potentials.
+    :param x: the source points of the solve.
+    :param y: the target points.
+    :param a: the masses of the sources, as given to the solve.
+    :param b: the masses of the targets.
+    :param mass: the transported mass of a partial plan.
+    :param p: the exponent of the cost.
+    :param all_pairs: check the dual constraint on every pair, in time \(O(nm)\) at worst
+        (pruned by blocks for ``p=2``). Without it the gap is the one of the potentials as
+        they are, and ``optimal()`` is false.
+    :param threads: OpenMP threads, 0 for all.
+    :returns: a `Certificate`.
+    """
+    _not_a_penalty("certify", a=a, b=b)
+    return _api.certify(x, y, a, b, plan, m=mass, p=p, threads=threads, all_pairs=all_pairs)
+
+
 @renamed("solve", moved("deblais.solve", "deblais.unbalanced.solve"))
 def solve(x, y, a=None, b=None, *, mass=None, p: float = 2, cost=None, cost_grad=None, options=None) -> Plan:
     r"""Exact optimal transport between two weighted point clouds, cost \(|x - y|^p\).
@@ -261,12 +293,13 @@ def tune(
     of threads (halved while the time does not grow by more than ``margin``,
     to free the rest of the machine), the coarsest level of the multiscale
     start, the auctions of assignment problems and their reverse bids, which
-    cloud is treated as the sources, and the sweeps of the domain
-    decomposition. Short solves are repeated and the fastest time is kept.
+    cloud is treated as the sources, and the sweeps and cell size of the
+    domain decomposition.
 
-    Every configuration is an exact solve, so the search costs 5 to 15
-    solves: it pays off when many problems of the same size and shape follow,
-    as in a training loop.
+    A typical search tries 10 to 25 configurations. Each is timed with
+    one to seven exact solves and the fastest time is kept. Tuning pays
+    off when many problems of the same size and shape follow, as in a
+    training loop.
 
     ```python
     tuned = deblais.tune(x, y)

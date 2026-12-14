@@ -47,7 +47,10 @@ class Options:
     :param mass_tolerance: largest relative difference between the totals of
         ``a`` and ``b`` in balanced transport.
     :param sweeps: sweeps of the domain decomposition per level, < 0: automatic (2).
-    :param cell: sources per basic cell of the domain decomposition, 0: automatic (512).
+    :param cell: target number of sources per basic cell of the domain
+        decomposition. With ``0``, `recipe` chooses 384 if the larger side has
+        fewer than 300,000 points and 512 otherwise. When both sides have
+        mass, `solve` counts only points with positive mass.
     :param auction: solve the levels of assignment problems by an auction.
     :param reverse_bids: alternate forward and reverse bids in the auctions
         (the targets bid for the sources too). It ends the price wars of a
@@ -164,9 +167,10 @@ def as_options(options) -> Options:
 class Penalty:
     r"""What a marginal of an unbalanced plan pays to differ from the masses given.
 
-    One of `TV`, `KL`, `L2`, `Divergence` or `Fixed`. With \(r\) the marginal
-    of the plan on a side and \(a\) the masses given there, the side pays
-    \(\mathrm{weight} \cdot \sum_i D(r_i \mid a_i)\).
+    With `TV`, `KL`, `L2`, `KLMixture`, `ExpSumDivergence` or `Divergence`,
+    a side pays \(\mathrm{weight} \cdot \sum_i D(r_i \mid a_i)\) for its
+    marginal \(r\) to differ from the masses \(a\). With `Fixed`, it keeps
+    its masses.
     """
 
     __slots__ = ("weight",)
@@ -184,9 +188,10 @@ class Penalty:
 class TV(Penalty):
     r"""Total variation: \(\mathrm{weight} \cdot \sum_i |r_i - a_i|\).
 
-    Mass moves or stays: a unit is shipped while it costs less than the two
-    weights together, the plan is sparse and the mass left out is whole.
-    Solved by the methods of partial transport, for every cost.
+    With `TV` on both sides, a unit moves while it costs less than the
+    two weights together. The cheaper side can create mass. With `TV` on
+    both sides or paired with `Fixed`, the solver uses the methods of
+    partial transport. Other pairs use the forest simplex.
 
     :param weight: price of a unit of mass created or destroyed, nonnegative.
         A PyTorch scalar is differentiated.
@@ -246,14 +251,12 @@ class Fixed(Penalty):
 class Divergence(Penalty):
     r"""A divergence of your own: \(\mathrm{weight} \cdot \sum_i D(r_i \mid a_i)\).
 
-    ``function`` is \(D(r \mid a)\), in one of three forms:
+    ``function`` is \(D(r \mid a)\), in one of two forms:
 
     - a Symox expression of ``r, a = deblais.penalty_symbols()``,
       differentiated symbolically and compiled to native code;
     - a C++17 lambda string ``"[](double r, double a) { return ...; }"``,
-      with ``grad`` its derivative in \(r\) in the same form;
-    - a Python function ``f(r, a)`` of two floats, with ``grad`` its
-      derivative in \(r\), both compiled by Numba.
+      with ``grad`` its derivative in \(r\) in the same form.
 
     For every \(a > 0\), \(D\) must be convex in \(r\), with a derivative
     that does not decrease and becomes positive. The plan is exact: it is
@@ -261,21 +264,26 @@ class Divergence(Penalty):
     the simplex on forests of `L2`. \(D\) may have linear pieces (a Huber
     function) and corners (give there a slope between those of the two
     sides), and a range of masses that starts above zero or ends at a
-    ceiling, with an infinite value outside. Points without mass are left
-    out. Compilation needs Linux and a C++17 compiler (``CXX``); the kernels
-    are cached on disk and the source runs as native code in the calling
-    process.
+    ceiling, with an infinite value outside.
+
+    A point without mass may receive mass when \(D(r \mid 0)\) is finite,
+    as for total variation or a power of \(|r - a|\). The solver checks
+    \(D(1 \mid 0)\) and leaves the point out if this value is not finite.
+
+    Symox expressions and C++ lambdas need Linux and a C++17 compiler
+    (``CXX``). Their kernels are cached on disk. The source runs as native
+    code in the calling process.
 
     :param function: the divergence \(D(r \mid a)\).
     :param weight: what multiplies it, nonnegative.
-    :param grad: derivative of ``function`` in \(r\), for a C++ lambda or a
-        Python function. A symbolic expression takes none.
+    :param grad: derivative of ``function`` in \(r\), for a C++ lambda. A
+        symbolic expression takes none.
     :param hess: optional second derivative in \(r\), in the form of
         ``grad``. It sets the speed of the solve, not its result: without it
         the derivative is differenced.
     :param grad_a: optional derivative of ``function`` in \(a\), in the form
         of ``grad``, for the gradients of the masses of a PyTorch plan with a
-        C++ lambda or a Python function. A symbolic expression takes none:
+        C++ lambda. A symbolic expression takes none:
         its derivative in \(a\) is symbolic.
     """
 
@@ -292,8 +300,8 @@ class Divergence(Penalty):
             raise TypeError(f"Divergence() got an unexpected keyword argument {name!r}")
         if function is None or isinstance(function, Penalty):
             raise TypeError(
-                "deblais: Divergence takes the function D(r | a): a Symox expression, a C++ lambda string "
-                "or a Python function, with its derivative grad for the last two"
+                "deblais: Divergence takes the function D(r | a): a Symox expression, or a C++ lambda string "
+                "with its derivative grad"
             )
         if any(isinstance(value, (tuple, list)) for value in (function, grad, hess, grad_a)):
             raise TypeError(
@@ -331,19 +339,28 @@ def _law_terms(name: str, law) -> dict:
 class ExpSumDivergence(Divergence):
     r"""A divergence given by its law: the marginal that a point holds at a price.
 
-    A point of mass \(a\) holds, at the price \(q\) (its potential over the
-    weight of its side),
-    \[ r(q) = a\,S(q) + F(q), \qquad S(q) = \sum_j P_j(q)\, e^{\mu_j q},
-       \quad F(q) = \sum_j Q_j(q)\, e^{\mu_j q}, \]
+    At price \(q\) (potential divided by the weight of the side), a point
+    of mass \(a > 0\) holds
+
+    $$
+    r(q) = a\,S(q) + F(q), \qquad
+    S(q) = \sum_j P_j(q)\, e^{\mu_j q}, \quad F(q) = \sum_j Q_j(q)\, e^{\mu_j q},
+    $$
+
     as long as this is positive, and nothing beyond. ``law`` gives \(S\) and
     ``offset`` gives \(F\), each as a dictionary ``{rate: coefficients by
     degree, lowest first}``: 8 rates at most between the two, degrees 10 at
     most. \(S(0) = 1\) and \(F(0) = 0\), so that a point holds its mass at the
     price zero, and \(r\) decreases in \(q\) while it is positive, for every
-    mass (checked on a grid of prices and masses). The divergence is
-    \[ D(r \mid a) = \int_0^{q} \big(r(t) - r\big)\, dt \]
-    at the price \(q\) where the point holds \(r\): convex, zero at \(r = a\),
-    of derivative \(-q\) in \(r\).
+    positive mass (checked on a grid of prices and masses). At the price
+    \(q\) where the point holds \(r\), the divergence is
+
+    $$
+    D(r \mid a) = \int_0^q \bigl(r(t) - r\bigr)\,dt .
+    $$
+
+    It is convex, zero at \(r = a\), with derivative \(-q\) in \(r\).
+    Points without mass are left out, even with an offset.
 
     ``{-1: [1]}`` is `KL`; ``{0: [1]}`` with the offset ``{0: [0, -1]}``
     (\(a - q\)) is `L2`; `KLMixture` writes the mixtures of Kullback-Leibler
@@ -388,17 +405,21 @@ class ExpSumDivergence(Divergence):
 class KLMixture(ExpSumDivergence):
     r"""A mixture of Kullback-Leibler divergences, shifted by \(\delta\).
 
-    A point of mass \(a\) holds at the price \(q\) (its potential over the
-    weight)
-    \[ r(q) = (a + \delta) \sum_k w_k\, e^{-c_k q} - \delta, \]
-    while this is positive. Without a shift the divergence is
+    At price \(q\) (potential divided by the weight), a point of mass
+    \(a > 0\) holds
+
+    $$
+    r(q) = \max\left((a + \delta) \sum_k w_k\, e^{-c_k q} - \delta, 0\right).
+    $$
+
+    Points without mass are left out, even with a shift.
+    Without a shift the divergence is
     \(\min \sum_k \mathrm{KL}(r_k \mid a w_k) / c_k\) over the \(r_k\) that
     add up to \(r\): the mass is split between divergences of different
-    stiffness, cheap to move at first and dear further. One rate \(c\) is
-    `KL` over \(c\). A shift \(\delta > 0\) makes one rate
-    \(\mathrm{KL}(r + \delta \mid a + \delta)\): a divergence of finite slope
-    at zero, which a point leaves entirely at the potential
-    \(\mathrm{weight} \cdot \log(1 + a / \delta)\).
+    stiffness, cheap to move at first and dear further. One rate \(c\) gives
+    \(\mathrm{KL}(r + \delta \mid a + \delta) / c\). With \(\delta > 0\)
+    the slope at zero is finite and the marginal reaches zero at the
+    potential \(\mathrm{weight} \cdot \log(1 + a / \delta) / c\).
 
     Solved exactly by the simplex on forests, which follows the law, for
     point clouds, grids, dense cost matrices and costs of your own; no

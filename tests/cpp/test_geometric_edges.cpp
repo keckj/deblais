@@ -555,6 +555,28 @@ void roundedCyclePrices() {
   signed_tree.mean_transport_cost = signed_tree.price_bound = 1;
   check(!deblais::detail::restoreGeometricFlows(signed_tree, side, side, {points, 2, side.mass.data()}, false),
         "a negative basic shipment passed the marginal check");
+  {
+    // The normalized target needs a shipment of e / (43 + 80 e) from point 1 to point 0, which
+    // the working masses, rounded, do not: the forest with the degenerate arc would ship it
+    // below zero, and reading it as none must not cost more than the plan allows.
+    const double e = 0x1p-52, ends[] = {0, 1}, ma[] = {17. / 16, 26. / 16}, mb[] = {ma[0] + 2 * e, ma[1] + 3 * e};
+    const double delta = (double)((long double)e / (43 + 80 * (long double)e));
+    deblais::Options o;
+    o.p = 1;
+    o.method = deblais::Method::simplex;
+    o.flows = deblais::Flows::real;
+    o.threads = 1;
+    for (const bool flip : {false, true}) {
+      const deblais::Cloud A{ends, 2, ma}, B{ends, 2, mb};
+      const auto plan = flip ? deblais::solve<1>(B, A, o) : deblais::solve<1>(A, B, o);
+      bool crossed = false;
+      for (std::size_t k = 0; k < plan.size(); ++k)
+        crossed |= plan.source[k] != plan.target[k] && std::abs(plan.mass[k] - delta) <= 1e-6 * delta;
+      check(crossed && plan.status == deblais::Status::optimal &&
+                (flip ? deblais::certify<1>(B, A, plan) : deblais::certify<1>(A, B, plan)).optimal(),
+            "a shipment below the rounding of the totals was read as none");
+    }
+  }
 
   const double optimum = 551. / 180143985094819847.;
   for (bool force_simplex : {false, true}) {

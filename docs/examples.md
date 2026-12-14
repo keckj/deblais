@@ -10,9 +10,9 @@ Six problems also run in the browser as interactive demos:
 [from the Earth to a galaxy](earth-galaxy.md),
 [a light show](drone-show.md),
 [particles in two vortices](two-vortices.md),
-[leaving the concert](concert-exit.md), a crowd of 14,000 and seats for six
-people in seven, and [a site in relief](earthworks-3d.md), the cuts and fills
-of Monge in 3D.
+[a site in relief](earthworks-3d.md), the cuts and fills of Monge in 3D,
+and [leaving the concert](concert-exit.md), a crowd of 14,000 and seats for
+six people in seven.
 
 ## Balanced transport
 
@@ -81,18 +81,21 @@ in one night. The page on
 
 ## Unbalanced transport
 
-Part of the data has no counterpart, and the price of leaving it behind is
-known. The library has [three built-in penalties](unbalanced-transport.md#three-penalties)
-and takes a divergence of your own; each has its examples below. The page on
-[unbalanced transport](unbalanced-transport.md) gives the problem and its
-options.
+Choose the price of changing each marginal. The examples below use
+`TV`, `KL`, `L2` and functions given to `Divergence`. The
+[unbalanced guide](unbalanced-transport.md#penalties-at-a-glance)
+also shows how to give a divergence by its law and how to combine
+two penalties.
 
 | Penalty | What it models | Object |
 | --- | --- | --- |
 | [Total variation](#total-variation) | a price per unit: a unit moves or stays | `deblais.TV(weight)` |
 | [Kullback-Leibler](#kullback-leibler) | a growth: each mass is multiplied by a factor | `deblais.KL(weight)` |
 | [Quadratic](#quadratic) | a supply or a demand curve: each mass moves with its price | `deblais.L2(weight)` |
-| [Of your own](#a-penalty-of-your-own) | any convex divergence whose slope does not decrease and becomes positive, as an expression, a C++ string or a Python function | `deblais.Divergence(function, weight)` |
+| [KL mixture](unbalanced-transport.md#a-divergence-given-by-its-law) | shares with different responses to price, with an optional shift | `deblais.KLMixture(weight, shares, rates, shift)` |
+| [By its law](unbalanced-transport.md#a-divergence-given-by-its-law) | the mass a point holds at each price | `deblais.ExpSumDivergence(law, weight, offset=offset)` |
+| [Fixed side](unbalanced-transport.md#one-penalty-per-side) | a marginal that keeps its masses | `deblais.Fixed()` |
+| [Of your own](#a-penalty-of-your-own) | any convex divergence whose slope does not decrease and becomes positive, as an expression or a C++ string | `deblais.Divergence(function, weight)` |
 
 ### Total variation
 
@@ -214,5 +217,5 @@ function, given with its derivative as `grad=`.
     measures, weighted point clouds or grids, and draws a figure. They need
     NumPy, Matplotlib and Pillow. The sample pictures come from
     scikit-image, the generative network needs PyTorch, and some scripts
-    need SciPy. The penalties of your own need symox and, to compile
-    them, Linux and a C++17 compiler. The times were measured on a laptop with 8 cores.
+    need SciPy. The symbolic penalties in these scripts need Symox,
+    Linux and a C++17 compiler. The times were measured on a laptop with 8 cores.

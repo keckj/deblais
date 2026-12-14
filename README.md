@@ -59,6 +59,15 @@ divergences):
   concert exit and ride dispatch with unbalanced transport):
   <https://keckj.github.io/deblais/examples/>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/tables/support-dark.png">
+  <img alt="Table: for point clouds, grids, formulas, C++ lambdas, dense and sparse matrices, which of balanced, partial and unbalanced transport is supported, by which method, and whether the code is built in or compiled at first use" src="docs/tables/support-light.png" width="780">
+</picture>
+
+`deblais.max_dim` is 8 in the wheels. C++ JIT: compiled at first use and
+cached, on Linux with a C++17 compiler.
+[Choosing a cost](https://keckj.github.io/deblais/getting-started/#choosing-a-cost)
+
 ```python
 import deblais
 
@@ -84,8 +93,8 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
   flows, and uniform masses on equal-sized clouds give an assignment.
   Check `plan.status` before using its cost as the optimum. A `stalled`
   result means the solver could not establish optimality at working
-  precision. In C++, `deblais::certify` independently checks a geometric
-  plan and its dual potentials.
+  precision. `deblais.certify` (`deblais::certify` in C++) independently
+  checks a plan and its dual potentials, balanced, partial or unbalanced.
 - **Fast.** At 100,000 points per cloud on one core, deblais 1.2.3 took
   3.25 s. On the same clouds the simplex of network_simplex took 1,298 s
   (400× as long) and the lazy exact solver of POT 2,500 s.
@@ -112,7 +121,7 @@ const deblais::Plan plan = deblais::solve(2, x, y);   // std::vector<double>, po
 - **Automatic.** The solver picks the algorithm from the dimension, the
   sizes and the masses. What tunes it without changing the problem is one
   object, `deblais.Options`. `deblais.tune` times a few solves of your clouds
-  and returns the fastest options; run it once for an exponent other than 2
+  and returns the fastest in `.options`; run it once for an exponent other than 2
   ([Automatic mode](https://keckj.github.io/deblais/automatic-mode/)).
 - **Images and volumes.** `deblais.solve_grid` takes grids of masses, including empty cells. The campaign completed all 4,500 solves. Both core counts returned validated optimal plans on 2,250 of 2,250 pairs. At 512 × 512 the median across 450 matched pairs is 15.4 s on one core and 3.3 s on sixteen. [DOTmark timings](https://keckj.github.io/deblais/dotmark/)
 - **C++, NumPy and PyTorch.** Header-only C++17 with no dependency (CMake
@@ -143,17 +152,6 @@ or without it: copy `include/` and compile with
 build from source, are in [Getting started](https://keckj.github.io/deblais/getting-started/).
 
 ## Usage
-
-### What each input supports
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/tables/support-dark.png">
-  <img alt="Table: for point clouds, grids, formulas, C++ lambdas, dense and sparse matrices, which of balanced, partial and unbalanced transport is supported, by which method, and whether the code is built in or compiled at first use" src="docs/tables/support-light.png" width="780">
-</picture>
-
-`deblais.max_dim` is 8 in the wheels. C++ JIT: compiled at first use and
-cached, on Linux with a C++17 compiler.
-[Choosing a cost](https://keckj.github.io/deblais/getting-started/#choosing-a-cost)
 
 ### Python
 
@@ -196,15 +194,32 @@ a, b = np.ones(4), np.ones(3)
 plan = deblais.solve(x, y, a, b, mass=3.0)                    # partial: three units move, the outlier stays
 plan = deblais.unbalanced.solve(x, y, a, b, deblais.TV(0.1))  # a unit moves when it costs less than 0.2
 plan.transported_mass                                         # 2.0
-plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.1))  # every pair ships a part of its mass
+plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.1))  # every point ships a part of its mass
 plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.1), deblais.Fixed())  # the targets keep their masses
 ```
 
 `solve_grid` and `solve_matrix` exist in both modules with the same
 arguments. Threads, method and flows go in `options=deblais.Options(...)`,
-which `deblais.tune` returns filled in. Code written for version 1 raises
+which `deblais.tune(...).options` returns filled in. Code written for version 1 raises
 an error that gives the new spelling:
 [coming from version 1](https://keckj.github.io/deblais/python/#coming-from-version-1).
+
+The source penalty and the target penalty pick the solver, and every solver
+is exact. "Law" stands for `KLMixture` or `ExpSumDivergence`, two
+divergences given by the mass a point holds at each price:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/tables/penalty-pairs-dark.png">
+  <img alt="Table: which solver takes each pair of penalties: the network simplex for TV with TV or Fixed, the forest simplex for KL or L2 alone or with Fixed, the forest simplex on the laws for a law, or KL with L2, and the tangent quadratics for every other pair" src="docs/tables/penalty-pairs-light.png" width="780">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/tables/unbalanced-dark.png">
+  <img alt="Table: what each solver of unbalanced transport supports: all four take point clouds, grids, dense matrices, formulas and real flows, and give PyTorch gradients; only the network simplex takes sparse matrices, integer flows and every method, gives a partial matching for unit masses and searches settings; every solver but the network simplex starts from a plan" src="docs/tables/unbalanced-light.png" width="780">
+</picture>
+
+[Unbalanced transport](https://keckj.github.io/deblais/unbalanced-transport/)
+explains each penalty and each solver.
 
 ### Custom costs from a formula
 
@@ -232,6 +247,10 @@ print(plan.cost)  # 1.0
 With half the mass at each source, both points move vertically and the total
 cost is one. Later calls reuse the compiled kernel for the same dimension
 and formula. [More examples, compilation and cache](https://keckj.github.io/deblais/symbolic-costs/)
+
+Formulas, the proofs drawn from them, run-time compilation and PyTorch
+gradients belong to the Python layer. In C++ you write the kernel and declare
+its properties yourself: [Python vs C++](https://keckj.github.io/deblais/python-vs-cpp/)
 
 deblais reads the formula and takes the fastest exact method it can prove
 correct; `deblais.analyze_cost(cost, dim)` says which. No method stores the

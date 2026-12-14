@@ -32,6 +32,8 @@ THEMES = {
         "built": ("#eef0f2", "#3d434a"),
         "jit": ("#fde7d6", "#a2400c"),
         "tq": ("#f3e3f6", "#74287f"),
+        "lw": ("#dfeefb", "#1d4f8a"),
+        "bx": ("#e8edd2", "#4a5714"),
         "yes": ("#d8f0d8", "#1f6b2a"),
         "part": ("#fbefc9", "#7a5600"),
     },
@@ -50,49 +52,50 @@ THEMES = {
         "built": ("#2d3239", "#cfd4da"),
         "jit": ("#4b2c16", "#f7bd8f"),
         "tq": ("#40244a", "#e6bdf0"),
+        "lw": ("#1b3552", "#a9cdf5"),
+        "bx": ("#343c16", "#d3df9b"),
         "yes": ("#1f4126", "#a8e2b0"),
         "part": ("#4a3c12", "#f2d47c"),
     },
 }
-NS, FS = "network simplex", "forest simplex"
 SUPPORT = [
     (
         "Point clouds, |x − y|ᵖ",
         "dimension 1 to max_dim",
         "built",
-        [("ns", NS, "multiscale start")] * 3 + [("fs", FS, "balanced start"), ("fs", FS, "tangent quadratics")],
+        [("yes", "multiscale start")] * 3 + [("part", "balanced start"), ("tq", "tangent", "quadratics")],
     ),
     (
         "Point clouds, |x − y|²",
         "above max_dim",
         "jit",
-        [("ns", NS, "multiscale start")] * 3 + [("fs", FS, "balanced start"), ("fs", FS, "tangent quadratics")],
+        [("yes", "multiscale start")] * 3 + [("part", "balanced start"), ("tq", "tangent", "quadratics")],
     ),
     (
         "Grids (images, volumes)",
         "dimension 1 to max_dim",
         "built",
-        [("ns", NS, "multiscale start")] * 3 + [("fs", FS, "balanced start"), ("fs", FS, "tangent quadratics")],
+        [("yes", "multiscale start")] * 3 + [("part", "balanced start"), ("tq", "tangent", "quadratics")],
     ),
     (
         "A formula, cost=expr",
         "symox, any dimension",
         "jit",
-        [("ns", NS, "see table 2")] * 3 + [("fs", FS, "see table 2"), ("fs", FS, "tangent quadratics")],
+        [("built", "see table 4")] * 3 + [("built", "see table 4"), ("tq", "tangent", "quadratics")],
     ),
     (
         'A C++ lambda, cost="..."',
         "any dimension",
         "jit",
-        [("ns", NS, "every pair")] * 3 + [("fs", FS, "every pair"), ("fs", FS, "tangent quadratics")],
+        [("slow", "every pair")] * 3 + [("slow", "every pair"), ("tq", "tangent", "quadratics")],
     ),
     (
         "Dense matrix",
         "NumPy or PyTorch",
         "built",
-        [("ns", NS, None)] * 3 + [("fs", FS, None), ("fs", FS, "tangent quadratics")],
+        [("lw", "the stored costs")] * 3 + [("lw", "the stored costs"), ("tq", "tangent", "quadratics")],
     ),
-    ("Sparse matrix", "SciPy, the allowed routes", "built", [("ns", NS, "stored arcs")] * 3 + [("no", "—", None)] * 2),
+    ("Sparse matrix", "SciPy, the allowed routes", "built", [("lw", "stored arcs")] * 3 + [("no", "—")] * 2),
 ]
 PAIRS = ("slow", "every pair", "at each pricing pass")
 FORMULAS = [
@@ -100,16 +103,16 @@ FORMULAS = [
         "|S(x − y)|ᵖ, S diagonal",
         "squared distance, 3|x − y|³",
         "native",
-        ("best", "as two clouds", "+ boxes, dim ≤ max_dim"),
-        ("best", "as two clouds", "+ boxes, dim ≤ 3"),
+        ("yes", "as two clouds", "multiscale start, dim ≤ max_dim"),
+        ("part", "as two clouds", "balanced start, dim ≤ 3"),
         "141 s → 0.4 s",
     ),
     (
         "Grows with each |xₖ − yₖ|",
         "Manhattan, Min(d, c), log(1 + d)",
         "monotone",
-        ("good", "boxes + coarse start", "dim ≤ 32, > 1 024 points"),
-        ("good", "boxes", "dim ≤ 32"),
+        ("bx", "boxes + coarse start", "dim ≤ 32, > 1 024 points"),
+        ("bx", "boxes", "dim ≤ 32"),
         "122 s → 4.8 s",
     ),
     ("Anything else", "(x₀ − y₀)³, exp(−|x − y|²)", None, PAIRS, PAIRS, "—"),
@@ -120,38 +123,37 @@ FORMULAS = [
 N = ("ns", "network", "simplex")
 F = ("fs", "forest", "simplex")
 T = ("tq", "tangent", "quadratics")
+L = ("lw", "laws", "forest simplex")
 PENALTIES = [
-    ("TV", "total variation", [N, T, T, T, N]),
-    ("KL", "Kullback-Leibler", [T, F, T, T, F]),
-    ("L2", "quadratic", [T, T, F, T, F]),
-    ("Divergence", "your own", [T, T, T, T, T]),
-    ("Fixed", "the mass is kept", [N, F, F, T, ("built", "balanced", "deblais.solve")]),
+    ("TV", "total variation", [N, T, T, T, T, N]),
+    ("KL", "Kullback-Leibler", [T, F, L, L, T, F]),
+    ("L2", "quadratic", [T, L, F, L, T, F]),
+    ("Law", "KLMixture, ExpSumDivergence", [T, L, L, L, T, L]),
+    ("Divergence", "your own function", [T, T, T, T, T, T]),
+    ("Fixed", "the mass is kept", [N, F, F, L, T, ("built", "balanced", "deblais.solve")]),
 ]
 YES, NO = ("yes", "yes", None), ("no", "no", None)
 UNBALANCED = [
-    ("Point clouds", "solve", [YES, YES, YES]),
-    ("Grids", "solve_grid", [YES, YES, YES]),
-    ("Dense matrix", "solve_matrix", [YES, YES, YES]),
-    ("Sparse matrix", "solve_matrix", [("yes", "yes", "the stored routes"), NO, NO]),
-    ("A formula", "solve(..., cost=expr)", [YES, YES, YES]),
-    ("Real flows", 'flows="real"', [YES, YES, YES]),
-    ("Integer flows", 'flows="integer"', [("yes", "yes", "integer masses"), NO, NO]),
+    ("Point clouds", "solve", [YES, YES, YES, YES]),
+    ("Grids", "solve_grid", [YES, YES, YES, YES]),
+    ("Dense matrix", "solve_matrix", [YES, YES, YES, YES]),
+    ("Sparse matrix", "solve_matrix", [("yes", "yes", "the stored routes"), NO, NO, NO]),
+    ("A formula", "solve(..., cost=expr)", [YES, YES, YES, YES]),
+    ("Real flows", 'flows="real"', [YES, YES, YES, YES]),
+    ("Integer flows", 'flows="integer"', [("yes", "yes", "integer masses"), NO, NO, NO]),
     (
         "Unit masses, n = m",
         "an assignment",
-        [("yes", "partial matching", "one weight"), ("part", "real flows", None), ("part", "real flows", None)],
+        [("yes", "partial matching", "one weight")] + [("part", "real flows", None)] * 3,
     ),
-    ("Methods", "Options(method=...)", [("yes", "all", None), ("part", '"auto"', None), ("part", '"auto"', None)]),
-    ("Tuning", "unbalanced.tune", [YES, YES, NO]),
+    ("Methods", "Options(method=...)", [("yes", "all", None)] + [("part", '"auto"', None)] * 3),
     (
-        "PyTorch gradients",
-        "CPU or GPU",
-        [
-            ("yes", "all", "x, masses, weights, C"),
-            ("yes", "all", "x, masses, weights, C"),
-            ("yes", "all", "x, masses, weights, C"),
-        ],
+        "Tuning",
+        "unbalanced.tune",
+        [("yes", "yes", "searches settings"), ("part", "times", "the given settings"), NO, NO],
     ),
+    ("Start from a plan", "start=plan", [NO, YES, YES, YES]),
+    ("PyTorch gradients", "CPU or GPU", [("yes", "all", "x, masses, weights, C")] * 4),
 ]
 
 
@@ -217,21 +219,27 @@ def support(theme):
     svg = Svg(W, theme)
     xs = [LX, LX + LW] + [LX + LW + BW + k * CW for k in range(5)]
     svg.text(LX, 30, "Table 1. What each input supports, and how it is solved", 15, theme["ink"], 700)
+    # One band over the columns of each solver.
+    for kind, word, first, count in (("ns", "network simplex", 0, 3), ("fs", "forest simplex", 3, 2)):
+        fill, ink = theme[kind]
+        x = xs[2 + first]
+        svg.rect(x + 3, 46, count * CW - 6, 22, fill, 6)
+        svg.text(x + count * CW / 2, 61, word, 11.5, ink, 700, "middle")
     svg.header(
         xs,
         [LW, BW] + [CW] * 5,
-        46,
+        74,
         [
             "Input",
             "Code",
             "Balanced",
-            "Partial\nmass=",
+            "Partial",
             "Unbalanced\nTV, Fixed",
-            "Unbalanced\nKL, L2",
+            "Unbalanced\nKL, L2, laws",
             "Unbalanced\nDivergence",
         ],
     )
-    y = 80
+    y = 108
     svg.line(LX, y, W - LX, theme["head"])
     for name, sub, build, cells in SUPPORT:
         svg.label(LX, y, RH, name, sub)
@@ -247,20 +255,25 @@ def formulas(theme):
     W, LX, LW, TW, CW, MW, RH = 780, 18, 232, 72, 168, 104, 44
     svg = Svg(W, theme)
     xs = [LX, LX + LW, LX + LW + TW, LX + LW + TW + CW, LX + LW + TW + 2 * CW]
-    svg.text(LX, 30, "Table 2. Which formulas are solved faster", 15, theme["ink"], 700)
+    svg.text(LX, 30, "Table 4. Which formulas are solved faster", 15, theme["ink"], 700)
+    # The bands of table 1: the solver of each column.
+    for kind, word, k in (("ns", "network simplex", 2), ("fs", "forest simplex", 3)):
+        fill, ink = theme[kind]
+        svg.rect(xs[k] + 3, 46, CW - 6, 22, fill, 6)
+        svg.text(xs[k] + CW / 2, 61, word, 11.5, ink, 700, "middle")
     svg.header(
         xs,
         [LW, TW, CW, CW, MW],
-        46,
+        74,
         [
             "Your formula",
             "analyze_cost",
             "Balanced, partial,\nTV",
-            "KL, L2,\nDivergence",
+            "Other unbalanced\npenalties",
             "20 000 points\nwithout → with",
         ],
     )
-    y = 80
+    y = 108
     svg.line(LX, y, W - LX, theme["head"])
     for name, example, tag, a, b, time in FORMULAS:
         svg.label(LX, y, RH, name, example)
@@ -275,11 +288,11 @@ def formulas(theme):
 
 
 def penalty_pairs(theme):
-    W, LX, LW, CW, RH = 780, 18, 174, 114, 40
+    W, LX, LW, CW, RH = 780, 18, 174, 95, 40
     svg = Svg(W, theme)
-    xs = [LX] + [LX + LW + k * CW for k in range(5)]
-    svg.text(LX, 30, "Table 3. Which solver takes each pair of penalties", 15, theme["ink"], 700)
-    svg.header(xs, [LW] + [CW] * 5, 46, ["Source  ↓     Target  →", "TV", "KL", "L2", "Divergence", "Fixed"])
+    xs = [LX] + [LX + LW + k * CW for k in range(6)]
+    svg.text(LX, 30, "Table 2. Which solver takes each pair of penalties", 15, theme["ink"], 700)
+    svg.header(xs, [LW] + [CW] * 6, 46, ["Source  ↓     Target  →", "TV", "KL", "L2", "Law", "Divergence", "Fixed"])
     y = 80
     svg.line(LX, y, W - LX, theme["head"])
     for name, sub, cells in PENALTIES:
@@ -289,28 +302,30 @@ def penalty_pairs(theme):
         y += RH
         svg.line(LX, y, W - LX, theme["rule"])
     y += 24
-    for x, kind, word, note in (
-        (LX, "ns", "network simplex", "total variation"),
-        (LX + 232, "fs", "forest simplex", "KL, L2, one kind"),
-        (LX + 470, "tq", "tangent quadratics", "repeated forest simplex"),
+    for x, dy, kind, word, note in (
+        (LX, 0, "ns", "network simplex", "total variation"),
+        (LX + 372, 0, "fs", "forest simplex", "KL or L2, one kind"),
+        (LX, 22, "lw", "laws", "the forest simplex follows the laws directly"),
+        (LX + 372, 22, "tq", "tangent quadratics", "repeated forest simplex"),
     ):
-        svg.rect(x, y - 11, 14, 14, theme[kind][0], 3)
-        svg.text(x + 20, y, word, 11, theme["ink"], 600)
-        svg.text(x + 26 + 6.2 * len(word), y, note, 10, theme["muted"])
-    return svg, y + 18
+        svg.rect(x, y + dy - 11, 14, 14, theme[kind][0], 3)
+        svg.text(x + 20, y + dy, word, 11, theme["ink"], 600)
+        svg.text(x + 26 + 6.2 * len(word), y + dy, note, 10, theme["muted"])
+    return svg, y + 40
 
 
 def unbalanced(theme):
-    W, LX, LW, CW, RH = 780, 18, 228, 172, 40
+    W, LX, LW, CW, RH = 780, 18, 184, 140, 40
     svg = Svg(W, theme)
-    xs = [LX] + [LX + LW + k * CW for k in range(3)]
-    svg.text(LX, 30, "Table 4. What each solver of unbalanced transport supports", 15, theme["ink"], 700)
+    xs = [LX] + [LX + LW + k * CW for k in range(4)]
+    svg.text(LX, 30, "Table 3. What each solver of unbalanced transport supports", 15, theme["ink"], 700)
     svg.text(xs[0], 66, "Input or option", 11, theme["muted"], 600)
     for k, (kind, word, sub) in enumerate(
         (
             ("ns", "network simplex", "TV, TV + Fixed"),
-            ("fs", "forest simplex", "KL or L2, alone or + Fixed"),
-            ("tq", "tangent quadratics", "mixed pairs, Divergence"),
+            ("fs", "forest simplex", "KL or L2, one kind"),
+            ("lw", "laws", "a law, or KL with L2"),
+            ("tq", "tangent quadratics", "TV mixed, Divergence"),
         )
     ):
         svg.cell(xs[1 + k], 42, CW, 44, kind, word, sub)

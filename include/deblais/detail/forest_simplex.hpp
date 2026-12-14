@@ -258,7 +258,8 @@ struct PairLaw {
   double key(const Sums& q, bool, int, double, double) const { return zero(q); }
   double rest(const Sums& q, double, double) const { return zero(q); }
   bool beyond(int, double) const { return false; }
-  bool endless(int) const { return false; }
+  // A fixed node under L2 holds its mass at every potential: alone, its level has no end.
+  bool endless(int v) const { return kind == 0 && !(c[v] > 0) && m[v] != 0; }
   // What moving the level by d does to the sums: the same function, of t + d.
   Shift shift(double d) const {
     Shift g;
@@ -1568,8 +1569,16 @@ struct ForestOf {
     const double scale = law.scale(n);
     std::vector<int> cut, arcs;
     std::vector<char> picked;
-    // Under walls, a node that has none keeps its last arc whatever the nodes around it do:
-    // alone it would rest nowhere. The arc from u to its parent may go if it is the last of neither.
+    // The rounding of the flow of an arc is that of the sum of its subtree: of the values of its
+    // nodes, not of the largest mass of the problem. A light subtree beside a node a million times
+    // heavier kept a flow of -8e-7 out of 0.03, which a light fixed node then went without.
+    std::vector<double> weight(n);
+    bool fine = false;
+    // A node that holds mass at every potential (under walls, one that has none; under L2, a
+    // fixed one) keeps its last arc whatever the nodes around it do: alone it would rest nowhere,
+    // and no arc to it would ever look worth entering (a fixed target of mass 91,074 whose
+    // leaves all asked for negative masses was left alone, and the plan shipped it nothing).
+    // The arc from u to its parent may go if it is the last of neither.
     const auto may = [&](int u) {
       const int p = nd[u].parent;
       if ((law.endless(u) && arcs[u] == 1) || (law.endless(p) && arcs[p] == 1)) return false;
@@ -1581,13 +1590,13 @@ struct ForestOf {
       refresh(cost);
       ++stamp;
       cut.clear();
+      arcs.assign(n, 0);
+      for (int u = 0; u < n; ++u)
+        if (nd[u].parent >= 0) {
+          ++arcs[u];
+          ++arcs[nd[u].parent];
+        }
       if (Law::walls) {
-        arcs.assign(n, 0);
-        for (int u = 0; u < n; ++u)
-          if (nd[u].parent >= 0) {
-            ++arcs[u];
-            ++arcs[nd[u].parent];
-          }
         // A node past its wall holds nothing, whatever its terms say: it leaves its tree, and
         // will rest alone at its wall.
         picked.assign(n, 0);
@@ -1604,16 +1613,40 @@ struct ForestOf {
             }
         }
       }
-      for (int u = 0; u < n; ++u) {
-        const int p = nd[u].parent;
-        if (p < 0 || (Law::walls && picked[u])) continue;
-        const bool leaf = nd[u].first < 0;
-        if (!leaf && (nd[u].mark == stamp || nd[p].mark == stamp)) continue;
-        if (-sgn(u) * law.value(nd[u].q, lev(nd[u].id)) < -1e-12 * scale) {
-          if (Law::walls && !may(u)) continue;
-          if (!leaf) nd[u].mark = nd[p].mark = stamp;
-          cut.push_back(u);
+      // The weights cost an evaluation of the law at each node: they are read once the flows are
+      // all clear to the rounding of the largest mass, and in the rounds that this starts.
+      const auto weigh = [&] {
+        for (int r = 0; r < n; ++r) {
+          if (nd[r].parent >= 0) continue;
+          collectAll(r);
+          for (const int v : order) {
+            Sums q;
+            own(v, q);
+            weight[v] = std::abs(law.value(q, lev(nd[v].id)));
+          }
+          for (std::size_t k = order.size(); k-- > 1;) weight[nd[order[k]].parent] += weight[order[k]];
         }
+      };
+      const auto scan = [&] {
+        for (int u = 0; u < n; ++u) {
+          const int p = nd[u].parent;
+          if (p < 0 || (Law::walls && picked[u])) continue;
+          const bool leaf = nd[u].first < 0;
+          if (!leaf && (nd[u].mark == stamp || nd[p].mark == stamp)) continue;
+          const double allowed = fine ? std::min(scale, weight[u]) : scale;
+          if (-sgn(u) * law.value(nd[u].q, lev(nd[u].id)) < -1e-12 * allowed) {
+            if (!may(u)) continue;
+            if (!leaf) nd[u].mark = nd[p].mark = stamp;
+            cut.push_back(u);
+          }
+        }
+      };
+      if (fine) weigh();
+      scan();
+      if (cut.empty() && !fine) {
+        fine = true;
+        weigh();
+        scan();
       }
       if (cut.empty()) return;
       // Each piece cut off gets a block and a tree of its own, at the potential of its top:
@@ -2609,11 +2642,31 @@ inline int treeSums(int n, const int* parent, double* s, double* t, int* root) {
     }
   }
   if ((int)order.size() != n) return -1;
+  // Each sum is carried with its rounding (Neumaier, in long doubles): what a tree that ships
+  // 3.4e7 leaves in the rounding of its sums in doubles would be 0.45 % of a fixed node of 7e-7
+  // under it, and its sign can tell the arc that ships it.
+  struct Careful {
+    long double sum = 0, carry = 0;
+    void add(long double x) {
+      const long double t = sum + x;
+      if (std::isfinite(t)) carry += std::abs(sum) >= std::abs(x) ? (sum - t) + x : (x - t) + sum;
+      sum = t;
+    }
+  };
+  std::vector<Careful> cs(n), ct(n);
+  for (int u = 0; u < n; ++u) {
+    cs[u].sum = s[u];
+    ct[u].sum = t[u];
+  }
   for (int q = n - 1; q >= 0; --q) {
     const int u = order[q], p = parent[u];
+    s[u] = (double)(cs[u].sum + cs[u].carry);
+    t[u] = (double)(ct[u].sum + ct[u].carry);
     if (p >= 0) {
-      s[p] += s[u];
-      t[p] += t[u];
+      cs[p].add(cs[u].sum);
+      cs[p].add(cs[u].carry);
+      ct[p].add(ct[u].sum);
+      ct[p].add(ct[u].carry);
     }
   }
   return 0;

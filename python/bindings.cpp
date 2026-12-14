@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 
 #include <deblais/deblais.hpp>
@@ -242,6 +243,12 @@ deblais::Options options(const std::string& method_, const deblais::MatrixOption
         return kernel.cast<const deblais::ExpSumDivergence&>().function();
       const auto address = kernel.cast<std::uintptr_t>();
       if (!address) throw py::value_error("deblais: the custom penalty goes with its two compiled functions");
+      // A penalty of the package: its function of the library, which certify() knows.
+      for (const char* kind : {"TV", "KL", "L2"})
+        if (address == nativeKernel(kind))
+          return kind[0] == 'T'   ? deblais::PenaltyFunction::total_variation()
+                 : kind[0] == 'K' ? deblais::PenaltyFunction::kullback_leibler()
+                                  : deblais::PenaltyFunction::quadratic();
       return {&penaltyKernel, reinterpret_cast<const void*>(address)};
     };
     o.penalty_function = function(kernels->first);
@@ -404,6 +411,59 @@ py::dict solve(const Array& x, const Array& y, const py::object& a, const py::ob
   return result(plan);
 }
 
+template <int D>
+deblais::PenaltyCertificate certifyDim(int dim, const deblais::Cloud& source, const deblais::Cloud& target,
+                                       const deblais::Plan& plan, const deblais::Options& o, bool all_pairs) {
+  if (dim == D) return deblais::certify<D>(source, target, plan, o, all_pairs);
+  if constexpr (D < DEBLAIS_MAX_DIM) return certifyDim<D + 1>(dim, source, target, plan, o, all_pairs);
+  throw py::value_error("deblais: certify takes points of dimension 1 to deblais.max_dim");
+}
+
+// The certificate of a plan, from the arrays of a Plan and the options of its solve.
+py::dict certify(const Array& x, const Array& y, const py::object& a, const py::object& b,
+                 const py::array_t<std::int32_t, py::array::c_style | py::array::forcecast>& source_index,
+                 const py::array_t<std::int32_t, py::array::c_style | py::array::forcecast>& target_index,
+                 const Array& mass, double cost, const Array& potential_source, const Array& potential_target,
+                 std::optional<double> potential_mass, const deblais::Options& o, bool all_pairs) {
+  Array ka, kb;
+  const deblais::Cloud source = cloud(x, a, ka, "source"), target = cloud(y, b, kb, "target");
+  if (x.shape(1) != y.shape(1)) throw py::value_error("deblais: the two clouds must have the same dimension");
+  if (source_index.size() != target_index.size() || source_index.size() != mass.size())
+    throw py::value_error("deblais: certify needs one source, one target and one mass for each arc");
+  deblais::Plan plan;
+  plan.p = o.p;
+  plan.cost = cost;
+  plan.source.assign(source_index.data(), source_index.data() + source_index.size());
+  plan.target.assign(target_index.data(), target_index.data() + target_index.size());
+  plan.mass.assign(mass.data(), mass.data() + mass.size());
+  plan.potential_source.assign(potential_source.data(), potential_source.data() + potential_source.size());
+  plan.potential_target.assign(potential_target.data(), potential_target.data() + potential_target.size());
+  plan.potential_mass = potential_mass;
+  if (o.transported_mass) plan.transported_mass = o.transported_mass;
+  deblais::PenaltyCertificate c;
+  {
+    py::gil_scoped_release release;
+    c = certifyDim<1>((int)x.shape(1), source, target, plan, o, all_pairs);
+  }
+  py::dict r;
+  r["primal"] = c.primal;
+  r["dual"] = c.dual;
+  r["gap"] = c.gap;
+  r["transport_gap"] = c.transport_gap;
+  r["source_gap"] = c.source_gap;
+  r["target_gap"] = c.target_gap;
+  r["marginal_error"] = c.marginal_error;
+  r["local_marginal_error"] = c.local_marginal_error;
+  r["dual_violation"] = c.dual_violation;
+  r["cost_error"] = c.cost_error;
+  r["strict_gap"] = c.strict_gap;
+  r["repair_cost"] = c.repair_cost;
+  r["strict_cost_error"] = c.strict_cost_error;
+  r["conditional"] = c.conditional;
+  r["optimal"] = c.optimal();
+  return r;
+}
+
 py::dict tune(const Array& x, const Array& y, const py::object& a, const py::object& b, const deblais::Options& o,
               double max_seconds, double margin) {
   Array ka, kb;
@@ -548,6 +608,9 @@ PYBIND11_MODULE(_core, m) {
           throw py::value_error("deblais: Method::line needs p >= 1 (a convex cost)");
       });
   m.def("solve", &solve, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("options"));
+  m.def("certify", &certify, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("source"),
+        py::arg("target"), py::arg("mass"), py::arg("cost"), py::arg("potential_source"), py::arg("potential_target"),
+        py::arg("potential_mass"), py::arg("options"), py::arg("all_pairs") = true);
   m.def("tune", &tune, py::arg("x"), py::arg("y"), py::arg("a"), py::arg("b"), py::arg("options"),
         py::arg("max_seconds"), py::arg("margin"));
   m.def("recipe", &recipe, py::arg("dim"), py::arg("n1"), py::arg("n2"), py::arg("p"), py::arg("partial") = false,

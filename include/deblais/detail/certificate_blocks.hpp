@@ -163,7 +163,7 @@ class CertificateBlocks {
   }
 
   template <class Violation>
-  long double largestViolation(const double* x, double f, const Violation& violation) const {
+  long double largestViolation(const double* x, long double f, const Violation& violation) const {
     long double best = -std::numeric_limits<long double>::infinity();
     visit(0, x, f, violation, best);
     return best;

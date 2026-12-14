@@ -8,12 +8,12 @@ name the two ends of the same transport, and two twin libraries:
 | --- | --- | --- |
 | Problem | exact optimal transport | entropic optimal transport (Sinkhorn divergences), kernel norms (MMD), Hausdorff divergences |
 | Algorithm | network simplex and simplex on forests, multiscale, domain decomposition | Sinkhorn iterations with \(\varepsilon\)-scaling, multiscale |
-| Result | an optimal vertex: sparse plan, exact cost, dual certificate | a smooth loss, with a blur parameter that trades accuracy for speed |
+| Result | sparse optimal plan, exact cost, dual certificate | a smooth loss, with a blur parameter that trades accuracy for speed |
 | Runs on | the cores of one machine (OpenMP) | NVIDIA, AMD and Intel GPUs, several GPUs or nodes, and CPUs |
 | Cost functions | powers of the distance \(\lvert x - y \rvert^p\), squared Euclidean by default, symbolic or callable costs, dense or sparse prices | any cost or kernel formula |
-| Data | point clouds (precompiled up to 8D, compiled on first use above), grids, cost matrices | point clouds in any dimension, images and volumes |
+| Data | point clouds (Python wheels precompile up to 8D and compile the squared cost or a formula above), grids, cost matrices | point clouds in any dimension, images and volumes |
 | Interface | C++17 headers; Python for NumPy and PyTorch | Python for PyTorch, drop-in replacement of GeomLoss |
-| Unequal masses | [partial transport](partial-transport.md): a prescribed amount moves; [unbalanced transport](unbalanced-transport.md): the mass created or destroyed pays a penalty (TV, KL, L2 or a divergence of your own). All exact | unbalanced transport with a Kullback-Leibler penalty on the marginals |
+| Unequal masses | [partial transport](partial-transport.md): a prescribed amount moves; [unbalanced transport](unbalanced-transport.md): the mass created or destroyed pays a penalty (`TV`, `KL`, `L2`, `KLMixture`, `ExpSumDivergence` or `Divergence`). `Fixed` keeps one marginal unchanged | unbalanced transport with a Kullback-Leibler penalty on the marginals |
 
 ## Which one?
 

@@ -771,7 +771,8 @@ void certificateCostScale() {
     CHECK(c.gap * c.primal == (h < 1 ? 0 : 2));
     const auto partial = deblais::certify<2>(a, b, p, false);
     CHECK(std::isnan(partial.feasible_gap));
-    CHECK(partial.optimal(0) == (h < 1));
+    // Without the pairs nothing is certified, even the zero gap of h < 1.
+    CHECK(partial.gap * partial.primal == (h < 1 ? 0 : 2) && !partial.optimal(0) && !partial.optimal());
   }
 }
 

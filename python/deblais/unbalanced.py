@@ -48,6 +48,7 @@ from ._public import cloud_solve, tuning
 
 __all__ = [
     "solve",
+    "certify",
     "solve_grid",
     "solve_matrix",
     "tune",
@@ -169,10 +170,8 @@ def solve(
     :param penalty: the penalty of the marginals, of both sides unless
         ``penalty_target`` is given:
 
-        - `TV`, the total variation: mass moves or stays, the plan is
-          sparse and the mass left out is whole. A unit moves while it
-          costs less than the two weights together. Solved by the methods
-          of partial transport, with every option of `Options`.
+        - `TV`, the total variation. With the same weight on both sides,
+          a unit moves while it costs less than twice the weight.
         - `KL`, the Kullback-Leibler divergence: every point with mass
           ships some.
         - `L2`, the quadratic penalty: a point may ship more than it holds.
@@ -181,38 +180,41 @@ def solve(
           marginal it leaves at each price: solved exactly, without
           compilation.
         - `Divergence`, a function of your own.
-        - `Fixed`, for a side that keeps its masses.
+        - `Fixed`, for a side that keeps its masses. At most one side can
+          be fixed.
 
-        `KL`, `L2`, `KLMixture`, `ExpSumDivergence` and `Divergence` are
-        solved by a simplex on forests,
-        with real flows and the automatic method; they are fastest for
-        ``p=2`` in dimension 1 to 3. A weight of 0 frees a side of charge.
+        `TV` on both sides or paired with `Fixed` uses the network simplex.
+        All other valid pairs, including `TV` with `KL`, use the forest simplex
+        with real flows and the automatic method. A weight of 0 frees a
+        side of charge.
     :param penalty_target: the penalty of the targets, when it differs: by
         its weight, or by its kind. With the total variation on both sides,
         the side that pays more never holds more than its masses; the side
         that pays less may: a unit that the other side would leave is
         shipped to or from its nearest point, when the cost to it plus the
-        smaller weight is less than the larger one. Two sides of different
-        kinds are solved as a `Divergence` is, without compilation.
+        smaller weight is less than the larger one.
     :param p: exponent of the cost, as in `deblais.solve`.
     :param cost: a cost of your own, as in `deblais.solve`, nonnegative.
-        Under a penalty other than `TV`, its values on every pair are
-        computed again at each full pricing pass of the solver, a few to a
-        few tens per solve, without a matrix.
+        If `deblais.analyze_cost` proves that a formula depends only on the
+        absolute coordinate gaps and never decreases as any one grows,
+        the solver can skip whole boxes of targets. This works in any
+        dimension for the forest simplex and through dimension 32 for the
+        network simplex. Otherwise, including for a C++ lambda, each full
+        pricing pass evaluates every pair. No cost matrix is stored.
     :param cost_grad: derivative of ``cost`` for PyTorch, as in `deblais.solve`.
-    :param start: a `Plan` to start from, usually that of a near problem:
-        another weight, masses or points that moved a little. The solver
-        starts from the forest of its arcs in place of its own prediction,
-        and returns the same exact plan: sooner when the problems differ by
-        a few percent, slower when they are far apart, such as a weight
-        changed by a fifth. Under `KL` in the plane a plan far from the
-        solver's own prediction is dropped. Arcs to a point without mass
-        are left out. For every penalty but `TV`.
+    :param start: a `Plan` for a nearby problem. The forest simplex uses
+        only its ``source`` and ``target`` indices. It drops arcs to points
+        left out of the solve, such as points without mass under `KL`.
+        If you supply ``cost``, a nonempty start requires a formula proved
+        monotone by `deblais.analyze_cost`. A C++ lambda cannot take one.
+        The network simplex (`TV` on both sides or with `Fixed`) refuses
+        ``start``.
     :param options: the settings of the solve, an `Options`.
-    :returns: the optimal `Plan`. With PyTorch, its cost is differentiated
-        with respect to the points, the masses and the weights for `TV`,
-        `KL`, `L2`, `KLMixture` and `ExpSumDivergence`, and for a `Divergence`
-        whose derivative in the masses is known (symbolic, or ``grad_a``).
+    :returns: the optimal `Plan`. PyTorch can differentiate its cost in the
+        points, masses and weights. For `KLMixture`, `ExpSumDivergence` and
+        `Divergence`, mass gradients require positive masses on that side.
+        A `Divergence` also needs its derivative in the mass, supplied by
+        a symbolic expression or ``grad_a``.
     :raises ValueError: on invalid shapes, masses, penalties or options, and
         when the ranges of two divergences hold no total mass in common.
     """
@@ -229,6 +231,65 @@ def solve(
         as_options(options),
         start=start,
         **_engine(penalty, penalty_target, "unbalanced.solve"),
+    )
+
+
+def certify(
+    plan: Plan,
+    x,
+    y,
+    a=None,
+    b=None,
+    penalty=None,
+    penalty_target=None,
+    *,
+    p: float = 2,
+    all_pairs: bool = True,
+    threads: int = 0,
+):
+    r"""Checks a plan of unbalanced transport, from the plan and the problem alone.
+
+    By default the potentials are made feasible on every pair, and the gap between the
+    objective of the plan, transport and penalties, and the dual value of these potentials
+    bounds its distance to the optimum. The gap is a sum of nonnegative terms: one per arc, and
+    one per point, the gap of Fenchel and Young of its penalty, which keeps its digits when the
+    objective and its bound agree to many of them. A `Fixed` side is checked against its masses.
+
+    The check uses closed forms for `TV`, `KL`, `L2` and unshifted KL mixtures.
+    It recognizes a `KLMixture` with ``shift=0`` or an `ExpSumDivergence` with
+    no offset, all rates negative and one positive constant per rate.
+    For a shifted mixture, any other law or a `Divergence` of your own, the
+    check uses the values and slopes of the function to bound the dual
+    term and sets ``conditional``.
+
+    ```python
+    plan = deblais.unbalanced.solve(x, y, a, b, deblais.KL(0.5), deblais.Fixed())
+    print(deblais.unbalanced.certify(plan, x, y, a, b, deblais.KL(0.5), deblais.Fixed()))
+    ```
+
+    :param plan: the `Plan` to check, with its potentials.
+    :param x: the source points of the solve.
+    :param y: the target points.
+    :param a: the masses of the sources.
+    :param b: the masses of the targets.
+    :param penalty: the penalty of the solve, as in `solve`.
+    :param penalty_target: the penalty of the targets, when it differs.
+    :param p: the exponent of the cost.
+    :param all_pairs: check the dual constraint on every pair. Without it ``optimal()`` is false.
+    :param threads: OpenMP threads, 0 for all.
+    :returns: a `deblais.Certificate`.
+    """
+    _misplaced("unbalanced.certify(plan, x, y, a, b, penalty)", a=a, b=b)
+    return _api.certify(
+        x,
+        y,
+        a,
+        b,
+        plan,
+        p=p,
+        threads=threads,
+        all_pairs=all_pairs,
+        **_engine(penalty, penalty_target, "unbalanced.certify"),
     )
 
 
@@ -254,8 +315,12 @@ def solve_grid(
     """Exact unbalanced transport between two grids of masses: images, volumes.
 
     The grids are those of `deblais.solve_grid` and the penalties those of
-    `solve`: the cells are points, the empty ones are left out, and the
-    arcs and the potentials index the cells by their row-major flat index.
+    `solve`. The arcs and potentials use row-major flat cell indices.
+    An empty cell can send or receive mass under `L2` or a `Divergence`
+    with finite \\(D(1 \\mid 0)\\). With unequal `TV` weights, empty cells on
+    the cheaper side can take part. This also holds on the `TV` side
+    when paired with `Fixed` or another kind of penalty. `KL`, `KLMixture`,
+    `ExpSumDivergence` and `Fixed` leave empty cells out.
 
     ```python
     plan = deblais.unbalanced.solve_grid(image_a, image_b, deblais.KL(0.1))
@@ -270,8 +335,8 @@ def solve_grid(
     :param target_spacing: spacing of ``b``, by default that of ``a``.
     :param target_origin: origin of ``b``, by default that of ``a``.
     :param p: exponent of the cost, as in `deblais.solve`.
-    :param start: a `Plan` to start from, as in `solve`: its arcs index the
-        cells by their row-major flat index.
+    :param start: a `Plan` for the forest simplex, as in `solve`. Its arcs
+        use row-major flat cell indices.
     :param options: the settings of the solve, an `Options`.
     :returns: the optimal `Plan`, in the type of ``a`` and ``b``.
     """
@@ -298,13 +363,18 @@ def solve_matrix(cost, a=None, b=None, penalty=None, penalty_target=None, *, sta
     """Exact unbalanced transport for a matrix of costs.
 
     The costs must be nonnegative. A dense matrix takes every penalty of
-    `solve`: `KL`, `L2` and `Divergence` read every pair of it and return
-    real flows. A sparse matrix takes the total variation, `TV`: mass
-    without a stored route stays and pays the penalty, and each point with
-    mass of a `Fixed` side needs a stored route.
+    `solve`. With `KL`, `L2`, `KLMixture`, `ExpSumDivergence` or `Divergence`
+    on either side, the forest simplex reads every pair and uses real flows.
+
+    A sparse matrix takes only `TV` on both sides or `TV` with `Fixed`.
+    Mass without a stored route stays and pays the penalty. Each point
+    with positive mass on a `Fixed` side needs a stored route.
 
     ```python
     plan = deblais.unbalanced.solve_matrix(C, a, b, deblais.KL(5.0))
+    sources = deblais.KLMixture(5.0, shares=(0.9, 0.1), rates=(1, 10))
+    targets = deblais.ExpSumDivergence({-2: 1.0}, 3.0)
+    plan = deblais.unbalanced.solve_matrix(C, a, b, sources, targets)
     ```
 
     :param cost: the matrix of costs, as in `deblais.solve_matrix`.
@@ -312,7 +382,8 @@ def solve_matrix(cost, a=None, b=None, penalty=None, penalty_target=None, *, sta
     :param b: masses of the columns.
     :param penalty: the penalty of the marginals, as in `solve`.
     :param penalty_target: the penalty of the columns, when it differs.
-    :param start: a `Plan` to start from, as in `solve`.
+    :param start: a `Plan` to start from, as in `solve`. Only the forest
+        simplex on a dense matrix accepts a start.
     :param options: the settings of the solve, an `Options`: a matrix takes
         ``threads``, ``flows``, ``potentials`` and ``mass_tolerance``.
     :returns: the optimal `Plan`, with ``p=None``. For a dense PyTorch cost,

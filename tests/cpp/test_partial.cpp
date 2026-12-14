@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
+#include <vector>
 
 namespace {
 void check(bool pass, const char* message) {
@@ -60,6 +62,25 @@ int main() {
     rejected = true;
   }
   check(rejected, "mass above capacity accepted");
+  // A total summed in a loop is off by up to one rounding per mass: on a thousand sources, a
+  // hundred roundings above the total is that total, two thousand are beyond it.
+  {
+    const int n = 1000;
+    const std::vector<double> ones(n, 1.0), costs(n, 1.0);
+    const double eps = std::numeric_limits<double>::epsilon(), big = 2 * n;
+    o.transported_mass = n * (1 + 100 * eps);
+    const auto p = deblais::solveMatrix(deblais::DenseMatrix{costs.data(), n, 1}, ones.data(), &big, o);
+    check(p.status == deblais::Status::optimal && p.transported_mass == n && p.cost == n,
+          "total summed in a loop refused");
+    o.transported_mass = n * (1 + 2000 * eps);
+    rejected = false;
+    try {
+      deblais::solveMatrix(deblais::DenseMatrix{costs.data(), n, 1}, ones.data(), &big, o);
+    } catch (const std::invalid_argument&) {
+      rejected = true;
+    }
+    check(rejected, "mass far above the total accepted");
+  }
 
   const double zeros[] = {0, 0};
   o.transported_mass = 0;

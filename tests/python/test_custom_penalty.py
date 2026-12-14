@@ -32,7 +32,6 @@ DIVERGENCES = {
             "[](double r, double a) { return std::log(r / a); }",
             "[](double r, double a) { return 1 / r; }",
         ),
-        python=(lambda r, a: r * np.log(r / a) - r + a, lambda r, a: np.log(r / a), lambda r, a: 1 / r),
     ),
     "L2": dict(
         value=lambda r, m: (r - m) ** 2 / 2,
@@ -44,7 +43,6 @@ DIVERGENCES = {
             "[](double r, double a) { return r - a; }",
             "[](double, double) { return 1.; }",
         ),
-        python=(lambda r, a: (r - a) ** 2 / 2, lambda r, a: r - a, lambda r, a: 1.0),
     ),
     "Hellinger": dict(
         value=lambda r, m: 2 * (np.sqrt(r) - np.sqrt(m)) ** 2,
@@ -55,11 +53,6 @@ DIVERGENCES = {
             "[](double r, double a) { const double q = std::sqrt(r) - std::sqrt(a); return 2 * q * q; }",
             "[](double r, double a) { return 2 * (1 - std::sqrt(a / r)); }",
             "[](double r, double a) { return std::sqrt(a / r) / r; }",
-        ),
-        python=(
-            lambda r, a: 2 * (np.sqrt(r) - np.sqrt(a)) ** 2,
-            lambda r, a: 2 * (1 - np.sqrt(a / r)),
-            lambda r, a: np.sqrt(a / r) / r,
         ),
     ),
     "reverse KL": dict(
@@ -72,7 +65,6 @@ DIVERGENCES = {
             "[](double r, double a) { return 1 - a / r; }",
             "[](double r, double a) { return a / (r * r); }",
         ),
-        python=(lambda r, a: a * np.log(a / r) + r - a, lambda r, a: 1 - a / r, lambda r, a: a / (r * r)),
     ),
     "power 3": dict(
         value=lambda r, m: m * ((r / m) ** 3 - 3 * (r / m - 1) - 1) / 6,
@@ -83,11 +75,6 @@ DIVERGENCES = {
             "[](double r, double a) { const double s = r / a; return a * (s * s * s - 3 * (s - 1) - 1) / 6; }",
             "[](double r, double a) { const double s = r / a; return (s * s - 1) / 2; }",
             "[](double r, double a) { return r / (a * a); }",
-        ),
-        python=(
-            lambda r, a: a * ((r / a) ** 3 - 3 * (r / a - 1) - 1) / 6,
-            lambda r, a: ((r / a) ** 2 - 1) / 2,
-            lambda r, a: r / (a * a),
         ),
     ),
 }
@@ -136,8 +123,17 @@ def check_plan(plan, C, a, b, names, penalty):
     close = 1e-8 * max(a.max(), b.max())
     primal, dual = (plan.mass * C[plan.source, plan.target]).sum(), 0.0
     for name, weight, potential, held, masses in zip(both(names), both(penalty), (f, g), (r, s), (a, b)):
-        some = masses > 0  # a point without mass takes no part
-        assert np.all(held[~some] == 0)
+        some = masses > 0  # a point without mass takes no part, unless D(r | 0) is finite
+        if 0 < weight < np.inf and name == "L2":
+            some = masses >= 0  # D(r | 0) = r^2 / 2: its marginal is the one of its potential
+        elif 0 < weight < np.inf and name == "Hellinger":
+            # D(r | 0) = 2 r, a line: no potential below its slope, and one on it where mass comes.
+            line = -weight * DIVERGENCES[name]["top"]
+            assert np.all(potential[~some] >= line - tight)
+            assert np.all(abs(potential[~some & (held > 0)] - line) <= tight)
+            primal += weight * 2 * held[~some].sum()
+        else:
+            assert np.all(held[~some] == 0)
         potential, held, masses = potential[some], held[some], masses[some]
         if weight == 0:  # free of charge: what comes is taken, at a potential that is not negative
             assert np.all(potential >= -tight)
@@ -256,29 +252,15 @@ def test_custom_penalty_forms(name):
         assert plan.cost == pytest.approx(expected.cost, rel=1e-11)
 
 
-@pytest.mark.parametrize("name", NAMES)
-def test_custom_penalty_python_functions(name):
-    pytest.importorskip("numba")
-    x, y, a, b = problem(12, 180, 150, 3, moved=0.1)
-    C = costs(x, y)
-    expected = deblais.unbalanced.solve(x, y, a, b, *sides(0.3, **lambdas(name)))
-    value, grad, hess = DIVERGENCES[name]["python"]
-    for functions in (dict(function=value, grad=grad, hess=hess), dict(function=value, grad=grad)):
-        plan = deblais.unbalanced.solve(x, y, a, b, *sides(0.3, **functions))
-        check_plan(plan, C, a, b, name, 0.3)
-        assert plan.cost == pytest.approx(expected.cost, rel=1e-11)
-
-
-def test_custom_penalty_python_functions_already_compiled():
-    numba = pytest.importorskip("numba")
+def test_custom_penalty_python_functions_are_refused():
+    """Numba support was removed in 2.3: a Python function is refused with the forms that replace it."""
     x, y, a, b = problem(13, 60, 50, 2)
-    value, grad, _ = DIVERGENCES["Hellinger"]["python"]
-    plan = deblais.unbalanced.solve(x, y, a, b, deblais.Divergence(numba.njit(value), 0.3, grad=numba.njit(grad)))
-    check_plan(plan, costs(x, y), a, b, "Hellinger", 0.3)
-    with pytest.raises(ValueError, match="penalty_grad"):
-        deblais.unbalanced.solve(x, y, a, b, *sides(0.3, value))
-    with pytest.raises(ValueError, match="penalty_hess"):
-        deblais.unbalanced.solve(x, y, a, b, *sides(0.3, value, grad=grad, hess="[](double, double) { return 1.; }"))
+    value, grad = (lambda r, a: (r - a) ** 2 / 2), (lambda r, a: r - a)
+    for penalty in (deblais.Divergence(value, 0.3, grad=grad), deblais.Divergence(value, 0.3)):
+        with pytest.raises(ValueError, match="Numba support was removed in 2.3.*penalty_symbols"):
+            deblais.unbalanced.solve(x, y, a, b, penalty)
+    with pytest.raises(ValueError, match="Numba support was removed"):
+        deblais.unbalanced.solve(x, y, a, b, deblais.Divergence(value, 0.3, grad=grad), deblais.KL(0.3))
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -339,14 +321,24 @@ def test_custom_penalty_points_without_mass(name):
         check_plan(plan, C, a, b, name, penalty)
         keep, kept = a > 0, b > 0
         alone = deblais.unbalanced.solve(x[keep], y[kept], a[keep], b[kept], *sides(penalty, **lambdas(name)))
-        assert plan.cost == pytest.approx(alone.cost, rel=1e-11)
-    # A side without any mass: nothing is shipped, and the other side pays for its masses, where it can.
-    nothing = deblais.unbalanced.solve(x, y, a, np.zeros_like(b), *sides(0.5, **lambdas(name)))
-    assert len(nothing.mass) == 0 and nothing.transported_mass == 0
+        if name == "L2":  # the points without mass create some: the plan costs less without them left out
+            assert plan.cost <= alone.cost * (1 + 1e-11)
+        else:
+            assert plan.cost == pytest.approx(alone.cost, rel=1e-11)
+    # A side without any mass: the other side pays for its masses, where it can. Where D(r | 0) is
+    # infinite nothing is shipped; where it is finite, as for L2, Hellinger and a power, the points
+    # without mass may receive some, for less than the empty plan, and the plan is certified.
+    zeros = np.zeros_like(b)
+    nothing = deblais.unbalanced.solve(x, y, a, zeros, *sides(0.5, **lambdas(name)))
     at_zero = dict(
         KL=a.sum(), L2=(a**2).sum() / 2, Hellinger=2 * a.sum(), **{"reverse KL": np.inf, "power 3": a.sum() / 3}
     )
-    assert nothing.cost == pytest.approx(0.5 * at_zero[name], rel=1e-12)
+    if name in ("KL", "reverse KL"):
+        assert len(nothing.mass) == 0 and nothing.transported_mass == 0
+        assert nothing.cost == pytest.approx(0.5 * at_zero[name], rel=1e-12)
+    else:
+        assert nothing.status == "optimal" and nothing.cost <= 0.5 * at_zero[name] * (1 + 1e-12)
+        assert deblais.unbalanced.certify(nothing, x, y, a, zeros, *sides(0.5, **lambdas(name))).optimal()
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -1147,53 +1139,9 @@ def test_symbolic_penalty_is_prepared_once(monkeypatch):
     assert len(prepared) == 2
 
 
-def test_python_penalty_is_compiled_once_and_again_when_what_it_reads_changes(monkeypatch):
-    """Numba compiles a function with the values it reads outside: the kernel is kept as long as they are the same."""
-    pytest.importorskip("numba")
-    from deblais import _jit
-
-    built = []
-    build = _jit._NumbaKernel.__init__
-    monkeypatch.setattr(
-        _jit._NumbaKernel, "__init__", lambda self, *functions: built.append(functions) or build(self, *functions)
-    )
-    monkeypatch.setattr(_jit, "_NUMBA", {})
-    weight = 1.0
-
-    def value(r, a):
-        return weight * (r - a) ** 2 / (2 * a)
-
-    def grad(r, a):
-        return weight * (r - a) / a
-
-    def lambdas_of(w):
-        return dict(
-            function="[](double r, double a) { return %r * (r - a) * (r - a) / (2 * a); }" % w,
-            grad="[](double r, double a) { return %r * (r - a) / a; }" % w,
-        )
-
-    x, y, a, b = problem(6, 60, 70, 2, moved=0.3)
-    first = deblais.unbalanced.solve(x, y, a, b, *sides(0.2, value, grad=grad))
-    again = deblais.unbalanced.solve(x, y, a, b, *sides(0.2, value, grad=grad))
-    assert len(built) == 1 and again.cost == first.cost
-    assert first.cost == pytest.approx(
-        deblais.unbalanced.solve(x, y, a, b, *sides(0.2, **lambdas_of(1.0))).cost, rel=1e-11
-    )
-    weight = 3.0
-    other = deblais.unbalanced.solve(x, y, a, b, *sides(0.2, value, grad=grad))
-    assert len(built) == 2
-    assert other.cost == pytest.approx(
-        deblais.unbalanced.solve(x, y, a, b, *sides(0.2, **lambdas_of(3.0))).cost, rel=1e-11
-    )
-    assert other.cost > first.cost * 1.5
-
-
-@pytest.mark.parametrize("form", ["lambdas", "python"])
-def test_custom_penalty_without_curvature_on_masses_that_underflow(form):
+def test_custom_penalty_without_curvature_on_masses_that_underflow():
     """A mass so small that a step of its hundred-thousandth is zero has the curvature of a point without mass."""
-    if form == "python":
-        pytest.importorskip("numba")
-    value, grad, _ = DIVERGENCES["L2"]["cxx" if form == "lambdas" else "python"]
+    value, grad, _ = DIVERGENCES["L2"]["cxx"]
     x, y, a, b = problem(8, 12, 14, 2)
     a[:3] = 1e-320
     b[:2] = 1e-310

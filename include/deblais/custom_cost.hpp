@@ -112,10 +112,12 @@ Plan solveCost(const Cloud& x, const Cloud& y, const Cost& cost, const MatrixOpt
                    x.masses, y.masses, options);
 }
 
-/// Solve with a cost compiled from a formula of the points (deblais.solve_jit compiles its
-/// symbolic costs to one). A formula proven `monotone` is priced by boxes of targets under a
-/// penalty other than the total variation; otherwise, and for the other transports, each pair
-/// is priced as with solveCost().
+/// Solve with a cost compiled from a formula of the points, as in `deblais.solve(x, y, cost=formula)`.
+/// A formula proven `monotone` allows pricing by boxes of targets in any dimension for the
+/// forest simplex and through dimension 32 for the network simplex. Otherwise each full
+/// pricing pass visits every pair, as with solveCost().
+/// A nonempty starting plan requires `cost.monotone` and unbalanced transport with
+/// `options.penalty` other than Penalty::total_variation.
 /// @param x Source cloud of cost.dim coordinates per point, and its optional masses.
 /// @param y Target cloud, likewise.
 /// @param cost The kernel of the formula, its dimension, and what is proven of it.

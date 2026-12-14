@@ -540,13 +540,22 @@ struct MatrixMarginals {
     }
     // m=a.sum() / b.sum() is a rounded scalar. At the smaller total,
     // recognize summation roundoff and use the exact capacity sum for
-    // the reservoirs. Capacities themselves are never enlarged.
+    // the reservoirs. Capacities themselves are never enlarged. A sum in
+    // a loop (std::accumulate) is off by up to n roundings, not log2 n as
+    // a pairwise sum: 72 of them on 180,000 masses in the fuzz, seed 22100798.
+    // Equal totals snap on either side that qualifies, with the larger count, so that swapped
+    // clouds (Orientation::swapped) read the same amount.
     Sum difference = A;
     difference.addScaled(B, -1);
-    const int smaller = matrixSign(difference) > 0 ? 1 : 0;
+    // matrixSign is a long double for MatrixSum: compared, never truncated to an int.
+    const auto signed_difference = matrixSign(difference);
+    const int sign = (signed_difference > 0) - (signed_difference < 0);
+    const int smaller = sign > 0 ? 1 : 0;
     const Sum& limit = smaller ? B : A;
-    const bool explicit_limit = smaller ? b != nullptr : a != nullptr;
-    if (transported > 0 && explicit_limit && positive[smaller] > 1) {
+    const auto snaps = [&](int side) { return (side ? b : a) != nullptr && positive[side] > 1; };
+    int counted = snaps(smaller) ? positive[smaller] : 0;
+    if (sign == 0 && snaps(1 - smaller)) counted = std::max(counted, positive[1 - smaller]);
+    if (transported > 0 && counted > 0) {
       Sum error = amount, allowance;
       error.addScaled(limit, -1);
       if (matrixSign(error) < 0) {
@@ -554,8 +563,9 @@ struct MatrixMarginals {
         magnitude.addScaled(error, -1);
         error = std::move(magnitude);
       }
+      const double count = counted;
       const double epsilon =
-          mass_sum_epsilon + 4 * std::numeric_limits<double>::epsilon() * std::ceil(std::log2(positive[smaller]));
+          mass_sum_epsilon + std::numeric_limits<double>::epsilon() * std::max(4 * std::ceil(std::log2(count)), count);
       allowance.addScaled(limit, epsilon);
       error.addScaled(allowance, -1);
       if (matrixSign(error) <= 0) amount = limit;
@@ -1640,17 +1650,21 @@ Plan runMatrix(const Cost& cost, const Pricer& pricer, const std::vector<double>
     }
   };
   // The second simplex is for a plan that can improve. One that only the exact prices refute, with
-  // no slack in its rounded costs, improves below their rounding: its pass reads the exact reduced
-  // costs on the scale of the rounding of the potentials.
+  // no slack in its rounded costs beyond their rounding, improves below it: its pass reads the
+  // exact reduced costs on the scale of the rounding of the potentials. Ties broken by the
+  // rounding of lowered costs, as on a lattice under total variation, leave such plans.
   long double scale = check.slack;
-  const bool exact = !check.optimal && !check.rounding && check.refuted && check.slack == 0;
-  if (exact) {
+  bool exact = false;
+  if (!check.optimal && !check.rounding && check.refuted) {
     long double size = 0;
     for (double v : plan.potential_source) size = std::max(size, (long double)std::abs(v));
     for (double v : plan.potential_target) size = std::max(size, (long double)std::abs(v));
     for (std::size_t k = 0; k < plan.size(); ++k)
       size = std::max(size, (long double)std::abs(cost.cost(plan.source[k], plan.target[k])));
-    scale = 0x1p-50L * size;
+    if (check.slack <= 0x1p-40L * size) {
+      exact = true;
+      scale = 0x1p-50L * size;
+    }
   }
   if (!check.optimal && !check.rounding && scale > 0 && std::isfinite(scale)) {
     const int n = (int)supply.size(), m = (int)demand.size();
@@ -1849,15 +1863,21 @@ Plan partialMatrixPlan(int rows, int cols, const Cost& original, const double* a
       // in the dual, and their roundoff has the scale of that potential on the whole mass.
       scale.addScaled(marginals.partial_amount, std::abs(*plan.potential_mass));
     }
+    // Each potential comes from sums with the reservoir potentials: an unsaturated point of
+    // mass a million, whose potential is zero, keeps their rounding, -7e-18 of 0.03 in the fuzz
+    // (seed 29300038), a gap of 9e-14 of an objective that only counted the costs. These terms,
+    // on the capacity of each point, also bound the roundoff of the gap.
     // Capacity potentials are at most 0, penalized ones at most the penalty.
     const double ceiling = penalty, mass_potential = priced ? 0 : *plan.potential_mass;
     const double distant = priced ? reward : mass_potential;
+    const double reservoirs = std::abs(f_reservoir) + std::abs(g_reservoir);
     double violation = 0;
     int negative = 0;
     for (int i = 0; i < rows; ++i) {
       const double f = plan.potential_source[i];
       if (!std::isfinite(f)) throw std::overflow_error("deblais: partial source potential exceeds the numeric range");
       gap.addScaled(marginals.capacity(i), -f);
+      scale.addScaled(marginals.capacity(i), std::abs(f) + reservoirs);
       violation = std::max(violation, f - ceiling);
     }
     // A column with price - g_j > f_i + h has a positive slack.
@@ -1888,6 +1908,7 @@ Plan partialMatrixPlan(int rows, int cols, const Cost& original, const double* a
       const double g = plan.potential_target[j];
       if (!std::isfinite(g)) throw std::overflow_error("deblais: partial target potential exceeds the numeric range");
       gap.addScaled(marginals.capacity(n + j), g);
+      scale.addScaled(marginals.capacity(n + j), -std::abs(g) - reservoirs);  // negative capacities
       violation = std::max(violation, g - ceiling);
     }
     if (violation > 0 || !matrixWithinTolerance(gap, scale)) plan.status = Status::stalled;

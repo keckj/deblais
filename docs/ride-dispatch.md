@@ -9,7 +9,7 @@ the margin of a ride. The service does not have to serve every request or
 use every driver.
 
 [Unbalanced transport](unbalanced-transport.md) with a
-[total variation penalty](unbalanced-transport.md#three-penalties) and unit
+[total variation penalty](unbalanced-transport.md#penalties-at-a-glance) and unit
 masses takes this price: each idle driver and each waiting request pays half
 of it, and the cost is the pickup distance (`p=1`). No pickup is longer
 than 3 km, and the plan earns the most: counted in kilometres of pickup, a

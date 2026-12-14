@@ -28,8 +28,8 @@ git clone https://github.com/keckj/deblais.git
 pip install ./deblais -C cmake.define.DEBLAIS_NATIVE=ON
 ```
 
-NumPy is the only dependency. PyTorch is optional: install it and tensors are
-accepted.
+NumPy is the only required Python dependency. Install PyTorch for tensors,
+SciPy for sparse matrices and Symox for symbolic expressions.
 
 ### A first solve
 
@@ -78,18 +78,36 @@ amount, call `deblais.unbalanced.solve` with a penalty after the masses:
 plan = deblais.unbalanced.solve(x, y[:60_000], a, b, deblais.KL(0.1))
 ```
 
-The penalties are `deblais.TV`, `deblais.KL`, `deblais.L2`, `deblais.Fixed`
-(a side that keeps its masses) and a `deblais.Divergence` of your own:
-see [Unbalanced transport](unbalanced-transport.md).
+Choose `deblais.TV`, `deblais.KL` or `deblais.L2`, give a divergence by
+its law (`deblais.KLMixture` or `deblais.ExpSumDivergence`) or supply its
+function (`deblais.Divergence`). A second penalty sets the price for the
+targets. `deblais.Fixed()` keeps one side at its given masses.
 
-The plan is sparse: at most \(n + m - 1\) arcs for \(n\) sources and \(m\)
-targets. A few views of it:
+For example, change the weight of a mixture and use the arcs of the
+first plan to start the next solve.
 
 ```python
-plan.map()          # barycentric projection: where the mass of each x[i] goes on average
-plan.sparse()       # scipy.sparse.coo_array of shape (n, m)
-plan.dense()        # dense matrix, small problems only
-plan.assignment()   # sigma with x[i] -> y[sigma[i]], when the plan is a matching
+def mixture(weight):
+    return deblais.KLMixture(weight, shares=(0.9, 0.1), rates=(1, 10))
+
+first = deblais.unbalanced.solve(x, y[:60_000], a, b, mixture(0.1))
+plan = deblais.unbalanced.solve(x, y[:60_000], a, b, mixture(0.101), start=first)
+```
+
+See [Unbalanced transport](unbalanced-transport.md) for the penalty pairs
+that accept `start` and the [Python reference](python.md#certificates)
+for the independent checks in the development version.
+
+The plan is sparse, with at most \(n + m - 1\) arcs for \(n\) sources and
+\(m\) targets. Here is a small balanced assignment to try the different
+views without allocating a dense matrix for the large clouds above.
+
+```python
+small = deblais.solve(x[:10], y[:10])
+small.map()          # mean destination of each source
+small.sparse()       # scipy.sparse.coo_array of shape (10, 10)
+small.dense()        # dense matrix, small problems only
+small.assignment()   # one target index per source for a one-to-one matching
 ```
 
 ### Choosing a cost
@@ -98,11 +116,17 @@ Points are arrays of shape `(n, d)` and `(m, d)`, in dimension `d`. The
 precompiled geometric solver supports the cost
 \(c(x,y)=(\sum_k (x_k-y_k)^2)^{p/2}\) for every finite \(p>0\).
 
+Every input supports balanced and partial transport. "Laws" stands for
+`KLMixture` and `ExpSumDivergence`. The code column refers to the cost
+alone: a function given for the penalty has its own requirements.
+
 ![What each input supports, and how it is solved](tables/support-light.png#only-light)
 ![What each input supports, and how it is solved](tables/support-dark.png#only-dark)
 
-A grid has as many dimensions as axes. In `deblais.unbalanced`,
-`solve_grid` and `solve_matrix` take the same penalties as `solve`.
+Use the corresponding `deblais.unbalanced` function for the unbalanced columns.
+The [solver table](unbalanced-transport.md#source-and-target) gives the
+method for each pair of penalties. For a compiled cost, leave `p` at 2
+and put any other exponent in the formula.
 
 For example, `solve(x, y, p=1)` charges the Euclidean distance in 2D. For
 the Manhattan distance (the sum of absolute coordinate differences), or the
@@ -155,12 +179,13 @@ i, j = np.unravel_index(plan.source, a.shape)      # cells of the arcs in a
 f = plan.f.reshape(a.shape)                        # potential of the sources, as an image
 ```
 
-Empty cells take no part in the solve, so a large empty region costs
-nothing. Their potentials are still computed; for the squared distance, a
+Balanced and partial transport leave empty cells out of the solve.
+An unbalanced penalty such as `L2` can use them. For the balanced
+example above, their potentials are still computed. For squared distance, a
 separable \(c\)-transform does it in time linear in the number of cells (see
 [Concepts](concepts.md#the-potentials)). `solve` recognizes grids by itself,
 whatever the order of the points: passing the cell coordinates to `solve`
-gives the same plan in the same time.
+gives the same problem.
 
 ### PyTorch
 
@@ -283,11 +308,16 @@ const deblais::Certificate c = deblais::certify<3>(source, target, plan);
 // c.optimal() checks the marginals and the cost bounds at relative tolerance 1e-9.
 ```
 
+For a partial or unbalanced plan, the development version adds a
+[certificate overload](cpp.md#partial-and-unbalanced-plans) that takes
+the options of the solve and returns a `deblais::PenaltyCertificate`.
+
 For an image or a volume, `deblais::Grid` describes the masses on the cells,
 row-major (last axis fastest), empty cells included:
 
 ```cpp
-std::vector<double> a(256 * 256), b(256 * 256);  // two images, same total mass
+std::vector<double> a(256 * 256), b(256 * 256);
+a[0] = b[257] = 1.0;  // two images of total mass one
 
 deblais::Grid<2> A, B;
 A.masses = a.data(); A.shape = {256, 256};

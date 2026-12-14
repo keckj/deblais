@@ -29,7 +29,8 @@ SciPy drops zeros when it converts a dense array to CSR. Here,
 `csr_matrix([[0., 5.], [0., 2.]])` drops the free route and leaves target 0
 unreachable, so solving with the same marginals raises `ValueError`.
 
-When the route graph has disconnected components, each component must
+In balanced transport, when the route graph has disconnected components,
+each component must
 balance once the target masses are rescaled to the source total. With only
 the two diagonal routes, for example, `a=[1, 2]` and `b=[2, 1]` are
 infeasible, although both sides have total mass three.
@@ -62,7 +63,12 @@ For [partial transport](dense-costs.md#partial-transport), pass `mass` to
 `solve_matrix`. Stored routes keep their meaning, free routes included, and
 the solver checks whether they can carry the prescribed amount. For
 [unbalanced transport](unbalanced-transport.md), a sparse matrix takes the
-total variation only:
-`deblais.unbalanced.solve_matrix(C, a, b, deblais.TV(weight))`.
+total variation only. Prices must be nonnegative and `start` is unavailable.
+Give one weight for both sides, a second `TV` for the columns, or `Fixed()`
+for one side. Every positive mass on a fixed side needs an allowed route.
 
-[Download the Python example](../examples/sparse_costs.py) · [C++ CSR layout](cpp.md#precomputed-transport-costs)
+```python
+plan = deblais.unbalanced.solve_matrix(C, [3, 1], [2, 2], deblais.TV(1.0), deblais.Fixed())
+```
+
+[Download the Python example](../examples/sparse_costs.py) - [C++ CSR layout](cpp.md#precomputed-transport-costs)

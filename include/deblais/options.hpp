@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -128,13 +129,14 @@ enum class Penalty {
    *        @f$D@f$ given by Options::penalty_function.
    *
    * At the optimum @f$\lambda\,D'(P1_i \mid a_i) = -f_i@f$, @f$f@f$ the potential, wherever a
-   * point ships something. A point without mass takes no part.
+   * point ships something. A point without mass takes no part, unless @f$D(r \mid 0)@f$ is
+   * finite (the total variation, a power of @f$r - a@f$): it may then receive mass.
    */
   custom,
 };
 
 /**
- * @brief A divergence @f$D(r \mid a)@f$ of a marginal @f$r \ge 0@f$ from the mass @f$a > 0@f$ of
+ * @brief A divergence @f$D(r \mid a)@f$ of a marginal @f$r \ge 0@f$ from the mass @f$a \ge 0@f$ of
  *        its point, for Penalty::custom.
  *
  * For every @f$a@f$ it must be convex and differentiable in @f$r > 0@f$, with a derivative
@@ -150,6 +152,32 @@ struct PenaltyFunction {
   void (*evaluate)(double r, double a, double* out, const void* context) = nullptr;
   /** @brief Passed as is to evaluate. */
   const void* context = nullptr;
+
+  /** @brief The total variation @f$|r - a|@f$ as the function of one side, to put a penalty of
+   * the package on one side and another divergence on the other one (penalty_function_target).
+   * certify() reads it, and the two below, as the penalty it is, with no trust in a function. */
+  static PenaltyFunction total_variation() { return {&totalVariationAt, nullptr}; }
+  /** @brief The Kullback-Leibler divergence @f$r\log(r/a) - r + a@f$ as the function of one side. */
+  static PenaltyFunction kullback_leibler() { return {&kullbackLeiblerAt, nullptr}; }
+  /** @brief The quadratic penalty @f$(r - a)^2/2@f$ as the function of one side. */
+  static PenaltyFunction quadratic() { return {&quadraticAt, nullptr}; }
+
+  /** @brief The functions of the three above: any slope of [-1, 1] at the corner of the first. */
+  static void totalVariationAt(double r, double a, double* out, const void*) {
+    out[0] = r > a ? r - a : a - r;
+    out[1] = r > a ? 1 : r < a ? -1 : 0;
+    out[2] = 0;
+  }
+  static void kullbackLeiblerAt(double r, double a, double* out, const void*) {
+    out[0] = r > 0 ? r * std::log(r / a) - r + a : a;
+    out[1] = std::log(r / a);
+    out[2] = 1 / r;
+  }
+  static void quadraticAt(double r, double a, double* out, const void*) {
+    out[0] = (r - a) * (r - a) / 2;
+    out[1] = r - a;
+    out[2] = 1;
+  }
 };
 
 /**
@@ -391,14 +419,17 @@ struct ExpSumDivergence {
   }
 
   /**
-   * @brief The divergence at @f$(r, a)@f$, @f$r \geq 0@f$ and @f$a > 0@f$.
+   * @brief The divergence at @f$(r, a)@f$, @f$r \geq 0@f$ and @f$a \geq 0@f$.
    *
    * Writes @f$D(r \mid a)@f$, its derivatives @f$D'@f$ and @f$D''@f$ in @f$r@f$ and its
    * derivative in @f$a@f$, @f$\int_0^q S@f$, in out[0] to out[3]. A marginal beyond the reach of
-   * the law (above the masses it can hold) costs an infinite value.
+   * the law (above the masses it can hold) costs an infinite value. At a point without mass the
+   * law is @f$F@f$ alone: a law whose @f$F@f$ decreases there, as a shifted Kullback-Leibler
+   * divergence, lets the point create mass, and one without @f$F@f$ gives NaN, as the
+   * divergence of Kullback and Leibler, which keeps such a point out of the problem.
    *
    * @param r   The marginal @f$r \geq 0@f$.
-   * @param a   The mass @f$a > 0@f$.
+   * @param a   The mass @f$a \geq 0@f$.
    * @param out Four values: @f$D@f$, @f$D'@f$, @f$D''@f$ and the derivative in @f$a@f$.
    */
   void evaluate(double r, double a, double* out) const {
@@ -407,7 +438,7 @@ struct ExpSumDivergence {
     double q = 0, value, slope;
     L.at(0, value, slope);
     out[0] = out[1] = out[2] = out[3] = std::numeric_limits<double>::quiet_NaN();
-    if (!(slope < 0) || !(r >= 0) || !(a > 0)) return;
+    if (!(slope < 0) || !(r >= 0) || !(a >= 0)) return;
     // The price where the point holds r: the law decreases, and r = 0 is either a wall, the
     // price where the marginal crosses zero, or the end of the exponentials, where it is lost.
     double lo = -inf, hi = inf, width = std::abs(value - r) / -slope;
@@ -415,15 +446,32 @@ struct ExpSumDivergence {
     if (r <= value) lo = 0;
     if (r >= value) hi = 0;
     bool lost = false, found = r == value;
-    for (int round = 0; round < 400 && !found; ++round) {
+    double last = inf, older = inf;  // the last two steps
+    // The rounds count from the first finite bracket: a far wall may take hundreds of doublings
+    // to reach, and must still leave Newton its 300 rounds and bisection its 64.
+    for (int round = 0, closing = 0; round < 1200 && closing < 400 && !found; ++round) {
+      const bool bracketed = std::isfinite(lo) && std::isfinite(hi), newton = !bracketed || closing < 300;
+      const int phase = closing;
+      closing += bracketed;
       double next = std::numeric_limits<double>::quiet_NaN();
-      if (value > 0 && r > 0 && slope < 0)
+      const bool falls = slope < 0 && std::isfinite(slope);  // an infinite slope makes Newton stay
+      if (newton && value > 0 && r > 0 && falls)
         next = q - std::log(value / r) * value / slope;  // Newton on the logarithm: exponentials are lines there
-      else if (slope < 0 && (r > 0 || std::isfinite(hi)))
+      else if (newton && falls && (r > 0 || std::isfinite(hi)))
         next = q - (value - r) / slope;  // r = 0 with no wall in sight: the steps double, Newton would crawl
+      if (next == q) {                   // Newton stays: q is the price, to its last digit
+        found = true;
+        break;
+      }
+      // Newton may bounce between the two ends of the bracket and stay inside it: near the wall a
+      // step from the far side lands next to the near end and the logarithm throws it back, for
+      // 400 rounds. A step that is not half the one before the last gives way to bisection, and
+      // after 300 rounds bisection alone, in the order of the doubles, ends in 64 more.
+      if (bracketed && std::isfinite(older) && !(2 * std::abs(next - q) <= std::abs(older)))
+        next = std::numeric_limits<double>::quiet_NaN();
       if (!(next > lo && next < hi)) {
-        if (std::isfinite(lo) && std::isfinite(hi)) {
-          next = lo + (hi - lo) / 2;
+        if (bracketed) {
+          next = phase < 300 || (lo < 0 && hi > 0) ? lo + (hi - lo) / 2 : orderMiddle(lo, hi);
         } else {
           next = std::isfinite(lo) ? lo + width : hi - width;
           width *= 2;
@@ -431,6 +479,8 @@ struct ExpSumDivergence {
       }
       if (!std::isfinite(next)) break;
       const double step = next - q;
+      older = last;
+      last = step;
       q = next;
       L.at(q, value, slope);
       if (value > r || (value == r && r > 0)) {
@@ -441,11 +491,14 @@ struct ExpSumDivergence {
       } else {
         hi = q;
       }
-      if (value > 0 && slope > 0 && !lost) return;     // a marginal that grows with the price: no law
-      if (!lost && value != r && !(slope < 0)) break;  // a plateau short of r: out of reach on this side
+      if (value > 0 && slope > 0 && !lost) return;  // a marginal that grows with the price: no law
+      // A plateau short of r, while one end is open: out of reach on that side. Between two ends,
+      // a slope that underflows is no plateau: r lies inside, and bisection finds it.
+      if (!lost && value != r && !(slope < 0) && !(std::isfinite(lo) && std::isfinite(hi))) break;
       found = lost || value == r || std::abs(step) <= 4e-16 * std::abs(q) ||
               (std::isfinite(hi - lo) && hi - lo <= 4e-16 * std::max(std::abs(lo), std::abs(hi))) ||
-              (r > 0 && std::abs(value - r) <= 4e-16 * r);
+              (r > 0 && std::isfinite(hi - lo) && std::abs(value - r) <= 4e-16 * r) ||
+              (std::isfinite(hi - lo) && std::nextafter(lo, hi) >= hi);
     }
     if (!found && !std::isfinite(lo)) {  // the law holds less than r at every price
       out[0] = out[1] = inf;
@@ -459,6 +512,7 @@ struct ExpSumDivergence {
       out[2] = 0;
       return;
     }
+    if (!found) return;  // never seen: NaN rather than a price that is not the one of r
     if (lost) {
       q = std::isfinite(hi) ? hi : lo;
       L.at(q, value, slope);
@@ -502,6 +556,21 @@ struct ExpSumDivergence {
   }
 
  private:
+  /// The middle of [lo, hi], two finite ends of one sign, in the order of the doubles: 64
+  /// halvings close any such bracket, whatever the scales it spans.
+  static double orderMiddle(double lo, double hi) {
+    const bool negative = hi <= 0;
+    // abs, not a minus sign: an end may be -0 or +0 on the wrong side, whose sign bit would wrap
+    const double near = std::abs(negative ? hi : lo), far = std::abs(negative ? lo : hi);  // 0 <= near < far
+    std::uint64_t x, y;
+    std::memcpy(&x, &near, sizeof x);
+    std::memcpy(&y, &far, sizeof y);
+    const std::uint64_t m = x + (y - x) / 2;
+    double middle;
+    std::memcpy(&middle, &m, sizeof middle);
+    return negative ? -middle : middle;
+  }
+
   /// The law of one point, r(q) = sum_j P_j(q) exp(mu_j q).
   struct Terms {
     int count = 0;
@@ -509,9 +578,33 @@ struct ExpSumDivergence {
     int degree[8] = {};
     double coef[8][11] = {};
 
-    /// The marginal at q, and its derivative.
+    /// The marginal at q, and its derivative. Near q = 0 the terms are read as
+    /// P_j(q) (e^{mu_j q} - 1) plus the sum of the P_j, whose constant terms cancel at a point
+    /// without mass (shift (e^{-q} - 1) for a shifted Kullback-Leibler divergence): the
+    /// marginal keeps its digits down to the least masses, where the exponentials alone would
+    /// leave the rounding of their sum.
     void at(double q, double& value, double& slope) const {
       value = slope = 0;
+      bool near = std::isfinite(q);
+      for (int j = 0; j < count && near; ++j) near = std::abs(rate[j] * q) <= 0.5;
+      if (near) {
+        double sum[11] = {};
+        int top = 0;
+        for (int j = 0; j < count; ++j) {
+          double p = coef[j][degree[j]], dp = 0;
+          for (int d = degree[j] - 1; d >= 0; --d) dp = dp * q + p, p = p * q + coef[j][d];
+          for (int d = 0; d <= degree[j]; ++d) sum[d] += coef[j][d];
+          top = std::max(top, degree[j]);
+          if (p == 0 && dp == 0) continue;
+          const double m1 = rate[j] == 0 ? 0 : std::expm1(rate[j] * q);
+          value += p * m1;
+          slope += (dp + rate[j] * p) * (1 + m1);
+        }
+        double base = sum[top];
+        for (int d = top - 1; d >= 0; --d) base = base * q + sum[d];
+        value += base;
+        return;
+      }
       for (int j = 0; j < count; ++j) {
         double p = coef[j][degree[j]], dp = 0;
         for (int d = degree[j] - 1; d >= 0; --d) dp = dp * q + p, p = p * q + coef[j][d];
@@ -681,7 +774,8 @@ struct Options {
    * plan to start from, as Plan::source and Plan::target give them, usually those of a near
    * problem (another weight, masses or points that moved a little). The simplex starts from the
    * forest of their support in place of its own prediction, and the plan is the same exact one.
-   * Arcs to a point without mass are left out. Empty: no start given. Other solves refuse it.
+   * Arcs to a point left out of the solve (a point without mass, see unbalanced) are dropped.
+   * Empty: no start given. Other solves refuse it.
    * @code{.cpp}
    * options.start_source = previous.source;
    * options.start_target = previous.target;

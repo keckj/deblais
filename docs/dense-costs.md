@@ -29,7 +29,8 @@ weighted = deblais.solve_matrix(C_cpu, a=a / a.sum())
 ```
 
 A dense NumPy array works the same way. All pairs are allowed and all
-entries must be finite; negative and zero prices are valid. float64 costs
+entries must be finite. Balanced and partial transport allow negative
+and zero prices. Unbalanced transport requires nonnegative prices. float64 costs
 take eight bytes per pair, or 800 MB at 10,000 points per side. For a
 differentiable dense PyTorch cost matrix, the gradient of `plan.cost` with
 respect to the matrix is the optimal plan wherever the optimum is unique.
@@ -43,6 +44,8 @@ and the total shipped mass is `mass`. The capacities are not normalized.
 potentials and its gradients for every kind of cost.
 
 ```python
+import numpy as np
+
 C = np.array([[0., 5.], [2., 1.]])
 plan = deblais.solve_matrix(C, a=[3., 1.], b=[2., 4.], mass=3.)
 plan.dense()  # [[2., 0.], [0., 1.]]
@@ -57,7 +60,8 @@ problem is balanced.
 - `mass_tolerance` does not relax the capacities.
 - When `mass` is within floating-point summation roundoff of the smaller
   marginal total, the solver uses that exact total, so `mass=b.sum()` fills
-  the targets even when the sum rounds slightly up or down. The precision
+  the targets when they have the smaller total, even if the sum rounds
+  slightly up or down. The precision
   of a NumPy or PyTorch scalar `mass` is taken into account; the individual
   capacities are unchanged. `plan.transported_mass` reports the float64
   value of the amount used.
@@ -95,23 +99,35 @@ plan.dense()             # [[2.4495, 0.], [0., 1.2131]]
 plan.transported_mass    # 3.6626
 ```
 
-A dense matrix takes every penalty of
-[unbalanced transport](unbalanced-transport.md): `deblais.TV`, `deblais.KL`,
-`deblais.L2` and a `deblais.Divergence` of your own, one for both sides or
-one per side, and `deblais.Fixed()` for a side that keeps its masses. A
-sparse matrix takes the total variation only, `deblais.TV`.
+A dense matrix takes every [unbalanced penalty](unbalanced-transport.md#source-and-target).
+Choose `TV`, `KL`, `L2`, a law (`KLMixture` or `ExpSumDivergence`) or a
+function (`Divergence`). A second penalty applies to the columns and
+`Fixed()` fixes one side. Forest solves can start from an earlier plan
+with the same row and column indices.
+
+```python
+mixture = deblais.KLMixture(1.0, shares=(0.9, 0.1), rates=(1, 10))
+next_plan = deblais.unbalanced.solve_matrix(C, [3., 1.], [2., 4.], mixture, start=plan)
+```
+
+[Sparse matrices](sparse-costs.md) take `TV` only, optionally with one
+fixed side. The independent `certify` functions take geometric costs.
 
 ## Numeric range of unit costs
 
-For an \(n\)-by-\(m\) problem, matrix and callable costs must satisfy
-\(\max_{ij}|C_{ij}| \leq \texttt{DBL_MAX}/(4(n+m))\), because the simplex
+For a balanced \(n\)-by-\(m\) problem, matrix and callable costs must satisfy
+\(\max_{ij} \lvert C_{ij} \rvert \leq M / (4(n+m))\), where \(M\) is
+`DBL_MAX`, the largest finite double. The simplex
 uses larger temporary prices during initialization. It checks every
 supplied price, including those at zero-mass sites. To solve a problem
 above this limit, divide all prices by the same positive factor: the
 optimal plans are the same, and multiplying the objective and the
 potentials by that factor restores their original units.
 
-For a partial problem with an `n`-by-`q` matrix, the bound is
-`DBL_MAX / (4 * (n + q + 2))` because of the two reservoirs.
+For partial transport the bound is `DBL_MAX / (4 * (n + m + 2))`
+because of the two reservoirs. With the same total variation on both
+sides, this bound applies to the prices and twice the penalty weight.
+When rescaling prices in unbalanced transport, divide the finite penalty
+weights by the same factor to keep the same problem.
 
-[Download the CUDA example](../examples/dense_costs_torch.py) · [Restricting allowed routes with SciPy](sparse-costs.md)
+[Download the CUDA example](../examples/dense_costs_torch.py) - [Restricting allowed routes with SciPy](sparse-costs.md)

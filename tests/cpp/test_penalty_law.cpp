@@ -136,8 +136,10 @@ void same(const deblais::Plan& got, const deblais::Plan& expected, const std::st
   check(got.status == deblais::Status::optimal && expected.status == deblais::Status::optimal, name + ": status");
   check(std::abs(got.cost - expected.cost) <= 1e-10 * std::max(std::abs(expected.cost), 1e-300),
         name + ": cost " + std::to_string(got.cost / expected.cost - 1));
-  check(std::abs(*got.transported_mass - *expected.transported_mass) <= 1e-9 * *expected.transported_mass,
-        name + ": transported mass " + std::to_string(*got.transported_mass / *expected.transported_mass - 1));
+  // A mass shipped of a millionth of the masses (about one here) or less is read to their digits.
+  check(
+      std::abs(*got.transported_mass - *expected.transported_mass) <= 1e-9 * std::max(*expected.transported_mass, 1e-6),
+      name + ": transported mass " + std::to_string(*got.transported_mass / *expected.transported_mass - 1));
 }
 }  // namespace
 

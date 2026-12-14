@@ -11,7 +11,7 @@ cell, and the cost is the distance itself (`p=1`).
 Hauling as much as possible, the whole fill, is not the cheapest. Past some distance, 400 m here, it
 costs less to leave the earth of a cut on a spoil heap and to buy the earth
 of a fill from a borrow pit. [Unbalanced transport](unbalanced-transport.md)
-with a [total variation penalty](unbalanced-transport.md#three-penalties)
+with a [total variation penalty](unbalanced-transport.md#penalties-at-a-glance)
 takes these prices: each cubic metre spoiled and each cubic metre borrowed
 pays a penalty of 200 m, so a haul longer than 400 m never pays. One solve chooses both the volume to haul and which
 earth moves:

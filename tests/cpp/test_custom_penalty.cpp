@@ -164,9 +164,13 @@ void verify(const Problem& P, const deblais::Options& o, const deblais::Plan& pl
         check(std::abs(r - m) <= 1e-9 * std::max(m, 1e-300), where + ": fixed marginal");
         continue;
       }
-      if (m == 0) {  // a point without mass takes no part
-        check(r == 0, where + ": mass from a point that has none");
-        continue;
+      if (m == 0) {  // a point without mass takes no part, unless D(r | 0) is finite
+        double at0[3];
+        function[s].evaluate(1, 0, at0, function[s].context);
+        if (!std::isfinite(at0[0])) {
+          check(r == 0, where + ": mass from a point that has none");
+          continue;
+        }
       }
       if (lambda == 0) {  // a marginal free of charge takes what comes at a potential that is not negative
         check(potential[u] >= -tight, where + ": free marginal");
@@ -334,7 +338,9 @@ int main() {
     same(solve(P, o), many, std::string("large, one thread, ") + d.name);
   }
 
-  // A side without mass: nothing is shipped, and the other side pays for all of its masses.
+  // A side without mass: nothing is shipped, and the other side pays for all of its masses;
+  // unless the divergence is finite at a point without mass, as Hellinger, 2 r there: a little
+  // mass shipped there is then worth it, as its slope at the sources is infinite at zero.
   {
     Problem P = cloud(gen, 2, 2, 30, 20, 0);
     std::fill(P.b.begin(), P.b.end(), 0.0);
@@ -342,8 +348,10 @@ int main() {
     for (double v : P.a) total += v;
     const auto kl = solve(P, options(P, KL, 0.5));
     check(kl.size() == 0 && std::abs(kl.cost - 0.5 * (double)total) <= 1e-12, "no target mass, KL");
-    const auto hel = solve(P, options(P, H, 0.5));
-    check(hel.size() == 0 && std::abs(hel.cost - 2 * 0.5 * (double)total) <= 1e-12, "no target mass, Hellinger");
+    const auto ho = options(P, H, 0.5);
+    const auto hel = solve(P, ho);
+    check(hel.size() > 0 && hel.cost < 2 * 0.5 * (double)total, "no target mass, Hellinger");
+    verify(P, ho, hel, "no target mass, Hellinger");
     const auto pw = solve(P, options(P, P3, 0.5));
     check(pw.size() == 0 && std::abs(pw.cost - 0.5 * (double)total / 3) <= 1e-12, "no target mass, power 3");
     check(rejects([&] { solve(P, options(P, KL, INF, 0.5)); }), "fixed masses with nothing to ship them to");

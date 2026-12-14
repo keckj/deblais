@@ -20,7 +20,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import types
 import weakref
 
 import numpy as np
@@ -203,12 +202,17 @@ def symbols(dim: int, backend: str | None = None) -> tuple[np.ndarray, np.ndarra
     """Return source and target coordinate vectors for a symbolic JIT cost.
 
     Each vector is a NumPy object array of shape ``(dim,)`` containing real
-    symbols of `symox <https://pypi.org/project/symox/>`_, a symbolic
-    library with the API of SymPy: install it to use this function. Pass a
-    scalar expression of these symbols directly to `solve_jit`, for example
-    ``cost=((u - v)**2).sum()`` after ``u, v = deblais.symbols(2)``; the
-    functions come from ``import symox``. ``backend`` is kept for older
-    code: it takes ``"symox"`` only.
+    symbols of [Symox](https://pypi.org/project/symox/), a symbolic
+    library with the API of SymPy. Pass a scalar expression of these symbols
+    as ``cost`` to `deblais.solve` or `deblais.unbalanced.solve`.
+
+    ```python
+    u, v = deblais.symbols(2)
+    plan = deblais.solve(x, y, cost=((u - v)**2).sum())
+    ```
+
+    Use ``import symox`` for the symbolic functions. ``backend`` accepts
+    ``None`` or ``"symox"``.
     """
     dim = _option_scalar(dim)
     if isinstance(dim, (bool, np.bool_)) or not 1 <= operator.index(dim) <= np.iinfo(np.intc).max:
@@ -225,11 +229,19 @@ def penalty_symbols(backend: str | None = None) -> tuple:
     """Return the symbols ``(r, a)`` of a symbolic penalty of unbalanced transport.
 
     ``r`` is the marginal of the plan at a point and ``a`` the mass given
-    there, both positive symbols of `symox <https://pypi.org/project/symox/>`_.
-    Pass an expression of them as ``penalty`` to `solve`, for example
-    ``penalty=(symox.sqrt(r) - symox.sqrt(a))**2`` after
-    ``r, a = deblais.penalty_symbols()``. ``backend`` is kept for older
-    code: it takes ``"symox"`` only.
+    there, both positive symbols of [Symox](https://pypi.org/project/symox/).
+    Wrap an expression of them in ``deblais.Divergence(expression, weight)``
+    and pass it to `deblais.unbalanced.solve`.
+
+    ```python
+    import symox
+
+    r, a = deblais.penalty_symbols()
+    penalty = deblais.Divergence((symox.sqrt(r) - symox.sqrt(a))**2, 0.1)
+    plan = deblais.unbalanced.solve(x, y, penalty=penalty)
+    ```
+
+    ``backend`` accepts ``None`` or ``"symox"``.
     """
     symbolic = _backend(backend, "penalty_symbols")
     return symbolic.Symbol("r", positive=True), symbolic.Symbol("a", positive=True)
@@ -404,8 +416,8 @@ def _penalty_sources(penalty, grad, hess) -> tuple:
         return _kept(_SOURCES, _SOURCES_KEPT, penalty, lambda: _symbolic_penalty(penalty, backend))
     if not isinstance(penalty, str):
         raise ValueError(
-            "deblais: the function of a divergence must be a symox expression of deblais.penalty_symbols(), "
-            "a C++ lambda string, or a Python function compiled by Numba"
+            "deblais: the function of a divergence must be a symox expression of deblais.penalty_symbols() "
+            "or a C++ lambda string"
         )
     if not isinstance(grad, str):
         raise ValueError("deblais: a divergence in C++ needs grad, the C++ lambda of its derivative in r")
@@ -417,111 +429,11 @@ def _penalty_sources(penalty, grad, hess) -> tuple:
     return penalty, grad, hess
 
 
-_NUMBA = {}  # the kernels of the Python penalties already compiled, by function and by what it reads outside
-_NUMBA_KEPT = 64
-
-
-def _function_key(function):
-    """What a Python function computes from, for the memory of the compiled kernels.
-
-    Numba reads the variables outside a function when it compiles it. So a kernel is kept for a
-    function and for the values it reads from its closure and its module: a parameter that
-    changed makes another kernel, as a compilation at each solve did. A function compiled by its
-    author (numba.njit) is kept as Numba keeps it, with what it read when it was compiled. Raises
-    TypeError for what has no hash: that penalty is compiled at each solve.
-    """
-    if not isinstance(function, types.FunctionType):
-        hash(function)
-        return function
-    read = (
-        *(cell.cell_contents for cell in function.__closure__ or ()),
-        *(function.__defaults__ or ()),
-        *(function.__globals__.get(name, None) for name in function.__code__.co_names),
-    )
-    hash(read)
-    return function, read
-
-
-class _NumbaKernel:
-    """A penalty made of Python functions, compiled by Numba to the C function of a kernel."""
-
-    @classmethod
-    def of(cls, value, grad, hess):
-        """The kernel of these functions, compiled once."""
-        try:
-            key = tuple(None if function is None else _function_key(function) for function in (value, grad, hess))
-        except (TypeError, ValueError):  # an array read from outside, say, or a cell not filled yet
-            return cls(value, grad, hess)
-        return _kept(_NUMBA, _NUMBA_KEPT, key, lambda: cls(value, grad, hess))
-
-    def __init__(self, value, grad, hess):
-        try:
-            import numba
-        except ModuleNotFoundError as error:
-            if error.name != "numba":
-                raise
-            raise ImportError(
-                "deblais: a penalty given as Python functions needs 'numba'. Install it with: "
-                "python -m pip install numba, or give a symbolic expression or C++ lambdas"
-            ) from error
-        if not callable(grad):
-            raise ValueError("deblais: a divergence in Python needs grad, the function of its derivative in r")
-        if hess is not None and not callable(hess):
-            raise ValueError("deblais: hess must be a Python function, as the function of the divergence")
-
-        def compiled(function):
-            # The model of NumPy: a division by zero gives an infinity, not an exception.
-            return (
-                function
-                if isinstance(function, numba.core.dispatcher.Dispatcher)
-                else numba.njit(error_model="numpy")(function)
-            )
-
-        f, g = compiled(value), compiled(grad)
-        signature = numba.types.void(
-            numba.types.float64, numba.types.float64, numba.types.CPointer(numba.types.float64)
-        )
-        if hess is not None:
-            h = compiled(hess)
-
-            def kernel(r, a, out):
-                out[0] = f(r, a)
-                out[1] = g(r, a)
-                out[2] = h(r, a)
-
-        else:
-            unbounded = float("inf")
-
-            def kernel(r, a, out):
-                out[0] = f(r, a)
-                out[1] = g(r, a)
-                if 1e-5 * r > 0:
-                    step = 1e-5 * r
-                    low = r - step
-                    up, down = g(r + step, a), g(low, a)
-                    while not abs(up - down) > 1e-10 * (abs(up) + abs(down)) and step < 1e-6 * a:
-                        step = min(100 * step, 1e-6 * a)
-                        low = r - step if r > step else r
-                        up = g(r + step, a)
-                        down = g(low, a) if r > step else out[1]
-                    out[2] = (up - down) / (r + step - low)
-                    if r > 2 * step:  # a corner or the end of a line inside the step: the bend of the piece of r
-                        before, left = (down - g(r - 2 * step, a)) / step, (out[1] - down) / step
-                        right, after = (up - out[1]) / step, (g(r + 2 * step, a) - up) / step
-                        apart_left, apart_right = abs(left - before), abs(right - after)
-                        small = 1e-3 * abs(out[2])
-                        if apart_left + apart_right < unbounded and not (apart_left <= small and apart_right <= small):
-                            near = left if apart_left <= apart_right else right
-                            out[2] = near if min(apart_left, apart_right) <= abs(near) / 2 else max(before, after)
-                else:
-                    step = max(1e-6 * a, 2.3e-308)  # a step that is a number, whatever the mass
-                    out[2] = (g(r + step, a) - out[1]) / step
-
-        try:
-            self._function = numba.cfunc(signature, nopython=True, error_model="numpy")(kernel)
-        except numba.core.errors.NumbaError as error:
-            raise ValueError(f"deblais: Numba could not compile the penalty\n{error}") from error
-        self.address = self._function.address
+_PYTHON_FUNCTION = (
+    "deblais: a divergence is no longer taken as Python functions (Numba support was removed in 2.3). "
+    "Write it as a Symox expression of deblais.penalty_symbols(), differentiated for you, "
+    "or as C++ lambda strings with grad"
+)
 
 
 @contextmanager
@@ -846,7 +758,7 @@ def _penalty_kernels(penalty, grad, hess) -> tuple:
         elif isinstance(side[0], (_NativePenalty, _LawPenalty)):
             kernels.append(side[0])
         elif _expression_backend(side[0]) is None and callable(side[0]):
-            kernels.append(_NumbaKernel.of(*side))
+            raise ValueError(_PYTHON_FUNCTION)
         else:
             value, slope, curvature = _penalty_sources(*side)
             # One pass over the template: the sources of the user are not searched for its marks.
@@ -875,8 +787,8 @@ _TINY = 5e-324  # a marginal read on the right of zero, for a divergence whose f
 class _DivergenceValues:
     """The divergence D(r | a) of one side and its derivative in a, at given points: for the gradients of a plan.
 
-    A symbolic expression is differentiated in a symbolically; a C++ lambda or a Python function takes
-    grad_a, its derivative in a, in its own form (None: the gradient of the masses of this side raises an error). A
+    A symbolic expression is differentiated in a symbolically; a C++ lambda takes grad_a, its
+    derivative in a, as a C++ lambda (None: the gradient of the masses of this side raises an error). A
     formula that has no number at r = 0 (r log r, say) is read on the right of zero, at the smallest
     positive double.
     """
@@ -903,13 +815,6 @@ class _DivergenceValues:
             mass = named.get("a", backend.Symbol("a", positive=True))
             self.python = backend.lambdify((marginal, mass), [function, backend.diff(function, mass)], "numpy")
             self.has_grad_a = True
-        elif callable(function):
-            if grad_a is not None and not callable(grad_a):
-                raise ValueError("deblais: grad_a must be a Python function, as the function of the divergence")
-            self.python = lambda r, a: (
-                np.array([function(u, v) for u, v in zip(r, a)], dtype=np.float64),
-                None if grad_a is None else np.array([grad_a(u, v) for u, v in zip(r, a)], dtype=np.float64),
-            )
         else:
             if grad_a is not None:
                 if not isinstance(grad_a, str) or not grad_a.strip():
@@ -1016,16 +921,18 @@ def _analysis(cost, dim: int):
 def analyze_cost(cost, dim: int):
     """Report what deblais proves of a symbolic cost, and how its solves will search.
 
-    ``cost`` is a scalar expression of ``x, y = deblais.symbols(dim)``, as `solve_jit`
-    takes it. A cost of the gaps x - y alone that grows with each |x_k - y_k|
-    (|x - y|^p, Manhattan and Minkowski distances, weighted ones, a truncated
-    or a logarithmic distance, ...) is least over a box of targets at its point
-    nearest to the source: every solve, balanced, partial or unbalanced, then
-    leaves out whole boxes, as for the costs |x - y|^p of two clouds. Any other
-    cost is priced pair by pair at each full pricing pass, which is exact too,
-    but takes time in the product of the sizes of the clouds. ``print`` the result for a readable
-    report; where the proof stops, it names the subexpression and why. A C++
-    lambda is not read: it is always priced pair by pair.
+    ``cost`` is a scalar expression of ``u, v = deblais.symbols(dim)``, as in
+    ``deblais.solve(x, y, cost=expression)``. If the cost depends only on the
+    absolute coordinate gaps and never decreases as any one grows, its
+    minimum over a box of targets is at the point nearest to the source.
+    When deblais proves this, the result has ``search="boxes"``. The
+    forest simplex can then skip whole boxes of targets in any dimension.
+    The network simplex can do so through dimension 32. Above that it
+    prices every pair at each full pass. With ``search="pairs"`` both
+    solvers price every pair at each full pass.
+
+    Print the result to see where the proof stops and why. A C++ lambda
+    is always priced pair by pair and cannot be analyzed.
 
     The proof is a reading of the expression tree by composition rules: a cost
     it does not prove may still grow with the gaps, written differently (a
@@ -1075,7 +982,6 @@ def clear_jit_cache() -> int:
     cache = _cache_dir()
     with _locked_cache(cache, exclusive=True):
         _load.cache_clear()
-        _NUMBA.clear()
         _SOURCES.clear()
         _ANALYSES.clear()
         removed = 0
@@ -1200,9 +1106,9 @@ def solve_jit(
     with ``u, v = deblais.symbols(2)``, use ``cost=4*(u[0]-v[0])**2 + (u[1]-v[1])**2``.
     A trusted C++ lambda string is also accepted. Its arguments are pointers
     to the two points and ``D`` is their compile-time dimension.
-    The default cost is squared Euclidean distance. The matrix-free network
-    simplex supports dimensions beyond ``deblais.max_dim``. It scans every
-    pair for a cost bound, then evaluates blocks on demand during pricing.
+    The default cost is squared Euclidean distance. The solver works beyond
+    ``deblais.max_dim`` without storing a cost matrix. See `analyze_cost`
+    for when a formula allows pricing by boxes of targets.
 
     The lambda must be deterministic and thread-safe. Each price must be
     finite with absolute value at most ``np.finfo(float).max / (4 * (n + m))``.
@@ -1239,9 +1145,8 @@ def solve_jit(
     cost must then be nonnegative. ``unbalanced_type`` is ``"TV"``, the total
     variation, ``"KL"``, Kullback-Leibler, or ``"L2"``, quadratic; ``penalty``,
     ``penalty_grad``, ``penalty_hess`` and ``penalty_law`` give a divergence of
-    one's own in its place, as in `solve`. The penalties other than the total
-    variation evaluate every pair, row by row, at each full pricing pass of their
-    solver, a few to a few tens per solve, and return real flows.
+    one's own in its place, as in `solve`. Only the forest simplex takes a
+    starting plan. A nonempty start requires a monotone formula.
     """
     kernels, laws, unbalanced_type, divergences = _penalty_function(
         a, b, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law, penalty_grad_a

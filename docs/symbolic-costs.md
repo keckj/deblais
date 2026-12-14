@@ -117,14 +117,17 @@ the costs: **memory stays linear in the number of points**.
 ![Which formulas are solved faster](tables/formulas-light.png#only-light)
 ![Which formulas are solved faster](tables/formulas-dark.png#only-dark)
 
+Here `TV` includes two different `TV` weights or one fixed side. The
+column of other unbalanced penalties covers the [forest simplex](unbalanced-transport.md#source-and-target),
+including mixed penalties, laws and functions. Above dimension 32 the
+network simplex prices pairs directly.
+
 ## Costs that grow with the distance
 
 Take a cost that depends on the gaps \(x_k - y_k\) alone and never
 decreases when any \(|x_k - y_k|\) grows. Over a box of targets, it is
-least at the point of the box nearest to the source. Every solve, balanced,
-[partial](partial-transport.md) or [unbalanced](unbalanced-transport.md),
-uses this as it does for \(|x - y|^p\): rather than pricing every pair at
-each full pricing pass, it prices whole boxes of targets at that point,
+least at the point of the box nearest to the source. Within the dimension
+limits above, a full pricing pass prices whole boxes of targets at that point,
 skips the boxes that hold no arc of interest, and certifies its plan the
 same way. No cost is stored: memory stays linear in the number of points.
 
@@ -179,20 +182,23 @@ goes further. Examples are \(|x - y|^2\), `5 * (x[0] - y[0])**2`,
 `native = (p, scale)`. The solve starts from the plan between the clouds
 \(S x\) and \(S y\), computed as for two plain clouds, then prices and
 certifies the formula itself. This applies to balanced, partial and total
-variation solves up to `deblais.max_dim` dimensions, and to `KL`, `L2` and
-a `Divergence` in dimension 3 at most. With 20,000 uniform points a side in
+variation solves up to `deblais.max_dim` dimensions, and to the forest
+simplex in dimension 3 at most. With 20,000 uniform points a side in
 the plane, balanced, the squared distance written as a formula went from
 141 s to 0.4 s (0.3 s as two clouds).
 
 ### Coarse starts for other growing costs
 
-Any other formula that grows with the distance starts from its own coarse
-problems, in balanced, partial and total variation solves past 1,024 points
-a side. The points of each cloud, in the spatial order of the boxes, are
+When there is no scaled geometric start, a growing formula can use
+coarse problems in balanced, partial and total variation solves. This
+applies through dimension 32, past 1,024 points on the larger side,
+including the default squared cost above `deblais.max_dim`. The points of each cloud, in the spatial order of the boxes, are
 grouped by four, each group placed at its point nearest to the barycenter
 of its masses. The plan of the same formula between the groups is solved
-the same way, down to 1,024 groups, and each of its arcs then hands its
-mass to the pairs of its two groups by increasing cost. This start stores
+the same way. The solver keeps the coarse plan as a start only when the
+groups are small compared with the moves of the mass, also after
+discounting the shift between the two barycenters. Each coarse arc then
+hands its mass to pairs of points in increasing order of cost. This start stores
 nothing per pair, and the solve still prices and certifies the formula
 itself: only the time changes, not the plan. With 20,000 uniform points a
 side in the plane, the targets shifted by 0.3 on each axis, and 4 threads,
@@ -212,18 +218,19 @@ tie.
 with a fixed transported mass and the marginals as capacity bounds.
 `deblais.unbalanced.solve(x, y, a, b, penalty, cost=cost)` selects
 [unbalanced transport](unbalanced-transport.md), under any of its penalties.
-Both use the same compiled kernel, evaluated only on original point pairs.
-When the formula [grows with the distance](#costs-that-grow-with-the-distance),
-every solve prices boxes of targets; otherwise it computes every pair
-again, row by row, at each full pricing pass.
+Unbalanced costs must be nonnegative. For a forest solve, `start=plan`
+is accepted with a formula proved monotone. A C++ lambda string or a
+formula without that proof refuses a nonempty starting plan. Leave `p`
+at its default and pass only `threads`, `flows`, `potentials` and
+`mass_tolerance` in `options`. The last applies only to balanced transport.
 
 The kernel sees the original coordinates as float64. It must return a
 finite, deterministic unit cost for each pair and support concurrent calls.
 Use trusted expressions only: the generated code runs inside your Python
 process. Without boxes, the solver visits all pairs once to find a cost
 bound, then computes rows in blocks during pricing; with boxes, the bound
-is the cost across the bounding box of both clouds. This path uses neither
-W₂ centering nor the geometric float32 filter. Above `deblais.max_dim`
+is the cost across the bounding box of both clouds. The formula is priced in
+double precision on the original coordinates. Above `deblais.max_dim`
 dimensions, `solve(x, y)` without `cost` compiles the squared Euclidean
 distance the same way; any other exponent `p` there needs its formula in
 `cost`.
@@ -255,4 +262,4 @@ or evicting an unused kernel, releases that kernel's loader reference.
 With PyTorch, custom costs support mass gradients when potentials are
 enabled. Symbolic costs and C++ costs with `cost_grad` also support
 coordinate gradients.
-[Python API](python.md) · [Native C++ callable costs](cpp.md#callable-costs)
+[Python API](python.md) - [Native C++ callable costs](cpp.md#callable-costs)

@@ -9,7 +9,7 @@ There are 100,000 cells in the first snapshot and 165,681 in the second, and not
 descendants a cell left.
 
 [Unbalanced transport](unbalanced-transport.md) with a
-[Kullback-Leibler penalty](unbalanced-transport.md#three-penalties) answers
+[Kullback-Leibler penalty](unbalanced-transport.md#penalties-at-a-glance) answers
 both, in expectation. Each cell of the second snapshot is one unit of mass,
 fixed, that the plan may share among several likely ancestors. The mass
 that a cell of the first snapshot sends is free: it is the number of

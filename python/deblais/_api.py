@@ -279,7 +279,8 @@ class Plan:
     Results are NumPy arrays for NumPy or SciPy inputs, or PyTorch tensors
     on the device of the input points or dense cost tensor.
 
-    :ivar cost: transport objective \(\sum_k \mathrm{mass}_k C_{\mathrm{source}_k,\mathrm{target}_k}\).
+    :ivar cost: transport cost \(\sum_k \mathrm{mass}_k C_{\mathrm{source}_k,\mathrm{target}_k}\)
+        plus the marginal penalties for unbalanced transport.
         For PyTorch the supported gradients depend on the input. Geometric
         and symbolic JIT costs support point gradients; custom C++ JIT costs
         need a ``cost_grad`` callback. Dense costs support cost-entry gradients,
@@ -299,24 +300,34 @@ class Plan:
     :ivar transported_mass: transported amount for partial or unbalanced transport, or None for balanced transport.
         A partial request within summation roundoff of the smaller capacity total uses
         that exact total internally; this field is its float64 representation.
-        An unbalanced plan chooses this amount. Its ``cost`` includes the
-        penalties, ``unbalanced * (sum(a) + sum(b) - 2 * transported_mass)``,
-        and its potentials satisfy \(f_i + g_j \le C_{ij}\),
-        \(|f_i| \le \lambda\), \(|g_j| \le \lambda\) and
-        \(\mathrm{cost} = a^T f + b^T g\): they are the gradients of the
-        cost with respect to the masses. With ``unbalanced_type="KL"`` or
-        ``"L2"``, the cost holds that penalty instead, the potentials are not
-        bounded by \(\lambda\), and the marginals of the plan follow them:
-        \(a_i e^{-f_i/\lambda}\) or \(\max(a_i - f_i/\lambda, 0)\), each
-        side with its own \(\lambda\) when ``unbalanced`` is a pair. A side
-        whose penalty is infinite keeps its masses, and its potentials are
-        the gradients of the cost with respect to them.
+        An unbalanced plan chooses how much to ship. In `deblais.unbalanced.solve`,
+        ``penalty`` applies to both sides unless ``penalty_target`` gives the
+        targets their own penalty. Let \(r\) and \(s\) be the row and column
+        sums of the plan. The potentials satisfy \(f_i + g_j \le C_{ij}\)
+        on every allowed pair.
+
+        With ``deblais.TV(weight)`` on each side, let \(\lambda_a\) be the
+        source weight and \(\lambda_b\) the target weight. The penalties add
+        \(\lambda_a \sum_i |r_i - a_i| + \lambda_b \sum_j |s_j - b_j|\)
+        to the transport cost. The potentials satisfy \(|f_i| \le \lambda_a\)
+        and \(|g_j| \le \lambda_b\). They are subgradients of the cost in
+        the masses, and \(\mathrm{cost} = a^T f + b^T g\).
+
+        For positive weights, `deblais.KL` gives the source marginal
+        \(r_i = a_i e^{-f_i/\lambda_a}\) and `deblais.L2` gives
+        \(r_i = \max(a_i - f_i/\lambda_a, 0)\). For the targets use
+        \(s_j, b_j, g_j, \lambda_b\) in place of \(r_i, a_i, f_i, \lambda_a\).
+        `deblais.KLMixture` and `deblais.ExpSumDivergence` give the marginal
+        as a function of the potential divided by that side's weight.
+        `deblais.Divergence` gives the penalty function itself. A side with
+        ``deblais.Fixed()`` keeps its masses and its potentials give the
+        cost gradients in those masses.
     :ivar potential_mass: partial dual multiplier \(h\), or None. In partial mode,
         \(f\le0\), \(g\le0\), \(f_i+g_j+h\le C_{ij}\), and the dual
         objective is \(a^T f+b^T g+m h\). PyTorch differentiates the capacities
         using \(f,g\) and the prescribed mass using \(h\), without normalizing
         the marginals. At a nondifferentiable optimum these are subgradients.
-        None for an unbalanced plan, whose price of mass is given.
+        None for an unbalanced plan, which chooses the amount to ship.
     :ivar p: geometric cost exponent, or None for a matrix or custom JIT cost.
     :ivar status: ``"optimal"``, or ``"stalled"`` for a feasible plan whose optimality could not be confirmed.
     :ivar method: the method that ran: ``"line"``, ``"simplex"``,
@@ -415,8 +426,9 @@ class Plan:
 
         :param y: values carried by the targets, of shape ``(m,)`` or
             ``(m, ...)``. Defaults to the target points when available. For a matrix plan, pass these values explicitly.
-        :returns: an array of shape ``(n, ...)``; the rows of the sources of
-            zero mass are NaN. PyTorch uses the common floating dtype of the
+        :returns: an array of shape ``(n, ...)``. A source that ships nothing
+            (\(\sum_j P_{ij} = 0\)) has a row of NaNs, even if its input mass
+            is positive. PyTorch uses the common floating dtype of the
             plan and the target values. On a PyTorch plan, both the default
             projection and explicit tensor labels propagate gradients with the
             shipments held fixed. A NumPy plan returns a NumPy array.
@@ -724,6 +736,136 @@ def _solve_prepared(
     )
 
 
+class Certificate:
+    r"""The measured optimality of a plan, computed from the plan and the problem alone.
+
+    The potentials of the plan are made feasible first (each one of a side lowered by its largest
+    violation over every pair), then the gap between the objective of the plan and the dual value
+    of these potentials bounds the distance of the plan to the optimum. Relative values are over
+    the objective when it is positive.
+
+    :ivar primal: the objective of the plan, computed again: transport cost plus penalties.
+    :ivar dual: the dual value of the repaired potentials, a lower bound of the optimum.
+    :ivar gap: ``(primal - dual) / primal``, a bound of the relative distance to the optimum.
+    :ivar transport_gap: the part of the gap on the arcs.
+    :ivar source_gap: the part of the penalty of the sources (with the transported mass of a
+        partial plan).
+    :ivar target_gap: the part of the penalty of the targets.
+    :ivar marginal_error: largest break of a hard constraint (a fixed side, a capacity, the
+        transported mass) over the total mass of its side; infinite for a negative flow.
+    :ivar local_marginal_error: the same break over the mass of its point.
+    :ivar dual_violation: largest violation of the dual constraint by the potentials of the plan,
+        relative to the largest cost; NaN when the pairs were not checked.
+    :ivar cost_error: ``|plan.cost - primal| / primal``, past the rounding of the plan.
+    :ivar strict_gap: what :meth:`optimal` compares to its tolerance: ``primal - dual`` with no
+        allowance for rounding, plus ``repair_cost``, over the primal when it is positive.
+    :ivar repair_cost: a bound of what completing the plan to its hard constraints would cost,
+        over the primal; infinite where it cannot be priced, zero for a plan that meets them.
+    :ivar strict_cost_error: ``|plan.cost - primal| / primal`` with no allowance for rounding.
+    :ivar conditional: the check relied on the values and slopes of a divergence function.
+    """
+
+    __slots__ = (
+        "primal",
+        "dual",
+        "gap",
+        "transport_gap",
+        "source_gap",
+        "target_gap",
+        "marginal_error",
+        "local_marginal_error",
+        "dual_violation",
+        "cost_error",
+        "strict_gap",
+        "repair_cost",
+        "strict_cost_error",
+        "conditional",
+    )
+
+    def __init__(self, fields: dict):
+        for name in self.__slots__:
+            setattr(self, name, fields[name])
+
+    def optimal(self, tol: float = 1e-9) -> bool:
+        """Whether the pairs were checked, ``strict_gap``, the marginal errors and ``strict_cost_error`` are
+        at most ``tol``, and no part of the gap is below ``-tol``: each one is nonnegative, so one below its
+        rounding says that the primal or the dual is wrong. The allowance for rounding of ``gap`` and
+        ``cost_error`` is never used: a plan whose optimum is near zero against its rounding is refused."""
+        return bool(
+            np.isfinite(self.primal)
+            and np.isfinite(self.dual)
+            and self.strict_gap <= tol
+            and self.gap >= -tol
+            and self.transport_gap >= -tol
+            and self.source_gap >= -tol
+            and self.target_gap >= -tol
+            and self.marginal_error <= tol
+            and self.local_marginal_error <= tol
+            and self.strict_cost_error <= tol
+            and not np.isnan(self.dual_violation)
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"Certificate(gap={self.gap:.3g}, marginal_error={self.marginal_error:.3g}, "
+            f"local_marginal_error={self.local_marginal_error:.3g}, dual_violation={self.dual_violation:.3g}, "
+            f"cost_error={self.cost_error:.3g}, strict_gap={self.strict_gap:.3g}, optimal={self.optimal()})"
+        )
+
+
+def certify(
+    x,
+    y,
+    a,
+    b,
+    plan,
+    *,
+    m=None,
+    unbalanced=None,
+    unbalanced_type: str = "TV",
+    p: float = 2,
+    threads: int = 0,
+    penalty=None,
+    penalty_grad=None,
+    penalty_hess=None,
+    penalty_law=None,
+    penalty_grad_a=None,
+    all_pairs: bool = True,
+) -> Certificate:
+    """The certificate of a plan of the geometric cost, under the problem of its solve."""
+    if plan.potential_source is None or plan.potential_target is None:
+        raise ValueError("deblais: certify needs the potentials of the plan (options potentials=True)")
+    kernels, _, unbalanced_type, _ = _penalty_function(
+        None, None, unbalanced, unbalanced_type, penalty, penalty_grad, penalty_hess, penalty_law, penalty_grad_a
+    )
+    settings = _solver_settings(
+        None, None, p=p, threads=threads, m=m, unbalanced=unbalanced, unbalanced_type=unbalanced_type, kernels=kernels
+    )
+    px, py, ma, mb = _float_inputs(*_input_views(x, y, a, b, settings=settings))
+
+    def array(v, dtype):
+        return np.ascontiguousarray(_numpy_data(v), dtype=dtype)
+
+    if plan.potential_mass is None and m is not None:
+        raise ValueError("deblais: certify needs the potential of the transported mass of a partial plan")
+    r = _core.certify(
+        px,
+        py,
+        ma,
+        mb,
+        array(plan.source, np.int32),
+        array(plan.target, np.int32),
+        array(plan.mass, np.float64),
+        float(_numpy_data(plan.cost)),
+        array(plan.potential_source, np.float64),
+        array(plan.potential_target, np.float64),
+        None if plan.potential_mass is None else float(_numpy_data(plan.potential_mass)),
+        settings,
+        bool(all_pairs),
+    )
+    return Certificate(r)
+
+
 def solve(
     x,
     y,
@@ -833,14 +975,12 @@ def solve(
         three of ``unbalanced_type``: the plan pays
         \(\lambda \sum_i D(r_i \mid a_i)\) on each side, with \(\lambda\) given by
         ``unbalanced`` (one weight or a pair, ``math.inf`` fixing a side). It
-        is given in one of three forms:
+        is given in one of two forms:
 
         - a Symox expression of ``r, a = deblais.penalty_symbols()``,
           differentiated symbolically and compiled to native code;
         - a C++17 lambda string ``"[](double r, double a) { return ...; }"``,
-          with ``penalty_grad`` its derivative in \(r\) in the same form;
-        - a Python function ``f(r, a)`` of two floats, with ``penalty_grad``
-          its derivative in \(r\), both compiled by Numba.
+          with ``penalty_grad`` its derivative in \(r\) in the same form.
 
         A pair gives the sources and the targets each their divergence. For
         every \(a > 0\), \(D\) must be convex in \(r\), with a derivative
@@ -851,15 +991,11 @@ def solve(
         there a slope between those of the two sides), and a range of
         masses that starts above zero or ends at a ceiling, with an
         infinite value outside. Two sides whose ranges hold no total mass
-        in common have no plan: a ``ValueError`` says so. Points without
-        mass are left out.
-        ``cost`` includes the penalty and the potentials are the dual
-        solution; PyTorch differentiates the cost with respect to the points
-        only. Compilation follows `solve_jit`: Linux, a C++17 compiler
-        (``CXX``), kernels cached on disk; the source runs as native code in
-        the calling process.
-    :param penalty_grad: derivative of ``penalty`` in \(r\), for a C++ lambda
-        or a Python function. A symbolic penalty takes none.
+        in common have no plan: a ``ValueError`` says so. A point without
+        mass may receive mass if \(D(1 \mid 0)\) is finite. Otherwise it is
+        left out. See `deblais.Divergence` for compilation and derivatives.
+    :param penalty_grad: derivative of ``penalty`` in \(r\), for a C++
+        lambda. A symbolic penalty takes none.
     :param penalty_hess: optional second derivative in \(r\), in the form of
         ``penalty_grad``. It sets the speed of the solve, not its result:
         without it the derivative is differenced.
@@ -914,7 +1050,8 @@ def solve(
         solves the original problem with double arithmetic.
     :param mass_tolerance: largest relative difference between the totals of ``a`` and ``b``.
     :param sweeps: sweeps of the domain decomposition per level, < 0: automatic (2).
-    :param cell: sources per basic cell of the domain decomposition, 0: automatic (512).
+    :param cell: target number of sources per basic cell. With ``0``, `recipe`
+        chooses 384 below 300,000 points on the larger side and 512 otherwise.
     :param auction: solve the levels of assignment problems by an auction.
     :param reverse_bids: alternate forward and reverse bids in the auctions
         (the targets bid for the sources too). It ends the price wars of a
@@ -1190,11 +1327,12 @@ def solve_grid(
     (``np.unravel_index(plan.source, a.shape)`` gives the cells, and
     ``plan.potential_source.reshape(a.shape)`` the potential as an image).
 
-    The empty cells (zero mass) are left out of the solve and their
+    In balanced transport empty cells are left out of the solve and their
     potentials completed afterwards: images with large empty regions cost
     what their non empty cells cost. For the squared cost, this completion
     uses the separable c-transform of the grids (linear in the number of
-    cells).
+    cells). For unbalanced transport, whether an empty cell can take
+    part depends on its penalty, as in `deblais.unbalanced.solve_grid`.
 
     :param a: masses of the source cells, a NumPy array or a PyTorch tensor
         of shape ``(n_0, ..., n_{d-1})``, non negative.
@@ -1365,7 +1503,7 @@ def _divergence_penalty(divergences, penalties, r, shape, raw_masses, wanted):
 
     By the envelope theorem, at the marginal r that the plan holds: weight * dD(r | a)/da for the masses
     (the potential, for the total variation and for a fixed side), and sum D(r | a) for the weight of each
-    side. Points without mass are left out of the solve, and of the sums.
+    side. The sums include points with positive input mass or positive marginal.
     """
     grads, left = [], []
     for side, n, potential, given, penalty, values, needed in zip(
@@ -1587,16 +1725,15 @@ def tune(x, y, a=None, b=None, *, max_seconds: float = 0, margin: float = 0.03, 
     of threads (halved while the time does not grow by more than ``margin``,
     to free the rest of the machine), the coarsest level of the multiscale
     start, the auctions of assignment problems and their reverse bids, which cloud is treated as
-    the sources, and the sweeps of the domain decomposition. Short solves are repeated and the fastest time is kept.
+    the sources, and the sweeps and cell size of the domain decomposition.
 
-    Every configuration is an exact solve, so the search costs 5 to 15
-    solves: it pays off when many problems of the same size and shape follow,
-    as in a training loop.
+    A typical search tries 10 to 25 configurations. Each is timed with
+    one to seven exact solves and the fastest time is kept.
 
     ```python
     t = deblais.tune(x, y)
     for x, y in batches:
-        loss = deblais.wasserstein2(x, y, **t["options"])
+        loss = deblais.wasserstein2(x, y, options=t.options)
     ```
 
     :param x: source points, as in `solve`.

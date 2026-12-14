@@ -101,9 +101,21 @@ total mass of 1.
 
 Every plan is exact, with its dual certificate under its own divergence.
 The total variation is solved as a [partial transport](partial-transport.md);
-the seven others are `deblais.Divergence` penalties, reached through a
+the script passes the seven others as Symox expressions to
+`deblais.Divergence`, reached through a
 [sequence of quadratic problems](unbalanced-transport.md#how-a-divergence-is-solved)
 tangent to their divergence.
+
+For these positive masses, you can also give Pearson and power 3
+[by their laws](unbalanced-transport.md#a-divergence-given-by-its-law).
+Expand \((1 - q/3)^3\) in increasing powers of \(q\). A zero exponential
+rate leaves just that polynomial. KL is available directly as `deblais.KL`.
+
+```python
+pearson = deblais.ExpSumDivergence({0: [1, -1]}, 0.03)
+power3 = deblais.ExpSumDivergence({0: [1, -1, 1/3, -1/27]}, 0.03)
+plan = deblais.unbalanced.solve(x, y, masses, masses, power3)
+```
 
 ```bash
 python examples/penalty_zoo.py

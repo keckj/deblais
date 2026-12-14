@@ -149,6 +149,48 @@ int main() {
     check(out[0] == INF, "a marginal out of the reach of its law costs an infinite value");
   }
 
+  // Near the wall of a shifted law Newton bounced between the two ends of its bracket, 400
+  // rounds, and the price it gave up on was wrong: one point of a mixture of the fuzzer, then
+  // shifted KL divergences against their closed form, from the wall to the mass.
+  {
+    const ExpSumDivergence fuzzed =
+        ExpSumDivergence::kl_mixture({0.20701647963737035, 1 - 0.20701647963737035}, {1, 4.3461763225575574}, 0.1);
+    double out[4];
+    fuzzed.evaluate(0.002318103897991535, 0.67752110134079779, out);
+    check(std::abs(out[0] - 0.14462294392864994) <= 1e-12, "the mixture near its wall: value");
+    check(std::abs(out[1] + 0.7357251927761743) <= 1e-12, "the mixture near its wall: price");
+    // A bracket from 0 to 1e90 that Newton closes by a third a round, and a wall at 600 where the
+    // slope underflows: bisection in the order of the doubles, and no plateau between two ends.
+    const ExpSumDivergence cubic{{0.0}, {3}, {1, -1e-90, 0, -1}, {}},
+        far{{-1.0, 0.0}, {0, 0}, {1, -std::exp(-600.0)}, {}};
+    cubic.evaluate(0.5, 1, out);
+    check(std::abs(out[1] + std::cbrt(0.5)) <= 1e-15, "a cubic law: price");
+    far.evaluate(0, 1, out);
+    check(std::abs(out[1] + 600) <= 1e-12, "a wall where the slope underflows");
+    // A slope that overflows (no Newton step), a bracket that ends on +0 (signed zero in the order
+    // of the doubles), and a wall reached after 364 doublings (the rounds count from the bracket).
+    const ExpSumDivergence steep{{-1.0, -1e20}, {0, 0}, {1, 0.001}, {}},
+        tiny{{0.0}, {3}, {1e-200, -1e-300, 0, -1e-200}, {}}, late{{-1.0, -1e-110, 0.0}, {0, 0, 0}, {1, 1, -0.5}, {}};
+    steep.evaluate(2, 1, out);
+    check(std::abs(out[1] - 6.9077552789821371e-20) <= 1e-30, "a slope that overflows");
+    tiny.evaluate(2e-200, 1, out);
+    check(std::abs(out[1] - 1) <= 1e-12, "a bracket that ends on a signed zero");
+    late.evaluate(0, 1, out);
+    check(std::abs(out[1] / (std::log(2.0) * 1e110) + 1) <= 1e-14, "a wall after hundreds of doublings");
+    std::uniform_real_distribution<double> U(0, 1);
+    for (double d : {1e-6, 1e-3, 0.1, 1.0}) {
+      const ExpSumDivergence law = ExpSumDivergence::kl_mixture({2}, {1}, d);
+      for (int i = 0; i < 50000; ++i) {
+        const double a = std::pow(10.0, -5 + 8 * U(gen)), r = a * std::pow(10.0, -12 * U(gen));
+        double got[4], want[3];
+        law.evaluate(r, a, got);
+        shifted(r, a, want, &d);
+        check(std::abs(got[1] - want[1]) <= 1e-9 * std::max(1.0, std::abs(want[1])),
+              "shifted KL near its wall: price at r = " + std::to_string(r) + ", a = " + std::to_string(a));
+      }
+    }
+  }
+
   // What is not a law is refused.
   check(rejects([] { ExpSumDivergence{{-1.0}, {0}, {2}, {}}.check(); }), "S(0) = 2 accepted");
   check(rejects([] { ExpSumDivergence{{-1.0, 0.0}, {0, 0}, {1, 0}, {0, 1}}.check(); }), "F(0) = 1 accepted");

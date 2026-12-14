@@ -4,13 +4,14 @@
 # and test_deblais.cpp gives deblais_tests.
 set(deblais_test_names tests geometric_edges certificate_precision matrix_precision partial partial_geometry
   unbalanced sided_penalty smooth_penalty matrix_penalty custom_penalty penalty_law exp_sum_divergence start_plan
-  coarse_start)
+  coarse_start penalty_certificate)
 
 # The suites of DEBLAIS_TEST_SUITES: the tests that one translation unit holds together. The peak
 # memory of a compiler stays under 12 GB for each of them.
 set(deblais_suite_core tests certificate_precision geometric_edges)
 set(deblais_suite_partial partial partial_geometry unbalanced matrix_precision matrix_penalty)
-set(deblais_suite_penalties sided_penalty smooth_penalty custom_penalty penalty_law exp_sum_divergence start_plan coarse_start)
+set(deblais_suite_penalties sided_penalty smooth_penalty custom_penalty penalty_law exp_sum_divergence start_plan coarse_start
+  penalty_certificate)
 
 if(DEBLAIS_TEST_SUITES)
   # A suite is one translation unit that holds several tests, each in a namespace of its own, so

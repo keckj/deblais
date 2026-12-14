@@ -9,7 +9,7 @@ counterpart must stay unlinked.
 
 The number of links is not known, but their price is.
 [Unbalanced transport](unbalanced-transport.md) with a
-[total variation penalty](unbalanced-transport.md#three-penalties) and unit
+[total variation penalty](unbalanced-transport.md#penalties-at-a-glance) and unit
 masses `a` and `b` takes this price: each unlinked detection pays
 \(d^2/2\), and the links minimize their total squared displacement plus
 these penalties, each detection in one link at most. A link longer than the

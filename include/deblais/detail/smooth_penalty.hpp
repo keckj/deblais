@@ -442,8 +442,21 @@ inline void leastOf(const Problem& P, int s, int count, const int* who, const do
   }
 }
 
+/// The scale of the potentials where no pair costs anything (every point in one place): what the
+/// penalties ask of a node, its weight times its mass under the quadratic one, its weight under
+/// the others. Their tolerances read at a scale of 1 let a start stop far from the optimum: a
+/// weight of 1e-9 on 47 points in one place, from the plan of masses 1 % away, stopped on a
+/// pair violated by 0.8 % of the potentials.
+inline double restingScaleOf(const Problem& P) {
+  double most = 0;
+  if (P.c && P.m)
+    for (int u = 0; u < P.n(); ++u)
+      if (P.c[u] > 0) most = std::max(most, (P.kind == 0 ? std::max(P.m[u], 0.0) : 1.0) / P.c[u]);
+  return most > 0 && std::isfinite(most) ? most : 1.0;
+}
+
 /// Cost of the diagonal of the box of both clouds, or the largest cost of a pair given: the
-/// scale of the costs.
+/// scale of the costs. With no cost at all, the scale of the penalties (restingScaleOf).
 inline double scaleOf(const Problem& P) {
   if (P.dense && P.dense->formula) {
     // The cost grows with each gap: no pair costs more than the corners of the box of both
@@ -464,7 +477,7 @@ inline double scaleOf(const Problem& P) {
     c.kernel(lo.data(), hi.data(), 1, &far);
     c.kernel(lo.data(), lo.data(), 1, &near);
     const double most = std::max(std::abs(far), std::abs(near));
-    return most > 0 && std::isfinite(most) ? most : 1.0;
+    return most > 0 && std::isfinite(most) ? most : restingScaleOf(P);
   }
   if (P.dense) {
     double most = 0;
@@ -477,7 +490,7 @@ inline double scaleOf(const Problem& P) {
         for (int j = 0; j < P.n2; ++j) most = std::max(most, std::abs(row[j]));
       }
     }
-    return most > 0 && std::isfinite(most) ? most : 1.0;
+    return most > 0 && std::isfinite(most) ? most : restingScaleOf(P);
   }
   double d2 = 0;
   for (int k = 0; k < P.dim; ++k) {
@@ -493,7 +506,7 @@ inline double scaleOf(const Problem& P) {
     d2 += (hi - lo) * (hi - lo);
   }
   const double scale = std::pow(d2, P.p / 2);
-  return scale > 0 && std::isfinite(scale) ? scale : 1.0;
+  return scale > 0 && std::isfinite(scale) ? scale : restingScaleOf(P);
 }
 
 /// Arcs of a forest and the flows they carry at given potentials: each arc ships what the
@@ -502,14 +515,51 @@ inline double scaleOf(const Problem& P) {
 inline void arcsOf(const Problem& P, const int* parent, const double* pot, std::vector<int>& src, std::vector<int>& tgt,
                    std::vector<double>& flow, const double* held = nullptr) {
   const int n1 = P.n1, n = P.n();
-  std::vector<double> S(n), T(n);
+  // One signed sum per subtree, sources less targets: its partial sums stay of the order of
+  // the flows of the arcs under it, where a sum per side is of the order of the whole subtree
+  // and its difference loses the digits of a light point at its top. The marginal of a node
+  // is then its mass within a few roundings of that mass.
+  std::vector<double> E(n), zero(n, 0.0);
   std::vector<int> root(n);
   for (int u = 0; u < n; ++u) {
     const double value = held ? held[u] : rawMass(P, u, pot[u]);
-    S[u] = u < n1 ? value : 0.0;
-    T[u] = u < n1 ? 0.0 : value;
+    E[u] = u < n1 ? value : -value;
   }
-  if (treeSums(n, parent, S.data(), T.data(), root.data())) throw std::logic_error("deblais: the forest holds a cycle");
+  // What the sums of a tree leave in rounding, a few units of its heaviest flows, lands on its
+  // root, which the pivots chose: a fixed target of 7.2e-7 at the root of a tree that ships
+  // 3.4e7 got 0.45 % over its mass. Each tree hangs from its heaviest node whose penalty takes
+  // a change of mass, else from its heaviest node, for which those units are a few digits.
+  std::vector<int> hung(parent, parent + n), top(n, -1), path;
+  for (int u = 0; u < n; ++u) {
+    int w = u;
+    while (top[w] < 0 && hung[w] >= 0 && (int)path.size() <= n) path.push_back(w), w = hung[w];
+    if ((int)path.size() > n) throw std::logic_error("deblais: the forest holds a cycle");
+    const int r = top[w] < 0 ? w : top[w];
+    top[w] = r;
+    for (int v : path) top[v] = r;
+    path.clear();
+  }
+  std::vector<int> heaviest(n, -1);
+  const auto heavier = [&](int u, int v) {
+    const bool pu = P.c[u] > 0, pv = P.c[v] > 0;
+    return pu != pv ? pu : std::abs(E[u]) > std::abs(E[v]);
+  };
+  for (int u = 0; u < n; ++u) {
+    int& h = heaviest[top[u]];
+    if (h < 0 || heavier(u, h)) h = u;
+  }
+  for (int r = 0; r < n; ++r) {
+    if (top[r] != r || heaviest[r] == r) continue;
+    for (int u = heaviest[r], before = -1; u >= 0;) {
+      const int next = hung[u];
+      hung[u] = before;
+      before = u;
+      u = next;
+    }
+  }
+  parent = hung.data();
+  if (treeSums(n, parent, E.data(), zero.data(), root.data()))
+    throw std::logic_error("deblais: the forest holds a cycle");
   src.clear();
   tgt.clear();
   flow.clear();
@@ -517,7 +567,7 @@ inline void arcsOf(const Problem& P, const int* parent, const double* pot, std::
     if (parent[u] < 0) continue;
     src.push_back(u < n1 ? u : parent[u]);
     tgt.push_back((u < n1 ? parent[u] : u) - n1);
-    flow.push_back(u < n1 ? S[u] - T[u] : T[u] - S[u]);
+    flow.push_back(u < n1 ? E[u] : -E[u]);
   }
 }
 
@@ -532,15 +582,15 @@ inline void settle(const Problem& P, const int* parent, double* held, const doub
   std::vector<double> S(n), T(n, 0.0), G(give, give + n);
   std::vector<int> root(n), most(n, -1);
   if (treeSums(n, parent, G.data(), T.data(), root.data())) throw std::logic_error("deblais: the forest holds a cycle");
+  // One signed sum per tree, sources less targets: two sums that round to the same double may
+  // still differ by units of the rounding of the lighter one, which a fixed node then gets.
   for (int u = 0; u < n; ++u) {
-    S[u] = u < n1 ? held[u] : 0.0;
-    T[u] = u < n1 ? 0.0 : held[u];
+    S[u] = u < n1 ? held[u] : -held[u];
+    T[u] = 0.0;
   }
   treeSums(n, parent, S.data(), T.data(), root.data());
-  const auto share = [&](int u) {
-    const int r = root[u];
-    return (u < n1 ? T[r] - S[r] : S[r] - T[r]) * (give[u] / G[r]);
-  };
+  const auto excess = [&](int u) { return u < n1 ? -S[root[u]] : S[root[u]]; };  // what u takes
+  const auto share = [&](int u) { return excess(u) * (give[u] / G[root[u]]); };
   std::vector<char> whole(n, 0);
   for (int u = 0; u < n; ++u) {
     const int r = root[u];
@@ -550,11 +600,11 @@ inline void settle(const Problem& P, const int* parent, double* held, const doub
   }
   for (int u = 0; u < n; ++u) {
     const int r = root[u];
-    if (!(P.c[u] > 0) || S[r] == T[r]) continue;
+    if (!(P.c[u] > 0) || S[r] == 0) continue;
     if (!whole[r]) {
       held[u] += share(u);
     } else if (most[r] == u) {
-      const double moved = held[u] + (u < n1 ? T[r] - S[r] : S[r] - T[r]);
+      const double moved = held[u] + excess(u);
       if (moved >= 0) held[u] = moved;
     }
   }
@@ -2022,6 +2072,20 @@ inline void hangLone(const Problem& P, const double* wall, std::vector<int>& par
   }
 }
 
+/// Hangs each fixed node alone (a mass, no compliance) on its closest node by a tight arc: it
+/// holds its mass at every potential, and no arc to it may look worth entering (a source at 0
+/// and two fixed targets at 0 and 1, the start holding the first arc only: the second costs 1
+/// against potentials of 0, and the second target would get nothing). For every warm start.
+inline void hangFixed(const Problem& P, std::vector<int>& parent, std::vector<double>& pot) {
+  const int n = P.n1 + P.n2;
+  if ((int)parent.size() != n || (int)pot.size() != n) return;
+  std::vector<double> pin(n, 0.0);
+  bool any = false;
+  for (int u = 0; u < n; ++u)
+    if (P.m[u] > 0 && !(P.c[u] > 0)) pin[u] = INF, any = true;
+  if (any) hangLone(P, pin.data(), parent, pot);
+}
+
 /// A forest whose flows are positive, and its potentials: single nodes, or stars around the
 /// closest node where a side cannot be left alone (a fixed marginal; every node under the
 /// Kullback-Leibler penalty). The arcs are tight and each tree balances its masses.
@@ -2232,6 +2296,8 @@ Solved solveArrays(const Problem& P, int carried) {
       if (!linked[u] && !(P.wall[u] < INF)) throw Unstable{};
     return out;
   }
+  // The cold start hangs its fixed nodes; a warm one may leave some alone, under either penalty.
+  if (!cold) hangFixed(P, out.parent, out.pot);
   // Under the Kullback-Leibler penalty the forest holds exponentials of the potentials over the
   // penalty: a start whose exponents are near the end of the range is not tried.
   if (P.kind == 1)
@@ -2265,6 +2331,14 @@ inline void curveAtZero(const PenaltyFunction& f, double a, double at[3]) {
     double near[3];
     f.evaluate(std::max(a * 1e-200, std::numeric_limits<double>::min()), a, near, f.context);
     at[0] = near[0];
+  }
+  // At a point without mass, zero is the mass of the point: a formula may give there any slope
+  // of the corner (|r - a| gives 0), or none (2 (1 - sqrt(a / r)) gives 0 / 0), where the one
+  // that counts is the slope just above zero.
+  if (a == 0 && std::isfinite(at[0])) {
+    double near[3];
+    f.evaluate(std::numeric_limits<double>::min(), a, near, f.context);
+    if (near[1] == near[1] && !(at[1] >= near[1])) at[1] = near[1];
   }
   // No value at zero: the divergence starts above it, and whatever its formula says of a
   // slope there, every slope is above the one at zero.
@@ -2405,7 +2479,8 @@ inline double massOfSlope(const PenaltyFunction& f, double a, double y, double g
     return 0.0;
   }
   const double value_at_zero = at[0], least = std::max(a * 1e-290, 1e-300), most = std::min(cap, 1e300);
-  double lo = 0, hi = INF, r = guess > least && guess < most ? guess : std::min(ref, most), away = 1;
+  // A point without mass has no scale of its own: the search starts at 1, as zero would not move.
+  double lo = 0, hi = INF, r = guess > least && guess < most ? guess : std::min(ref > 0 ? ref : 1.0, most), away = 1;
   double under[3] = {at[0], at[1], at[2]}, over[3] = {INF, INF, INF};  // at lo, and at hi
   bool grounded = false, held = false;  // whether lo is a mass above zero that the divergence holds, and hi one
   // Where r stands: -1 under the mass looked for (or under the floor), 1 above it (or past the ceiling).
@@ -2535,7 +2610,16 @@ inline double curveStep(const Problem& P, const double* pot, const double* direc
   if (!std::isfinite(at_top)) return 0.0;
   if (at_top >= 0) return top;
   const double at_zero = slope(0.0);
-  if (!(at_zero > 0)) return 0.0;
+  if (!(at_zero > 0)) {
+    // A dual that is flat along the whole step, to the rounding of its slope, is as good at its
+    // end: the quadratic problem is taken whole. Its pinned nodes go back to their jumps there,
+    // where a step of nothing would leave them off it for good.
+    double spread = 0;
+    DEBLAIS_OMP(parallel for schedule(static) reduction(+ : spread) if (n >= 16384))
+    for (int u = 0; u < n; ++u) spread += std::abs(direction[u] * guess[u]);
+    const double flat = 1e-10 * spread;
+    return top == 1 && std::abs(at_zero) <= flat && std::abs(at_top) <= flat ? 1.0 : 0.0;
+  }
   return brent(slope, 0.0, top, at_zero, at_top, fine * top, 4 * std::numeric_limits<double>::epsilon());
 }
 
@@ -3004,11 +3088,13 @@ Solved solveCurves(const Problem& given) {
   std::vector<double> jump, least_on, most_on, ahead, behind,
       fresh;  // the potential of the jump, the masses at its ends
   int pins = 0;
-  bool lined[2] = {false, false};  // the sides whose divergence has shown a line
-  std::vector<char> walled(n, 0);  // 1 if the divergence of the node is a line from no mass on, 2 if not, 0 if unknown
-  double most = 0;
+  bool lined[2] = {false, false};   // the sides whose divergence has shown a line
+  std::vector<char> shut(n, 0);     // a point without mass pinned at its wall, holding none, its potential free
+  std::vector<char> walled(n, 0);   // 1 if the divergence of the node is a line from no mass on, 2 if not, 0 if unknown
+  double most = 0, whole_mass = 0;  // whole_mass: the most that any node holds at the optimum
   for (int u = 0; u < n; ++u) {
     most = std::max(most, P.m[u]);
+    whole_mass += P.m[u];
     if (!(P.c[u] > 0)) continue;
     double at[3];
     // A divergence that starts above zero (the entropy of a range that does) has no value at
@@ -3025,6 +3111,12 @@ Solved solveCurves(const Problem& given) {
       throw std::invalid_argument(
           "deblais: a penalty function must be convex, with a value and a derivative at the mass of each point");
   }
+  // The mass that sets the compliances of a node: its own, or for a point without mass the
+  // mean mass of a node, as its compliance would otherwise be nothing and it could never ship.
+  const double mean_mass = n > 0 ? whole_mass / n : 0.0;
+  const auto sizeOf = [&](int u) { return P.m[u] > 0 ? P.m[u] : mean_mass; };
+  for (int u = 0; u < n; ++u)
+    if (!(anchor[u] > 0)) anchor[u] = sizeOf(u);
   // One side fixed and a ceiling on the other one: from the potentials of the limit at a
   // weight of zero, when the weight is small. A limit that cannot be solved starts from zero.
   // A large problem otherwise starts from its own potentials seen from afar (coarseStart), and
@@ -3063,13 +3155,13 @@ Solved solveCurves(const Problem& given) {
         c[u] = 0;
         continue;
       }
-      const double unit = P.c[u] * P.m[u], before = mass[u];
+      const double unit = P.c[u] * sizeOf(u), before = mass[u];
       const PenaltyFunction& f = P.curve[u >= n1];
       double at[3], give, end;
       if (pinned[u]) {
         // Any mass at one potential: a compliance far above those of the other nodes, which
         // lets the mass follow the balance of its tree and keeps the potential on the jump.
-        c[u] = 1e5 * std::max(P.m[u], mass[u]) * std::max(P.c[u], 1 / scale);
+        c[u] = shut[u] ? 0.0 : 1e5 * std::max(sizeOf(u), mass[u]) * std::max(P.c[u], 1 / scale);
         m[u] = mass[u] + c[u] * jump[u];
         was[u] = pot[u];
         continue;
@@ -3097,7 +3189,7 @@ Solved solveCurves(const Problem& given) {
           if (seen > 0 && seen < INF && !(give <= 1.5 * seen && seen <= 1.5 * give)) give = seen;
         }
       } else if (wall[u] < INF) {
-        if (before > 0) anchor[u] = std::max(before / 8, 1e-9 * P.m[u]);
+        if (before > 0) anchor[u] = std::max(before / 8, 1e-9 * sizeOf(u));
         f.evaluate(anchor[u], P.m[u], at, f.context);
         give = anchor[u] / (wall[u] + at[1] / P.c[u]);
         if (!(give > 0 && give < INF)) give = unit;
@@ -3352,7 +3444,10 @@ Solved solveCurves(const Problem& given) {
     if (verdict) {
       // Two trees may come closer by twice the shift, which adds to the violation reported.
       if (verdict == 1) {
+        // The masses judged at the potentials landed on, a node past its wall holding none:
+        // read again from the potentials alone, the wall would not be seen.
         pot = landed;
+        out.held = low;
       } else {
         pot = out.pot;
         out.held = next;
@@ -3373,7 +3468,9 @@ Solved solveCurves(const Problem& given) {
                                             pins ? pinned.data() : nullptr, next.data());
     // Pins the node if its divergence is a line between two of the masses lo..hi, at a slope
     // that its potential meets between `from` and `to`.
-    const auto pin = [&](int u, double lo, double hi, double from, double to, double held) {
+    // bound: the mass that ends a line without end (0: none), as a node never holds more.
+    const auto pin = [&](int u, double lo, double hi, double from, double to, double held, double bound = 0) {
+      if (!(hi < INF) && bound > lo) hi = bound;
       if (!(hi < INF) || !(hi - lo > 1e-6 * std::max(P.m[u], lo))) return 0;
       const PenaltyFunction& f = P.curve[u >= n1];
       double at[3], slope[3];
@@ -3390,7 +3487,8 @@ Solved solveCurves(const Problem& given) {
       if (!(on >= std::min(from, to) - near && on <= std::max(from, to) + near)) return 0;
       const double edge = 1e-10 * (scale + std::abs(on));
       const double low_end = on + edge >= wall[u] ? 0.0 : curveMass(P, u, on + edge, lo, at);
-      const double high_end = curveMass(P, u, on - edge, hi, at);
+      double high_end = curveMass(P, u, on - edge, hi, at);
+      if (!(high_end < INF) && bound > 0) high_end = bound;
       if (!(high_end < INF) || !(high_end - low_end > 1e-6 * std::max(P.m[u], low_end))) return 0;
       if (jump.empty()) {
         jump.assign(n, 0.0);
@@ -3399,6 +3497,7 @@ Solved solveCurves(const Problem& given) {
         fresh.assign(n, 0.0);
       }
       pinned[u] = 2;
+      shut[u] = 0;
       jump[u] = on;
       least_on[u] = low_end;
       most_on[u] = high_end;
@@ -3445,14 +3544,14 @@ Solved solveCurves(const Problem& given) {
         if (!(P.c[u] > 0) || move[u] == 0 || pinned[u]) continue;
         const double here = pot[u] + before * move[u], there = pot[u] + after * move[u];
         const int now = pin(u, std::min(behind[u], ahead[u]), std::max(behind[u], ahead[u]), here, there,
-                            behind[u] + share * (ahead[u] - behind[u]));
+                            behind[u] + share * (ahead[u] - behind[u]), whole_mass);
         found += now;
         lined[u >= n1] = lined[u >= n1] || now;
       }
       for (int u = 0; u < n; ++u) {
         if (!(P.c[u] > 0) || !(move[u] < 0) || pinned[u] || !lined[u >= n1]) continue;
         if (pin(u, std::min(ahead[u], next[u]), std::max(ahead[u], next[u]), pot[u] + after * move[u], out.pot[u],
-                ahead[u])) {
+                ahead[u], whole_mass)) {
           pinned[u] = 3;
           ++found;
         }
@@ -3469,8 +3568,11 @@ Solved solveCurves(const Problem& given) {
       if (!pinned[u] && P.c[u] > 0 && to >= wall[u] && walled[u] != 2) {
         double at[3];
         const double edge = 1e-10 * (scale + std::abs(wall[u]));
-        const double above = walled[u] == 1 ? most_on[u] : curveMass(P, u, wall[u] - edge, P.m[u], at);
-        walled[u] = above < INF && pin(u, 0.0, above, wall[u], wall[u], 0.0) ? 1 : 2;
+        // A line without end (the total variation at a point without mass) is held up to the
+        // whole mass of the problem, more than any node holds at the optimum.
+        double above = walled[u] == 1 ? most_on[u] : curveMass(P, u, wall[u] - edge, P.m[u], at);
+        if (!(above < INF) && whole_mass > 0) above = whole_mass;
+        walled[u] = above < INF && pin(u, 0.0, above, wall[u], wall[u], 0.0, whole_mass) ? 1 : 2;
         lined[u >= n1] = lined[u >= n1] || walled[u] == 1;
         found += walled[u] == 1;
       }
@@ -3482,7 +3584,14 @@ Solved solveCurves(const Problem& given) {
       } else if (pinned[u]) {
         // The mass that the quadratic problem gives the node, as far as the step goes: out of
         // the masses of the jump, the node leaves it by that end.
-        const double wish = mass[u] + step * (m[u] - c[u] * out.pot[u] - mass[u]), held = mass[u];
+        const double held = mass[u];
+        // A point shut holds no mass until the quadratic problem puts it below its jump, where
+        // its tree would have it take some.
+        if (shut[u] && out.pot[u] < jump[u] - 1e-12 * (scale + std::abs(jump[u]))) {
+          shut[u] = 0;
+          ++found;
+        }
+        const double wish = mass[u] + step * (m[u] - c[u] * out.pot[u] - mass[u]);
         const double room = 1e-9 * std::max(P.m[u], least_on[u]), edge = 1e-12 * (scale + std::abs(jump[u]));
         if (wish > most_on[u] + room) {
           pinned[u] = 0;
@@ -3491,6 +3600,10 @@ Solved solveCurves(const Problem& given) {
         } else if (wish < least_on[u] - room && least_on[u] == 0 && jump[u] >= wall[u]) {
           mass[u] = 0;  // no mass is one of the masses of the jump, and what the quadratic problem gives a node that
                         // asks for less
+          // A point without mass holds none then, its potential free in the next quadratic
+          // problem: pinned with a compliance, the mass below nothing that it would be given
+          // there is one its tree would pay for.
+          if (!(P.m[u] > 0)) shut[u] = 1;
         } else if (wish < least_on[u] - room) {
           pinned[u] = 0;
           mass[u] = least_on[u];
@@ -3653,8 +3766,16 @@ Plan smoothPenaltyPlan(Ground& ground, const Options& options) {
   const double* const given[2] = {ground.masses(0), ground.masses(1)};
   const char* names[2] = {"source", "target"};
   // The nodes of the problem. A point without mass takes no part under the Kullback-Leibler
-  // penalty or a divergence given by its function, nor on a fixed side; under the quadratic
-  // penalty it creates mass.
+  // penalty, nor on a fixed side; under the quadratic penalty it creates mass, and under a
+  // divergence given by its function when that divergence is finite there (D(1 | 0) is a number,
+  // as for the total variation).
+  bool zero_part[2] = {kind == 0, kind == 0};
+  if (kind == 2)
+    for (int s = 0; s < 2; ++s) {
+      double at[3] = {std::numeric_limits<double>::quiet_NaN(), 0, 0};
+      curve[s].evaluate(1.0, 0.0, at, curve[s].context);
+      zero_part[s] = std::isfinite(at[0]);
+    }
   std::vector<int> index[2];
   std::vector<double> points[2], m, c;
   long double totals[2] = {0, 0}, squares[2] = {0, 0};
@@ -3666,7 +3787,7 @@ Plan smoothPenaltyPlan(Ground& ground, const Options& options) {
                                     " masses must be finite and non negative");
       totals[s] += mass;
       squares[s] += (long double)mass * mass;
-      if (mass == 0 && (kind != 0 || fixed[s])) continue;
+      if (mass == 0 && (!zero_part[s] || fixed[s])) continue;
       index[s].push_back((int)i);
       m.push_back(mass);
       c.push_back(give[s]);
@@ -3989,7 +4110,26 @@ Plan smoothPenaltyPlan(Ground& ground, const Options& options) {
           predict();
           out = forest::solveArrays<D>(H);
         }
-        forest::arcsOf(P, out.parent.data(), out.pot.data(), src, tgt, flow);
+        // A forest whose passes run out with arcs still violated far beyond the tolerance has
+        // exponentials that its pivots no longer move: points on a line, under a light
+        // penalty for their costs, left 5000 passes at the same violation, 0.46 against
+        // 8e-12. The divergence given by its function reads masses, and ends there.
+        if (kind == 1 && out.passes <= 0 && !(out.report.violation <= 1e-6 * scaleOf(P))) throw forest::Unstable{};
+        if (fixed[0] || fixed[1]) {
+          // A mass far above what its node ships, as a heavy point that sends little to a
+          // light fixed side, leaves in the difference m - c f the rounding of m: summed over a
+          // tree it would land on its root, a fixed node, for which it may be a lot. The nodes
+          // that are not fixed share it, as a shift of the potentials of the tree would.
+          std::vector<double> held(n1 + n2), share(n1 + n2);
+          for (int u = 0; u < n1 + n2; ++u) {
+            held[u] = forest::rawMass(P, u, out.pot[u]);
+            share[u] = !(P.c[u] > 0) ? 0.0 : kind == 0 ? P.c[u] : P.c[u] * std::max(held[u], 0.0);
+          }
+          forest::settle(P, out.parent.data(), held.data(), share.data());
+          forest::arcsOf(P, out.parent.data(), out.pot.data(), src, tgt, flow, held.data());
+        } else {
+          forest::arcsOf(P, out.parent.data(), out.pot.data(), src, tgt, flow);
+        }
         // The last word of the certificate, which the pivots give when their sums are numbers:
         // the arcs bring each point the mass that its potential asks for, none backwards and
         // every tree in balance, to the rounding of the masses. Exponentials near the ends of
@@ -4068,6 +4208,34 @@ Plan smoothPenaltyPlan(Ground& ground, const Options& options) {
     plan.stats.seconds_start = out.seconds_start;
     plan.stats.local_problems = (std::size_t)out.models;
     plan.stats.penalty_law = out.direct;
+  }
+
+  // A fixed side keeps its masses. The plan has no arc that ships backwards: a forest that the
+  // stop of its simplex leaves near the optimum may carry one, of a few digits of the masses,
+  // which the arcs around it make up for. Left out of the plan, it leaves its excess on a fixed
+  // node: a target of 6.14 under 750 sources, past the tolerance of its tree, was 1.1e-8 over
+  // (1.8e-9 of its mass). Each fixed node has the arcs it keeps scaled to its mass. Its
+  // neighbours are not fixed, and move by the same share of what they ship to it, which their
+  // penalty takes as the change of mass it is. Only a gap of a few digits is so closed: a wider
+  // one, or a fixed node that holds mass and gets none, is a plan the solve did not end.
+  bool lost = false;
+  if (fixed[0] != fixed[1]) {
+    const int s = fixed[0] ? 0 : 1;
+    const std::vector<int>& end = s ? tgt : src;
+    std::vector<long double> got(s ? n2 : n1, 0.0L);
+    for (std::size_t a = 0; a < flow.size(); ++a)
+      if (flow[a] > 0) got[end[a]] += flow[a];
+    for (std::size_t a = 0; a < flow.size(); ++a) {
+      if (!(flow[a] > 0)) continue;
+      const int u = end[a];
+      const long double want = m[s ? n1 + u : u];
+      if (got[u] > 0 && want >= 0 && got[u] != want && std::abs(got[u] - want) <= 1e-6L * want)
+        flow[a] = (double)(flow[a] * (want / got[u]));
+    }
+    for (std::size_t u = 0; u < got.size(); ++u) {
+      const long double want = m[s ? n1 + u : u];
+      if (want > 0 && !(got[u] > 0 && std::abs(got[u] - want) <= 1e-6L * want)) lost = true;
+    }
   }
 
   // The plan: the arcs that ship something, by source then by target.
@@ -4159,7 +4327,8 @@ Plan smoothPenaltyPlan(Ground& ground, const Options& options) {
   }
   // A plan whose cost is not a number is not one that the solve ended, nor is one whose
   // potentials are not all numbers: they are its certificate.
-  plan.status = passes > 0 && std::isfinite(plan.cost) && forest::allFinite(pot) ? Status::optimal : Status::stalled;
+  plan.status =
+      passes > 0 && !lost && std::isfinite(plan.cost) && forest::allFinite(pot) ? Status::optimal : Status::stalled;
   plan.stats.passes = (std::size_t)std::abs(passes);
   plan.stats.seconds = seconds(t0);
   return plan;

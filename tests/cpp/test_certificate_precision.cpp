@@ -52,7 +52,7 @@ void implicitProbabilities() {
     const auto c = deblais::certify<1>({x, 3}, {y, 1, ones}, p, full);
     check(c.primal == 1 && c.dual == 1 && c.gap == 0x1p-54, "implicit probability objective residual");
     check(c.marginal_error == 0x1p-54 && c.local_marginal_error == 0x1p-54, "implicit probability residual");
-    check(!c.optimal(0) && c.optimal(), "implicit probability strict verdict");
+    check(!c.optimal(0) && c.optimal() == full, "implicit probability strict verdict");
     if (full) {
       check(c.feasible_gap == c.gap && c.dual_violation == 0 && c.marginal_cost_bound == c.gap,
             "implicit probability full diagnostics");
@@ -236,7 +236,7 @@ void poweredCostTails() {
   plan.potential_source = {r};
   plan.potential_target = {0};
   const auto partial = deblais::certify<1>({far, 1}, {one, 1}, plan, false);
-  check(partial.gap > 0 && !partial.optimal(0) && partial.optimal(), "uncertain powered primal");
+  check(partial.gap > 0 && !partial.optimal(0) && !partial.optimal(), "uncertain powered primal");
 
   // An ordinary fractional-power optimum remains identifiable, even at
   // zero tolerance when the powered distance is exactly one.
@@ -317,7 +317,8 @@ void pairCostRange() {
     const auto partial = deblais::certify<2>(cloud, cloud, p, false);
     check(full.dual_violation == 0.5 && full.feasible_gap == height * 0x1p1015 && !full.optimal(),
           "unshipped squared price above binary64 range");
-    check(partial.optimal(0) && std::isnan(partial.dual_violation), "partial check measured off-support prices");
+    check(partial.gap == 0 && !partial.optimal(0) && std::isnan(partial.dual_violation),
+          "partial check measured off-support prices");
   }
   const double u = std::numeric_limits<double>::denorm_min();
   const double tiny[] = {0, 0x1p-600}, unit[] = {1, 1};
@@ -350,7 +351,7 @@ void rootResidualRange() {
     p.potential_target = {t * t / 2};
     for (bool full : {false, true}) {
       const auto c = deblais::certify<2>({zero, 1, weight}, {y, 1, weight}, p, full);
-      check(c.primal == 1 && c.dual == 1 && c.gap > 0 && !c.optimal(0) && c.optimal(),
+      check(c.primal == 1 && c.dual == 1 && c.gap > 0 && !c.optimal(0) && c.optimal() == full,
             "a square-root expansion lost its final residual");
     }
   }
@@ -368,7 +369,8 @@ void rootResidualRange() {
   const auto full = deblais::certify<2>(cloud, cloud, p);
   check(full.primal == 0 && full.dual == 0 && full.feasible_gap >= 0x1p16 && !full.optimal(),
         "root residual magnified by a requested marginal");
-  check(deblais::certify<2>(cloud, cloud, p, false).optimal(0), "partial check of diagonal unit-norm plan");
+  const auto partial = deblais::certify<2>(cloud, cloud, p, false);
+  check(partial.gap == 0 && !partial.optimal(0), "a check without the pairs certifies nothing");
 }
 
 void localMarginals() {

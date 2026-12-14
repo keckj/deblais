@@ -5,6 +5,254 @@ All notable changes to deblais. Versions follow
 code, a minor version only adds features. Each section below is also the text
 of the corresponding [GitHub release](https://github.com/keckj/deblais/releases).
 
+## Unreleased
+
+### Added
+
+- An independent certificate for partial and unbalanced plans:
+  `deblais.certify(plan, x, y, a, b, mass=...)` and
+  `deblais.unbalanced.certify(plan, x, y, a, b, penalty)`, and in C++
+  `deblais::certify<D>(source, target, plan, options)`, which returns a
+  `PenaltyCertificate`. From the plan and the problem alone, the potentials
+  are made feasible on every pair, and the gap between the objective of
+  the plan and their dual value bounds its distance to the optimum, as a
+  sum of nonnegative terms per arc and per point. The total variation,
+  Kullback-Leibler and quadratic penalties, and the Kullback-Leibler
+  mixtures without shift, are certified from their closed forms; a shifted
+  mixture, any other law and a divergence of your own are read through
+  their function, and the certificate says so (`conditional`).
+- `PenaltyFunction::total_variation()`, `kullback_leibler()` and
+  `quadratic()` in C++: the divergences of the library as functions, to
+  pair one of them with a divergence of your own on the other side.
+- A documentation page, About the certificate: what `optimal()` promises,
+  the refusals to expect, the diagnostics and the known limits.
+
+### Changed
+
+- `PenaltyCertificate::optimal()` and `Certificate.optimal` decide on the
+  new `strict_gap`: the gap between the objective of the plan and its dual
+  bound with no allowance for rounding, plus `repair_cost`, an upper bound
+  of the cost of restoring the fixed marginals, the capacities and the
+  transported mass that the plan misses by roundings. The rounding
+  allowance of `gap` and `cost_error` made them accept a plan up to a few
+  units of the last digit of its masses times its costs and weights, and
+  four constructions turned that allowance into false optima (a potential
+  of 2^50 cancelling against its pair, a transported mass short by 2^-32
+  at zero potential, carries lost on masses of 2^-140, sums regrouped).
+  `gap` and `cost_error` remain, as diagnostics; `strict_cost_error`
+  compares `plan.cost` with the primal with no allowance. A refusal is
+  now the answer wherever the tolerance cannot absorb the rounding: a
+  plan whose optimum is nearly zero (points that coincide under a smooth
+  divergence), or a heavy fixed marginal rounded far from its sources
+  under a heavy penalty. A violation that cannot be priced (mass on an
+  excluded point, two fixed sides that both miss, a slope of a custom
+  divergence that cannot be evaluated, an amount below zero or above a
+  total) makes `repair_cost` infinite; an amount within the rounding of
+  the smaller total is that total, as the solver reads it
+  (`mass_sum_epsilon`), so `m=sum(a)` stays certified when its double sum
+  rounds up. Equal totals snap on either side that has masses, so
+  `Orientation::swapped` reads the same amount as the default orientation
+  instead of refusing it. A cloud without masses is read as its solver reads it:
+  exactly `1/n` in partial transport and under the total variation, with
+  the exact sign of each excess rounded away from zero and a total of
+  exactly 1, and the double
+  `1./n` under the smooth penalties. The sums of the certificate
+  are now exact expansions; a divergence of your own is bounded by its
+  chord between the doubles around a marginal, and refused when the
+  function cannot be evaluated at either end of it; the strict values
+  round up to doubles, so a bound of `exp(-1000)` is not a zero, and so
+  do the marginal errors. Potentials
+  far larger than the objective, as `2^32` for an objective of 1, are
+  refused by the rounding of the pair check. See About the certificate.
+- The balanced `Certificate::optimal()` is false without the pair check
+  (`all_pairs=false`), as the other certificates already were: that check
+  measures no dual. Its marginal errors and its gap remain as diagnostics.
+
+### Removed
+
+- A divergence of your own given as Python functions compiled by Numba.
+  A Symox expression of `deblais.penalty_symbols()` does the same with
+  no derivative to write, and runs as native code; C++ lambda strings
+  remain for the rest. A Python function now raises a `ValueError`
+  that names both forms.
+
+### Fixed
+
+- When every point is in one place, no pair costs anything and the
+  tolerances of the smooth penalties now come from the penalties (their
+  weight, times the mass under the quadratic one) instead of a scale of 1.
+  Under a weight of 1e-9 a solve from a plan stopped on a pair violated by
+  0.8 % of the potentials, at a cost 1.5e-5 above the solve alone, which
+  `certify` refused (found by the fuzz).
+- A balanced cloud of real masses with a very light point no longer returns
+  a plan that is off by 0.07 % and that `certify` refuses: the simplex may
+  end with such a point hanging from its root by a flow below its rounding,
+  so it carried no route, and the plan was rebuilt without it (113,197
+  sources against 19,036 targets in two dimensions, cost 1.79251 instead of
+  1.79121). The point now joins the plan by its cheapest arc, with the
+  potential that makes this arc tight.
+- Under a divergence of your own, a point without mass, which may receive
+  some when D(r|0) is finite, is solved from the slope just above
+  zero: a total variation given as a function cost 3.79 instead of 1.85 on
+  a cloud with points without mass. Under a squared Hellinger distance, a
+  side without mass now receives some instead of none, at a lower cost.
+  A step along which the dual is flat to its rounding is now taken whole:
+  such a solve stopped there with status 1 and infinite flows, its nodes on
+  a line left just past it.
+- With one side fixed under the quadratic or Kullback-Leibler penalty, the
+  fixed side receives its masses to 1e-9 of each: heavy points that ship
+  little to a light fixed side left the rounding of their masses on it, and
+  `certify` refused the plan (`local_marginal_error` 1e-4 to 1e-3, sources of
+  masses up to 1e9 against a total of 1 on the targets). The rounding is now
+  shared between the points that are not fixed.
+- A solve from a plan (`start_source`, `start_target`) under an unbalanced
+  penalty no longer keeps a negative flow next to a much heavier point: the
+  repair of the forest of the plan allowed each flow the rounding of the
+  heaviest mass of the problem, and a light fixed target beside a point of
+  mass a million went without up to 0.2 % of its mass (8 draws in 12 refused
+  by `certify`). Each flow is now allowed the rounding of its own subtree.
+- Partial transport (`transported_mass`) from heavy points no longer returns
+  `stalled` on an optimal plan: an unsaturated source of mass 1e5 keeps a
+  potential of rounding, 1e-19, and the check of the solver allowed the gap
+  the rounding of the objective only (3 lognormal draws in 30 stalled). It now
+  also allows the rounding of the reservoir potentials on each mass.
+- A transported mass set to the smaller marginal total summed in a loop
+  (`std::accumulate`) is no longer refused as exceeding it: such a sum is off
+  by up to one rounding per mass, 72 on 180,000 masses, and only the
+  rounding of a pairwise sum was allowed (4 log2 n). The allowance is now the
+  larger of the two.
+- Under a divergence of your own, a node sent below the potential where its
+  divergence becomes a line without end (a total variation that receives more
+  than its mass) is held there, up to the whole mass of the problem, instead
+  of being given an infinite mass; and a point without mass at the potential
+  where it holds nothing keeps its potential free instead of being lent a
+  mass below zero. With the entry above, a total variation against a
+  Kullback-Leibler divergence, both given as functions, on clouds with points
+  without mass, now ends at its optimum: 2.2.0 returned a plan 0.5 % above it
+  with status 0 on one such cloud, and stopped after 200 rounds on another.
+- Balanced plans keep the mass of every point to 1e-9 of it: a light point
+  among heavy ones could be left with flows that missed its mass by a few
+  units of the last digit of the total, and `certify` refused the plan
+  (`local_marginal_error` above 1e-9) on about 4 in 1,000 random clouds
+  with masses spread over many orders. The flows of such a plan are solved
+  again on its forest; the cost and the time are the same.
+- Under the total variation, clouds whose costs tie on a lattice no longer
+  end with `stalled` on an optimal plan (14 draws in 31,000 of the fuzzing,
+  from 31 to 114,000 points). The ties were broken by the rounding of the
+  lowered costs, and left a plan that only the exact prices refuted, by
+  less than a unit of their rounding. The second simplex ran on the exact
+  reduced costs only when the rounded ones had no slack at all; it now does
+  whenever that slack is below 2^-40 of the size of the potentials.
+- `KLMixture(..., shift=...)` lets a point without mass receive some, as its
+  divergence asks: its law was not a number at a = 0, which kept such points
+  out of the problem. Near q = 0 its marginal is now read with `expm1`, and
+  keeps its digits down to the lightest masses.
+- A balanced cloud of real masses in two or three dimensions no longer
+  returns a plan with status `stalled` and a cost above the optimum (27,885
+  points on each side, light points of 1e-6 among heavy ones: cost 3.0954921
+  instead of 3.0954920). The flows of the optimal forest, solved again
+  exactly on the original masses, could come out at -5e-18 on its
+  degenerate arcs, which made the forest look infeasible, and the plan
+  was rebuilt from a coarse start. Such flows, together within a few
+  roundings of the total and a billionth of the mass of each point they
+  touch, are now read as zero, if mending the masses they leave costs no
+  more than the simplex allows its plans. The solve also takes half the
+  time (8.4 s instead of 19.9 s).
+- With one side fixed under a divergence of your own, the fixed side keeps
+  its masses to 1e-9 of each: the forest that the simplex leaves near the
+  optimum may hold an arc that ships backwards, by a few digits of the
+  masses, and the plan left it out (a target of mass 6.14 under 750 sources
+  missed 1.8e-9 of its mass, and `certify` refused the plan). The arcs of
+  each fixed point are now scaled to its mass when they miss it by a few
+  digits; a fixed point of positive mass that the plan leaves without any
+  arc now makes it `stalled` instead of `optimal`.
+- `certify` no longer refuses an optimal plan of cost zero under a divergence
+  of your own that it reads through its function (points that all coincide,
+  under a Kullback-Leibler mixture with a shift: a gap of 2.4e-15 against an
+  optimum of 1e-29). Such a function gives its values in doubles, each
+  rounded to a unit of the weight times the mass: these units are now
+  allowed in the gap of the side that the divergence prices, never on the
+  arcs nor in the cost, where a heavy weight would hide a plan off its
+  optimum.
+- Under the Kullback-Leibler penalty, points on a line under a light
+  penalty no longer end with `stalled` after 5,000 passes stuck at the same
+  violation (0.46 against a tolerance of 8e-12): exponentials that far
+  apart no longer move under the pivots. Such a solve now starts again on
+  the path of the divergences given by their function, and ends at its
+  optimum (two draws of the fuzzing).
+- Under the quadratic penalty with a fixed side, a solve no longer ends
+  without shipping anything to a heavy fixed point (a target of mass
+  91,074 among 20,081): the repair of the forest cut every arc around it,
+  whose flows asked for negative masses, and a fixed point alone holds its
+  mass at every potential, so no arc to it ever looked worth entering. A
+  fixed point now keeps its last arc, as a point under a wall does; a
+  start from a plan or from potentials hangs its lone fixed points on
+  their closest point by a tight arc; and a fixed point of positive mass
+  left without any arc makes the plan `stalled`.
+- On a line under a power of at least 1, a network simplex asked for by
+  `method` no longer ends with `stalled` on an optimal plan whose last
+  violations sit at the rounding of its potentials (115,134 points under
+  `p = 3`: the optimal cost, and violations of 3.8e-17 that no pivot could
+  take). Such a solve now takes the sorted coupling, optimal on a line,
+  with its own dual, and keeps the simplex when that dual does not check.
+- With a fixed side, a light fixed point no longer receives the rounding of
+  a heavy tree (a target of 7.2e-7 at the top of a tree that shipped 3.4e7,
+  under a Kullback-Leibler divergence of weight 0.00126 on the sources: 0.45 %
+  over its mass). The sums over the trees now carry their rounding, each
+  tree is read from its heaviest point whose penalty takes a change of
+  mass, and a tree out of balance is settled from its own signed sum. A
+  fixed point that still misses its mass by more than a millionth makes
+  the plan `stalled`.
+- `certify` reads the objective of a mixture of Kullback-Leibler
+  divergences more tightly near its balance (3,805 and 1,324 points that
+  coincide, of cost 2.3e-28, gave a relative gap of 0.0235). A point now
+  splits its mass between the terms of the mixture as the least divergence
+  does to the second order, where the split in proportion to the masses
+  overstated the gap by 4.3 % here. Both values still come from the same
+  split, so the primal remains an upper bound. Such a plan, whose optimum
+  is nothing but rounding, is still refused by `optimal()` (see Changed).
+- A divergence given by its law (`ExpSumDivergence`, `KLMixture`) no longer
+  returns a wrong value near the wall of a shifted law. The search for the
+  price of a marginal could bounce between the two ends of its bracket
+  without leaving it, and gave up after 400 rounds on a price far from the
+  root (0.259 instead of 0.736, a value 0.0386 too low). Out of a million
+  draws, 33 to 45 failed this way, the plain shifted Kullback-Leibler
+  divergence included. A solve under such a law could return a plan that
+  `certify` accepted with a negative gap: its cost was 0.106 below the dual
+  bound. A Newton step that is not half the one before the last now gives way
+  to bisection, and every draw finds its price to the rounding. After 300
+  rounds the search bisects alone, in the order of the doubles, so that any
+  bracket closes within 64 more; a slope that underflows between two finite
+  ends no longer stops it; a search that still fails returns NaN rather than
+  a price that is not the one of the marginal.
+- `PenaltyCertificate::optimal()` and `Certificate.optimal` now refuse a
+  negative gap beyond the tolerance, in total and on each side: a plan
+  below its own dual bound means that the primal or the dual is wrong,
+  never that it is optimal.
+- `certify` no longer reports a gap made of potentials that are only
+  roundings. Under the penalties of the library no plan costs less than
+  nothing, so the potentials zero are a dual of every plan, and the
+  certificate now takes the better of the two. 1224 sources and 238 targets
+  at one point under the quadratic had potentials of 2e-21, read from
+  marginals off their masses by less than their last digit: a gap of
+  2.6e-22 on an optimum of 7e-35. That dual is used only for a plan that
+  meets its fixed marginals, capacities and transported mass exactly. A
+  divergence of the user's keeps the potentials of the plan alone. A plan
+  of cost exactly zero is then certified; one of cost 7e-35 is still
+  refused by `optimal()`, whose strict gap is its whole objective.
+- `certify` no longer lets the weight of a total variation hide a cost of
+  transport. A marginal off its mass by a unit of its last digit costs the
+  weight times that unit, an allowance now given to the gap of its side
+  only, where it was taken from the whole gap: two crossed points under a
+  total variation of weight 2^50 cost 10 against an optimum of 2, and were
+  certified. A cost NaN is now refused.
+- `certify` no longer refuses an optimal partial plan for the rounding of a
+  potential below zero on a heavy point. A potential of -2^-58, left by
+  potentials of 0.03, weighs the mass of its point: 3.5e-12 on a source of
+  1e6, a gap of 2.3e-9 on a plan of 1.5e-3. Under a capacity such a residue
+  is now raised to zero before the potentials are repaired, which keeps the
+  dual a bound.
+
 ## 2.2.0 (2026-12-12)
 
 ### Added

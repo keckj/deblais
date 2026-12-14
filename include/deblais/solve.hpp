@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -569,7 +570,7 @@ bool runSimplex(const std::vector<double>& x, const std::vector<double>& supply,
         raw.j.push_back(j);
         raw.flow.push_back(f);
       },
-      smallPower(o.p));
+      true);  // the degenerate arcs of the tree, to restore the flows of light atoms
   raw.u.resize(n1);
   raw.v.resize(n2);
   for (int i = 0; i < n1; ++i) raw.u[i] = solver.potentialSource(i);
@@ -710,14 +711,14 @@ void runLine(const std::vector<double>& x, const Side& s, const std::vector<doub
   if (o.potentials) {
     solver.sourcePotentials(raw.u);
     solver.targetPotentials(raw.v);
-    if (!solver.dualValid()) {
-      plan.status = Status::stalled;
-      plan.stats.max_violation = solver.residualBound();
-    }
+    plan.stats.max_violation = solver.residualBound();
+    if (!solver.dualValid()) plan.status = Status::stalled;
   }
 }
 
-inline bool rawMarginalsAgree(const Raw& raw, const Side& s, const Side& t, long double* relative_error = nullptr) {
+// strict: every site within 1e-9 of its own mass, as the certificate asks.
+inline bool rawMarginalsAgree(const Raw& raw, const Side& s, const Side& t, long double* relative_error = nullptr,
+                              bool strict = false) {
   if (std::any_of(raw.flow.begin(), raw.flow.end(), [](double f) { return !(f >= 0) || !std::isfinite(f); }))
     return false;
   const auto agrees = [&](const std::vector<int>& index, const std::vector<double>& mass) {
@@ -731,7 +732,8 @@ inline bool rawMarginalsAgree(const Raw& raw, const Side& s, const Side& t, long
     const long double rounding = 64 * std::numeric_limits<double>::epsilon() * total;
     for (std::size_t i = 0; i < mass.size(); ++i) {
       const long double diff = std::abs(sums[i] - mass[i]);
-      if (diff > std::max(1e-9L * mass[i], std::min(rounding, 1e-6L * mass[i]))) return false;
+      if (diff > (strict ? 1e-9L * mass[i] : std::max(1e-9L * mass[i], std::min(rounding, 1e-6L * mass[i]))))
+        return false;
       error += diff;
     }
     if (relative_error) *relative_error += error / total;
@@ -744,11 +746,11 @@ inline bool rawMarginalsAgree(const Raw& raw, const Side& s, const Side& t, long
 // masses may exceed the exponent range in either direction. Keep these
 // forest residuals and the normalization divisor as signed dyadic sums.
 template <class SourceMass, class TargetMass>
-bool restoreDyadicForest(Raw& raw, std::size_t n, std::size_t m, SourceMass a, TargetMass b, bool transposed,
-                         std::vector<double>& flows) {
+bool restoreDyadicForest(const std::vector<int>& rows, const std::vector<int>& cols, std::size_t n, std::size_t m,
+                         SourceMass a, TargetMass b, bool transposed, std::vector<double>& flows) {
   bool representable = true;
   const bool feasible =
-      normalizedDyadicForestFlows(n, m, raw.i, raw.j, a, b, transposed,
+      normalizedDyadicForestFlows(n, m, rows, cols, a, b, transposed,
                                   [&](std::size_t k, const DyadicObjective& numerator, const DyadicObjective& divisor) {
                                     const double flow = roundedDyadicRatio(numerator, divisor);
                                     flows[k] = flow;
@@ -767,19 +769,24 @@ bool restoreDyadicForest(Raw& raw, std::size_t n, std::size_t m, SourceMass a, T
 // A small residual on a large atom can require a shipment at a price
 // many orders above the mean. Check whether the candidate support can
 // carry the original marginals before accepting it in that regime.
+// cost, when given, is the unit cost of the simplex that left raw, in the units of raw.u and
+// raw.v (reduced cost c(i, j) + u_i - v_j).
 inline bool restoreGeometricFlows(Raw& raw, const Side& s, const Side& t, const Cloud& original_target, bool transposed,
-                                  bool require_forest = false) {
+                                  bool require_forest = false, const std::function<double(int, int)>& cost = nullptr) {
   long double error = 0;
   const bool local = rawMarginalsAgree(raw, s, t, &error);
   const long double roundoff = 4 * std::numeric_limits<double>::epsilon();
-  if (!require_forest && local && ((error + roundoff) * raw.price_bound <= 1e-9L * raw.mean_transport_cost))
-    return true;
+  // The flows are kept as they are when every site holds its mass to 1e-9 of it; a light site
+  // left with a few ulp of the total mass gets flows solved again on the forest, and keeps
+  // them only if that fails.
+  const bool fast =
+      !require_forest && local && ((error + roundoff) * raw.price_bound <= 1e-9L * raw.mean_transport_cost);
+  if (fast && rawMarginalsAgree(raw, s, t, nullptr, true)) return true;
   const auto targetMass = [&](int index) {
     return original_target.masses ? original_target.masses[index] : 1.0 / (double)original_target.size;
   };
   const auto a = [&](std::size_t i) { return transposed ? targetMass(s.index[i]) : s.mass[i]; };
   const auto b = [&](std::size_t j) { return transposed ? t.mass[j] : targetMass(t.index[j]); };
-  std::vector<double> flows(raw.flow.size());
   bool dyadic = false;
   if constexpr (std::numeric_limits<long double>::max_exponent == std::numeric_limits<double>::max_exponent) {
     // With at most INT_MAX atoms and 53 bits per weight, all product
@@ -789,23 +796,95 @@ inline bool restoreGeometricFlows(Raw& raw, const Side& s, const Side& t, const 
     for (std::size_t j = 0; !dyadic && j < t.mass.size(); ++j) dyadic = extreme(b(j));
   }
   bool representable = true;
-  const bool feasible =
-      dyadic ? restoreDyadicForest(raw, s.mass.size(), t.mass.size(), a, b, transposed, flows)
-             : normalizedForestFlows(s.mass.size(), t.mass.size(), raw.i, raw.j, a, b, transposed,
-                                     [&](std::size_t k, const Expansion<long double>& numerator,
-                                         const Expansion<long double>& denominator) {
-                                       // A rounded normalizer can move a representable shipment across
-                                       // a midpoint, including a small flow between expensive clusters.
-                                       flows[k] = roundedQuotient(numerator, denominator);
-                                       if (!std::isfinite(flows[k])) representable = false;
-                                       if (flows[k] < std::numeric_limits<double>::min() && numerator.value() > 0) {
-                                         auto residual = numerator;
-                                         residual.addScaled(denominator, -flows[k]);
-                                         if (flows[k] == 0 || std::abs(residual.value()) / numerator.value() > 1e-9L)
-                                           representable = false;
-                                       }
-                                     });
+  long double clipped = 0;
+  // Only a shipment that the rounding of the totals pushes below zero is read as none: one the
+  // simplex gave already below zero needs a support that cannot hold the masses.
+  const long double slack = std::any_of(raw.flow.begin(), raw.flow.end(), [](double f) { return f < 0; }) ? 0 : 1e-9L;
+  const auto solveForest = [&](const std::vector<int>& rows, const std::vector<int>& cols, std::vector<double>& flows) {
+    flows.assign(rows.size(), 0.);
+    representable = true;
+    clipped = 0;
+    if (dyadic) return restoreDyadicForest(rows, cols, s.mass.size(), t.mass.size(), a, b, transposed, flows);
+    const bool solved = normalizedForestFlows(
+        s.mass.size(), t.mass.size(), rows, cols, a, b, transposed,
+        [&](std::size_t k, const Expansion<long double>& numerator, const Expansion<long double>& denominator) {
+          // A rounded normalizer can move a representable shipment across
+          // a midpoint, including a small flow between expensive clusters.
+          flows[k] = roundedQuotient(numerator, denominator);
+          if (!std::isfinite(flows[k])) representable = false;
+          if (flows[k] < std::numeric_limits<double>::min() && numerator.value() > 0) {
+            auto residual = numerator;
+            residual.addScaled(denominator, -flows[k]);
+            if (flows[k] == 0 || std::abs(residual.value()) / numerator.value() > 1e-9L) representable = false;
+          }
+        },
+        slack, &clipped);
+    // Shipments below zero read as none leave their ends off by that much: a forest stands if
+    // that mass, moved at the largest price, costs no more than the simplex allows its plans,
+    // as the repair below asks; else it fails as it would have (a degenerate arc of -3e-16
+    // between two points at a distance of one, in a plan of cost zero, is not read as zero).
+    return solved && (clipped == 0 || clipped * raw.price_bound <= 1e-9L * raw.mean_transport_cost);
+  };
+  std::vector<double> flows;
+  bool feasible = solveForest(raw.i, raw.j, flows);
+  const std::size_t n1 = s.mass.size(), n2 = t.mass.size();
+  // Extreme masses or powers have their own recovery, from exact prices: the
+  // working prices of such a simplex round to zero or overflow, and neither
+  // its degenerate arcs nor the partner of least reduced cost they give can
+  // be trusted.
+  if ((!feasible || !representable) && cost && !dyadic) {
+    // The simplex accepts a plan that leaves up to 1e-9 of the total mass
+    // on its artificial arcs: an atom that light may hang from the root of
+    // its tree by no arc at all, or by arcs whose flows round to zero
+    // (113,197 lognormal masses in the fuzz, seed 31000088). The whole tree
+    // is the same basis: its degenerate arcs are added, and each atom left
+    // without an arc is joined to the partner of least reduced cost, its
+    // potential set to make that cost zero. The exact flows decide.
+    std::vector<int> rows = raw.i, cols = raw.j;
+    for (const auto& [i, j] : raw.zero_basis) {
+      rows.push_back(i);
+      cols.push_back(j);
+    }
+    if (raw.u.size() == n1 && raw.v.size() == n2) {
+      std::vector<char> joined(n1 + n2, 0);
+      for (std::size_t k = 0; k < rows.size(); ++k) joined[rows[k]] = joined[n1 + cols[k]] = 1;
+      const auto mass = [&](std::size_t node) { return node < n1 ? a(node) : b(node - n1); };
+      for (std::size_t node = 0; node < n1 + n2; ++node) {
+        if (joined[node] || !(mass(node) > 0)) continue;
+        const bool source = node < n1;
+        double best = std::numeric_limits<double>::infinity();
+        std::size_t partner = 0;
+        for (std::size_t other = 0; other < (source ? n2 : n1); ++other) {
+          // The part of c(i, j) + u_i - v_j that depends on the partner.
+          const double value =
+              source ? cost((int)node, (int)other) - raw.v[other] : cost((int)other, (int)(node - n1)) + raw.u[other];
+          if (value < best) best = value, partner = other;
+        }
+        if (!std::isfinite(best)) continue;
+        if (source) {
+          raw.u[node] = -best;
+          rows.push_back((int)node);
+          cols.push_back((int)partner);
+        } else {
+          raw.v[node - n1] = best;
+          rows.push_back((int)partner);
+          cols.push_back((int)(node - n1));
+        }
+      }
+    }
+    std::vector<double> tree_flows;
+    if (rows.size() > raw.i.size() && solveForest(rows, cols, tree_flows) && representable) {
+      raw.i = std::move(rows);
+      raw.j = std::move(cols);
+      raw.flow.resize(raw.i.size());
+      flows = std::move(tree_flows);
+      feasible = true;
+    } else {
+      feasible = false;  // the failure of the positive forest stands
+    }
+  }
   if (!feasible || !representable) {
+    if (fast) return true;
     if (require_forest || dyadic || !local) return false;
     const long double missing =
         marginalRepairFraction(s.mass.size(), t.mass.size(), raw.i, raw.j, raw.flow, a, b, transposed);
@@ -1625,7 +1704,19 @@ Plan detail::solveAsGiven(const Cloud& source, const Cloud& target, const Option
     if (!feasible && !recover_range())
       throw std::runtime_error("deblais: the simplex did not reach a feasible plan, please report this problem");
     const Cloud& original_target = transposed ? source : target;
-    if (!range_refined && !integer && !detail::restoreGeometricFlows(raw, s, t, original_target, transposed)) {
+    const auto unit_cost = [&](int i, int j) {
+      double d2 = 0;
+      for (int d = 0; d < D; ++d) {
+        const double gap = x[(std::size_t)i * D + d] - y[(std::size_t)j * D + d];
+        d2 += gap * gap;
+      }
+      return detail::forest::power(d2, options.p);
+    };
+    if (!range_refined && !integer &&
+        !detail::restoreGeometricFlows(raw, s, t, original_target, transposed, false,
+                                       detail::sensitivePower(options.p)
+                                           ? std::function<double(int, int)>()
+                                           : std::function<double(int, int)>(unit_cost))) {
       try {
         detail::recoverGeometricMasses<D>(x, s, y, t, r, options, raw, plan, stop, original_target, transposed, offset);
       } catch (const std::underflow_error&) {
@@ -1658,6 +1749,34 @@ Plan detail::solveAsGiven(const Cloud& source, const Cloud& target, const Option
       if (displacement >
           1e-10L * scale.divisor * std::ldexp((long double)std::sqrt(raw.mean_transport_cost), coordinate_exponent))
         return detail::solveAsGiven<D>(source, target, options, stop, true, transposed);
+    }
+    // On a line under a convex power the sorted coupling is optimal, and its dual is checked:
+    // a simplex the user asked for that stopped takes it with its dual (115,134 points under
+    // p = 3 stopped at the optimal cost, on violations of 3.8e-17 that no pivot could take).
+    if constexpr (D == 1) {
+      if (!range_refined && !coordinate_exponent && plan.status == Status::stalled && options.p >= 1 &&
+          !detail::sensitivePower(options.p) && !detail::stopRequested(stop)) {
+        Options verify = options;
+        verify.potentials = true;
+        detail::Raw ordered;
+        Plan checked;
+        const auto sx = detail::gather<1>(source, s.index), ty = detail::gather<1>(target, t.index);
+        try {
+          if (integer)
+            detail::runLine<std::int64_t>(sx, s, ty, t, verify, ordered, checked, original_target, transposed);
+          else
+            detail::runLine<double>(sx, s, ty, t, verify, ordered, checked, original_target, transposed);
+        } catch (const std::runtime_error&) {
+          checked.status = Status::stalled;  // a shipment that a double cannot hold: the simplex stands
+        }
+        if (checked.status == Status::optimal && !detail::stopRequested(stop)) {
+          raw = std::move(ordered);
+          shift_s.clear();
+          shift_t.clear();
+          plan.status = Status::optimal;
+          plan.stats.max_violation = checked.stats.max_violation;
+        }
+      }
     }
     if (!range_refined &&
         (coordinate_exponent || detail::sensitivePower(options.p) || raw.tightened_pricing ||

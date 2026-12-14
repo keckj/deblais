@@ -48,8 +48,10 @@ empty counter, not at a reference mass, and both have a wall at
 built for the share `b` of the demand, which serves a quarter faster:
 
 ```python
-s, b = deblais.penalty_symbols()
-rate = 1.25 * b
+import symox
+
+s, share = deblais.penalty_symbols()
+rate = 1.25 * share
 queue = s / (rate - s)                    # the optimum: the customers that the counter holds
 wait = -symox.log(1 - s / rate)           # the equilibrium: the integral of the time at the counter
 
@@ -96,6 +98,7 @@ optimum tends to the transport of everybody into the rates of the counters,
 a [partial transport](partial-transport.md):
 
 ```python
+rates = 1.25 * b
 limit = deblais.solve(x, y, a, rates, mass=1.0, p=1)
 ```
 

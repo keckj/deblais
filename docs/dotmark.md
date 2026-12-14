@@ -8,7 +8,13 @@ deblais 1.2.3 solved all 2,250 pairs on one and on sixteen physical cores of a d
 
 Each job holds a whole dual-socket AMD EPYC 9655 node (2 × 96 cores) and runs one solve at a time. A solve is pinned to one or sixteen physical cores of the same NUMA domain, with `OMP_PLACES=cores` and `OMP_PROC_BIND=spread`. The address space of a solve is limited to 90% of the node memory, and a solve is stopped after 3,600 s. The official integer counts are normalized to unit mass, and the cost is the squared Euclidean distance on a grid of spacing 1/n, with n the side in pixels.
 
-Each deblais solve calls `deblais.solve_grid(a, b, spacing=1/n, threads=t)` from the 1.2.3 wheel in a fresh Python process, in automatic mode, with the empty pixels included; the time covers this call only. The whole CPU campaign, the other solvers included, was run again with this release. A deblais timing counts only if the solver status is optimal, no mass is negative, the largest marginal error is at most 5 × 10⁻¹⁴, and the cost reconstructed from the arcs agrees with the reported cost to a relative tolerance of 10⁻¹⁰ or an absolute tolerance of 10⁻¹⁵.
+The campaign used the 1.2.3 wheel in a fresh Python process, in automatic mode, with the empty pixels included; the time covers `solve_grid` only. The whole CPU campaign, the other solvers included, was run again with this release. A deblais timing counts only if the solver status is optimal, no mass is negative, the largest marginal error is at most 5 × 10⁻¹⁴, and the cost reconstructed from the arcs agrees with the reported cost to a relative tolerance of 10⁻¹⁰ or an absolute tolerance of 10⁻¹⁵.
+
+With the current API, the equivalent call is
+
+```python
+plan = deblais.solve_grid(a, b, spacing=1/n, options=deblais.Options(threads=t))
+```
 
 The other CPU solvers are built from source on a node of the same model with GCC and `-march=native`; network_simplex keeps the flags of its upstream Makefile. The time of an external program covers process startup, reading the images and writing the plan. Every returned plan is checked against the original images: the tables give the largest marginal error and the cost reconstructed from the arcs. R transport can redistribute rounding residuals across pixels when it converts the input to integer weights, so its shielding plans carry small marginal errors. Its runs use R seed 1 at both thread counts.
 

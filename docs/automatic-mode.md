@@ -1,41 +1,48 @@
 # Automatic mode
 
-This page describes the geometric point-cloud and grid solvers. Cost
-matrices and compiled costs use the network simplex directly.
-
-With the option `method="auto"` (`Method::automatic`, the default), deblais chooses the
-method and its parameters from the dimension and the sizes of the problem.
-Every method is exact: the choice only changes the running time.
+These rules apply to geometric clouds and grids in balanced and partial
+transport and with total variation (`TV`), including one fixed side.
+[Other unbalanced penalties](unbalanced-transport.md#source-and-target)
+use the forest simplex with real flows. Leave `method="auto"` for those
+solves. They report `"simplex"` in `plan.method`. Matrices and
+[compiled costs](symbolic-costs.md) have their own rules.
 
 ## The rule
 
+With `method="auto"` (`Method::automatic` in C++), the size-based
+prediction uses the larger of the two counts. Use the active counts when
+zero masses are left out. The spread of the clouds can change the choice
+for balanced transport, as described below.
+
 | Problem | Method | Parameters |
 | --- | --- | --- |
-| dimension 1, balanced | `line` | closed form |
-| fewer than 500 points on the larger side in dimension 2, 2000 above | `simplex` | from scratch |
-| more | `decomposition` | multiscale start, 2 sweeps per level, cells of 384 sources below 300,000 points, 512 above |
-| partial or unbalanced, dimension 1, or fewer than 4000 points on the larger side | `multiscale` | multiscale start, then the simplex |
-| partial or unbalanced, more | `decomposition` | as above |
+| Balanced on a line, \(p \ge 1\) | `line` | Closed form |
+| Other balanced problems below 500 points in dimensions 1 and 2, or below 2,000 in higher dimensions | `simplex` | From scratch |
+| Other balanced problems at or above the threshold | `decomposition` | Multiscale start and two sweeps per level |
+| Partial or `TV`, on a line or below 4,000 points | `multiscale` | Multiscale start, then the simplex |
+| Partial or `TV`, otherwise | `decomposition` | Multiscale start and two sweeps per level |
 
-The coarsest level of the multiscale start, `min_size`, follows the size: the
-largest of 100, 300, 1000 and 3000 points that is at most a sixth of the
-larger cloud, so small problems get a few levels instead of one. A partial or
-unbalanced problem takes 100 points: its coarsest level starts without a
-plan, and when the clouds are far apart, a larger coarsest level costs many
-pivots.
+The default cell size is 384 sources below 300,000 points, 512 otherwise.
+With `sweeps=0`, `decomposition` becomes `multiscale`. The coarsest level
+size `min_size` is 100 for partial transport and `TV`. For balanced
+transport it is the largest of 100, 300, 1,000 and 3,000 that fits into
+a sixth of the larger cloud, with a minimum of 100.
 
 A few more decisions do not depend on the method:
 
-- **Flows**: integers when the masses are integers, or uniform with as many
-  sources as targets, within the supported flow range. The simplex breaks ties
+- **Flows** use integer units for eligible integer masses, and also for
+  balanced assignments with uniform masses. A partial plan also needs
+  an integer amount for integer flows. The simplex breaks ties
   in nonuniform integer masses by a small perturbation and restores the original
   marginals exactly. Other masses use doubles.
-- **Auction**: when there are as many targets as sources with uniform masses
+- **Auction** applies to balanced transport. When there are as many
+  targets as sources with uniform masses
   (an assignment problem), the levels of the multiscale start are solved by an
   auction instead of the simplex.
-- **Orientation**: on such an assignment problem in dimension 2 and above,
-  from 50,000 points per cloud, the solver treats the targets as the sources
-  when the sources are concentrated (their typical neighbour distance, on a
+- **Orientation** can swap equal-sized clouds with uniform masses in
+  dimension 2 and above, from 50,000 points per cloud. With `auction=True`
+  and a multiscale or decomposition start, the solver treats the targets
+  as the sources when the sources are concentrated (their typical neighbour distance, on a
   sample, is below 0.8 times that of the targets). The plan is returned from
   `source` to `target` either way, and `Stats::swapped` tells which way it
   ran. `Options::orientation` forces either direction.
@@ -72,7 +79,9 @@ deblais.recipe(3, 1_000_000, 1_000_000)
 const deblais::Recipe r = deblais::recipe(3, 1000000, 1000000);
 ```
 
-After a solve, `plan.method` is the method that ran.
+For partial transport or total variation use `partial=True` or
+`unbalanced=True`, respectively, in `deblais.recipe`. After a solve,
+`plan.method` is the method that ran.
 
 ## Where the threshold comes from
 
@@ -124,8 +133,8 @@ time the methods once: the result is the same, only the time changes.
 
 The rule above was measured for the squared Euclidean cost, \(p = 2\), and
 the automatic mode applies it to every exponent (except `line` with
-\(p < 1\), where the closed form does not hold and the simplex runs
-instead). Only \(p = 2\) uses the single-precision filter when comparing
+\(p < 1\), where the closed form does not hold and the thresholds
+of dimension 2 apply). Only \(p = 2\) uses the single-precision filter when comparing
 candidate arcs.
 
 For \(0 < p \le 2^{-12}\), positive distances can have nearly identical
@@ -221,23 +230,24 @@ benchmark accepts `--race-auction=1`.
 
 ## Tuning for your clouds
 
-The automatic mode decides from the dimension and the sizes only. Its
-thresholds were measured on uniform clouds, and the best choice also depends
+The size thresholds of the automatic mode were measured on uniform clouds, and the best choice also depends
 on the shape of the clouds and on the machine. `tune` measures instead: it
 solves the problem in the automatic mode, then changes one choice at a time
-and keeps a change when the solve gets faster by at least 3%:
+and keeps a change when the solve gets faster by `margin` (3% by default).
+The search considers
 
 1. the method: simplex from scratch (up to 20,000 points), multiscale start,
    domain decomposition;
-2. the number of threads, halved as long as the time does not grow, which
-   frees the rest of the machine, or doubled when the solve gets faster;
+2. the number of threads, halved while the time stays within `margin` of
+   the fastest time, or doubled when the solve gets faster;
 3. the size of the coarsest level of the multiscale start, `min_size`, from
    100 to 30,000 points;
-4. the auction and its reverse bids (`reverse_bids`), on assignment problems;
+4. the auction and its reverse bids (`reverse_bids`) on assignments, and
+   the orientation of the clouds in dimension 2 and above;
 5. the sweeps and the cell size of the domain decomposition.
 
-Steps 2 to 5 are repeated while one of them changes something, since the
-choices interact. Short solves are timed several times and the fastest time
+The search makes up to three passes through steps 2 to 5, with step 4
+only on the first pass. It stops when the settings no longer change. Short solves are timed several times and the fastest time
 is kept.
 
 ```python
@@ -257,13 +267,16 @@ const deblais::Plan plan = deblais::solve<2>(other_source, other_target, t.optio
 ```
 
 `tune` returns a `deblais.Tuning`; `options=` takes its `options`, or the
-`Tuning` itself. `deblais.unbalanced.tune` does the same for an unbalanced
-problem, with the penalty after the masses.
+`Tuning` itself. `deblais.unbalanced.tune` searches settings for `TV`.
+With `KL` or `L2` it times the given settings only. These calls allow
+different weights or one `Fixed` side. Python refuses mixed kinds,
+`KLMixture`, `ExpSumDivergence` and `Divergence` for tuning.
 
 Every configuration is an exact solve, timed one to seven times, and a
-search tries 10 to 25 of them: `tune` pays off when many problems of the
-same size and shape follow, as in a training loop. `max_seconds` bounds the
-search. The gains are on small and
+typical search tries 10 to 25 of them. `tune` pays off when many problems
+of the same size and shape follow, as in a training loop. `max_seconds`
+prevents starting another configuration once the
+budget is spent. Zero means no limit. The gains are on small and
 medium problems, where the best method and coarsest level depend on the shape
 of the clouds and on the number of threads: from 500 to 10,000 points, the
 automatic mode is 18% slower than the best configuration on average, more

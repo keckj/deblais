@@ -64,8 +64,9 @@ For an annotated reading guide, see the [bibliography by problem](bibliography.m
   L. Chapel, R. Flamary, H. Wu, C. Févotte, G. Gasso. *Unbalanced optimal
   transport through non-negative penalized linear regression.* NeurIPS 2021.
   [arXiv:2106.04145](https://arxiv.org/abs/2106.04145)
-- **Forest simplex**, the method deblais uses for the Kullback-Leibler and
-  quadratic penalties and for a divergence of your own. G. Agazzotti,
+- **Forest simplex**, the method deblais uses for KL, quadratic penalties
+  and [divergences given by their law](unbalanced-transport.md#a-divergence-given-by-its-law)
+  or through tangent quadratic problems. G. Agazzotti,
   A. Chambolle, C. W. Royer. *A Network Simplex Framework for Discrete
   Unbalanced Optimal Transport.* 2026.
   [arXiv:2610.13847](https://arxiv.org/abs/2610.13847).

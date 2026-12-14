@@ -201,6 +201,33 @@ int main() {
     }
   }
 
+  // Every point in one place, under a weight of 1e-9: no pair costs anything, and the
+  // tolerances of the simplex are those of the penalties. At a scale of 1 the start stopped on a
+  // pair violated by 0.8 % of the potentials, 1.5e-5 above the cost alone.
+  {
+    const int n = 47;
+    std::vector<double> x(2 * n, 0.25), before(n, 1.0 / n), after(n), other(n);
+    std::normal_distribution<double> N(0, 1);
+    for (int i = 0; i < n; ++i) {
+      after[i] = (1 + 0.01 * N(gen)) / n;
+      other[i] = (1 + 0.01 * N(gen)) / n;
+    }
+    const ExpSumDivergence law = ExpSumDivergence::kl_mixture({0.779765, 1 - 0.779765}, {1, 7.95197}, 0.1);
+    deblais::Options o;
+    o.threads = 1;
+    o.unbalanced = 9.839e-10;
+    o.penalty = Penalty::custom;
+    o.penalty_function = law.function();
+    const deblais::Cloud X(x.data(), n, before.data()), Y(x.data(), n, before.data());
+    const deblais::Cloud X2(x.data(), n, after.data()), Y2(x.data(), n, other.data());
+    const deblais::Plan first = deblais::solve<2>(X, Y, o);
+    const deblais::Plan alone = deblais::solve<2>(X2, Y2, o);
+    startFrom(o, first);
+    const deblais::Plan warm = deblais::solve<2>(X2, Y2, o);
+    same(warm, alone, "points in one place under a weight of 1e-9");
+    check(deblais::certify<2>(X2, Y2, warm, o).optimal(1e-9), "points in one place: the start not certified");
+  }
+
   // What is not a plan of the problem, and a start where none is read.
   {
     const Problem P = cloud(gen, 50, 40, 0.1);
