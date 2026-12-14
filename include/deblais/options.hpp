@@ -155,24 +155,41 @@ struct PenaltyFunction {
 
   /** @brief The total variation @f$|r - a|@f$ as the function of one side, to put a penalty of
    * the package on one side and another divergence on the other one (penalty_function_target).
-   * certify() reads it, and the two below, as the penalty it is, with no trust in a function. */
+   * certify() reads it, and the two below, as the penalty it is, with no trust in a function.
+   * @return The penalty, evaluated by totalVariationAt(). */
   static PenaltyFunction total_variation() { return {&totalVariationAt, nullptr}; }
-  /** @brief The Kullback-Leibler divergence @f$r\log(r/a) - r + a@f$ as the function of one side. */
+  /** @brief The Kullback-Leibler divergence @f$r\log(r/a) - r + a@f$ as the function of one side.
+   * @return The penalty, evaluated by kullbackLeiblerAt(). */
   static PenaltyFunction kullback_leibler() { return {&kullbackLeiblerAt, nullptr}; }
-  /** @brief The quadratic penalty @f$(r - a)^2/2@f$ as the function of one side. */
+  /** @brief The quadratic penalty @f$(r - a)^2/2@f$ as the function of one side.
+   * @return The penalty, evaluated by quadraticAt(). */
   static PenaltyFunction quadratic() { return {&quadraticAt, nullptr}; }
 
-  /** @brief The functions of the three above: any slope of [-1, 1] at the corner of the first. */
+  /** @brief The function of total_variation(): any slope of [-1, 1] at the corner.
+   * @param r The mass the side receives.
+   * @param a The mass it asks for.
+   * @param out The value, the derivative in @f$r@f$ and the second derivative.
+   * Its last parameter, the context, is not read. */
   static void totalVariationAt(double r, double a, double* out, const void*) {
     out[0] = r > a ? r - a : a - r;
     out[1] = r > a ? 1 : r < a ? -1 : 0;
     out[2] = 0;
   }
+  /** @brief The function of kullback_leibler().
+   * @param r The mass the side receives.
+   * @param a The mass it asks for.
+   * @param out The value, the derivative in @f$r@f$ and the second derivative.
+   * Its last parameter, the context, is not read. */
   static void kullbackLeiblerAt(double r, double a, double* out, const void*) {
     out[0] = r > 0 ? r * std::log(r / a) - r + a : a;
     out[1] = std::log(r / a);
     out[2] = 1 / r;
   }
+  /** @brief The function of quadratic().
+   * @param r The mass the side receives.
+   * @param a The mass it asks for.
+   * @param out The value, the derivative in @f$r@f$ and the second derivative.
+   * Its last parameter, the context, is not read. */
   static void quadraticAt(double r, double a, double* out, const void*) {
     out[0] = (r - a) * (r - a) / 2;
     out[1] = r - a;

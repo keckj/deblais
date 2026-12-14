@@ -682,7 +682,6 @@ void malformed() {
   }
   check(refused, "arc out of range accepted");
 }
-}  // namespace
 
 // Constructions that a rounding allowance, a rounded sum or a rounded argument turned into false
 // optima: under the strict contract each is refused, at any tolerance.
@@ -1135,6 +1134,7 @@ void strictContract() {
     check(!c.optimal(0) && c.strict_gap > 0, "a gap of exp(-1000) rounded to zero" + describe(c));
   }
 }
+}  // namespace
 
 int main() {
   solverPlans();
